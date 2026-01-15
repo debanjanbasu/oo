@@ -21,6 +21,17 @@ dioxus = { git = "https://github.com/debanjanbasu/dioxus.git", features = [
     "router",
 ] }
 
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+nursery = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+string_slice = "deny"
+pedantic = "deny"
+
 [features]
 default = ["mobile"]
 web = ["dioxus/web"]
