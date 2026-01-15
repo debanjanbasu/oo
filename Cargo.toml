@@ -2,12 +2,24 @@
 name = "oo"
 version = "0.1.0"
 authors = ["Debanjan Basu <debanjanbasu2006@gmail.com>"]
-edition = "2021"
+edition = "2024"
+description = "A local-first, decentralized, peer-to-peer, distributed, agentic, reactive, ai platform"
+keywords = [
+    "local-first",
+    "decentralized",
+    "peer-to-peer",
+    "distributed",
+    "agentic",
+    "reactive",
+    "ai",
+]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-dioxus = { version = "0.7.1", features = ["router"] }
+dioxus = { git = "https://github.com/debanjanbasu/dioxus.git", features = [
+    "router",
+] }
 
 [features]
 default = ["mobile"]
