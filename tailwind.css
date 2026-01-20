@@ -1,1 +1,17 @@
 @import "tailwindcss";
+@plugin "daisyui" {
+    themes:
+        wireframe-light --default,
+        /* Do light theme even if device has dark mode on by default */
+        wireframe-light --prefersdark;
+}
+@plugin "@iconify/tailwind4";
+@source "./src/**/*.{rs,html,css}";
+
+@theme {
+    --font-base: "DotoVariable";
+    --font-display: var(--font-base);
+    --font-mono: var(--font-base);
+    --font-sans: var(--font-base);
+    --font-serif: var(--font-base);
+}
