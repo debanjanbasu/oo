@@ -9,7 +9,7 @@
 @source "./src/**/*.{rs,html,css}";
 
 @theme {
-    --font-base: "Rajdhani";
+    --font-base: "Rajdhani", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
     --font-display: var(--font-base);
     --font-mono: var(--font-base);
     --font-sans: var(--font-base);
