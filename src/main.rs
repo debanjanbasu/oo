@@ -7,7 +7,7 @@ const MAIN_CSS: Asset = asset!("/assets/main.css");
 #[allow(clippy::volatile_composites)]
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 #[allow(clippy::volatile_composites)]
-const FONT: Asset = asset!("/assets/fonts/Doto-VariableFont_ROND,wght.woff2");
+const FONT_COLLECTION: Asset = asset!("/assets/fonts/Rajdhani.woff2");
 
 fn main() {
     dioxus::launch(App);
@@ -25,7 +25,7 @@ fn App() -> Element {
         document::Link { rel: "stylesheet", href: TAILWIND_CSS }
         document::Link {
             rel: "preload",
-            href: FONT,
+            href: FONT_COLLECTION,
             r#as: "font",
             r#type: "font/woff2",
             crossorigin: "anonymous",
@@ -33,9 +33,39 @@ fn App() -> Element {
         document::Style {
             r"
             @font-face {{
-                font-family: 'DotoVariable';
-                font-display: fallback;
-                src: url('{FONT}') format('woff2');
+                font-family: 'Rajdhani';
+                font-style: normal;
+                font-weight: 300;
+                font-display: swap;
+                src: url('{FONT_COLLECTION}#Rajdhani-Light') format('woff2');
+            }}
+            @font-face {{
+                font-family: 'Rajdhani';
+                font-style: normal;
+                font-weight: 400;
+                font-display: swap;
+                src: url('{FONT_COLLECTION}#Rajdhani-Regular') format('woff2');
+            }}
+            @font-face {{
+                font-family: 'Rajdhani';
+                font-style: normal;
+                font-weight: 500;
+                font-display: swap;
+                src: url('{FONT_COLLECTION}#Rajdhani-Medium') format('woff2');
+            }}
+            @font-face {{
+                font-family: 'Rajdhani';
+                font-style: normal;
+                font-weight: 600;
+                font-display: swap;
+                src: url('{FONT_COLLECTION}#Rajdhani-SemiBold') format('woff2');
+            }}
+            @font-face {{
+                font-family: 'Rajdhani';
+                font-style: normal;
+                font-weight: 700;
+                font-display: swap;
+                src: url('{FONT_COLLECTION}#Rajdhani-Bold') format('woff2');
             }}
             "
         }

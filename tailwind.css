@@ -9,7 +9,7 @@
 @source "./src/**/*.{rs,html,css}";
 
 @theme {
-    --font-base: "DotoVariable";
+    --font-base: "Rajdhani";
     --font-display: var(--font-base);
     --font-mono: var(--font-base);
     --font-sans: var(--font-base);
