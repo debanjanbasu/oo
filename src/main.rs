@@ -31,13 +31,13 @@ fn App() -> Element {
             crossorigin: "anonymous",
         }
         document::Style {
-            r#"
+            r"
             @font-face {{
                 font-family: 'DotoVariable';
                 font-display: fallback;
-                src: url('{FONT.to_string()}') format('woff2');
+                src: url('{FONT}') format('woff2');
             }}
-            "#
+            "
         }
         div { id: "app", "Hello, Dioxus!" }
     }
