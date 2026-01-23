@@ -1,12 +1,12 @@
+mod components;
+mod router;
 use dioxus::prelude::*;
 
-#[allow(clippy::volatile_composites)]
+use crate::router::Route;
+
 const FAVICON: Asset = asset!("/assets/favicon.ico");
-#[allow(clippy::volatile_composites)]
 const MAIN_CSS: Asset = asset!("/assets/main.css");
-#[allow(clippy::volatile_composites)]
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
-#[allow(clippy::volatile_composites)]
 const FONT_COLLECTION: Asset = asset!("/assets/fonts/Rajdhani.woff2");
 
 fn main() {
@@ -69,6 +69,6 @@ fn App() -> Element {
             }}
             "
         }
-        div { id: "app", "Hello, Dioxus!" }
+        Router::<Route> {}
     }
 }

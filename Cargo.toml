@@ -20,17 +20,24 @@ keywords = [
 dioxus = { git = "https://github.com/debanjanbasu/dioxus.git", features = [
     "router",
 ] }
+tokio = { version = "1", features = ["time"] }
+rand = { version = "0.9", features = ["nightly", "simd_support"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
 
 [lints.rust]
 unsafe_code = "deny"
 
 [lints.clippy]
-nursery = "deny"
+nursery = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 string_slice = "deny"
-pedantic = "deny"
+volatile_composites = "allow"
 
 [features]
 default = ["mobile"]
