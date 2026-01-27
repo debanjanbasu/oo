@@ -11,8 +11,8 @@ const GLITCH: &[u8] = b"!@#$%^&*+-<>?0123456789ABCDEFXYZ";
 #[component]
 pub fn GlitchText(
     text: String,
-    #[props(default = 40)] delay_ms: u64,
-    #[props(default = 3)] cycles: usize,
+    #[props(default = 30)] delay_ms: u64,
+    #[props(default = 2)] cycles: usize,
     #[props(default)] class: String,
 ) -> Element {
     let mut out = use_signal(String::new);
@@ -21,20 +21,20 @@ pub fn GlitchText(
         let text = text.clone();
         spawn(async move {
             let mut rng = rand::rng();
-            let chars: Vec<char> = text.chars().collect();
+            let mut chars: Vec<char> = Vec::with_capacity(text.len());
+            chars.extend(text.chars());
+            let mut buffer = String::with_capacity(chars.len());
 
             for i in 0..chars.len() {
                 for _ in 0..cycles {
-                    let frame: String = chars[..i]
-                        .iter()
-                        .copied()
-                        .chain(
-                            (i..chars.len())
-                                .map(|_| GLITCH[rng.random_range(0..GLITCH.len())] as char),
-                        )
-                        .collect();
+                    buffer.clear();
+                    buffer.extend(chars.iter().take(i).copied());
+                    buffer.extend(
+                        (i..chars.len())
+                            .map(|_| GLITCH[rng.random_range(0..GLITCH.len())] as char)
+                    );
 
-                    out.set(frame);
+                    out.set(buffer.clone());
 
                     #[cfg(not(target_arch = "wasm32"))]
                     sleep(Duration::from_millis(delay_ms)).await;
