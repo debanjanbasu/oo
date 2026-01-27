@@ -19,7 +19,7 @@ pub fn PageNotFound(route: Vec<String>) -> Element {
                     GlitchText { text: route_display }
                 }
                 img {
-                    class: "mx-auto h-auto rounded-sm mt-4 max-w-full max-h-80",
+                    class: "mx-auto h-auto rounded-sm mt-4 max-w-full max-h-[40vh] md:max-h-80",
                     src: NOT_FOUND_IMAGE,
                     alt: "404 Not Found",
                 }

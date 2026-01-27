@@ -1494,6 +1494,9 @@
   .max-h-80 {
     max-height: calc(var(--spacing) * 80);
   }
+  .max-h-\[40vh\] {
+    max-height: 40vh;
+  }
   .min-h-screen {
     min-height: 100vh;
   }
@@ -1603,6 +1606,11 @@
   .ease-in-out {
     --tw-ease: var(--ease-in-out);
     transition-timing-function: var(--ease-in-out);
+  }
+  .md\:max-h-80 {
+    @media (width >= 48rem) {
+      max-height: calc(var(--spacing) * 80);
+    }
   }
 }
 @layer base {
