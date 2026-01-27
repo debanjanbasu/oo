@@ -10,31 +10,37 @@ const GLITCH: &[u8] = b"!@#$%^&*+-<>?0123456789ABCDEFXYZ";
 
 #[component]
 pub fn GlitchText(
-    text: String,
+    text: ReadSignal<String>,
     #[props(default = 30)] delay_ms: u64,
     #[props(default = 2)] cycles: usize,
     #[props(default)] class: String,
 ) -> Element {
     let mut out = use_signal(String::new);
 
+    let chars = use_memo(move || {
+        let text = text();
+        let mut chars: Vec<char> = Vec::with_capacity(text.len());
+        chars.extend(text.chars());
+        chars
+    });
+
     use_effect(move || {
-        let text = text.clone();
+        let chars = chars();
         spawn(async move {
             let mut rng = rand::rng();
-            let mut chars: Vec<char> = Vec::with_capacity(text.len());
-            chars.extend(text.chars());
-            let mut buffer = String::with_capacity(chars.len());
+            let len = chars.len();
+            let mut buffer = String::with_capacity(len);
 
-            for i in 0..chars.len() {
+            for i in 0..len {
                 for _ in 0..cycles {
                     buffer.clear();
                     buffer.extend(chars.iter().take(i).copied());
                     buffer.extend(
-                        (i..chars.len())
+                        (i..len)
                             .map(|_| GLITCH[rng.random_range(0..GLITCH.len())] as char)
                     );
 
-                    out.set(buffer.clone());
+                    out.set(std::mem::replace(&mut buffer, String::with_capacity(len)));
 
                     #[cfg(not(target_arch = "wasm32"))]
                     sleep(Duration::from_millis(delay_ms)).await;
@@ -43,7 +49,7 @@ pub fn GlitchText(
                 }
             }
 
-            out.set(text);
+            out.set(chars.into_iter().collect());
         });
     });
 
