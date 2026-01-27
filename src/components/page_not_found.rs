@@ -1,13 +1,11 @@
 use dioxus::prelude::*;
 
-use super::GlitchText;
+use crate::components::GlitchText;
 
 const NOT_FOUND_IMAGE: Asset = asset!("/assets/orig-content/vector-404-not-found.svg");
 
 #[component]
 pub fn PageNotFound(route: Vec<String>) -> Element {
-    let route_display = route.join("/");
-
     rsx! {
         div { class: "min-h-screen flex items-center justify-center p-4",
             div { class: "prose text-center",
@@ -16,7 +14,12 @@ pub fn PageNotFound(route: Vec<String>) -> Element {
                 }
                 p {
                     "Looks like you've wandered into the void! I couldn't find what you were looking for. Attempted to navigate to: "
-                    GlitchText { text: route_display }
+                    strong {
+                        GlitchText {
+                            text: route.join("/"),
+                            class: "font-bold text-primary",
+                        }
+                    }
                 }
                 img {
                     class: "mx-auto h-auto rounded-sm mt-4 max-w-full max-h-[40vh] md:max-h-80",
