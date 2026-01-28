@@ -7,7 +7,7 @@ use crate::router::Route;
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const MAIN_CSS: Asset = asset!("/assets/main.css");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
-const FONT_COLLECTION: Asset = asset!("/assets/fonts/Rajdhani.woff2");
+const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 
 fn main() {
     dioxus::launch(App);
@@ -33,39 +33,11 @@ fn App() -> Element {
         document::Style {
             r"
             @font-face {{
-                font-family: 'Rajdhani';
-                font-style: normal;
-                font-weight: 300;
-                font-display: swap;
-                src: url('{FONT_COLLECTION}#Rajdhani-Light') format('woff2');
-            }}
-            @font-face {{
-                font-family: 'Rajdhani';
+                font-family: 'IBM3270';
                 font-style: normal;
                 font-weight: 400;
                 font-display: swap;
-                src: url('{FONT_COLLECTION}#Rajdhani-Regular') format('woff2');
-            }}
-            @font-face {{
-                font-family: 'Rajdhani';
-                font-style: normal;
-                font-weight: 500;
-                font-display: swap;
-                src: url('{FONT_COLLECTION}#Rajdhani-Medium') format('woff2');
-            }}
-            @font-face {{
-                font-family: 'Rajdhani';
-                font-style: normal;
-                font-weight: 600;
-                font-display: swap;
-                src: url('{FONT_COLLECTION}#Rajdhani-SemiBold') format('woff2');
-            }}
-            @font-face {{
-                font-family: 'Rajdhani';
-                font-style: normal;
-                font-weight: 700;
-                font-display: swap;
-                src: url('{FONT_COLLECTION}#Rajdhani-Bold') format('woff2');
+                src: url('{FONT_COLLECTION}') format('woff2');
             }}
             "
         }

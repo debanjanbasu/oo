@@ -254,9 +254,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.2.53"
+version = "1.2.54"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "755d2fce177175ffca841e9a06afdb2c4ab0f593d53b4dee48147dfaade85932"
+checksum = "6354c81bbfd62d9cfa9cb3c773c2b7b2a3a482d569de977fd0e961f6e7c00583"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -389,7 +389,7 @@ dependencies = [
 [[package]]
 name = "const-serialize"
 version = "0.8.0-alpha.0"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "const-serialize 0.7.2",
  "const-serialize-macro 0.8.0-alpha.0",
@@ -410,7 +410,7 @@ dependencies = [
 [[package]]
 name = "const-serialize-macro"
 version = "0.8.0-alpha.0"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -729,7 +729,7 @@ dependencies = [
 [[package]]
 name = "dioxus"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-asset-resolver",
  "dioxus-cli-config",
@@ -757,7 +757,7 @@ dependencies = [
 [[package]]
 name = "dioxus-asset-resolver"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-cli-config",
  "http",
@@ -777,7 +777,7 @@ dependencies = [
 [[package]]
 name = "dioxus-cli-config"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "wasm-bindgen",
 ]
@@ -785,7 +785,7 @@ dependencies = [
 [[package]]
 name = "dioxus-config-macro"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -794,12 +794,12 @@ dependencies = [
 [[package]]
 name = "dioxus-config-macros"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 
 [[package]]
 name = "dioxus-core"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "anyhow",
  "const_format",
@@ -820,7 +820,7 @@ dependencies = [
 [[package]]
 name = "dioxus-core-macro"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "convert_case 0.8.0",
  "dioxus-rsx",
@@ -832,12 +832,12 @@ dependencies = [
 [[package]]
 name = "dioxus-core-types"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 
 [[package]]
 name = "dioxus-desktop"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "async-trait",
  "base64",
@@ -891,7 +891,7 @@ dependencies = [
 [[package]]
 name = "dioxus-devtools"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-cli-config",
  "dioxus-core",
@@ -908,7 +908,7 @@ dependencies = [
 [[package]]
 name = "dioxus-devtools-types"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-core",
  "serde",
@@ -918,7 +918,7 @@ dependencies = [
 [[package]]
 name = "dioxus-document"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-core",
  "dioxus-core-macro",
@@ -936,7 +936,7 @@ dependencies = [
 [[package]]
 name = "dioxus-fullstack"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -992,7 +992,7 @@ dependencies = [
 [[package]]
 name = "dioxus-fullstack-core"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "anyhow",
  "axum-core",
@@ -1019,7 +1019,7 @@ dependencies = [
 [[package]]
 name = "dioxus-fullstack-macro"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "const_format",
  "convert_case 0.8.0",
@@ -1032,7 +1032,7 @@ dependencies = [
 [[package]]
 name = "dioxus-history"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-core",
  "tracing",
@@ -1041,7 +1041,7 @@ dependencies = [
 [[package]]
 name = "dioxus-hooks"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-core",
  "dioxus-signals",
@@ -1056,7 +1056,7 @@ dependencies = [
 [[package]]
 name = "dioxus-html"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1082,7 +1082,7 @@ dependencies = [
 [[package]]
 name = "dioxus-html-internal-macro"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "convert_case 0.8.0",
  "proc-macro2",
@@ -1093,7 +1093,7 @@ dependencies = [
 [[package]]
 name = "dioxus-interpreter-js"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-core",
  "dioxus-core-types",
@@ -1112,7 +1112,7 @@ dependencies = [
 [[package]]
 name = "dioxus-logger"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-cli-config",
  "tracing",
@@ -1123,7 +1123,7 @@ dependencies = [
 [[package]]
 name = "dioxus-router"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-cli-config",
  "dioxus-core",
@@ -1142,7 +1142,7 @@ dependencies = [
 [[package]]
 name = "dioxus-router-macro"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "base16",
  "digest",
@@ -1156,7 +1156,7 @@ dependencies = [
 [[package]]
 name = "dioxus-rsx"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "proc-macro2",
  "proc-macro2-diagnostics",
@@ -1168,7 +1168,7 @@ dependencies = [
 [[package]]
 name = "dioxus-signals"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-core",
  "futures-channel",
@@ -1183,7 +1183,7 @@ dependencies = [
 [[package]]
 name = "dioxus-stores"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-core",
  "dioxus-signals",
@@ -1194,7 +1194,7 @@ dependencies = [
 [[package]]
 name = "dioxus-stores-macro"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "convert_case 0.8.0",
  "proc-macro2",
@@ -1205,7 +1205,7 @@ dependencies = [
 [[package]]
 name = "dioxus-web"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dioxus-cli-config",
  "dioxus-core",
@@ -1693,7 +1693,7 @@ dependencies = [
 [[package]]
 name = "generational-box"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "parking_lot",
  "tracing",
@@ -2373,7 +2373,7 @@ dependencies = [
 [[package]]
 name = "lazy-js-bundle"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 
 [[package]]
 name = "lazy_static"
@@ -2534,7 +2534,7 @@ dependencies = [
 [[package]]
 name = "manganis"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "const-serialize 0.7.2",
  "const-serialize 0.8.0-alpha.0",
@@ -2545,7 +2545,7 @@ dependencies = [
 [[package]]
 name = "manganis-core"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "const-serialize 0.7.2",
  "const-serialize 0.8.0-alpha.0",
@@ -2558,7 +2558,7 @@ dependencies = [
 [[package]]
 name = "manganis-macro"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "dunce",
  "macro-string",
@@ -2783,9 +2783,9 @@ checksum = "72ef4a56884ca558e5ddb05a1d1e7e1bfd9a68d9ed024c21704cc98872dae1bb"
 
 [[package]]
 name = "num-conv"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51d515d32fb182ee37cda2ccdcb92950d6a3c2893aa280e540671c2cd0f3b1d9"
+checksum = "cf97ec579c3c42f953ef76dbf8d55ac91fb219dde70e49aa4a6b7d74e9919050"
 
 [[package]]
 name = "num-traits"
@@ -3171,7 +3171,7 @@ version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
 dependencies = [
- "siphasher 1.0.1",
+ "siphasher 1.0.2",
 ]
 
 [[package]]
@@ -3414,9 +3414,9 @@ dependencies = [
 
 [[package]]
 name = "quote"
-version = "1.0.43"
+version = "1.0.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc74d9a594b72ae6656596548f56f667211f8a97b3d4c3d467150794690dc40a"
+checksum = "21b2ebcf727b7760c461f091f9f0f539b77b8e87f2fd88131e7f1b433b3cece4"
 dependencies = [
  "proc-macro2",
 ]
@@ -4018,9 +4018,9 @@ checksum = "38b58827f4464d87d377d175e90bf58eb00fd8716ff0a62f80356b5e61555d0d"
 
 [[package]]
 name = "siphasher"
-version = "1.0.1"
+version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56199f7ddabf13fe5074ce809e7d3f42b42ae711800501b5b16ea82ad029c39d"
+checksum = "b2aa850e253778c88a04c3d7323b043aeda9d3e30d5971937c1855769763678e"
 
 [[package]]
 name = "slab"
@@ -4075,9 +4075,9 @@ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
 name = "socket2"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17129e116933cf371d018bb80ae557e889637989d8638274fb25622827b03881"
+checksum = "86f4aa3ad99f2088c990dfa82d367e19cb29268ed67c574d10d0a4bfe71f07e0"
 dependencies = [
  "libc",
  "windows-sys 0.60.2",
@@ -4149,7 +4149,7 @@ dependencies = [
 [[package]]
 name = "subsecond"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "js-sys",
  "libc",
@@ -4167,7 +4167,7 @@ dependencies = [
 [[package]]
 name = "subsecond-types"
 version = "0.7.3"
-source = "git+https://github.com/debanjanbasu/dioxus.git#409d8358b6bd0422f81631585b19e9aa7909bf92"
+source = "git+https://github.com/debanjanbasu/dioxus.git#9b0d380765301ae7fe337fba8438fcbb814f8748"
 dependencies = [
  "serde",
 ]
@@ -4366,9 +4366,9 @@ dependencies = [
 
 [[package]]
 name = "time"
-version = "0.3.45"
+version = "0.3.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9e442fc33d7fdb45aa9bfeb312c095964abdf596f7567261062b2a7107aaabd"
+checksum = "9da98b7d9b7dad93488a84b8248efc35352b0b2657397d4167e7ad67e5d535e5"
 dependencies = [
  "deranged",
  "itoa",
@@ -4381,15 +4381,15 @@ dependencies = [
 
 [[package]]
 name = "time-core"
-version = "0.1.7"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b36ee98fd31ec7426d599183e8fe26932a8dc1fb76ddb6214d05493377d34ca"
+checksum = "7694e1cfe791f8d31026952abf09c69ca6f6fa4e1a1229e18988f06a04a12dca"
 
 [[package]]
 name = "time-macros"
-version = "0.2.25"
+version = "0.2.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71e552d1249bf61ac2a52db88179fd0673def1e1ad8243a00d9ec9ed71fee3dd"
+checksum = "78cc610bac2dcee56805c99642447d4c5dbde4d01f752ffea0199aee1f601dc4"
 dependencies = [
  "num-conv",
  "time-core",
@@ -4755,9 +4755,9 @@ checksum = "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
 
 [[package]]
 name = "uuid"
-version = "1.19.0"
+version = "1.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2e054861b4bd027cd373e18e8d8d8e6548085000e41290d95ce0c373a654b4a"
+checksum = "ee48d38b119b0cd71fe4141b30f5ba9c7c5d9f4e7a3a8b4a674e4b6ef789976f"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -5576,18 +5576,18 @@ dependencies = [
 
 [[package]]
 name = "zerocopy"
-version = "0.8.33"
+version = "0.8.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "668f5168d10b9ee831de31933dc111a459c97ec93225beb307aed970d1372dfd"
+checksum = "71ddd76bcebeed25db614f82bf31a9f4222d3fbba300e6fb6c00afa26cbd4d9d"
 dependencies = [
  "zerocopy-derive",
 ]
 
 [[package]]
 name = "zerocopy-derive"
-version = "0.8.33"
+version = "0.8.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c7962b26b0a8685668b671ee4b54d007a67d4eaf05fda79ac0ecf41e32270f1"
+checksum = "d8187381b52e32220d50b255276aa16a084ec0a9017a0ca2152a1f55c539758d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5656,6 +5656,6 @@ dependencies = [
 
 [[package]]
 name = "zmij"
-version = "1.0.16"
+version = "1.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfcd145825aace48cff44a8844de64bf75feec3080e0aa5cdbde72961ae51a65"
+checksum = "02aae0f83f69aafc94776e879363e9771d7ecbffe2c7fbb6c14c5e00dfe88439"

@@ -17,12 +17,12 @@ pub fn PageNotFound(route: Vec<String>) -> Element {
                     strong {
                         GlitchText {
                             text: route.join("/"),
-                            class: "font-bold text-primary",
+                            class: "text-primary",
                         }
                     }
                 }
                 img {
-                    class: "mx-auto h-auto rounded-sm mt-4 max-w-full max-h-[40vh] md:max-h-80",
+                    class: "mx-auto max-w-sm w-full rounded-sm mt-4",
                     src: NOT_FOUND_IMAGE,
                     alt: "404 Not Found",
                 }

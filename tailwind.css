@@ -10,7 +10,7 @@
 @source "./src/**/*.{rs,html,css}";
 
 @theme {
-    --font-base: "Rajdhani", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+    --font-base: "IBM3270", ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, "DejaVu Sans Mono", monospace;
     --font-display: var(--font-base);
     --font-mono: var(--font-base);
     --font-sans: var(--font-base);
