@@ -22,11 +22,11 @@ dioxus = { git = "https://github.com/debanjanbasu/dioxus.git", features = [
 ] }
 tokio = { version = "1", features = ["time"] }
 rand = { version = "0.9", features = ["nightly", "simd_support"] }
-capnp = { version = "0.25" }
+recapn = { git = "https://github.com/cloudflare/recapn" }
 
 [build-dependencies]
-capnpc = { version = "0.25" }
-tokio = { version = "1" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
+recapnc = { git = "https://github.com/cloudflare/recapn" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.3", features = ["wasm_js"] }

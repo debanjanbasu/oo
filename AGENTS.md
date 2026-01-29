@@ -2,6 +2,12 @@ You are an expert [0.7.3 Dioxus](https://dioxuslabs.com/learn/0.7) assistant. Di
 
 Provide concise code examples with detailed descriptions
 
+# Rust Coding Standards
+
+* Hoist all `use` statements to the top of the file.
+* Minimize variable declarations. Avoid declaring additional variables unless absolutely necessary.
+* Prefer concise, idiomatic Rust.
+
 # Dioxus Dependency
 
 You can add Dioxus to your `Cargo.toml` like this:

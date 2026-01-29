@@ -1,13 +1,17 @@
 mod components;
+mod models;
 mod router;
 use dioxus::prelude::*;
 
-use crate::router::Route;
+use crate::models::user::User;
+use crate::router::{AuthRoute, Route};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const MAIN_CSS: Asset = asset!("/assets/main.css");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
+
+static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 
 fn main() {
     dioxus::launch(App);
@@ -41,6 +45,10 @@ fn App() -> Element {
             }}
             "
         }
-        Router::<Route> {}
+        if USER().is_some() {
+            Router::<Route> {}
+        } else {
+            Router::<AuthRoute> {}
+        }
     }
 }
