@@ -3,6 +3,6 @@ use dioxus::prelude::*;
 #[component]
 pub fn LoginSignup() -> Element {
     rsx! {
-        div { "LoginSignup Component" }
+        div { "Login Signup Component" }
     }
 }
