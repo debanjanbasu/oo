@@ -7,7 +7,6 @@ use crate::models::user::User;
 use crate::router::{AuthRoute, Route};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
-const MAIN_CSS: Asset = asset!("/assets/main.css");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 
@@ -25,7 +24,6 @@ fn App() -> Element {
             content: "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, shrink-to-fit=no, viewport-fit=cover",
         }
         document::Link { rel: "icon", href: FAVICON }
-        document::Stylesheet { href: MAIN_CSS }
         document::Stylesheet { href: TAILWIND_CSS }
         document::Link {
             rel: "preload",
