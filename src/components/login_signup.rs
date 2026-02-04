@@ -19,7 +19,7 @@ pub fn LoginSignup() -> Element {
                         autocomplete: "current-password",
                         placeholder: "Password",
                     }
-                    button { class: "btn btn-square",
+                    button { class: "btn btn-secondary btn-square",
                         span { class: "icon-[line-md--account-add] size-5" }
                     }
                 }

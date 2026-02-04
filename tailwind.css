@@ -2,9 +2,9 @@
 @plugin "@tailwindcss/typography";
 @plugin "daisyui" {
     themes:
-        wireframe --default,
+        bumblebee --default,
         /* Do light theme even if device has dark mode on by default */
-        wireframe --prefersdark;
+        bumblebee --prefersdark;
 }
 @plugin "@iconify/tailwind4" {
     prefixes: "line-md";
