@@ -4,17 +4,16 @@ use dioxus::prelude::*;
 pub fn LoginSignup() -> Element {
     rsx! {
         div { class: "flex min-h-screen items-center justify-center",
-            fieldset { class: "fieldset w-fit gap-4",
+            fieldset { class: "fieldset w-fit gap-2",
                 input {
                     class: "input w-full",
-                    r#type: "text",
                     name: "username",
                     autocomplete: "username",
                     placeholder: "Username",
                 }
-                label { class: "input flex items-center gap-2 pr-0",
+                div { class: "flex gap-2",
                     input {
-                        class: "grow",
+                        class: "input grow",
                         r#type: "password",
                         name: "password",
                         autocomplete: "current-password",
