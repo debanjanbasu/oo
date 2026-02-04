@@ -1,7 +1,13 @@
-/* Remove chrome autofill color from inputs */
-input:-webkit-autofill,
-input:-webkit-autofill:hover,
-input:-webkit-autofill:focus,
-input:-webkit-autofill:active {
-    transition: background-color 5000s ease-in-out 0s !important;
+/* Theme & Browser Fixes */
+:root, [data-theme] { --color-success: var(--color-secondary) !important; }
+input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !important; }
+
+/* Validator: Collapse space by default */
+.validator-hint { display: none; }
+
+/* Sync Immediate Red Border + Show Hint while typing invalid content */
+.validator:is(:has(:invalid:not(:placeholder-shown)), :has(:user-invalid)) {
+    --input-color: var(--color-error) !important;
+    border-color: var(--color-error) !important;
+    & ~ .validator-hint { display: block; visibility: visible; color: var(--color-error); }
 }

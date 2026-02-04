@@ -3,11 +3,11 @@
 @plugin "daisyui" {
     themes:
         bumblebee --default,
-        /* Do light theme even if device has dark mode on by default */
         bumblebee --prefersdark;
 }
 @plugin "@iconify/tailwind4" {
     prefixes: "line-md";
+    scale: 1.2;
 }
 @source "./src/**/*.{rs,html,css}";
 
@@ -19,5 +19,5 @@
     --font-serif: var(--font-base);
 }
 
-/* CSS overrides */
+/* Import our custom project deviations */
 @import "./overrides.css";
