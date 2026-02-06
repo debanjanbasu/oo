@@ -4,8 +4,11 @@ mod models;
 mod router;
 use dioxus::prelude::*;
 
-use crate::models::user::User;
-use crate::router::{AuthRoute, Route};
+use crate::{
+    components::ErrorToast,
+    models::user::User,
+    router::{AuthRoute, Route},
+};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -44,10 +47,15 @@ fn App() -> Element {
             }}
             "
         }
-        if USER().is_some() {
-            Router::<Route> {}
-        } else {
-            Router::<AuthRoute> {}
+        ErrorBoundary {
+            handle_error: move |error: ErrorContext| rsx! {
+                ErrorToast { error }
+            },
+            if USER().is_some() {
+                Router::<Route> {}
+            } else {
+                Router::<AuthRoute> {}
+            }
         }
     }
 }

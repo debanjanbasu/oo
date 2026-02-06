@@ -4,9 +4,10 @@ Provide concise code examples with detailed descriptions
 
 # Rust Coding Standards
 
-* Hoist all `use` statements to the top of the file.
+* Hoist all `use` statements to the top of the file. No nested full paths like `crate::foo::bar::baz()` allowed.
 * Minimize variable declarations. Avoid declaring additional variables unless absolutely necessary.
 * Prefer concise, idiomatic Rust.
+* Leverage Dioxus 0.7 error handling: Use `.throw()` in closures (event handlers, async tasks) and `?` in component bodies to bubble errors to the nearest `ErrorBoundary`. Prefer a global `ErrorBoundary` for generic error handling to keep child components clean.
 
 # Dioxus Dependency
 

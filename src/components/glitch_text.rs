@@ -33,10 +33,10 @@ pub fn GlitchText(
             buffer.extend(chars.iter().take(revealed));
             for _ in revealed..len {
                 let idx = rand::rng().random_range(0..GLITCH.len());
-                buffer.push(GLITCH[idx] as char);
+                buffer.push(char::from(GLITCH[idx]));
             }
 
-            out.write().clone_from(&buffer);
+            out.set(buffer.clone());
 
             #[cfg(target_arch = "wasm32")]
             TimeoutFuture::new(delay_ms as u32).await;

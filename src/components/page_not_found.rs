@@ -7,7 +7,7 @@ const NOT_FOUND_IMAGE: Asset = asset!("/assets/orig-content/vector-404-not-found
 #[component]
 pub fn PageNotFound(route: Vec<String>) -> Element {
     rsx! {
-        div { class: "min-h-screen flex items-center justify-center p-4",
+        div { class: "grid min-h-dvh place-items-center p-4",
             div { class: "prose text-center",
                 h1 {
                     GlitchText { text: "Oops! 404" }

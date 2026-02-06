@@ -1,12 +1,17 @@
 use dioxus::prelude::*;
 
+use crate::helpers::login_signup::{signup, validate_password, validate_username};
+
 #[component]
 pub fn LoginSignup() -> Element {
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
+    let mut loading = use_signal(|| false);
+
+    let is_valid = validate_username(&username()) && validate_password(&password());
 
     rsx! {
-        div { class: "grid min-h-screen place-items-center p-4",
+        div { class: "grid min-h-dvh place-items-center p-4",
             fieldset { class: "fieldset w-full max-w-xs gap-2",
                 div {
                     label { class: "input validator",
@@ -19,16 +24,17 @@ pub fn LoginSignup() -> Element {
                             required: true,
                             minlength: "3",
                             maxlength: "256",
-                            pattern: "[A-Za-z0-9_]{{3,256}}",
                             oninput: move |ev| username.set(ev.value()),
                         }
                     }
-                    p { class: "validator-hint", "3-256 characters, alphanumeric and underscore only" }
+                    p { class: "validator-hint", "3-256 characters" }
                 }
 
                 div { class: "flex gap-2",
                     div { class: "grow",
-                        label { class: "input validator grow",
+                        label {
+                            class: "input validator grow",
+                            class: if !validate_password(&password()) && !password().is_empty() { "input-error" },
                             span { class: "icon-[line-md--security-twotone] opacity-70" }
                             input {
                                 r#type: "password",
@@ -38,7 +44,7 @@ pub fn LoginSignup() -> Element {
                                 required: true,
                                 minlength: "8",
                                 maxlength: "256",
-                                pattern: r"(?=.*\d)(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%^&*()_+-]).{{8,256}}",
+                                pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%^&*()_+-]).{{8,256}}",
                                 oninput: move |ev| password.set(ev.value()),
                             }
                         }
@@ -46,8 +52,20 @@ pub fn LoginSignup() -> Element {
                             "8-256 characters, including 0-9, a-z, A-Z, & [!@#$%^&*()_+-]"
                         }
                     }
-                    button { class: "btn btn-secondary btn-square",
-                        span { class: "icon-[line-md--account-add]" }
+                    button {
+                        class: "btn btn-secondary btn-square",
+                        disabled: loading() || !is_valid,
+                        onclick: move |_| async move {
+                            loading.set(true);
+                            signup(username(), password()).await?;
+                            loading.set(false);
+                            Ok(())
+                        },
+                        if loading() {
+                            span { class: "icon-[line-md--loading-twotone-loop]" }
+                        } else {
+                            span { class: "icon-[line-md--account-add]" }
+                        }
                     }
                 }
             }
