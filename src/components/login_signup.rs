@@ -17,13 +17,13 @@ pub fn LoginSignup() -> Element {
                             autocomplete: "username",
                             placeholder: "Username",
                             required: true,
-                        minlength: "3",
-                        maxlength: "256",
-                        pattern: "[A-Za-z0-9_]{{3,256}}",
-                        oninput: move |ev| username.set(ev.value()),
+                            minlength: "3",
+                            maxlength: "256",
+                            pattern: "[A-Za-z0-9_]{{3,256}}",
+                            oninput: move |ev| username.set(ev.value()),
+                        }
                     }
-                }
-                p { class: "validator-hint", "3-256 characters, alphanumeric and underscore only" }
+                    p { class: "validator-hint", "3-256 characters, alphanumeric and underscore only" }
                 }
 
                 div { class: "flex gap-2",
