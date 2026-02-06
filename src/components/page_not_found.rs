@@ -19,7 +19,7 @@ pub fn PageNotFound(route: Vec<String>) -> Element {
                     }
                 }
                 img {
-                    class: "mx-auto max-w-sm w-full rounded-sm mt-4",
+                    class: "max-w-sm w-full rounded-sm mt-4",
                     src: NOT_FOUND_IMAGE,
                     alt: "404 Not Found",
                 }

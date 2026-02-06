@@ -1,4 +1,5 @@
 use anyhow::{Result, ensure};
+use dioxus::prelude::*;
 
 #[must_use]
 pub fn validate_username(username: &str) -> bool {
@@ -20,8 +21,7 @@ pub async fn signup(username: String, password: String) -> Result<()> {
     ensure!(validate_username(&username), "Invalid username format");
     ensure!(validate_password(&password), "Invalid password format");
 
-    // Mock success
-    println!("Mock signup successful for user: {username}");
+    info!("Mock signup successful for user: {username}");
 
     Ok(())
 }

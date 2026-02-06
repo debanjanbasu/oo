@@ -7,8 +7,13 @@ pub fn LoginSignup() -> Element {
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut loading = use_signal(|| false);
+    let mut signup_err = use_signal(|| None::<anyhow::Error>);
 
     let is_valid = validate_username(&username()) && validate_password(&password());
+
+    if let Some(err) = signup_err.write().take() {
+        return Err(err.into());
+    }
 
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
@@ -34,7 +39,6 @@ pub fn LoginSignup() -> Element {
                     div { class: "grow",
                         label {
                             class: "input validator grow",
-                            class: if !validate_password(&password()) && !password().is_empty() { "input-error" },
                             span { class: "icon-[line-md--security-twotone] opacity-70" }
                             input {
                                 r#type: "password",
@@ -44,7 +48,7 @@ pub fn LoginSignup() -> Element {
                                 required: true,
                                 minlength: "8",
                                 maxlength: "256",
-                                pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%^&*()_+-]).{{8,256}}",
+                                pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
                                 oninput: move |ev| password.set(ev.value()),
                             }
                         }
@@ -57,9 +61,10 @@ pub fn LoginSignup() -> Element {
                         disabled: loading() || !is_valid,
                         onclick: move |_| async move {
                             loading.set(true);
-                            signup(username(), password()).await?;
+                            if let Err(e) = signup(username(), password()).await {
+                                signup_err.set(Some(e));
+                            }
                             loading.set(false);
-                            Ok(())
                         },
                         if loading() {
                             span { class: "icon-[line-md--loading-twotone-loop]" }
