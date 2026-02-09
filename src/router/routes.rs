@@ -1,7 +1,8 @@
+use crate::{
+    components::{LoginSignup, PageNotFound, Totp},
+    router::nav_layout::NavLayout,
+};
 use dioxus::prelude::*;
-
-use crate::components::{PageNotFound, Totp, LoginSignup};
-use crate::router::nav_layout::NavLayout;
 
 #[derive(Routable, Clone, Default)]
 // Skipping formatting allows you to indent nests

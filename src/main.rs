@@ -2,13 +2,13 @@ mod components;
 mod helpers;
 mod models;
 mod router;
-use dioxus::prelude::*;
 
 use crate::{
     components::ErrorToast,
     models::user::User,
     router::{AuthRoute, Route},
 };
+use dioxus::prelude::*;
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");

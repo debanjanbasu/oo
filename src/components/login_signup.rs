@@ -1,3 +1,4 @@
+use anyhow::Error;
 use dioxus::prelude::*;
 
 use crate::helpers::login_signup::{signup, validate_password, validate_username};
@@ -7,9 +8,9 @@ pub fn LoginSignup() -> Element {
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut loading = use_signal(|| false);
-    let mut signup_err = use_signal(|| None::<anyhow::Error>);
+    let mut signup_err = use_signal(|| None::<Error>);
 
-    let is_valid = validate_username(&username()) && validate_password(&password());
+    let is_valid = validate_username(&username.read()) && validate_password(&password.read());
 
     if let Some(err) = signup_err.write().take() {
         return Err(err.into());

@@ -1,5 +1,6 @@
 use dioxus::prelude::*;
 use rand::RngExt;
+use std::{iter::repeat_with, mem};
 
 #[cfg(target_arch = "wasm32")]
 use gloo_timers::future::TimeoutFuture;
@@ -36,7 +37,7 @@ pub fn GlitchText(
 
             // Modern functional pattern for filling the glitched part
             buffer.extend(
-                std::iter::repeat_with(|| {
+                repeat_with(|| {
                     let idx = rng.random_range(0..GLITCH.len());
                     GLITCH[idx] as char
                 })
@@ -45,7 +46,7 @@ pub fn GlitchText(
 
             {
                 let mut writer = out.write();
-                buffer = std::mem::replace(&mut *writer, buffer);
+                buffer = mem::replace(&mut *writer, buffer);
             }
 
             #[cfg(target_arch = "wasm32")]
