@@ -23,12 +23,13 @@ pub fn LoginSignup() -> Element {
                         span { class: "icon-[line-md--person-twotone] opacity-70" }
                         input {
                             r#type: "text",
+                            value: username,
                             name: "username",
                             autocomplete: "username",
                             placeholder: "Username",
                             required: true,
-                            minlength: "3",
-                            maxlength: "256",
+                            minlength: 3,
+                            maxlength: 256,
                             oninput: move |ev| username.set(ev.value()),
                         }
                     }
@@ -37,17 +38,17 @@ pub fn LoginSignup() -> Element {
 
                 div { class: "flex gap-2",
                     div { class: "grow",
-                        label {
-                            class: "input validator grow",
+                        label { class: "input validator grow",
                             span { class: "icon-[line-md--security-twotone] opacity-70" }
                             input {
                                 r#type: "password",
+                                value: password,
                                 name: "password",
                                 autocomplete: "current-password",
                                 placeholder: "Password",
                                 required: true,
-                                minlength: "8",
-                                maxlength: "256",
+                                minlength: 8,
+                                maxlength: 256,
                                 pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
                                 oninput: move |ev| password.set(ev.value()),
                             }
@@ -61,7 +62,7 @@ pub fn LoginSignup() -> Element {
                         disabled: loading() || !is_valid,
                         onclick: move |_| async move {
                             loading.set(true);
-                            if let Err(e) = signup(username(), password()).await {
+                            if let Err(e) = signup(&username.read(), &password.read()).await {
                                 signup_err.set(Some(e));
                             }
                             loading.set(false);

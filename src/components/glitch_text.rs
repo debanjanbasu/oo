@@ -19,24 +19,34 @@ pub fn GlitchText(
     let cycles = cycles.max(1);
 
     use_resource(move || async move {
-        let chars: Vec<char> = text().chars().collect();
+        let current_text = text();
+        let chars: Vec<char> = current_text.chars().collect();
         let len = chars.len();
         if len == 0 {
             return;
         }
 
-        let mut buffer = String::with_capacity(text().len());
+        let mut buffer = String::with_capacity(current_text.len());
+        let mut rng = rand::rng();
 
         for i in 0..=(len * cycles) {
             let revealed = i / cycles;
             buffer.clear();
-            buffer.extend(chars.iter().take(revealed));
-            for _ in revealed..len {
-                let idx = rand::rng().random_range(0..GLITCH.len());
-                buffer.push(char::from(GLITCH[idx]));
-            }
+            buffer.extend(&chars[..revealed]);
 
-            out.set(buffer.clone());
+            // Modern functional pattern for filling the glitched part
+            buffer.extend(
+                std::iter::repeat_with(|| {
+                    let idx = rng.random_range(0..GLITCH.len());
+                    GLITCH[idx] as char
+                })
+                .take(len - revealed),
+            );
+
+            {
+                let mut writer = out.write();
+                buffer = std::mem::replace(&mut *writer, buffer);
+            }
 
             #[cfg(target_arch = "wasm32")]
             TimeoutFuture::new(delay_ms as u32).await;

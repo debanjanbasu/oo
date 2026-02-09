@@ -154,7 +154,13 @@ A signal is a wrapper around a value that automatically tracks where it's read a
 
 ## Local State
 
-The `use_signal` hook creates state that is local to a single component. You can call the signal like a function (e.g. `my_signal()`) to clone the value, or use `.read()` to get a reference. `.write()` gets a mutable reference to the value.
+## Local State
+
+The `use_signal` hook creates state that is local to a single component.
+
+* **Read (Reference):** Use `.read()` to obtain a reference to the inner value. This is highly recommended for non-`Copy` types like `String` or `Vec<T>` to avoid unnecessary clones (e.g., `signup(&username.read(), ...)`). You can also use symbols like `&*my_signal` if a reference is sufficient and concise.
+* **Read (Clone):** Call the signal like a function (`my_signal()`). This is a convenient shorthand that clones the value, which is fine for `Copy` types or when an owned value is required.
+* **Write:** Use `.write()` to obtain a mutable reference for in-place mutation or replacement (e.g., `*my_signal.write() = ...`). Alternatively, use `.set(...)` for simple value replacement.
 
 Use `use_memo` to create a memoized value that recalculates when its dependencies change. Memos are useful for expensive calculations that you don't want to repeat unnecessarily.
 
