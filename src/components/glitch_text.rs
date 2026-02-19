@@ -1,11 +1,7 @@
+use crate::helpers::async_utils::sleep_ms;
 use dioxus::prelude::*;
 use rand::RngExt;
 use std::{iter::repeat_with, mem};
-
-#[cfg(target_arch = "wasm32")]
-use gloo_timers::future::TimeoutFuture;
-#[cfg(not(target_arch = "wasm32"))]
-use tokio::time::{Duration, sleep};
 
 const GLITCH: &[u8] = b"!@#$%^&*+-<>?0123456789ABCDEFXYZ";
 
@@ -49,10 +45,7 @@ pub fn GlitchText(
                 buffer = mem::replace(&mut *writer, buffer);
             }
 
-            #[cfg(target_arch = "wasm32")]
-            TimeoutFuture::new(delay_ms as u32).await;
-            #[cfg(not(target_arch = "wasm32"))]
-            sleep(Duration::from_millis(delay_ms)).await;
+            sleep_ms(delay_ms).await;
         }
         out.set(text());
     });

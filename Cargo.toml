@@ -21,7 +21,6 @@ dioxus = { git = "https://github.com/debanjanbasu/dioxus.git", features = [
     "router",
 ] }
 veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", default-features = false }
-tokio = { version = "1", features = ["sync"] }
 rand = { version = "0.10", features = ["simd_support"] }
 recapn = { git = "https://github.com/cloudflare/recapn" }
 anyhow = "1"
@@ -31,10 +30,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
 recapnc = { git = "https://github.com/cloudflare/recapn" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "sync"] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 gloo-timers = { version = "0.3", features = ["futures"] }
 

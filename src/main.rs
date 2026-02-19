@@ -11,7 +11,6 @@ use crate::{
     veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
 use dioxus::{core::use_drop, prelude::*};
-use tokio::task::spawn;
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");

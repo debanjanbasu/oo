@@ -1,0 +1,13 @@
+use std::time::Duration;
+
+#[cfg(target_arch = "wasm32")]
+use gloo_timers::future::TimeoutFuture;
+
+/// Platform-agnostic async sleep function.
+/// Uses `gloo_timers` on WASM targets and `tokio::time::sleep` on native targets.
+pub async fn sleep_ms(ms: u64) {
+    #[cfg(target_arch = "wasm32")]
+    TimeoutFuture::new(ms as u32).await;
+    #[cfg(not(target_arch = "wasm32"))]
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}

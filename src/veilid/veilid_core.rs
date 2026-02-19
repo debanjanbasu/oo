@@ -1,5 +1,6 @@
+use dioxus::prelude::spawn;
 use std::sync::{Arc, OnceLock};
-use tokio::{sync::mpsc, task::spawn};
+use tokio::sync::mpsc;
 use veilid_core::{
     VeilidAPI,
     VeilidAPIError::NotInitialized,
