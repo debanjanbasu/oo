@@ -2,13 +2,16 @@ mod components;
 mod helpers;
 mod models;
 mod router;
+mod veilid;
 
 use crate::{
     components::ErrorToast,
     models::user::User,
     router::{AuthRoute, Route},
+    veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
-use dioxus::prelude::*;
+use dioxus::{core::use_drop, prelude::*};
+use tokio::task::spawn;
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -22,6 +25,13 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    // Initialize Veilid API once at mount
+    use_hook(|| { spawn(async { let _ = get_veilid_api().await; }); });
+
+    use_drop(|| {
+        spawn(async { let _ = veilid_shutdown().await; });
+    });
+
     rsx! {
         meta {
             name: "viewport",
