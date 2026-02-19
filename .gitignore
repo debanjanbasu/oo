@@ -8,3 +8,6 @@
 
 # Added in for node and JS dependencies
 /node_modules
+
+# Veilid local data stores
+.veilid/
