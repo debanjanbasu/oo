@@ -8,7 +8,7 @@ Provide concise code examples with detailed descriptions
 * Merge `use` statements from the same root using curly braces (e.g., `use std::{iter::repeat_with, mem};`).
 * Minimize variable declarations. Avoid declaring additional variables unless absolutely necessary.
 * Prefer concise, idiomatic Rust.
-* Leverage Dioxus 0.7 error handling: Use `.throw()` in closures (event handlers, async tasks) and `?` in component bodies to bubble errors to the nearest `ErrorBoundary`. Prefer a global `ErrorBoundary` for generic error handling to keep child components clean.
+* Leverage Dioxus 0.7 error handling: Use `?` with `Ok(())` in closures (event handlers, async tasks) and `?` in component bodies to bubble errors to the nearest `ErrorBoundary`. Prefer a global `ErrorBoundary` for generic error handling to keep child components clean.
 
 # Dioxus Dependency
 
@@ -147,13 +147,11 @@ Each component accepts function arguments (props)
 
 * Props must be owned values, not references. Use `String` and `Vec<T>` instead of `&str` or `&[T]`.
 * Props must implement `PartialEq` and `Clone`.
-* To make props reactive and copy, you can wrap the type in `ReadOnlySignal`. Any reactive state like memos and resources that read `ReadOnlySignal` props will automatically re-run when the prop changes.
+* To make props reactive and copy, you can wrap the type in `ReadSignal` (`ReadOnlySignal` is deprecated since 0.7, removed in 0.8). Any reactive state like memos and resources that read `ReadSignal` props will automatically re-run when the prop changes.
 
 # State
 
 A signal is a wrapper around a value that automatically tracks where it's read and written. Changing a signal's value causes code that relies on the signal to rerun.
-
-## Local State
 
 ## Local State
 

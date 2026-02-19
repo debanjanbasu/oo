@@ -1,4 +1,3 @@
-use anyhow::Error;
 use dioxus::prelude::*;
 
 use crate::helpers::login_signup::{signup, validate_password, validate_username};
@@ -8,13 +7,8 @@ pub fn LoginSignup() -> Element {
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut loading = use_signal(|| false);
-    let mut signup_err = use_signal(|| None::<Error>);
 
-    let is_valid = validate_username(&username.read()) && validate_password(&password.read());
-
-    if let Some(err) = signup_err.write().take() {
-        return Err(err.into());
-    }
+    let is_valid = use_memo(move || validate_username(&username.read()) && validate_password(&password.read()));
 
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
@@ -60,13 +54,12 @@ pub fn LoginSignup() -> Element {
                     }
                     button {
                         class: "btn btn-secondary btn-square",
-                        disabled: loading() || !is_valid,
+                        disabled: loading() || !is_valid(),
                         onclick: move |_| async move {
                             loading.set(true);
-                            if let Err(e) = signup(&username.read(), &password.read()).await {
-                                signup_err.set(Some(e));
-                            }
+                            signup(&username.read(), &password.read()).await?;
                             loading.set(false);
+                            Ok(())
                         },
                         if loading() {
                             span { class: "icon-[line-md--loading-twotone-loop]" }

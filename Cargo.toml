@@ -20,7 +20,7 @@ keywords = [
 dioxus = { git = "https://github.com/debanjanbasu/dioxus.git", features = [
     "router",
 ] }
-tokio = { version = "1", features = ["time"] }
+veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", default-features = false }
 rand = { version = "0.10", features = ["simd_support"] }
 recapn = { git = "https://github.com/cloudflare/recapn" }
 anyhow = "1"
@@ -28,6 +28,9 @@ anyhow = "1"
 [build-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
 recapnc = { git = "https://github.com/cloudflare/recapn" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", features = ["time"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
@@ -47,6 +50,6 @@ volatile_composites = "allow"
 
 [features]
 default = ["mobile"]
-web = ["dioxus/web"]
-desktop = ["dioxus/desktop"]
-mobile = ["dioxus/mobile"]
+web = ["dioxus/web", "veilid-core/default-wasm"]
+desktop = ["dioxus/desktop", "veilid-core/default-tokio"]
+mobile = ["dioxus/mobile", "veilid-core/default-tokio"]
