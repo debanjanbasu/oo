@@ -1,4 +1,4 @@
 mod nav_layout;
 mod routes;
 
-pub use routes::{AuthRoute, Route};
+pub use routes::{GateRoute, Route};

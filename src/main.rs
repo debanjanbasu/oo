@@ -7,7 +7,7 @@ mod veilid;
 use crate::{
     components::ErrorToast,
     models::user::User,
-    router::{AuthRoute, Route},
+    router::{GateRoute, Route},
     veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
 use dioxus::{core::use_drop, prelude::*};
@@ -24,8 +24,15 @@ fn main() {
 
 #[component]
 fn App() -> Element {
-    // Initialize Veilid API once at mount
-    use_hook(|| { spawn(async { let _ = get_veilid_api().await; }); });
+    // Initialize Veilid API once at mount, then try to hydrate a remembered user.
+    use_hook(|| {
+        spawn(async {
+            let _ = get_veilid_api().await;
+            if let Ok(Some(user)) = crate::models::user::hydrate_remembered_user().await {
+                USER.with_mut(|state| *state = Some(user));
+            }
+        });
+    });
 
     use_drop(|| {
         spawn(async { let _ = veilid_shutdown().await; });
@@ -60,10 +67,10 @@ fn App() -> Element {
             handle_error: move |error: ErrorContext| rsx! {
                 ErrorToast { error }
             },
-            if USER().is_some() {
+            if matches!(USER(), Some(ref user) if !user.needs_onboarding()) {
                 Router::<Route> {}
             } else {
-                Router::<AuthRoute> {}
+                Router::<GateRoute> {}
             }
         }
     }

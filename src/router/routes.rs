@@ -1,5 +1,5 @@
 use crate::{
-    components::{LoginSignup, PageNotFound, Totp},
+    components::{LoginSignup, PageNotFound, PostRegister, PostRegisterCatchAll, Totp},
     router::nav_layout::NavLayout,
 };
 use dioxus::prelude::*;
@@ -21,11 +21,13 @@ pub enum Route {
 #[derive(Routable, Clone, Default)]
 // Skipping formatting allows you to indent nests
 #[rustfmt::skip]
-pub enum AuthRoute {
-    #[redirect("/", || { AuthRoute::default() })]
+pub enum GateRoute {
+    #[redirect("/", || { GateRoute::default() })]
     #[default]
     #[route("/login-signup")]
     LoginSignup,
+    #[route("/post-register")]
+    PostRegister,
     #[route("/:..route")]
-    PageNotFound { route: Vec<String> },
+    PostRegisterCatchAll { route: Vec<String> },
 }

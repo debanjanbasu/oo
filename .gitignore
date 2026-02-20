@@ -11,3 +11,8 @@
 
 # Veilid local data stores
 .veilid/
+
+# Local environment overrides
+.env
+.env.local
+.env.*.local

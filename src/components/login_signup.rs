@@ -1,14 +1,82 @@
+use crate::{
+    helpers::login_signup::{validate_password, validate_username},
+    models::user::{self, CredentialCheck},
+    router::{GateRoute, Route},
+    USER,
+};
 use dioxus::prelude::*;
 
-use crate::helpers::login_signup::{signup, validate_password, validate_username};
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AuthStatus {
+    NotFound,
+    Incorrect,
+    Error(String),
+}
 
 #[component]
 pub fn LoginSignup() -> Element {
+    let nav = use_navigator();
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
-    let mut loading = use_signal(|| false);
+    let mut remember_me = use_signal(|| true);
+    let mut status = use_signal(|| None::<AuthStatus>);
+    let mut creating = use_signal(|| false);
+
+    use_effect(move || {
+        if let Some(user) = USER() {
+            if user.needs_onboarding() {
+                let _ = nav.replace(GateRoute::PostRegister);
+            } else {
+                let _ = nav.replace(Route::default());
+            }
+        }
+    });
 
     let is_valid = use_memo(move || validate_username(&username.read()) && validate_password(&password.read()));
+    let show_create = use_memo(move || matches!(status(), Some(AuthStatus::NotFound)));
+
+    use_effect(move || {
+        if !is_valid() {
+            status.set(None);
+            return;
+        }
+
+        let u = username();
+        let p = password();
+        let remember = *remember_me.peek();
+        let nav = nav;
+
+        status.set(None);
+        spawn(async move {
+            if username.peek().as_str() != u || password.peek().as_str() != p {
+                return;
+            }
+
+            match user::check_credentials(&u, &p, remember).await {
+                Ok((CredentialCheck::Success, Some(user))) => {
+                    let needs_onboarding = user.needs_onboarding();
+                    USER.with_mut(|state| *state = Some(user));
+                    if needs_onboarding {
+                        let _ = nav.replace(GateRoute::PostRegister);
+                    } else {
+                        let _ = nav.replace(Route::default());
+                    }
+                }
+                Ok((CredentialCheck::NotFound, _)) => {
+                    status.set(Some(AuthStatus::NotFound));
+                }
+                Ok((CredentialCheck::Incorrect, _)) => {
+                    status.set(Some(AuthStatus::Incorrect));
+                }
+                Ok((CredentialCheck::Success, None)) => {
+                    status.set(Some(AuthStatus::Error("internal auth state".to_string())));
+                }
+                Err(err) => {
+                    status.set(Some(AuthStatus::Error(err.to_string())));
+                }
+            }
+        });
+    });
 
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
@@ -31,43 +99,90 @@ pub fn LoginSignup() -> Element {
                     p { class: "validator-hint", "3-256 characters" }
                 }
 
-                div { class: "flex gap-2",
-                    div { class: "grow",
-                        label { class: "input validator grow",
-                            span { class: "icon-[line-md--security-twotone] opacity-70" }
-                            input {
-                                r#type: "password",
-                                value: password,
-                                name: "password",
-                                autocomplete: "current-password",
-                                placeholder: "Password",
-                                required: true,
-                                minlength: 8,
-                                maxlength: 256,
-                                pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
-                                oninput: move |ev| password.set(ev.value()),
-                            }
-                        }
-                        p { class: "validator-hint",
-                            "8-256 characters, including 0-9, a-z, A-Z, & [!@#$%^&*()_+-]"
+                div { class: "join w-full",
+                    label { class: "input validator join-item grow",
+                        span { class: "icon-[line-md--security-twotone] opacity-70" }
+                        input {
+                            r#type: "password",
+                            value: password,
+                            name: "password",
+                            autocomplete: "current-password",
+                            placeholder: "Password",
+                            required: true,
+                            minlength: 8,
+                            maxlength: 256,
+                            pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
+                            oninput: move |ev| password.set(ev.value()),
                         }
                     }
-                    button {
-                        class: "btn btn-secondary btn-square",
-                        disabled: loading() || !is_valid(),
-                        onclick: move |_| async move {
-                            loading.set(true);
-                            signup(&username.read(), &password.read()).await?;
-                            loading.set(false);
-                            Ok(())
-                        },
-                        if loading() {
-                            span { class: "icon-[line-md--loading-twotone-loop]" }
-                        } else {
-                            span { class: "icon-[line-md--account-add]" }
+                    if show_create() {
+                        button {
+                            class: "btn btn-secondary btn-square join-item",
+                            "aria-label": "Create local user",
+                            disabled: creating() || !is_valid(),
+                            onclick: move |_| {
+                                let u = username();
+                                let p = password();
+                                let remember = remember_me();
+                                let nav = nav;
+                                async move {
+                                    creating.set(true);
+                                    let user = user::signup(&u, &p, remember).await?;
+                                    let needs_onboarding = user.needs_onboarding();
+                                    USER.with_mut(|state| *state = Some(user));
+                                    if needs_onboarding {
+                                        let _ = nav.replace(GateRoute::PostRegister);
+                                    } else {
+                                        let _ = nav.replace(Route::default());
+                                    }
+                                    creating.set(false);
+                                    Ok(())
+                                }
+                            },
+                            if creating() {
+                                span { class: "icon-[line-md--loading-twotone-loop]" }
+                            } else {
+                                span { class: "icon-[line-md--account-add] size-5" }
+                            }
                         }
                     }
                 }
+                p { class: "validator-hint",
+                    "8-256 characters, including 0-9, a-z, A-Z, & [!@#$%^&*()_+-]"
+                }
+
+                div { class: "flex justify-center",
+                    label {
+                        class: "swap tooltip tooltip-bottom",
+                        "data-tip": "Remember on this device",
+                        input {
+                            r#type: "checkbox",
+                            checked: remember_me,
+                            "aria-label": "Remember on this device",
+                            oninput: move |ev| remember_me.set(ev.checked()),
+                        }
+                        span { class: "swap-on icon-[line-md--downloading-loop] text-lg" }
+                        span { class: "swap-off icon-[line-md--downloading] text-lg" }
+                    }
+                }
+
+                div { class: "text-xs opacity-80 min-h-5 text-center",
+                    match status() {
+                        None => rsx! {
+                            span { "" }
+                        },
+                        Some(AuthStatus::NotFound) => rsx! {
+                            span { "No local user found. You should create one." }
+                        },
+                        Some(AuthStatus::Incorrect) => rsx! {
+                            span { "Credentials don't match." }
+                        },
+                        Some(AuthStatus::Error(err)) => rsx! {
+                            span { class: "text-error", "{err}" }
+                        },
+                    }
+                }
+            
             }
         }
     }
