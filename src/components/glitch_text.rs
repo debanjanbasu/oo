@@ -12,7 +12,7 @@ pub fn GlitchText(
     #[props(default = 2)] cycles: usize,
     #[props(default)] class: String,
 ) -> Element {
-    let mut out = use_signal(&*text);
+    let mut out = use_signal(|| text.read().clone());
     let cycles = cycles.max(1);
 
     use_resource(move || async move {

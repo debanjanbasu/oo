@@ -4,7 +4,7 @@ use crate::{
 };
 use dioxus::prelude::*;
 
-#[derive(Routable, Clone, Default)]
+#[derive(Routable, Clone, Default, PartialEq, Eq)]
 // Skipping formatting allows you to indent nests
 #[rustfmt::skip]
 pub enum Route {
@@ -18,7 +18,7 @@ pub enum Route {
     PageNotFound { route: Vec<String> },
 }
 
-#[derive(Routable, Clone, Default)]
+#[derive(Routable, Clone, Default, PartialEq, Eq)]
 // Skipping formatting allows you to indent nests
 #[rustfmt::skip]
 pub enum GateRoute {

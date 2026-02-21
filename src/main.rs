@@ -10,7 +10,7 @@ use crate::{
     router::{GateRoute, Route},
     veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
-use dioxus::{core::use_drop, prelude::*};
+use dioxus::{core::use_drop, logger::tracing::Level, prelude::*};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -19,6 +19,7 @@ const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 
 fn main() {
+    let _ = dioxus::logger::init(Level::INFO);
     dioxus::launch(App);
 }
 

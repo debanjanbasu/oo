@@ -19,9 +19,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             spawn_blocking(move || {
                 let mut cmd = recapnc::CapnpCommand::new();
                 cmd.src_prefix("src/schemas");
-                for s in &schemas { cmd.file(s); }
+                for s in &schemas {
+                    cmd.file(s);
+                }
                 cmd.write_to_out_dir();
-            }).await?;
+            })
+            .await?;
         }
     }
 

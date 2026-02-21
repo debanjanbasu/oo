@@ -3,7 +3,7 @@
     "@iconify-json/line-md": "^1.2.14",
     "@iconify/tailwind4": "^1.2.1",
     "@tailwindcss/typography": "^0.5.19",
-    "daisyui": "^5.5.18",
+    "daisyui": "^5.5.19",
     "tailwindcss-motion": "^1.1.1"
   }
 }

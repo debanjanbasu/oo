@@ -1,4 +1,19 @@
 [application]
+ios_entitlements = "Entitlements.plist"
+macos_entitlements = "Entitlements.plist"
+
+[bundle]
+identifier = "com.oo"
+
+[ios]
+identifier = "com.oo"
+info_plist = "Info.plist"
+
+[ios.entitlements]
+keychain-access-groups = ["$(AppIdentifierPrefix)com.oo"]
+
+[macos]
+info_plist = "Info.plist"
 
 [web.app]
 

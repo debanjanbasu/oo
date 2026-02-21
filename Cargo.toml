@@ -17,10 +17,10 @@ keywords = [
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-dioxus = { git = "https://github.com/debanjanbasu/dioxus.git", features = [
+dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
     "router",
 ] }
-veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", default-features = false }
+veilid-core = { git = "https://gitlab.com/veilid/veilid.git", default-features = false }
 rand = { version = "0.10", features = ["simd_support"] }
 recapn = { git = "https://github.com/cloudflare/recapn" }
 anyhow = "1"

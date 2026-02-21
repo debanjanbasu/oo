@@ -1,4 +1,3 @@
-use dioxus::prelude::spawn;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
 use veilid_core::{
@@ -17,22 +16,48 @@ static VEILID_API: tokio::sync::OnceCell<VeilidAPI> = tokio::sync::OnceCell::con
 static UPDATE_SENDER: OnceLock<mpsc::Sender<VeilidUpdate>> = OnceLock::new();
 
 fn create_config() -> VeilidConfig {
-    const BASE_DIR: &str = "./.veilid";
+    #[cfg(target_arch = "wasm32")]
+    let base_dir = ".veilid".to_string();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let base_dir = {
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            std::env::var("HOME")
+                .map(|h| format!("{}/Documents/.veilid", h))
+                .unwrap_or_else(|_| "./.veilid".to_string())
+        }
+
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            let project_name = "com.oo";
+            std::env::var("APPDATA").map_or_else(
+                |_| {
+                    std::env::var("HOME").map_or_else(
+                        |_| "./.veilid".to_string(),
+                        |home| format!("{home}/Library/Application Support/{project_name}/.veilid"),
+                    )
+                },
+                |appdata| format!("{appdata}/{project_name}/.veilid"),
+            )
+        }
+    };
+
     VeilidConfig {
         program_name: "oo".to_string(),
         namespace: "com.oo".to_string(),
         protected_store: VeilidConfigProtectedStore {
             #[cfg(debug_assertions)]
             always_use_insecure_storage: true,
-            directory: format!("{BASE_DIR}/protected_store"),
+            directory: format!("{base_dir}/protected_store"),
             ..Default::default()
         },
         block_store: VeilidConfigBlockStore {
-            directory: format!("{BASE_DIR}/block_store"),
+            directory: format!("{base_dir}/block_store"),
             ..Default::default()
         },
         table_store: VeilidConfigTableStore {
-            directory: format!("{BASE_DIR}/table_store"),
+            directory: format!("{base_dir}/table_store"),
             ..Default::default()
         },
         ..Default::default()
@@ -56,7 +81,7 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
                 msg.bps_up,
                 msg.bps_down
             ),
-            _ => info!("{:?}", update),
+            _ => {} // Do not log all updates, to prevent log loops and UI thread starvation
         }
         #[cfg(not(debug_assertions))]
         drop(update);
@@ -68,10 +93,30 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
         .get_or_try_init(|| async {
             let (sender, receiver) = mpsc::channel(100);
             UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
-            spawn(process_updates(receiver));
 
-            let api = api_startup(Arc::new(update_callback), create_config()).await?;
-            api.attach().await?;
+            #[cfg(target_arch = "wasm32")]
+            dioxus::prelude::spawn(process_updates(receiver));
+            #[cfg(not(target_arch = "wasm32"))]
+            tokio::spawn(process_updates(receiver));
+
+            // Offload the heavy api_startup work to a tokio worker thread
+            // instead of running it on Dioxus' UI event loop.
+            #[cfg(not(target_arch = "wasm32"))]
+            let api = tokio::task::spawn(async move {
+                let api = api_startup(Arc::new(update_callback), create_config()).await?;
+                api.attach().await?;
+                Ok::<VeilidAPI, veilid_core::VeilidAPIError>(api)
+            })
+            .await
+            .map_err(|_| NotInitialized)??;
+
+            #[cfg(target_arch = "wasm32")]
+            let api = {
+                let api = api_startup(Arc::new(update_callback), create_config()).await?;
+                api.attach().await?;
+                api
+            };
+
             Ok(api)
         })
         .await
