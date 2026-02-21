@@ -1,7 +1,7 @@
 use crate::{
     helpers::login_signup::{validate_password, validate_username},
     models::user::{self, CredentialCheck},
-    router::{GateRoute, Route},
+    router::{OnboardingRoute, Route},
     USER,
 };
 use dioxus::prelude::*;
@@ -25,7 +25,7 @@ pub fn LoginSignup() -> Element {
     use_effect(move || {
         if let Some(user) = USER() {
             if user.needs_onboarding() {
-                let _ = nav.replace(GateRoute::PostRegister);
+                let _ = nav.replace(OnboardingRoute::PostRegister);
             } else {
                 let _ = nav.replace(Route::default());
             }
@@ -55,9 +55,9 @@ pub fn LoginSignup() -> Element {
             match user::check_credentials(&u, &p, remember).await {
                 Ok((CredentialCheck::Success, Some(user))) => {
                     let needs_onboarding = user.needs_onboarding();
-                    USER.with_mut(|state| *state = Some(user));
+                                    USER.with_mut(|state| *state = Some(user));
                     if needs_onboarding {
-                        let _ = nav.replace(GateRoute::PostRegister);
+                        let _ = nav.replace(OnboardingRoute::PostRegister);
                     } else {
                         let _ = nav.replace(Route::default());
                     }
@@ -131,7 +131,7 @@ pub fn LoginSignup() -> Element {
                                     let needs_onboarding = user.needs_onboarding();
                                     USER.with_mut(|state| *state = Some(user));
                                     if needs_onboarding {
-                                        let _ = nav.replace(GateRoute::PostRegister);
+                                        let _ = nav.replace(OnboardingRoute::PostRegister);
                                     } else {
                                         let _ = nav.replace(Route::default());
                                     }
@@ -166,7 +166,7 @@ pub fn LoginSignup() -> Element {
                     }
                 }
 
-                div { class: "text-xs opacity-80 min-h-5 text-center",
+                div { class: "text-sm opacity-80 min-h-5 text-center",
                     match status() {
                         None => rsx! {
                             span { "" }

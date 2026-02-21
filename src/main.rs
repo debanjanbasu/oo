@@ -6,8 +6,9 @@ mod veilid;
 
 use crate::{
     components::ErrorToast,
-    models::user::User,
-    router::{GateRoute, Route},
+    models::{app_state::AppState, user::User},
+    router::nav_item::NAV_ITEMS,
+    router::{AuthRoute, OnboardingRoute, Route},
     veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
 use dioxus::{core::use_drop, logger::tracing::Level, prelude::*};
@@ -17,6 +18,7 @@ const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 
 static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
+static APP_STATE: GlobalSignal<AppState> = Signal::global(AppState::default);
 
 fn main() {
     let _ = dioxus::logger::init(Level::INFO);
@@ -25,18 +27,26 @@ fn main() {
 
 #[component]
 fn App() -> Element {
-    // Initialize Veilid API once at mount, then try to hydrate a remembered user.
-    use_hook(|| {
-        spawn(async {
-            let _ = get_veilid_api().await;
-            if let Ok(Some(user)) = crate::models::user::hydrate_remembered_user().await {
-                USER.with_mut(|state| *state = Some(user));
+    let hydration = use_resource(|| async {
+        let _ = get_veilid_api().await;
+
+        let user = crate::models::user::hydrate_remembered_user().await.ok().flatten();
+
+        if let Some(ref u) = user {
+            let username = u.username().to_string();
+            let canonical_items = NAV_ITEMS.clone();
+            if let Ok(state) = AppState::hydrate(&username, &canonical_items).await {
+                *APP_STATE.write() = state;
             }
-        });
+        }
+
+        USER.with_mut(|state| *state = user);
     });
 
     use_drop(|| {
-        spawn(async { let _ = veilid_shutdown().await; });
+        spawn(async {
+            let _ = veilid_shutdown().await;
+        });
     });
 
     rsx! {
@@ -68,10 +78,18 @@ fn App() -> Element {
             handle_error: move |error: ErrorContext| rsx! {
                 ErrorToast { error }
             },
-            if matches!(USER(), Some(ref user) if !user.needs_onboarding()) {
-                Router::<Route> {}
-            } else {
-                Router::<GateRoute> {}
+            {
+                if hydration.read().is_none() {
+                    rsx! { div { class: "min-h-dvh" } }
+                } else if let Some(ref user) = USER() {
+                    if user.needs_onboarding() {
+                        rsx! { Router::<OnboardingRoute> {} }
+                    } else {
+                        rsx! { Router::<Route> {} }
+                    }
+                } else {
+                    rsx! { Router::<AuthRoute> {} }
+                }
             }
         }
     }
