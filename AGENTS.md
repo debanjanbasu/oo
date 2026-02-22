@@ -1,4 +1,4 @@
-You are an expert [0.7.3 Dioxus](https://dioxuslabs.com/learn/0.7) assistant. Dioxus 0.7 changes every api in dioxus. Only use this up to date documentation. `cx`, `Scope`, and `use_state` are gone
+You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer the latest official docs and repository examples over stale snippets. Avoid removed legacy APIs like `cx`, `Scope`, and `use_state`.
 
 Provide concise code examples with detailed descriptions
 
@@ -8,7 +8,7 @@ Provide concise code examples with detailed descriptions
 * Merge `use` statements from the same root using curly braces (e.g., `use std::{iter::repeat_with, mem};`).
 * Minimize variable declarations. Avoid declaring additional variables unless absolutely necessary.
 * Prefer concise, idiomatic Rust.
-* Leverage Dioxus 0.7 error handling: Use `?` with `Ok(())` in closures (event handlers, async tasks) and `?` in component bodies to bubble errors to the nearest `ErrorBoundary`. Prefer a global `ErrorBoundary` for generic error handling to keep child components clean.
+* Leverage modern Dioxus error handling: Use `?` with `Ok(())` in closures (event handlers, async tasks) and `?` in component bodies to bubble errors to the nearest `ErrorBoundary`. Prefer a global `ErrorBoundary` for generic error handling to keep child components clean.
 
 # Dioxus Dependency
 
@@ -16,14 +16,17 @@ You can add Dioxus to your `Cargo.toml` like this:
 
 ```toml
 [dependencies]
-dioxus = { version = "0.7.3" }
+## Use your project policy for latest tracking (registry or git)
+dioxus = { version = "<current>" }
+# dioxus = { git = "https://github.com/DioxusLabs/dioxus" }
 
 [features]
-default = ["web", "webview", "server"]
+default = ["web", "webview"]
 web = ["dioxus/web"]
 webview = ["dioxus/desktop"]
-server = ["dioxus/server"]
 ```
+
+This project is client-side only. Do not introduce SSR/fullstack/server-function patterns unless explicitly requested.
 
 # Launching your application
 
@@ -99,7 +102,7 @@ rsx! {
 
 ## Scoped CSS
 
-Dioxus 0.7.3 supports scoped CSS and CSS modules. You can use the `#[css_module]` macro to scope CSS to a component.
+Current Dioxus supports scoped CSS and CSS modules. You can use the `#[css_module]` macro to scope CSS to a component.
 
 ```rust
 use dioxus::prelude::*;
@@ -148,7 +151,7 @@ Each component accepts function arguments (props)
 
 * Props must be owned values, not references. Use `String` and `Vec<T>` instead of `&str` or `&[T]`.
 * Props must implement `PartialEq` and `Clone`.
-* To make props reactive and copy, you can wrap the type in `ReadSignal` (`ReadOnlySignal` is deprecated since 0.7, removed in 0.8). Any reactive state like memos and resources that read `ReadSignal` props will automatically re-run when the prop changes.
+* To make props reactive and copy, you can wrap the type in `ReadSignal`. Any reactive state like memos and resources that read `ReadSignal` props will automatically re-run when the prop changes.
 
 # State
 
@@ -261,180 +264,117 @@ fn App() -> Element {
 ```
 
 ```toml
-dioxus = { version = "0.7.3", features = ["router"] }
+dioxus = { version = "<current>", features = ["router"] }
+# dioxus = { git = "https://github.com/DioxusLabs/dioxus", features = ["router"] }
 ```
 
-# Fullstack
+# Dioxus Practices
 
-Fullstack enables server rendering and ipc calls. It uses Cargo features (`server` and a client feature like `web`) to split the code into a server and client binaries.
+Follow current Dioxus patterns used in docs and repo examples:
 
-```toml
-dioxus = { version = "0.7.3", features = ["fullstack"] }
-```
-
-## Server Functions
-
-Use the `#[post]` / `#[get]` macros to define an `async` function that will only run on the server. On the server, this macro generates an API endpoint. On the client, it generates a function that makes an HTTP request to that endpoint.
-
-```rust
-#[post("/api/double/:path/&query")]
-async fn double_server(number: i32, path: String, query: i32) -> Result<i32, ServerFnError> {
-	tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-	Ok(number * 2)
-}
-```
-
-## Hydration
-
-Hydration is the process of making a server-rendered HTML page interactive on the client. The server sends the initial HTML, and then the client-side runs, attaches event listeners, and takes control of future rendering.
-
-### Errors
-The initial UI rendered by the component on the client must be identical to the UI rendered on the server.
-
-* Use the `use_server_future` hook instead of `use_resource`. It runs the future on the server, serializes the result, and sends it to the client, ensuring the client has the data immediately for its first render.
-* Any code that relies on browser-specific APIs (like accessing `localStorage`) must be run *after* hydration. Place this code inside a `use_effect` hook.
+* Prefer `use_signal`, `use_memo`, `use_effect`, and `use_resource` for state and async data.
+* Keep `#[component]` functions simple and use `?` in component bodies when falling through to an `ErrorBoundary`.
+* Use `asset!` and `document::Stylesheet` for styles and static assets.
+* Do not use removed APIs like `cx`, `Scope`, or `use_state`.
+* For async data in this client-only app, prefer `use_resource` and browser/client APIs.
 
 ---
 
-# Tailwind CSS 4
+# Tailwind CSS (Current Best Practices)
 
-Tailwind CSS 4 is a utility-first CSS framework. Reference: [Tailwind CSS Documentation](https://tailwindcss.com)
+Reference: [Tailwind CSS Documentation](https://tailwindcss.com)
 
-## Using Tailwind with Dioxus & RSX
+Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailwind.config.js` unless migrating old code.
 
-Apply Tailwind classes directly via the `class` attribute in RSX:
+## Setup
 
-```rust
-rsx! {
-	div {
-		class: "flex items-center justify-center min-h-screen bg-gradient-to-br from-blue-500 to-purple-600",
-		h1 { class: "text-4xl font-bold text-white", "Welcome to Tailwind + Dioxus" }
-	}
+```css
+@import "tailwindcss";
+
+/* Add extra scan paths only when needed (e.g., monorepo/shared UI package) */
+@source "../shared-ui";
+
+/* Prefer design tokens in @theme */
+@theme {
+	--color-brand-500: oklch(0.62 0.2 262);
+        --radius-card: 1rem;
 }
 ```
 
-## Responsive Design
+## Guidance
 
-Use Tailwind's responsive prefixes:
+* Use `@import "tailwindcss";` instead of legacy `@tailwind base/components/utilities` directives.
+* Keep class names statically detectable. Do not build classes dynamically from partial strings.
+* Use `@source`/`@source inline()` when classes come from external folders or generated strings.
+* Prefer token-driven styling (`@theme`) over scattered arbitrary values when values are reused.
+* Use the current important suffix syntax (e.g., `class="font-bold!"`) when important is needed.
+
+## Dioxus RSX Example
 
 ```rust
 rsx! {
-	div {
-		class: "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4",
-		for i in 0..6 {
-			div { class: "bg-white p-4 rounded-lg shadow", "Item {i}" }
-		}
-	}
+        div {
+                class: "grid grid-cols-1 md:grid-cols-2 gap-4 p-6",
+                div { class: "rounded-[var(--radius-card)] bg-brand-500 text-white p-4", "Card" }
+                div { class: "rounded-[var(--radius-card)] bg-base-200 p-4", "Card" }
+        }
 }
 ```
-
-## Common Patterns
-
-- **Flex Layout:** `class: "flex gap-4 items-center"`
-- **Grid Layout:** `class: "grid grid-cols-auto gap-6"`
-- **Text Styling:** `class: "text-lg font-semibold text-gray-800"`
-- **Colors:** `class: "bg-blue-500 hover:bg-blue-600 text-white"`
 
 ---
 
-# DaisyUI
+# DaisyUI (Current Best Practices)
 
-DaisyUI is a component library built on Tailwind CSS. Reference: [DaisyUI Documentation](https://daisyui.com)
+Reference: [DaisyUI Documentation](https://daisyui.com)
 
-Version installed: **5.5.19**
+## Setup with Tailwind
 
-## Using DaisyUI Components with Dioxus
+```css
+@import "tailwindcss";
+@plugin "daisyui";
 
-### Buttons
-
-```rust
-rsx! {
-	button { class: "btn btn-primary", "Primary Button" }
-	button { class: "btn btn-secondary", "Secondary Button" }
-	button { class: "btn btn-outline", "Outline Button" }
-	button { class: "btn btn-sm", "Small Button" }
-	button { class: "btn btn-lg", "Large Button" }
+/* Optional plugin config */
+@plugin "daisyui" {
+        themes: light --default, dark --prefersdark;
+        logs: false;
 }
 ```
 
-### Cards
+## Theme Customization
 
-```rust
-rsx! {
-	div { class: "card bg-base-100 shadow-xl",
-		div { class: "card-body",
-			h2 { class: "card-title", "Card Title" }
-			p { "This is card content" }
-			div { class: "card-actions justify-end",
-			button { class: "btn btn-primary", "Action" }
-			}
-		}
-	}
+```css
+@plugin "daisyui/theme" {
+        name: "brand";
+        default: true;
+
+        --color-primary: oklch(0.6 0.24 265);
+        --color-primary-content: oklch(0.98 0.01 260);
+        --color-base-100: oklch(0.99 0.01 250);
 }
 ```
 
-### Alerts
+## Guidance
+
+* Configure DaisyUI via CSS `@plugin` blocks, not JS config.
+* Switch themes via `data-theme`, not by toggling arbitrary class names.
+* Prefer semantic DaisyUI tokens (`primary`, `base-*`, `info`, etc.) for consistency across themes.
+* Prefer semantic radius utilities (`rounded-box`, `rounded-field`, `rounded-selector`) where appropriate.
+* Avoid relying on `@apply` for DaisyUI modifier classes like `menu-active`; use component structure and theme tokens instead.
+
+## Dioxus RSX Example
 
 ```rust
 rsx! {
-	div { class: "alert alert-info",
-		span { "This is an info alert" }
-	}
-	div { class: "alert alert-success",
-		span { "This is a success alert" }
-	}
-	div { class: "alert alert-warning",
-		span { "This is a warning alert" }
-	}
-	div { class: "alert alert-error",
-		span { "This is an error alert" }
-	}
-}
-```
-
-### Modals
-
-```rust
-rsx! {
-	dialog { id: "my_modal_1", class: "modal",
-		div { class: "modal-box",
-			h3 { class: "font-bold text-lg", "Hello!" }
-			p { class: "py-4", "Press ESC key or click outside to close" }
-			div { class: "modal-action",
-			form { method: "dialog",
-				button { class: "btn", "Close" }
-			}
-			}
-		}
-	}
-	button { 
-		class: "btn",
-		onclick: move |_| {
-			// Trigger modal
-		},
-		"Open Modal"
-	}
-}
-```
-
-### Form Elements
-
-```rust
-rsx! {
-	input { 
-		class: "input input-bordered w-full",
-		placeholder: "Enter text here",
-		r#type: "text"
-	}
-	select { class: "select select-bordered w-full",
-		option { disabled: true, selected: true, "Pick your favorite" }
-		option { "Homer" }
-		option { "Marge" }
-	}
-	textarea { 
-		class: "textarea textarea-bordered w-full",
-		placeholder: "Enter your message"
-	}
+        div { "data-theme": "brand", class: "p-6 space-y-4",
+                button { class: "btn btn-primary", "Primary" }
+                input { class: "input input-bordered rounded-field w-full", placeholder: "Email" }
+                div { class: "card bg-base-100 rounded-box shadow-sm",
+                        div { class: "card-body",
+                                h2 { class: "card-title", "Card" }
+                                p { "Uses semantic theme tokens" }
+                        }
+                }
+        }
 }
 ```
 
