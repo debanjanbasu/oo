@@ -14,6 +14,7 @@ use recapn::{
 };
 use std::{
     io::{BufReader, Cursor},
+    mem,
     str::FromStr,
 };
 use veilid_core::{KeyPair, Nonce, VALID_CRYPTO_KINDS, VeilidAPIError};
@@ -330,8 +331,8 @@ async fn try_login_with_password_hash(
     remember_me: bool,
 ) -> std::result::Result<User, LoginAttemptError> {
     let mut user = load_user_opt(username).await?.context("user not found")?;
-    let encrypted = user.keypair_encrypted.clone();
-    let nonce_bytes = user.nonce.clone();
+    let mut encrypted = mem::take(&mut user.keypair_encrypted);
+    let nonce_bytes = mem::take(&mut user.nonce);
 
     let api = get_veilid_api().await?;
     let crypto_api = api.crypto()?;
@@ -344,17 +345,16 @@ async fn try_login_with_password_hash(
         .derive_shared_secret(password_hash, pepper)
         .await?;
 
-    let mut decrypted = encrypted;
     let nonce = Nonce::new(nonce_bytes.as_slice());
     if crypto
-        .decrypt_in_place_aead(&mut decrypted, &nonce, &shared_secret, None)
+        .decrypt_in_place_aead(&mut encrypted, &nonce, &shared_secret, None)
         .await
         .is_err()
     {
         return Err(LoginAttemptError::Incorrect);
     }
 
-    let Ok(keypair_str) = std::str::from_utf8(&decrypted) else {
+    let Ok(keypair_str) = std::str::from_utf8(&encrypted) else {
         return Err(LoginAttemptError::Incorrect);
     };
     let Ok(keypair) = KeyPair::from_str(keypair_str) else {

@@ -34,8 +34,7 @@ fn App() -> Element {
 
         if let Some(ref u) = user {
             let username = u.username().to_string();
-            let canonical_items = NAV_ITEMS.clone();
-            if let Ok(state) = AppState::hydrate(&username, &canonical_items).await {
+            if let Ok(state) = AppState::hydrate(&username, &NAV_ITEMS).await {
                 *APP_STATE.write() = state;
             }
         }
@@ -81,7 +80,7 @@ fn App() -> Element {
             {
                 if hydration.read().is_none() {
                     rsx! { div { class: "min-h-dvh" } }
-                } else if let Some(ref user) = USER() {
+                } else if let Some(ref user) = *USER.read() {
                     if user.needs_onboarding() {
                         rsx! { Router::<OnboardingRoute> {} }
                     } else {

@@ -280,6 +280,86 @@ Follow current Dioxus patterns used in docs and repo examples:
 
 ---
 
+# Serialization with recapn (Cap'n Proto)
+
+Reference: [recapn crate](https://crates.io/crates/recapn)
+
+This project uses **recapn** (a Rust Cap'n Proto implementation) for binary serialization of models stored in Veilid's table store. Schemas are defined in `.capnp` files under `src/schemas/` and compiled to Rust at build time via `recapnc` in `build.rs`.
+
+## Schema Location
+
+* Schema files: `src/schemas/*.capnp`
+* Generated code: included via `include!` from `OUT_DIR` in `src/models/mod.rs`
+
+## Writing a Schema
+
+```capnp
+@0xabcdef1234567890;  # Unique file ID (generate with `capnp id`)
+
+struct User {
+    username @0 :Text;
+    keyPair @1 :EncryptedBlob;
+    dhtKey  @2 :Text;
+    dob     @3 :Int64;
+}
+
+struct EncryptedBlob {
+    ciphertext @0 :Data;
+    nonce      @1 :Data;
+}
+```
+
+## Serialization Pattern
+
+Models implement `to_packed_capnp` and `from_packed_capnp` methods using packed encoding for compact storage:
+
+```rust
+use recapn::{
+    io,
+    io::StreamOptions,
+    message::{Message, Reader as MessageReader, ReaderOptions},
+};
+use std::io::{BufReader, Cursor};
+
+fn to_packed_capnp(&self) -> Result<Vec<u8>> {
+    let mut message = Message::global();
+    let mut builder = message.builder();
+    let mut root = builder.by_ref().init_struct_root::<my_capnp::MyStruct>();
+
+    root.name().set_str(&self.name);
+    root.value().set(self.value);
+
+    let mut buf = Vec::new();
+    io::write_message_packed(&mut buf, &builder.segments())?;
+    Ok(buf)
+}
+
+fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
+    let message = io::read_from_packed_stream(
+        BufReader::new(Cursor::new(bytes)),
+        StreamOptions::default(),
+    )?;
+    let reader = MessageReader::new(&message, ReaderOptions::default());
+    let root = reader.read_as_struct::<my_capnp::MyStruct>();
+
+    Ok(Self {
+        name: root.name().get().as_str()?.to_string(),
+        value: root.value(),
+    })
+}
+```
+
+## Guidance
+
+* Define schemas in `src/schemas/` — `build.rs` compiles all `.capnp` files automatically.
+* Use packed encoding (`write_message_packed` / `read_from_packed_stream`) for storage efficiency.
+* Read text fields with `.get().as_str()?` and data fields with `.get().as_slice()`.
+* Set text fields with `.set_str()` and data fields with `.set_slice()`.
+* For lists, use `.init(len)` to allocate and `.at(idx).get()` to access builders.
+* Keep serialization methods (`to_packed_capnp` / `from_packed_capnp`) as inherent methods on the model struct.
+
+---
+
 # Tailwind CSS (Current Best Practices)
 
 Reference: [Tailwind CSS Documentation](https://tailwindcss.com)

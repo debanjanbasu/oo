@@ -3,12 +3,7 @@ pub struct MockBiometricService;
 
 impl MockBiometricService {
     #[must_use]
-    pub const fn can_check(&self) -> bool {
+    pub const fn can_check() -> bool {
         false
     }
-}
-
-#[must_use]
-pub const fn get_biometric_service() -> MockBiometricService {
-    MockBiometricService
 }

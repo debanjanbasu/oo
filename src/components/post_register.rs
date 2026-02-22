@@ -1,5 +1,5 @@
 use crate::{
-    helpers::biometric::get_biometric_service,
+    helpers::biometric::MockBiometricService,
     models::user,
     router::{AuthRoute, Route},
     USER,
@@ -40,19 +40,20 @@ enum Step {
 #[component]
 pub fn PostRegister() -> Element {
     let nav = use_navigator();
-    let biometric_service = get_biometric_service();
 
-    use_effect(move || match USER() {
+    use_effect(move || match *USER.read() {
         None => {
             let _ = nav.replace(AuthRoute::default());
         }
-        Some(user) if !user.needs_onboarding() => {
+        Some(ref user) if !user.needs_onboarding() => {
             let _ = nav.replace(Route::default());
         }
         _ => {}
     });
 
-    let Some(current) = USER() else {
+    let user_guard = USER.read();
+    let Some(ref current) = *user_guard else {
+        drop(user_guard);
         return rsx! {
             div { class: "grid min-h-dvh place-items-center p-4",
                 div { class: "text-center",
@@ -63,8 +64,8 @@ pub fn PostRegister() -> Element {
         };
     };
 
-    let username = current.username().to_string();
-    let session_keypair = current.keypair.clone();
+    let username = use_signal(|| current.username().to_string());
+    let session_keypair = use_signal(|| current.keypair.clone());
     let mut dob = use_signal(|| yyyymmdd_to_input(current.dob_yyyymmdd()));
     let mut pin = use_signal(|| current.pin().to_string());
     let mut terms = use_signal(|| current.terms_accepted());
@@ -83,6 +84,7 @@ pub fn PostRegister() -> Element {
             Step::Terms
         }
     });
+    drop(user_guard);
 
     let is_valid = use_memo(move || {
         terms() && validate_pin(&pin.read()) && input_to_yyyymmdd(&dob.read()).is_some()
@@ -214,7 +216,7 @@ pub fn PostRegister() -> Element {
                         }
                     }
 
-                    if biometric_service.can_check() {
+                    if MockBiometricService::can_check() {
                         div { class: "collapse collapse-arrow join-item border border-base-300",
                             input {
                                 r#type: "radio",
@@ -243,16 +245,12 @@ pub fn PostRegister() -> Element {
                             class: "btn btn-primary w-full",
                             disabled: saving() || !is_valid(),
                             onclick: {
-                                let username = username.clone();
-                                let session_keypair = session_keypair.clone();
                                 move |_| {
-                                    let username = username.clone();
-                                    let session_keypair = session_keypair.clone();
                                     async move {
                                         saving.set(true);
                                         let dob_value = input_to_yyyymmdd(&dob.read()).unwrap_or_default();
                                         let mut updated = user::update_onboarding(
-                                            &username,
+                                            &username.read(),
                                             dob_value,
                                             pin(),
                                             terms(),
@@ -260,7 +258,7 @@ pub fn PostRegister() -> Element {
                                         )
                                         .await?;
                                         if updated.keypair.is_none() {
-                                            updated.keypair = session_keypair;
+                                            updated.keypair.clone_from(&session_keypair.read());
                                         }
                                         let needs_onboarding = updated.needs_onboarding();
                                         USER.with_mut(|state| *state = Some(updated));

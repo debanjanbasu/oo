@@ -23,7 +23,7 @@ pub fn LoginSignup() -> Element {
     let mut creating = use_signal(|| false);
 
     use_effect(move || {
-        if let Some(user) = USER() {
+        if let Some(ref user) = *USER.read() {
             if user.needs_onboarding() {
                 let _ = nav.replace(OnboardingRoute::PostRegister);
             } else {
@@ -33,7 +33,7 @@ pub fn LoginSignup() -> Element {
     });
 
     let is_valid = use_memo(move || validate_username(&username.read()) && validate_password(&password.read()));
-    let show_create = use_memo(move || matches!(status(), Some(AuthStatus::NotFound)));
+    let show_create = use_memo(move || matches!(*status.read(), Some(AuthStatus::NotFound)));
 
     use_effect(move || {
         if !is_valid() {
@@ -167,7 +167,7 @@ pub fn LoginSignup() -> Element {
                 }
 
                 div { class: "text-sm opacity-80 min-h-5 text-center",
-                    match status() {
+                    match &*status.read() {
                         None => rsx! {
                             span { "" }
                         },

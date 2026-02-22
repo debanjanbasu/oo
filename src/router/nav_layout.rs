@@ -15,9 +15,6 @@ const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[Na
 #[component]
 fn NavItem(nav_item_data: NavItemData, dragging: Signal<NavItemData>) -> Element {
     let mut drag_animation = use_signal(bool::default);
-    let to = nav_item_data.route.clone();
-    let label = nav_item_data.label.clone();
-    let icon = nav_item_data.icon.clone();
 
     rsx! {
         div {
@@ -27,16 +24,17 @@ fn NavItem(nav_item_data: NavItemData, dragging: Signal<NavItemData>) -> Element
             ),
             draggable: true,
             ondragstart: {
-                let nav_item_data = nav_item_data.clone();
+                let data = nav_item_data.clone();
                 move |_| {
-                    dragging.set(nav_item_data.clone());
+                    dragging.set(data.clone());
                     drag_animation.set(true);
                 }
             },
             ondragover: {
                 move |e| {
                     let nav_bar_items = &APP_STATE.read().nav_bar_items;
-                    let drag_pos = nav_bar_items.iter().position(|item| item == &dragging());
+                    let dragging = dragging.read();
+                    let drag_pos = nav_bar_items.iter().position(|item| item == &*dragging);
                     let drop_pos = nav_bar_items.iter().position(|item| item == &nav_item_data);
                     if let (Some(drag_pos), Some(drop_pos)) = (drag_pos, drop_pos) {
                         APP_STATE.write().nav_bar_items.swap(drag_pos, drop_pos);
@@ -59,10 +57,10 @@ fn NavItem(nav_item_data: NavItemData, dragging: Signal<NavItemData>) -> Element
             Link {
                 draggable: true,
                 class: "nav-link flex flex-col items-center justify-center",
-                to,
+                to: nav_item_data.route.clone(),
                 active_class: "dock-active",
-                span { class: "{icon}" }
-                span { class: "dock-label text-center", "{label}" }
+                span { class: "{nav_item_data.icon}" }
+                span { class: "dock-label text-center", "{nav_item_data.label}" }
             }
         }
     }

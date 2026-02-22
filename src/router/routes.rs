@@ -24,7 +24,7 @@ pub enum OnboardingRoute {
 #[rustfmt::skip]
 pub enum Route {
     #[layout(NavLayout)]
-        #[route("/")]
+        #[route("/totp")]
         #[default]
         Totp,
         #[route("/settings")]
