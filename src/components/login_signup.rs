@@ -31,7 +31,6 @@ pub fn LoginSignup() -> Element {
     let mut password = use_signal(String::new);
     let mut remember_me = use_signal(|| true);
     let mut status = use_signal(|| None::<AuthStatus>);
-    let mut creating = use_signal(|| false);
 
     // Redirect away if the user is already authenticated (e.g. browser back-nav).
     use_effect(move || {
@@ -133,13 +132,11 @@ pub fn LoginSignup() -> Element {
                         button {
                             class: "btn btn-secondary btn-square join-item",
                             "aria-label": "Create local user",
-                            disabled: creating() || !is_valid(),
                             onclick: move |_| {
                                 let u = username();
                                 let p = password();
                                 let remember = remember_me();
                                 async move {
-                                    creating.set(true);
                                     let user = user::signup(&u, &p, remember).await?;
                                     let needs_onboarding = user.needs_onboarding();
                                     USER.with_mut(|state| *state = Some(user));
@@ -148,15 +145,10 @@ pub fn LoginSignup() -> Element {
                                     } else {
                                         let _ = nav.replace(Route::default());
                                     }
-                                    creating.set(false);
                                     Ok(())
                                 }
                             },
-                            if creating() {
-                                span { class: "icon-[line-md--loading-twotone-loop]" }
-                            } else {
-                                span { class: "icon-[line-md--account-add] size-5" }
-                            }
+                            span { class: "icon-[line-md--account-add] size-5" }
                         }
                     }
                 }
@@ -197,4 +189,10 @@ pub fn LoginSignup() -> Element {
             }
         }
     }
+}
+
+/// Catch-all route handler: renders `LoginSignup` for any unrecognised path.
+#[component]
+pub fn LoginSignupCatchAll(route: Vec<String>) -> Element {
+    rsx! { LoginSignup {} }
 }

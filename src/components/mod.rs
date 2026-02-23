@@ -14,6 +14,7 @@ mod totp;
 
 pub use {
     ai::Ai, calendar::Calendar, calls::Calls, chat::Chat, error_toast::ErrorToast,
-    glitch_text::GlitchText, login_signup::LoginSignup, page_not_found::PageNotFound,
-    post_register::PostRegister, settings::Settings, totp::Totp,
+    glitch_text::GlitchText, login_signup::LoginSignup, login_signup::LoginSignupCatchAll,
+    page_not_found::PageNotFound, post_register::PostRegister, post_register::PostRegisterCatchAll,
+    settings::Settings, totp::Totp,
 };

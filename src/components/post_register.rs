@@ -57,7 +57,6 @@ pub fn PostRegister() -> Element {
     let mut pin = use_signal(|| current.pin().to_string());
     let mut terms = use_signal(|| current.terms_accepted());
     let mut biometrics = use_signal(|| current.biometrics_enabled());
-    let mut saving = use_signal(|| false);
     // Resume the accordion at the first incomplete step.
     let mut active_step = use_signal(|| {
         if current.terms_accepted() {
@@ -73,10 +72,6 @@ pub fn PostRegister() -> Element {
         }
     });
     drop(user_guard);
-
-    let is_valid = use_memo(move || {
-        terms() && validate_pin(&pin.read()) && input_to_yyyymmdd(&dob.read()).is_some()
-    });
 
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
@@ -247,44 +242,39 @@ pub fn PostRegister() -> Element {
                     div { class: "p-4",
                         button {
                             class: "btn btn-primary w-full",
-                            disabled: saving() ||
-                                    ! is_valid(),
-                            onclick: {
-                                move |_| {
-                                    async move {
-                                        saving.set(true);
-                                        let dob_value = input_to_yyyymmdd(&dob.read()).unwrap_or_default();
-                                        let mut updated = user::update_onboarding(
-                                                &username.read(),
-                                                dob_value,
-                                                pin(),
-                                                terms(),
-                                                biometrics(),
-                                            )
-                                            .await?;
-                                        if updated.keypair.is_none() {
-                                            updated.keypair.clone_from(&session_keypair.read());
-                                        }
-                                        let needs_onboarding = updated.needs_onboarding();
-                                        USER.with_mut(|state| *state = Some(updated));
-                                        if !needs_onboarding {
-                                            let _ = nav.replace(Route::default());
-                                        }
-                                        saving.set(false);
-                                        Ok(())
+                            onclick: move |_| {
+                                async move {
+                                    let dob_value = input_to_yyyymmdd(&dob.read()).unwrap_or_default();
+                                    let mut updated = user::update_onboarding(
+                                            &username.read(),
+                                            dob_value,
+                                            pin(),
+                                            terms(),
+                                            biometrics(),
+                                        )
+                                        .await?;
+                                    if updated.keypair.is_none() {
+                                        updated.keypair.clone_from(&session_keypair.read());
                                     }
+                                    let needs_onboarding = updated.needs_onboarding();
+                                    USER.with_mut(|state| *state = Some(updated));
+                                    if !needs_onboarding {
+                                        let _ = nav.replace(Route::default());
+                                    }
+                                    Ok(())
                                 }
                             },
-                            if saving() {
-                                span { class: "icon-[line-md--loading-twotone-loop]" }
-                                "Saving..."
-                            } else {
-                                "Continue"
-                            }
+                            "Continue"
                         }
                     }
                 }
             }
         }
     }
+}
+
+/// Catch-all route handler: renders `PostRegister` for any unrecognised path.
+#[component]
+pub fn PostRegisterCatchAll(route: Vec<String>) -> Element {
+    rsx! { PostRegister {} }
 }
