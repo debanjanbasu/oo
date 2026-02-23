@@ -1,8 +1,6 @@
 use crate::components::GlitchText;
 use dioxus::prelude::*;
-
 const NOT_FOUND_IMAGE: Asset = asset!("/assets/orig-content/vector-404-not-found.svg");
-
 #[component]
 pub fn PageNotFound(route: Vec<String>) -> Element {
     rsx! {

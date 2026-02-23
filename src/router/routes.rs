@@ -1,9 +1,10 @@
 use crate::{
-    components::{Ai, Chat, LoginSignup, PageNotFound, PostRegister, Settings, Totp},
+    components::{
+        Ai, Calendar, Calls, Chat, LoginSignup, PageNotFound, PostRegister, Settings, Totp,
+    },
     router::nav_layout::NavLayout,
 };
 use dioxus::prelude::*;
-
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum AuthRoute {
@@ -11,7 +12,6 @@ pub enum AuthRoute {
     #[default]
     LoginSignup,
 }
-
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum OnboardingRoute {
@@ -19,20 +19,24 @@ pub enum OnboardingRoute {
     #[default]
     PostRegister,
 }
-
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum Route {
     #[layout(NavLayout)]
-        #[route("/totp")]
-        #[default]
-        Totp,
-        #[route("/settings")]
-        Settings,
-        #[route("/chat")]
-        Chat,
-        #[route("/ai")]
-        Ai,
+    #[redirect("/", ||Route::Totp)]
+    #[route("/totp")]
+    #[default]
+    Totp,
+    #[route("/settings")]
+    Settings,
+    #[route("/chat")]
+    Chat,
+    #[route("/ai")]
+    Ai,
+    #[route("/calendar")]
+    Calendar,
+    #[route("/calls")]
+    Calls,
     #[end_layout]
     #[route("/:..route")]
     PageNotFound { route: Vec<String> },

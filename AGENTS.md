@@ -395,8 +395,8 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
 rsx! {
         div {
                 class: "grid grid-cols-1 md:grid-cols-2 gap-4 p-6",
-                div { class: "rounded-[var(--radius-card)] bg-brand-500 text-white p-4", "Card" }
-                div { class: "rounded-[var(--radius-card)] bg-base-200 p-4", "Card" }
+                div { class: "rounded-(--radius-card) bg-brand-500 text-white p-4", "Card" }
+                div { class: "rounded-(--radius-card) bg-base-200 p-4", "Card" }
         }
 }
 ```
@@ -459,3 +459,30 @@ rsx! {
 ```
 
 ---
+
+# Native CSS & HTML First
+
+Prefer native browser capabilities over Rust-side UI state management. Reserve Dioxus signals for business logic and async state only.
+
+## Patterns to prefer
+
+* **Hidden checkbox + `:checked` + sibling/descendant selectors** for show/hide toggles, popups, and animation triggers (e.g., `peer-checked:`, `#id:checked ~ *`).
+* **HTML `<details>`/`<summary>`** for accordions and collapsible sections.
+* **Radio inputs** for mutually-exclusive accordion steps (DaisyUI `collapse` with `name` group).
+* **CSS `::before`/`::after` with `:has()`** for conditional indicators (e.g., checkmarks on completed steps).
+* **`:valid`/`:invalid`/`:placeholder-shown`** and `pattern`/`required` attributes for form validation hints.
+* **CSS `@keyframes` + class toggles** for animations — drive the class via a checkbox or a single shared signal, not per-element signals.
+* **Tailwind inline classes** in RSX for styling. Only use `overrides.css` when DaisyUI `@layer` specificity makes Tailwind utilities ineffective.
+
+## When Rust signals are appropriate
+
+* Async operation state (loading spinners, fetch results).
+* Business logic derived from server/DB responses.
+* Drag-and-drop reorder logic (DOM manipulation CSS cannot do).
+* Cross-component shared state via Context API.
+
+## Anti-patterns to avoid
+
+* Per-element boolean signals purely for CSS class toggling — use a single parent-level class or checkbox instead.
+* Rust `format!` to conditionally build class strings for visual state — prefer CSS selectors that react to HTML state.
+* `use_signal` for show/hide when a checkbox + `peer-checked:` or `<details>` would suffice.

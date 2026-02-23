@@ -11,3 +11,35 @@ input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !impo
     border-color: var(--color-error) !important;
     & ~ .validator-hint { display: block; visibility: visible; color: var(--color-error); }
 }
+
+/* Remove indicator from .dock-active itself */
+.dock-active::after {
+    content: none !important;
+    display: none !important;
+}
+
+/* Hoist indicator to parent of .dock-active */
+.dock > *:has(.dock-active)::after {
+    @apply w-10 bg-current text-current;
+}
+
+/* Override dock layout when used as a grid (more popup).
+   DaisyUI's .dock uses @layer daisyui.l1.l2.l3 with position:fixed, display:flex,
+   and a fixed height. These overrides must be plain CSS (not @apply) to win specificity. */
+.dock.grid {
+    position: static;
+    display: grid;
+    height: auto;
+    border-top: none;
+}
+
+/* iOS-style wiggle while any nav item is being dragged (driven by hidden checkbox) */
+@keyframes ios-wiggle {
+    0%, 100% { transform: rotate(-1.5deg); }
+    50% { transform: rotate(1.5deg); }
+}
+
+#nav-drag-toggle:checked ~ * .nav-link {
+    animation: ios-wiggle 0.5s linear infinite;
+    @apply origin-center;
+}

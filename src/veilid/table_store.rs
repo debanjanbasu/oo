@@ -1,12 +1,10 @@
 use crate::veilid::veilid_core::get_veilid_api;
 use anyhow::Result;
 use veilid_core::TableDB;
-
 async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
     let api = get_veilid_api().await?;
     Ok(api.table_store()?.open(table_name, column_count).await?)
 }
-
 pub async fn store(
     table_name: &str,
     column_count: u32,
@@ -20,7 +18,6 @@ pub async fn store(
         .await?;
     Ok(())
 }
-
 pub async fn load_opt(
     table_name: &str,
     column_count: u32,
@@ -32,7 +29,6 @@ pub async fn load_opt(
         .load(column, key)
         .await?)
 }
-
 pub async fn keys(table_name: &str, column_count: u32, column: u32) -> Result<Vec<Vec<u8>>> {
     Ok(open_table(table_name, column_count)
         .await?

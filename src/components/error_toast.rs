@@ -1,5 +1,4 @@
 use dioxus::prelude::*;
-
 #[component]
 pub fn ErrorToast(error: ErrorContext) -> Element {
     rsx! {
@@ -16,7 +15,8 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
                 }
                 button {
                     class: "btn btn-ghost btn-xs btn-circle",
-                    onclick: move |_| error.clear_errors(),
+                    onclick: move | _ |
+                            error.clear_errors(),
                     span { class: "icon-[line-md--close-square-twotone] text-sm" }
                 }
             }

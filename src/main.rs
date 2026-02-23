@@ -3,7 +3,6 @@ mod helpers;
 mod models;
 mod router;
 mod veilid;
-
 use crate::{
     components::ErrorToast,
     models::{app_state::AppState, user::User},
@@ -12,42 +11,36 @@ use crate::{
     veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
 use dioxus::{core::use_drop, logger::tracing::Level, prelude::*};
-
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
-
 static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 static APP_STATE: GlobalSignal<AppState> = Signal::global(AppState::default);
-
 fn main() {
     let _ = dioxus::logger::init(Level::INFO);
     dioxus::launch(App);
 }
-
 #[component]
 fn App() -> Element {
     let hydration = use_resource(|| async {
         let _ = get_veilid_api().await;
-
-        let user = crate::models::user::hydrate_remembered_user().await.ok().flatten();
-
+        let user = crate::models::user::hydrate_remembered_user()
+            .await
+            .ok()
+            .flatten();
         if let Some(ref u) = user {
             let username = u.username().to_string();
             if let Ok(state) = AppState::hydrate(&username, &NAV_ITEMS).await {
                 *APP_STATE.write() = state;
             }
         }
-
         USER.with_mut(|state| *state = user);
     });
-
     use_drop(|| {
         spawn(async {
             let _ = veilid_shutdown().await;
         });
     });
-
     rsx! {
         meta {
             name: "viewport",
@@ -79,15 +72,23 @@ fn App() -> Element {
             },
             {
                 if hydration.read().is_none() {
-                    rsx! { div { class: "min-h-dvh" } }
+                    rsx! {
+                        div { class: "min-h-dvh" }
+                    }
                 } else if let Some(ref user) = *USER.read() {
                     if user.needs_onboarding() {
-                        rsx! { Router::<OnboardingRoute> {} }
+                        rsx! {
+                            Router::<OnboardingRoute> {}
+                        }
                     } else {
-                        rsx! { Router::<Route> {} }
+                        rsx! {
+                            Router::<Route> {}
+                        }
                     }
                 } else {
-                    rsx! { Router::<AuthRoute> {} }
+                    rsx! {
+                        Router::<AuthRoute> {}
+                    }
                 }
             }
         }
