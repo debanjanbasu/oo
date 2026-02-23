@@ -96,7 +96,7 @@ pub fn LoginSignup() -> Element {
             fieldset { class: "fieldset w-full max-w-xs gap-2",
                 div {
                     label { class: "input validator",
-                        span { class: "icon-[line-md--person-twotone] opacity-70" }
+                        span { class: "icon-[line-md--person-twotone] opacity-70", "aria-hidden": "true" }
                         input {
                             r#type: "text",
                             value: username,
@@ -114,7 +114,7 @@ pub fn LoginSignup() -> Element {
                 }
                 div { class: "join w-full",
                     label { class: "input validator join-item grow",
-                        span { class: "icon-[line-md--security-twotone] opacity-70" }
+                        span { class: "icon-[line-md--security-twotone] opacity-70", "aria-hidden": "true" }
                         input {
                             r#type: "password",
                             value: password,
@@ -148,7 +148,7 @@ pub fn LoginSignup() -> Element {
                                     Ok(())
                                 }
                             },
-                            span { class: "icon-[line-md--account-add] size-5" }
+                            span { class: "icon-[line-md--account-add] size-5", "aria-hidden": "true" }
                         }
                     }
                 }
@@ -166,11 +166,11 @@ pub fn LoginSignup() -> Element {
                             oninput: move | ev | remember_me
                                     .set(ev.checked()),
                         }
-                        span { class: "swap-on icon-[line-md--downloading-loop] text-lg" }
-                        span { class: "swap-off icon-[line-md--downloading] text-lg" }
+                        span { class: "swap-on icon-[line-md--downloading-loop] text-lg", "aria-hidden": "true" }
+                        span { class: "swap-off icon-[line-md--downloading] text-lg", "aria-hidden": "true" }
                     }
                 }
-                div { class: "text-sm opacity-80 min-h-5 text-center",
+                div { class: "text-sm opacity-80 min-h-5 text-center", "aria-live": "polite",
                     match &*status.read() {
                         None => rsx! {
                             span { "" }

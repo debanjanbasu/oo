@@ -1,8 +1,8 @@
-//! AI assistant page placeholder.
+//! AI assistant page.
 
 use dioxus::prelude::*;
 
-/// Placeholder page for the AI assistant feature.
+/// AI assistant page.
 #[component]
 pub fn Ai() -> Element {
     rsx! {

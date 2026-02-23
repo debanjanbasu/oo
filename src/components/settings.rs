@@ -1,8 +1,8 @@
-//! Settings page placeholder.
+//! Settings page.
 
 use dioxus::prelude::*;
 
-/// Placeholder page for user settings.
+/// Settings page.
 #[component]
 pub fn Settings() -> Element {
     rsx! {

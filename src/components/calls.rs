@@ -1,8 +1,8 @@
-//! Voice/video calls page placeholder.
+//! Voice/video calls page.
 
 use dioxus::prelude::*;
 
-/// Placeholder page for the calls feature.
+/// Calls page.
 #[component]
 pub fn Calls() -> Element {
     rsx! {

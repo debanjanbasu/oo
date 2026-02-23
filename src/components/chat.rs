@@ -1,8 +1,8 @@
-//! Chat messaging page placeholder.
+//! Chat messaging page.
 
 use dioxus::prelude::*;
 
-/// Placeholder page for the chat messaging feature.
+/// Chat messaging page.
 #[component]
 pub fn Chat() -> Element {
     rsx! {

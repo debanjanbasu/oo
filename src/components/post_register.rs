@@ -92,6 +92,7 @@ pub fn PostRegister() -> Element {
                         input {
                             r#type: "radio",
                             name: "post_register_accordion",
+                            "aria-label": "Terms of Service step",
                             checked: active_step() ==
                                     Step::Terms,
                             onchange: move |_| active_step.set(Step::Terms),
@@ -135,6 +136,7 @@ pub fn PostRegister() -> Element {
                         input {
                             r#type: "radio",
                             name: "post_register_accordion",
+                            "aria-label": "Date of Birth step",
                             checked: active_step() == Step::Dob,
                             onchange: move |_| active_step.set(Step::Dob),
                         }
@@ -152,6 +154,7 @@ pub fn PostRegister() -> Element {
                             label { class: "input validator w-full",
                                 input {
                                     r#type: "date",
+                                    "aria-label": "Date of birth",
                                     value: dob,
                                     required: true,
                                     onchange: move |ev| {
@@ -190,6 +193,7 @@ pub fn PostRegister() -> Element {
                         input {
                             r#type: "radio",
                             name: "post_register_accordion",
+                            "aria-label": "Create PIN step",
                             checked: active_step() ==
                                     Step::Pin,
                             onchange: move |_| active_step.set(Step::Pin),
@@ -209,6 +213,7 @@ pub fn PostRegister() -> Element {
                                 input {
                                     r#type: "password",
                                     inputmode: "numeric",
+                                    "aria-label": "6-digit PIN",
                                     maxlength: 6,
                                     value: pin,
                                     required: true,
@@ -233,6 +238,7 @@ pub fn PostRegister() -> Element {
                             input {
                                 r#type: "radio",
                                 name: "post_register_accordion",
+                                "aria-label": "Biometric Authentication step",
                                 checked: active_step() ==
                                         Step::Biometrics,
                                 onchange: move |_| active_step.set(Step::Biometrics),

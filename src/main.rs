@@ -33,7 +33,7 @@ fn main() {
 fn App() -> Element {
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
-    let hydration = use_resource(|| async {
+    let _hydration = use_resource(|| async {
         let _ = get_veilid_api().await;
         let user = crate::models::user::hydrate_remembered_user()
             .await
@@ -89,25 +89,16 @@ fn App() -> Element {
                 ErrorToast { error }
             },
             {
-                if hydration.read().is_none() {
-                    rsx! {
-                        div { class: "min-h-dvh" }
-                    }
-                } else if let Some(ref user) = *USER.read() {
-                    if user.needs_onboarding() {
-                        rsx! {
-                            Router::<OnboardingRoute> {}
+                USER.read().as_ref().map_or_else(
+                    || rsx! { Router::<AuthRoute> {} },
+                    |user| {
+                        if user.needs_onboarding() {
+                            rsx! { Router::<OnboardingRoute> {} }
+                        } else {
+                            rsx! { Router::<Route> {} }
                         }
-                    } else {
-                        rsx! {
-                            Router::<Route> {}
-                        }
-                    }
-                } else {
-                    rsx! {
-                        Router::<AuthRoute> {}
-                    }
-                }
+                    },
+                )
             }
         }
     }

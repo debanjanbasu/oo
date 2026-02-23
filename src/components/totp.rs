@@ -1,11 +1,16 @@
-//! TOTP (Time-based One-Time Password) page placeholder.
+//! TOTP (Time-based One-Time Password) page.
 
 use dioxus::prelude::*;
 
-/// Placeholder page for TOTP management.
+/// TOTP management page.
 #[component]
 pub fn Totp() -> Element {
-    rsx!(
-        div { "TOTP Component" }
-    )
+    rsx! {
+        div { class: "grid min-h-dvh place-items-center p-4",
+            div { class: "prose text-center",
+                h2 { "TOTP" }
+                p { "Coming soon..." }
+            }
+        }
+    }
 }

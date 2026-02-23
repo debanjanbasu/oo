@@ -69,7 +69,7 @@ fn NavItem(
                 class: "nav-link w-full h-full select-none flex flex-col items-center justify-center",
                 to: nav_item_data.route.clone(),
                 active_class: "dock-active",
-                span { class: "{nav_item_data.icon}" }
+                span { class: "{nav_item_data.icon}", "aria-hidden": "true" }
                 span { class: "dock-label text-center", "{nav_item_data.label}" }
             }
         }
@@ -128,6 +128,8 @@ pub fn NavLayout() -> Element {
                 id: "nav-drag-toggle",
                 r#type: "checkbox",
                 class: "hidden",
+                "aria-hidden": "true",
+                tabindex: "-1",
                 checked: is_dragging(),
             }
             // Hidden checkbox for the "More" popup. A <label for="show-more-toggle">
@@ -137,6 +139,8 @@ pub fn NavLayout() -> Element {
                 id: "show-more-toggle",
                 r#type: "checkbox",
                 class: "peer hidden",
+                "aria-hidden": "true",
+                tabindex: "-1",
             }
             {has_more.then(|| rsx! {
                 // Backdrop: invisible by default, becomes visible + pointer-active via peer-checked.
@@ -160,7 +164,9 @@ pub fn NavLayout() -> Element {
                 }
             })}
             // Primary dock: portrait=bottom, landscape=left sidebar.
-            div { class: "dock z-3 order-last landscape:order-first landscape:absolute landscape:top-0 landscape:left-0 landscape:h-full landscape:w-16 landscape:flex landscape:flex-col",
+            nav {
+                class: "dock z-3 order-last landscape:order-first landscape:absolute landscape:top-0 landscape:left-0 landscape:h-full landscape:w-16 landscape:flex landscape:flex-col",
+                "aria-label": "Main navigation",
                 {dock_items.iter().map(|item| rsx! {
                     NavItem {
                         key: "{item.label}",
@@ -175,13 +181,16 @@ pub fn NavLayout() -> Element {
                         label {
                             r#for: "show-more-toggle",
                             class: "relative landscape:max-h-16 cursor-pointer flex flex-col items-center justify-center",
-                            span { class: "icon-[line-md--list-3-filled]" }
+                            "aria-label": "Show more navigation items",
+                            span { class: "icon-[line-md--list-3-filled]", "aria-hidden": "true" }
                             span { class: "dock-label text-center", "More" }
                         }
                     })}
                 div { class: "hidden landscape:block landscape:flex-1" }
             }
-            div { class: "flex-1 overflow-y-auto landscape:pl-16", Outlet::<Route> {} }
+            div { class: "flex-1 overflow-y-auto landscape:pl-16",
+                main { Outlet::<Route> {} }
+            }
         }
     }
 }
