@@ -5,6 +5,7 @@ use crate::{
     router::nav_layout::NavLayout,
 };
 use dioxus::prelude::*;
+
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum AuthRoute {
@@ -12,6 +13,7 @@ pub enum AuthRoute {
     #[default]
     LoginSignup,
 }
+
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum OnboardingRoute {
@@ -19,6 +21,7 @@ pub enum OnboardingRoute {
     #[default]
     PostRegister,
 }
+
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum Route {

@@ -11,15 +11,19 @@ use crate::{
     veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
 use dioxus::{core::use_drop, logger::tracing::Level, prelude::*};
+
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
+
 static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 static APP_STATE: GlobalSignal<AppState> = Signal::global(AppState::default);
+
 fn main() {
     let _ = dioxus::logger::init(Level::INFO);
     dioxus::launch(App);
 }
+
 #[component]
 fn App() -> Element {
     let hydration = use_resource(|| async {
@@ -36,11 +40,13 @@ fn App() -> Element {
         }
         USER.with_mut(|state| *state = user);
     });
+
     use_drop(|| {
         spawn(async {
             let _ = veilid_shutdown().await;
         });
     });
+
     rsx! {
         meta {
             name: "viewport",

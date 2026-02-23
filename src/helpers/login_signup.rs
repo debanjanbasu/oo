@@ -2,6 +2,7 @@
 pub fn validate_username(username: &str) -> bool {
     (3..=256).contains(&username.len())
 }
+
 #[must_use]
 pub fn validate_password(password: &str) -> bool {
     let mut flags = 0u8;

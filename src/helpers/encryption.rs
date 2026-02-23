@@ -1,6 +1,8 @@
 use anyhow::{Result, bail};
 use std::sync::OnceLock;
+
 static APP_PEPPER: OnceLock<&'static [u8]> = OnceLock::new();
+
 pub fn app_pepper() -> Result<&'static [u8]> {
     if let Some(pepper) = APP_PEPPER.get() {
         return Ok(*pepper);

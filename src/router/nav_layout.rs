@@ -1,6 +1,8 @@
 use crate::{APP_STATE, USER, router::Route, router::nav_item::NavItemData};
 use dioxus::prelude::*;
+
 const DOCK_ITEMS_COUNT: usize = 4;
+
 const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[NavItemData]) {
     if nav_bar_items.len() > DOCK_ITEMS_COUNT {
         nav_bar_items.split_at(DOCK_ITEMS_COUNT)
@@ -8,6 +10,7 @@ const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[Na
         (nav_bar_items, &[])
     }
 }
+
 #[component]
 fn NavItem(
     nav_item_data: NavItemData,
@@ -64,11 +67,30 @@ fn NavItem(
         }
     }
 }
+
 #[component]
 pub fn NavLayout() -> Element {
     let dragging = use_signal(NavItemData::default);
     let mut dirty = use_signal(bool::default);
     let is_dragging = use_signal(bool::default);
+
+    let current_route: Route = use_route();
+    use_effect(move || {
+        let path = current_route.to_string();
+        let mut state = APP_STATE.write();
+        if state.last_active_route == path {
+            return;
+        }
+        state.last_active_route = path;
+        let state = state.clone();
+        if let Some(user) = USER.read().as_ref() {
+            let username = user.username().to_string();
+            spawn(async move {
+                let _ = state.persist(&username).await;
+            });
+        }
+    });
+
     use_effect(move || {
         if !dirty() {
             return;
@@ -82,9 +104,11 @@ pub fn NavLayout() -> Element {
             });
         }
     });
+
     let nav_bar_items = &APP_STATE.read().nav_bar_items;
     let (dock_items, more_items) = split_nav_items(nav_bar_items);
     let has_more = !more_items.is_empty();
+
     rsx! {
         div { class: "flex flex-col h-screen landscape:flex-row",
             input {

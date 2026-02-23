@@ -8,5 +8,5 @@ struct NavItemData {
 
 struct AppState {
     navBarItems   @0 :List(NavItemData);
-    favoriteRoute @1 :Text;
+    lastActiveRoute @1 :Text;
 }

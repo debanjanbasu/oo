@@ -5,12 +5,14 @@ use crate::{
     router::{OnboardingRoute, Route},
 };
 use dioxus::prelude::*;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AuthStatus {
     NotFound,
     Incorrect,
     Error(String),
 }
+
 #[component]
 pub fn LoginSignup() -> Element {
     let nav = use_navigator();
@@ -19,6 +21,7 @@ pub fn LoginSignup() -> Element {
     let mut remember_me = use_signal(|| true);
     let mut status = use_signal(|| None::<AuthStatus>);
     let mut creating = use_signal(|| false);
+
     use_effect(move || {
         if let Some(ref user) = *USER.read() {
             if user.needs_onboarding() {
@@ -28,10 +31,12 @@ pub fn LoginSignup() -> Element {
             }
         }
     });
+
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
     });
     let show_create = use_memo(move || matches!(*status.read(), Some(AuthStatus::NotFound)));
+
     use_effect(move || {
         if !is_valid() {
             status.set(None);
@@ -40,7 +45,6 @@ pub fn LoginSignup() -> Element {
         let u = username();
         let p = password();
         let remember = *remember_me.peek();
-        let nav = nav;
         status.set(None);
         spawn(async move {
             if username.peek().as_str() != u || password.peek().as_str() != p {
@@ -71,6 +75,7 @@ pub fn LoginSignup() -> Element {
             }
         });
     });
+
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
             fieldset { class: "fieldset w-full max-w-xs gap-2",
@@ -113,15 +118,10 @@ pub fn LoginSignup() -> Element {
                             class: "btn btn-secondary btn-square join-item",
                             "aria-label": "Create local user",
                             disabled: creating() || !is_valid(),
-                            onclick: move | _ |
-                                    { let u = username(); let p = password(); let remember = remember_me(); let nav =
+                            onclick: move |_| {
                                 let u = username();
                                 let p = password();
                                 let remember = remember_me();
-                                let nav = let u = username();
-                                let p = password();
-                                let remember = remember_me();
-                                let nav = nav;
                                 async move {
                                     creating.set(true);
                                     let user = user::signup(&u, &p, remember).await?;

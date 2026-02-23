@@ -2,7 +2,9 @@ use crate::helpers::async_utils::sleep_ms;
 use dioxus::prelude::*;
 use rand::RngExt;
 use std::{iter::repeat_with, mem};
+
 const GLITCH: &[u8] = b"!@#$%^&*+-<>?0123456789ABCDEFXYZ";
+
 #[component]
 pub fn GlitchText(
     text: ReadSignal<String>,
@@ -12,6 +14,7 @@ pub fn GlitchText(
 ) -> Element {
     let mut out = use_signal(|| text.read().clone());
     let cycles = cycles.max(1);
+
     use_resource(move || async move {
         let current_text = text();
         let chars: Vec<char> = current_text.chars().collect();
@@ -40,6 +43,7 @@ pub fn GlitchText(
         }
         out.set(text());
     });
+
     rsx! {
         span { class, "{out}" }
     }

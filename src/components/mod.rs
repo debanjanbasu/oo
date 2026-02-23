@@ -9,6 +9,7 @@ mod page_not_found;
 mod post_register;
 mod settings;
 mod totp;
+
 pub use {
     ai::Ai, calendar::Calendar, calls::Calls, chat::Chat, error_toast::ErrorToast,
     glitch_text::GlitchText, login_signup::LoginSignup, page_not_found::PageNotFound,

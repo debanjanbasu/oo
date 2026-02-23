@@ -1,29 +1,14 @@
 use crate::{
     USER,
-    helpers::biometric::MockBiometricService,
+    helpers::{
+        biometric::MockBiometricService,
+        post_register::{input_to_yyyymmdd, validate_pin, yyyymmdd_to_input},
+    },
     models::user,
     router::{AuthRoute, Route},
 };
 use dioxus::prelude::*;
-fn yyyymmdd_to_input(value: i32) -> String {
-    if value <= 0 {
-        return String::new();
-    }
-    let year = value / 10_000;
-    let month = (value / 100) % 100;
-    let day = value % 100;
-    format!("{year:04}-{month:02}-{day:02}")
-}
-fn input_to_yyyymmdd(value: &str) -> Option<i32> {
-    let digits: String = value.chars().filter(|c| *c != '-').collect();
-    if digits.len() != 8 || !digits.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<i32>().ok()
-}
-fn validate_pin(pin: &str) -> bool {
-    pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit())
-}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Step {
     #[default]
@@ -32,9 +17,11 @@ enum Step {
     Pin,
     Biometrics,
 }
+
 #[component]
 pub fn PostRegister() -> Element {
     let nav = use_navigator();
+
     use_effect(move || match *USER.read() {
         None => {
             let _ = nav.replace(AuthRoute::default());
@@ -44,6 +31,7 @@ pub fn PostRegister() -> Element {
         }
         _ => {}
     });
+
     let user_guard = USER.read();
     let Some(ref current) = *user_guard else {
         drop(user_guard);
@@ -77,9 +65,11 @@ pub fn PostRegister() -> Element {
         }
     });
     drop(user_guard);
+
     let is_valid = use_memo(move || {
         terms() && validate_pin(&pin.read()) && input_to_yyyymmdd(&dob.read()).is_some()
     });
+
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
             div { class: "w-full max-w-md",
@@ -123,12 +113,7 @@ pub fn PostRegister() -> Element {
                                     r#type: "checkbox",
                                     class: "checkbox checkbox-primary",
                                     checked: terms,
-                                    oninput: move
-                                            | ev | { terms.set(ev.checked()); if ev.checked() { active_step.set(Step::Dob); }
-                                        terms.set(ev.checked());
-                                        if ev.checked() {
-                                            active_step.set(Step::Dob);
-                                        }
+                                    oninput: move |ev| {
                                         terms.set(ev.checked());
                                         if ev.checked() {
                                             active_step.set(Step::Dob);

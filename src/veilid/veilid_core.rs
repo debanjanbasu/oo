@@ -10,8 +10,10 @@ use veilid_core::{
     VeilidUpdate::{self, AppMessage, Network},
     api_startup,
 };
+
 static VEILID_API: tokio::sync::OnceCell<VeilidAPI> = tokio::sync::OnceCell::const_new();
 static UPDATE_SENDER: OnceLock<mpsc::Sender<VeilidUpdate>> = OnceLock::new();
+
 fn create_config() -> VeilidConfig {
     #[cfg(target_arch = "wasm32")]
     let base_dir = ".veilid".to_string();
@@ -62,11 +64,13 @@ fn create_config() -> VeilidConfig {
         ..Default::default()
     }
 }
+
 fn update_callback(update: VeilidUpdate) {
     if let Some(sender) = UPDATE_SENDER.get() {
         let _ = sender.try_send(update);
     }
 }
+
 async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
     while let Some(update) = receiver.recv().await {
         #[cfg(debug_assertions)]
@@ -86,6 +90,7 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
         drop(update);
     }
 }
+
 pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
     VEILID_API
         .get_or_try_init(|| async {
@@ -113,6 +118,7 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
         })
         .await
 }
+
 pub async fn veilid_shutdown() -> VeilidAPIResult<()> {
     if let Some(api) = VEILID_API.get() {
         api.clone().shutdown().await;

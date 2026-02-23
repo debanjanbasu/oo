@@ -1,6 +1,7 @@
 use anyhow::Result;
 use std::path::PathBuf;
 use tokio::fs;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=src/schemas");
@@ -8,6 +9,7 @@ async fn main() -> Result<()> {
     if !schema_dir.exists() {
         return Ok(());
     }
+
     let mut schemas = Vec::new();
     let mut entries = fs::read_dir(&schema_dir).await?;
     while let Some(entry) = entries.next_entry().await? {
@@ -16,6 +18,7 @@ async fn main() -> Result<()> {
             schemas.push(path);
         }
     }
+
     if !schemas.is_empty() {
         let mut cmd = recapnc::CapnpCommand::new();
         cmd.src_prefix("src/schemas");
@@ -24,5 +27,6 @@ async fn main() -> Result<()> {
         }
         cmd.write_to_out_dir();
     }
+
     Ok(())
 }

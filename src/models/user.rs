@@ -1,38 +1,41 @@
 use crate::{
-    helpers::encryption::app_pepper, models::generated::user_capnp, veilid::table_store,
+    helpers::{
+        capnp::{pack, unpack},
+        encryption::app_pepper,
+    },
+    models::generated::user_capnp,
+    veilid::table_store,
     veilid::veilid_core::get_veilid_api,
 };
 use anyhow::{Context, Result, bail};
-use recapn::{
-    io,
-    io::StreamOptions,
-    message::{Message, Reader as MessageReader, ReaderOptions},
-};
-use std::{
-    io::{BufReader, Cursor},
-    mem,
-    str::FromStr,
-};
+use std::{mem, str::FromStr};
 use veilid_core::{KeyPair, Nonce, VALID_CRYPTO_KINDS, VeilidAPIError};
+
 mod store {
     use super::{get_veilid_api, table_store};
     use anyhow::Result;
+
     const USER_TABLE: &str = "oo_users";
     const USER_TABLE_COLS: u32 = 2;
     const COL_USER: u32 = 0;
     const COL_PASSWORD_HASH: u32 = 1;
+
     const fn key(username: &str) -> &[u8] {
         username.as_bytes()
     }
+
     pub async fn ensure_initialized() {
         let _ = get_veilid_api().await;
     }
+
     pub async fn load_user_bytes_opt(username: &str) -> Result<Option<Vec<u8>>> {
         table_store::load_opt(USER_TABLE, USER_TABLE_COLS, COL_USER, key(username)).await
     }
+
     pub async fn store_user_bytes(username: &str, bytes: &[u8]) -> Result<()> {
         table_store::store(USER_TABLE, USER_TABLE_COLS, COL_USER, key(username), bytes).await
     }
+
     pub async fn first_remembered_username() -> Result<Option<String>> {
         let keys = table_store::keys(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH)
             .await
@@ -42,6 +45,7 @@ mod store {
         };
         Ok(Some(String::from_utf8(username_bytes.clone())?))
     }
+
     pub async fn load_password_hash_opt(username: &str) -> Result<Option<Vec<u8>>> {
         table_store::load_opt(
             USER_TABLE,
@@ -51,6 +55,7 @@ mod store {
         )
         .await
     }
+
     pub async fn store_password_hash(username: &str, password_hash: &[u8]) -> Result<()> {
         table_store::store(
             USER_TABLE,
@@ -62,6 +67,7 @@ mod store {
         .await
     }
 }
+
 #[derive(Clone, Debug, Default)]
 pub struct User {
     username: String,
@@ -74,6 +80,7 @@ pub struct User {
     biometrics_enabled: bool,
     pub keypair: Option<KeyPair>,
 }
+
 impl User {
     #[must_use]
     pub fn username(&self) -> &str {
@@ -99,73 +106,74 @@ impl User {
     pub const fn needs_onboarding(&self) -> bool {
         !self.terms_accepted || self.pin.is_empty() || self.dob == 0
     }
+
     fn to_packed_capnp(&self) -> Result<Vec<u8>> {
-        let mut message = Message::global();
-        let mut builder = message.builder();
-        let mut root = builder.by_ref().init_struct_root::<user_capnp::User>();
-        root.username().set_str(&self.username);
-        let mut key_pair = root.key_pair().init();
-        key_pair.ciphertext().set_slice(&self.keypair_encrypted);
-        key_pair.nonce().set_slice(&self.nonce);
-        root.dht_key().set_str(&self.dht_key);
-        root.dob().set(self.dob);
-        root.pin().set_str(&self.pin);
-        root.terms_accepted().set(self.terms_accepted);
-        root.biometrics_enabled().set(self.biometrics_enabled);
-        let mut buf = Vec::new();
-        io::write_message_packed(&mut buf, &builder.segments())?;
-        Ok(buf)
+        pack::<user_capnp::User>(|mut root| {
+            root.username().set_str(&self.username);
+            let mut key_pair = root.key_pair().init();
+            key_pair.ciphertext().set_slice(&self.keypair_encrypted);
+            key_pair.nonce().set_slice(&self.nonce);
+            root.dht_key().set_str(&self.dht_key);
+            root.dob().set(self.dob);
+            root.pin().set_str(&self.pin);
+            root.terms_accepted().set(self.terms_accepted);
+            root.biometrics_enabled().set(self.biometrics_enabled);
+        })
     }
+
     fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
-        let message = io::read_from_packed_stream(
-            BufReader::new(Cursor::new(bytes)),
-            StreamOptions::default(),
-        )?;
-        let reader = MessageReader::new(&message, ReaderOptions::default());
-        let root = reader.read_as_struct::<user_capnp::User>();
-        let key_pair = root.key_pair().get();
-        Ok(Self {
-            username: root.username().get().as_str()?.to_string(),
-            keypair_encrypted: key_pair.ciphertext().get().as_slice().to_vec(),
-            nonce: key_pair.nonce().get().as_slice().to_vec(),
-            dht_key: root.dht_key().get().as_str()?.to_string(),
-            dob: root.dob(),
-            pin: root.pin().get().as_str()?.to_string(),
-            terms_accepted: root.terms_accepted(),
-            biometrics_enabled: root.biometrics_enabled(),
-            keypair: None,
+        unpack::<user_capnp::User, _>(bytes, |root| {
+            let key_pair = root.key_pair().get();
+            Ok(Self {
+                username: root.username().get().as_str()?.to_string(),
+                keypair_encrypted: key_pair.ciphertext().get().as_slice().to_vec(),
+                nonce: key_pair.nonce().get().as_slice().to_vec(),
+                dht_key: root.dht_key().get().as_str()?.to_string(),
+                dob: root.dob(),
+                pin: root.pin().get().as_str()?.to_string(),
+                terms_accepted: root.terms_accepted(),
+                biometrics_enabled: root.biometrics_enabled(),
+                keypair: None,
+            })
         })
     }
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialCheck {
     Success,
     Incorrect,
     NotFound,
 }
+
 enum LoginAttemptError {
     Incorrect,
     Other(anyhow::Error),
 }
+
 impl From<anyhow::Error> for LoginAttemptError {
     fn from(value: anyhow::Error) -> Self {
         Self::Other(value)
     }
 }
+
 impl From<VeilidAPIError> for LoginAttemptError {
     fn from(value: VeilidAPIError) -> Self {
         Self::Other(anyhow::Error::new(value))
     }
 }
+
 async fn load_user_opt(username: &str) -> Result<Option<User>> {
     let Some(bytes) = store::load_user_bytes_opt(username).await? else {
         return Ok(None);
     };
     Ok(Some(User::from_packed_capnp(&bytes)?))
 }
+
 async fn store_user(user: &User) -> Result<()> {
     store::store_user_bytes(user.username(), &user.to_packed_capnp()?).await
 }
+
 pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     store::ensure_initialized().await;
     let Some(username) = store::first_remembered_username().await? else {
@@ -178,6 +186,7 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
         .await
         .map(Some)
 }
+
 pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result<User> {
     store::ensure_initialized().await;
     if load_user_opt(username).await?.is_some() {
@@ -215,6 +224,7 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     }
     login_with_password_hash(username, password_hash.as_bytes(), remember_me).await
 }
+
 pub async fn check_credentials(
     username: &str,
     password: &str,
@@ -237,6 +247,7 @@ pub async fn check_credentials(
         Err(LoginAttemptError::Other(err)) => Err(err),
     }
 }
+
 pub async fn update_onboarding(
     username: &str,
     dob_yyyymmdd: i32,
@@ -259,6 +270,7 @@ pub async fn update_onboarding(
     }
     login_with_password_hash(username, &password_hash, true).await
 }
+
 async fn login_with_password_hash(
     username: &str,
     password_hash: &[u8],
@@ -271,6 +283,7 @@ async fn login_with_password_hash(
             LoginAttemptError::Other(err) => err,
         })
 }
+
 async fn try_login_with_password_hash(
     username: &str,
     password_hash: &[u8],
