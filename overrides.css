@@ -11,6 +11,11 @@ input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !impo
     border-color: var(--color-error) !important;
     & ~ .validator-hint { display: block; visibility: visible; color: var(--color-error); }
 }
+/* Trigger hint when .validator is inside a container (e.g. .join) sibling of the hint */
+:has(> .validator :invalid:not(:placeholder-shown)) ~ .validator-hint,
+:has(> .validator :user-invalid) ~ .validator-hint {
+    display: block; visibility: visible; color: var(--color-error);
+}
 
 /* Remove indicator from .dock-active itself */
 .dock-active::after {

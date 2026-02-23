@@ -17,11 +17,11 @@ pub fn PageNotFound(route: Vec<String>) -> Element {
                 p {
                     "Looks like you've wandered into the void! I couldn't find what you were looking for. Attempted to navigate to: "
                     strong {
-                        GlitchText { text: route.join("/"), class: "text-primary" }
+                        GlitchText { text: route.join("/"), class: "text-error" }
                     }
                 }
                 img {
-                    class: "max-w-sm w-full rounded-sm mt-4",
+                    class: "max-w-sm w-full rounded-sm mt-4 mx-auto",
                     src: NOT_FOUND_IMAGE,
                     alt: "404 Not Found",
                 }

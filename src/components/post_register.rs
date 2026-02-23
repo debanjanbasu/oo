@@ -44,8 +44,8 @@ pub fn PostRegister() -> Element {
         drop(user_guard);
         return rsx! {
             div { class: "grid min-h-dvh place-items-center p-4",
-                div { class: "text-center",
-                    h2 { class: "text-xl font-bold", "No user session" }
+                div { class: "prose text-center",
+                    h2 { "No user session" }
                     p { class: "opacity-70", "Return to the login screen." }
                 }
             }
@@ -75,11 +75,14 @@ pub fn PostRegister() -> Element {
     });
     drop(user_guard);
 
+    let can_continue =
+        use_memo(move || terms() && dob_confirmed() && validate_pin(&pin.read()));
+
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
             div { class: "w-full max-w-md",
-                div { class: "text-center mb-6",
-                    h1 { class: "text-2xl font-bold mb-2", "Finish Setup" }
+                div { class: "prose text-center mb-6",
+                    h1 { "Finish Setup" }
                     p { class: "opacity-70",
                         "Welcome, "
                         strong { "{username}" }
@@ -263,6 +266,7 @@ pub fn PostRegister() -> Element {
                     div { class: "p-4",
                         button {
                             class: "btn btn-secondary w-full",
+                            disabled: !can_continue(),
                             onclick: move |_| {
                                 async move {
                                     let dob_value = input_to_yyyymmdd(&dob.read()).unwrap_or_default();

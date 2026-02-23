@@ -96,7 +96,10 @@ pub fn LoginSignup() -> Element {
             fieldset { class: "fieldset w-full max-w-xs gap-2",
                 div {
                     label { class: "input validator",
-                        span { class: "icon-[line-md--person-twotone] opacity-70", "aria-hidden": "true" }
+                        span {
+                            class: "icon-[line-md--person-twotone] opacity-70",
+                            "aria-hidden": "true",
+                        }
                         input {
                             r#type: "text",
                             value: username,
@@ -107,14 +110,17 @@ pub fn LoginSignup() -> Element {
                             minlength: 3,
                             maxlength: 256,
                             oninput: move | ev
-                                    | username.set(ev.value()),
+                                                                                                                                                                                                                                                                                                                                                                                    | username.set(ev.value()),
                         }
                     }
                     p { class: "validator-hint", "3-256 characters" }
                 }
                 div { class: "join w-full",
                     label { class: "input validator join-item grow",
-                        span { class: "icon-[line-md--security-twotone] opacity-70", "aria-hidden": "true" }
+                        span {
+                            class: "icon-[line-md--security-twotone] opacity-70",
+                            "aria-hidden": "true",
+                        }
                         input {
                             r#type: "password",
                             value: password,
@@ -148,29 +154,31 @@ pub fn LoginSignup() -> Element {
                                     Ok(())
                                 }
                             },
-                            span { class: "icon-[line-md--account-add] size-5", "aria-hidden": "true" }
+                            span {
+                                class: "icon-[line-md--account-add] size-5",
+                                "aria-hidden": "true",
+                            }
                         }
                     }
                 }
                 p { class: "validator-hint",
                     "8-256 characters, including 0-9, a-z, A-Z, & [!@#$%^&*()_+-]"
                 }
-                div { class: "flex justify-center",
-                    label {
-                        class: "swap tooltip tooltip-bottom",
-                        "data-tip": "Remember on this device",
+                if is_valid() {
+                    label { class: "flex items-center gap-4 cursor-pointer justify-center text-sm my-2",
                         input {
                             r#type: "checkbox",
+                            class: "checkbox checkbox-primary",
                             checked: remember_me,
                             "aria-label": "Remember on this device",
-                            oninput: move | ev | remember_me
-                                    .set(ev.checked()),
+                            oninput: move |ev| remember_me.set(ev.checked()),
                         }
-                        span { class: "swap-on icon-[line-md--downloading-loop] text-lg", "aria-hidden": "true" }
-                        span { class: "swap-off icon-[line-md--downloading] text-lg", "aria-hidden": "true" }
+                        "Remember on this device"
                     }
                 }
-                div { class: "text-sm opacity-80 min-h-5 text-center", "aria-live": "polite",
+                div {
+                    class: "text-sm opacity-80 min-h-5 text-center",
+                    "aria-live": "polite",
                     match &*status.read() {
                         None => rsx! {
                             span { "" }
@@ -194,5 +202,7 @@ pub fn LoginSignup() -> Element {
 /// Catch-all route handler: renders `LoginSignup` for any unrecognised path.
 #[component]
 pub fn LoginSignupCatchAll(route: Vec<String>) -> Element {
-    rsx! { LoginSignup {} }
+    rsx! {
+        LoginSignup {}
+    }
 }

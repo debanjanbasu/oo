@@ -440,6 +440,7 @@ Reference: [DaisyUI Documentation](https://daisyui.com)
 * Prefer semantic DaisyUI tokens (`primary`, `base-*`, `info`, etc.) for consistency across themes.
 * Prefer semantic radius utilities (`rounded-box`, `rounded-field`, `rounded-selector`) where appropriate.
 * Avoid relying on `@apply` for DaisyUI modifier classes like `menu-active`; use component structure and theme tokens instead.
+* Use the `prose` class (from `@tailwindcss/typography`) for text-heavy containers. Let `prose` handle heading sizes, spacing, and font weights — do not manually add `text-2xl`, `text-xl`, `font-bold`, etc. on headings inside `prose`.
 
 ## Dioxus RSX Example
 
