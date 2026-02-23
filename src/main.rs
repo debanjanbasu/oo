@@ -39,13 +39,18 @@ fn App() -> Element {
             .await
             .ok()
             .flatten();
-        if let Some(ref u) = user {
-            let username = u.username().to_string();
+        USER.with_mut(|state| *state = user);
+    });
+
+    // Reactive: hydrate APP_STATE whenever USER changes (covers auto-login,
+    // manual login, and post-registration paths).
+    use_resource(move || async move {
+        if let Some(ref user) = *USER.read() {
+            let username = user.username().to_string();
             if let Ok(state) = AppState::hydrate(&username, &NAV_ITEMS).await {
                 *APP_STATE.write() = state;
             }
         }
-        USER.with_mut(|state| *state = user);
     });
 
     use_drop(|| {

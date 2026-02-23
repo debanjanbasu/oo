@@ -44,9 +44,7 @@ mod store {
     }
 
     pub async fn first_remembered_username() -> Result<Option<String>> {
-        let keys = table_store::keys(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH)
-            .await
-            .unwrap_or_default();
+        let keys = table_store::keys(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH).await?;
         let Some(username_bytes) = keys.first() else {
             return Ok(None);
         };
@@ -72,6 +70,10 @@ mod store {
             password_hash,
         )
         .await
+    }
+
+    pub async fn delete_password_hash(username: &str) -> Result<()> {
+        table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, key(username)).await
     }
 }
 
@@ -354,6 +356,8 @@ async fn try_login_with_password_hash(
     }
     if remember_me {
         let _ = store::store_password_hash(username, password_hash).await;
+    } else {
+        let _ = store::delete_password_hash(username).await;
     }
     user.keypair = Some(keypair);
     Ok(user)

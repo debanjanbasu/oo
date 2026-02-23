@@ -3,13 +3,13 @@
 //! is expanded at a time. Completed steps show a ✓ prefix in the title.
 
 use crate::{
-    USER,
     helpers::{
         biometric::MockBiometricService,
         post_register::{input_to_yyyymmdd, validate_pin, yyyymmdd_to_input},
     },
     models::user,
     router::{AuthRoute, Route},
+    USER,
 };
 use dioxus::prelude::*;
 
@@ -54,13 +54,15 @@ pub fn PostRegister() -> Element {
     let username = use_signal(|| current.username().to_string());
     let session_keypair = use_signal(|| current.keypair.clone());
     let mut dob = use_signal(|| yyyymmdd_to_input(current.dob_yyyymmdd()));
+    let mut dob_confirmed =
+        use_signal(|| input_to_yyyymmdd(&yyyymmdd_to_input(current.dob_yyyymmdd())).is_some());
     let mut pin = use_signal(|| current.pin().to_string());
     let mut terms = use_signal(|| current.terms_accepted());
     let mut biometrics = use_signal(|| current.biometrics_enabled());
     // Resume the accordion at the first incomplete step.
     let mut active_step = use_signal(|| {
         if current.terms_accepted() {
-            if input_to_yyyymmdd(&yyyymmdd_to_input(current.dob_yyyymmdd())).is_none() {
+            if !dob_confirmed() {
                 Step::Dob
             } else if !validate_pin(current.pin()) {
                 Step::Pin
@@ -137,7 +139,7 @@ pub fn PostRegister() -> Element {
                             onchange: move |_| active_step.set(Step::Dob),
                         }
                         div { class: "collapse-title font-semibold",
-                            if input_to_yyyymmdd(&dob.read()).is_some() {
+                            if dob_confirmed() {
                                 "✓ Date of Birth"
                             } else {
                                 "Date of Birth"
@@ -152,11 +154,9 @@ pub fn PostRegister() -> Element {
                                     r#type: "date",
                                     value: dob,
                                     required: true,
-                                    oninput: move |ev| {
+                                    onchange: move |ev| {
                                         dob.set(ev.value());
-                                        if input_to_yyyymmdd(&ev.value()).is_some() {
-                                            active_step.set(Step::Pin);
-                                        }
+                                        dob_confirmed.set(false);
                                     },
                                 }
                             }
@@ -168,6 +168,21 @@ pub fn PostRegister() -> Element {
                                 } else {
                                     ""
                                 }
+                            }
+                            label { class: "flex items-center gap-4 cursor-pointer mt-3",
+                                input {
+                                    r#type: "checkbox",
+                                    class: "checkbox checkbox-primary",
+                                    checked: dob_confirmed,
+                                    disabled: input_to_yyyymmdd(&dob.read()).is_none(),
+                                    oninput: move |ev| {
+                                        dob_confirmed.set(ev.checked());
+                                        if ev.checked() {
+                                            active_step.set(Step::Pin);
+                                        }
+                                    },
+                                }
+                                "I confirm this is my true date of birth"
                             }
                         }
                     }
@@ -241,7 +256,7 @@ pub fn PostRegister() -> Element {
                     }
                     div { class: "p-4",
                         button {
-                            class: "btn btn-primary w-full",
+                            class: "btn btn-secondary w-full",
                             onclick: move |_| {
                                 async move {
                                     let dob_value = input_to_yyyymmdd(&dob.read()).unwrap_or_default();

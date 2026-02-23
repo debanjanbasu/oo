@@ -37,6 +37,20 @@ pub async fn load_opt(
         .await?)
 }
 
+/// Deletes the value stored under `key` in the specified table and column.
+pub async fn delete(
+    table_name: &str,
+    column_count: u32,
+    column: u32,
+    key: &[u8],
+) -> Result<()> {
+    open_table(table_name, column_count)
+        .await?
+        .delete(column, key)
+        .await?;
+    Ok(())
+}
+
 /// Returns all keys stored in the given table column.
 pub async fn keys(table_name: &str, column_count: u32, column: u32) -> Result<Vec<Vec<u8>>> {
     Ok(open_table(table_name, column_count)
