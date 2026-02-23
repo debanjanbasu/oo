@@ -1,3 +1,7 @@
+//! Post-registration onboarding wizard. Uses a `DaisyUI` radio-accordion pattern:
+//! each step is a `collapse` panel sharing a radio-group name, so only one step
+//! is expanded at a time. Completed steps show a ✓ prefix in the title.
+
 use crate::{
     USER,
     helpers::{
@@ -9,6 +13,7 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+/// Sequential onboarding steps presented as an accordion.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Step {
     #[default]
@@ -18,10 +23,12 @@ enum Step {
     Biometrics,
 }
 
+/// Multi-step onboarding form shown after initial signup.
 #[component]
 pub fn PostRegister() -> Element {
     let nav = use_navigator();
 
+    // Guard: redirect if no user or already onboarded.
     use_effect(move || match *USER.read() {
         None => {
             let _ = nav.replace(AuthRoute::default());
@@ -51,6 +58,7 @@ pub fn PostRegister() -> Element {
     let mut terms = use_signal(|| current.terms_accepted());
     let mut biometrics = use_signal(|| current.biometrics_enabled());
     let mut saving = use_signal(|| false);
+    // Resume the accordion at the first incomplete step.
     let mut active_step = use_signal(|| {
         if current.terms_accepted() {
             if input_to_yyyymmdd(&yyyymmdd_to_input(current.dob_yyyymmdd())).is_none() {
@@ -80,7 +88,9 @@ pub fn PostRegister() -> Element {
                         strong { "{username}" }
                     }
                 }
-                div { class: "join join-vertical rounded-2xl w-full",
+                // Radio-accordion: all collapse panels share `name="post_register_accordion"`,
+            // so the browser natively ensures mutual exclusion (only one open at a time).
+            div { class: "join join-vertical rounded-2xl w-full",
                     div { class: "collapse collapse-arrow join-item border border-base-300",
                         input {
                             r#type: "radio",

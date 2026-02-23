@@ -1,3 +1,5 @@
+//! Platform-agnostic async utilities (sleep, timers).
+
 #[cfg(target_arch = "wasm32")]
 use gloo_timers::future::TimeoutFuture;
 #[cfg(not(target_arch = "wasm32"))]

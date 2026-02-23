@@ -1,3 +1,5 @@
+//! Date and PIN helpers for the post-registration onboarding wizard.
+
 /// Convert a YYYYMMDD integer to an HTML date input string (`YYYY-MM-DD`).
 pub fn yyyymmdd_to_input(value: i32) -> String {
     if value <= 0 {

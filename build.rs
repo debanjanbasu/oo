@@ -1,3 +1,6 @@
+//! Build script that compiles Cap'n Proto (`.capnp`) schemas in `src/schemas/`
+//! into Rust code via `recapnc`, writing the output to `OUT_DIR`.
+
 use anyhow::Result;
 use std::path::PathBuf;
 use tokio::fs;
@@ -10,6 +13,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    // Collect all .capnp schema files for compilation.
     let mut schemas = Vec::new();
     let mut entries = fs::read_dir(&schema_dir).await?;
     while let Some(entry) = entries.next_entry().await? {

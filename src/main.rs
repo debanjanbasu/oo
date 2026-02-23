@@ -1,3 +1,6 @@
+//! Application entry point. Boots the Dioxus runtime, hydrates user state from
+//! Veilid's table store, and selects the appropriate router (auth / onboarding / main).
+
 mod components;
 mod helpers;
 mod models;
@@ -16,7 +19,9 @@ const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 
+/// The currently authenticated user, or `None` if no session is active.
 static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
+/// Persisted UI state (nav bar order, last active route) for the logged-in user.
 static APP_STATE: GlobalSignal<AppState> = Signal::global(AppState::default);
 
 fn main() {
@@ -26,6 +31,8 @@ fn main() {
 
 #[component]
 fn App() -> Element {
+    // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
+    // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
         let _ = get_veilid_api().await;
         let user = crate::models::user::hydrate_remembered_user()

@@ -1,8 +1,11 @@
+//! 404 page shown for unrecognised routes, with a glitch-text animation.
+
 use crate::components::GlitchText;
 use dioxus::prelude::*;
 
 const NOT_FOUND_IMAGE: Asset = asset!("/assets/orig-content/vector-404-not-found.svg");
 
+/// Displays a glitch-animated 404 message with the attempted route path.
 #[component]
 pub fn PageNotFound(route: Vec<String>) -> Element {
     rsx! {

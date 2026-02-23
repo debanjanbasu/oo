@@ -1,3 +1,9 @@
+//! User model, credential management, and keypair encryption/decryption.
+//!
+//! Passwords are hashed via Veilid's crypto API with an app-level pepper. The
+//! hash is then used to derive a shared secret that encrypts/decrypts the
+//! user's Veilid `KeyPair` using AEAD.
+
 use crate::{
     helpers::{
         capnp::{pack, unpack},
@@ -11,6 +17,7 @@ use anyhow::{Context, Result, bail};
 use std::{mem, str::FromStr};
 use veilid_core::{KeyPair, Nonce, VALID_CRYPTO_KINDS, VeilidAPIError};
 
+/// Internal helpers for reading/writing user rows in Veilid's table store.
 mod store {
     use super::{get_veilid_api, table_store};
     use anyhow::Result;
@@ -68,6 +75,9 @@ mod store {
     }
 }
 
+/// Local user profile, stored as packed Cap'n Proto in Veilid's table store.
+///
+/// The `keypair` field is only populated after a successful login (decryption).
 #[derive(Clone, Debug, Default)]
 pub struct User {
     username: String,
@@ -78,6 +88,7 @@ pub struct User {
     pin: String,
     terms_accepted: bool,
     biometrics_enabled: bool,
+    /// Decrypted Veilid keypair; `None` until the user logs in.
     pub keypair: Option<KeyPair>,
 }
 
@@ -102,6 +113,7 @@ impl User {
     pub const fn biometrics_enabled(&self) -> bool {
         self.biometrics_enabled
     }
+    /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
         !self.terms_accepted || self.pin.is_empty() || self.dob == 0
@@ -139,13 +151,18 @@ impl User {
     }
 }
 
+/// Outcome of a credential check against the local store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialCheck {
+    /// Credentials valid; keypair decrypted successfully.
     Success,
+    /// Password hash did not decrypt the stored keypair.
     Incorrect,
+    /// No user record for the given username.
     NotFound,
 }
 
+/// Internal error type distinguishing "wrong password" from other failures.
 enum LoginAttemptError {
     Incorrect,
     Other(anyhow::Error),
@@ -174,6 +191,7 @@ async fn store_user(user: &User) -> Result<()> {
     store::store_user_bytes(user.username(), &user.to_packed_capnp()?).await
 }
 
+/// Attempts to auto-login a remembered user by loading a stored password hash.
 pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     store::ensure_initialized().await;
     let Some(username) = store::first_remembered_username().await? else {
@@ -187,8 +205,9 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
         .map(Some)
 }
 
+/// Creates a new user: generates a Veilid keypair, encrypts it with the
+/// password-derived secret, and stores the result in the table store.
 pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result<User> {
-    store::ensure_initialized().await;
     if load_user_opt(username).await?.is_some() {
         bail!("User already exists");
     }
@@ -198,9 +217,16 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         .get_async(VALID_CRYPTO_KINDS[0])
         .context("no supported crypto kind")?;
     let pepper = app_pepper()?;
+
+    // Hash the password with the app pepper (Argon2 under the hood).
     let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
-    let mut keypair_encrypted = crypto.generate_keypair().await.to_string().into_bytes();
+
+    // Generate a fresh keypair; keep the plaintext for the returned User.
+    let keypair = crypto.generate_keypair().await;
+    let mut keypair_encrypted = keypair.to_string().into_bytes();
     let nonce = crypto.random_nonce().await;
+
+    // Derive a symmetric secret from the password hash + pepper for AEAD encryption.
     let shared_secret = crypto
         .derive_shared_secret(password_hash.as_bytes(), pepper)
         .await?;
@@ -216,21 +242,21 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         pin: String::new(),
         terms_accepted: false,
         biometrics_enabled: false,
-        keypair: None,
+        keypair: Some(keypair),
     };
     store_user(&user).await?;
     if remember_me {
         store::store_password_hash(username, password_hash.as_bytes()).await?;
     }
-    login_with_password_hash(username, password_hash.as_bytes(), remember_me).await
+    Ok(user)
 }
 
+/// Checks whether the given credentials match a stored user.
 pub async fn check_credentials(
     username: &str,
     password: &str,
     remember_me: bool,
 ) -> Result<(CredentialCheck, Option<User>)> {
-    store::ensure_initialized().await;
     if load_user_opt(username).await?.is_none() {
         return Ok((CredentialCheck::NotFound, None));
     }
@@ -248,6 +274,7 @@ pub async fn check_credentials(
     }
 }
 
+/// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
 pub async fn update_onboarding(
     username: &str,
     dob_yyyymmdd: i32,
@@ -284,12 +311,17 @@ async fn login_with_password_hash(
         })
 }
 
+/// Decrypts the stored keypair using the password hash and AEAD.
+///
+/// Flow: load user → derive shared secret from password hash + pepper →
+/// AEAD-decrypt the keypair ciphertext → validate the keypair → return user.
 async fn try_login_with_password_hash(
     username: &str,
     password_hash: &[u8],
     remember_me: bool,
 ) -> std::result::Result<User, LoginAttemptError> {
     let mut user = load_user_opt(username).await?.context("user not found")?;
+    // Take ownership of encrypted bytes so User struct is clean for the caller.
     let mut encrypted = mem::take(&mut user.keypair_encrypted);
     let nonce_bytes = mem::take(&mut user.nonce);
     let api = get_veilid_api().await?;
@@ -300,6 +332,7 @@ async fn try_login_with_password_hash(
     let pepper = app_pepper()?;
     let shared_secret = crypto.derive_shared_secret(password_hash, pepper).await?;
     let nonce = Nonce::new(nonce_bytes.as_slice());
+    // AEAD decryption: if it fails, the password was wrong.
     if crypto
         .decrypt_in_place_aead(&mut encrypted, &nonce, &shared_secret, None)
         .await

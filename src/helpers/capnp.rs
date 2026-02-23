@@ -1,3 +1,5 @@
+//! Generic Cap'n Proto pack/unpack helpers using `recapn` with packed encoding.
+
 use anyhow::Result;
 use recapn::{
     io,

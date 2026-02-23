@@ -1,3 +1,6 @@
+//! Veilid API lifecycle: singleton initialisation, platform-branched config,
+//! and update callback processing.
+
 #[cfg(debug_assertions)]
 use dioxus::logger::tracing::info;
 use std::sync::{Arc, OnceLock};
@@ -11,20 +14,31 @@ use veilid_core::{
     api_startup,
 };
 
+/// Lazily-initialised singleton Veilid API handle.
 static VEILID_API: tokio::sync::OnceCell<VeilidAPI> = tokio::sync::OnceCell::const_new();
+/// Channel sender for Veilid update callbacks.
 static UPDATE_SENDER: OnceLock<mpsc::Sender<VeilidUpdate>> = OnceLock::new();
 
+/// Builds platform-specific Veilid config with appropriate storage directories.
+///
+/// - **WASM**: uses a relative `.veilid` path (browser storage).
+/// - **iOS/Android**: `$HOME/Documents/.veilid`.
+/// - **Desktop**: platform-conventional app-data path (e.g. `~/Library/Application Support/`).
 fn create_config() -> VeilidConfig {
+    // WASM: all paths are relative; Veilid's WASM layer handles them.
     #[cfg(target_arch = "wasm32")]
     let base_dir = ".veilid".to_string();
+    // Native: resolve a platform-appropriate base directory.
     #[cfg(not(target_arch = "wasm32"))]
     let base_dir = {
+        // Mobile: store under Documents for sandbox compatibility.
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             std::env::var("HOME")
                 .map(|h| format!("{}/Documents/.veilid", h))
                 .unwrap_or_else(|_| "./.veilid".to_string())
         }
+        // Desktop: prefer APPDATA (Windows) → HOME/Library (macOS) → fallback.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             let project_name = "com.oo";
@@ -65,12 +79,14 @@ fn create_config() -> VeilidConfig {
     }
 }
 
+/// Forwards Veilid updates to the processing task via the mpsc channel.
 fn update_callback(update: VeilidUpdate) {
     if let Some(sender) = UPDATE_SENDER.get() {
         let _ = sender.try_send(update);
     }
 }
 
+/// Drains the update channel, logging network stats in debug builds.
 async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
     while let Some(update) = receiver.recv().await {
         #[cfg(debug_assertions)]
@@ -82,7 +98,7 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
                     msg.peers.len(),
                     msg.bps_up,
                     msg.bps_down
-                )
+                );
             }
             _ => {}
         }
@@ -91,6 +107,10 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
     }
 }
 
+/// Returns the lazily-initialized Veilid API, starting the node on first call.
+///
+/// On native targets the startup runs in a `tokio::spawn` to avoid blocking
+/// the Dioxus event loop; on WASM it runs inline via `dioxus::prelude::spawn`.
 pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
     VEILID_API
         .get_or_try_init(|| async {
@@ -119,6 +139,7 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
         .await
 }
 
+/// Gracefully shuts down the Veilid node if it was started.
 pub async fn veilid_shutdown() -> VeilidAPIResult<()> {
     if let Some(api) = VEILID_API.get() {
         api.clone().shutdown().await;

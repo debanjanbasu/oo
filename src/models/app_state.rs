@@ -1,3 +1,6 @@
+//! Persisted UI state (nav bar order and last active route) serialised to
+//! Veilid's table store via Cap'n Proto.
+
 use crate::{
     helpers::capnp::{pack, unpack},
     models::generated::app_state_capnp,
@@ -11,13 +14,20 @@ const APP_STATE_TABLE: &str = "oo_app_state";
 const APP_STATE_COLS: u32 = 1;
 const COL_STATE: u32 = 0;
 
+/// Application-level UI state persisted per user.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppState {
+    /// User-reordered navigation bar items.
     pub nav_bar_items: Vec<NavItemData>,
+    /// Route the user was last viewing, restored on next session.
     pub last_active_route: String,
 }
 
 impl AppState {
+    /// Loads persisted state and reconciles it with the canonical nav items.
+    ///
+    /// Reconciliation preserves the user's saved order while ensuring any newly
+    /// added canonical items are appended (and duplicates are removed).
     pub async fn hydrate(username: &str, canonical_items: &[NavItemData]) -> Result<Self> {
         let bytes = table_store::load_opt(
             APP_STATE_TABLE,
@@ -53,6 +63,7 @@ impl AppState {
                     .to_string();
                 Ok((db_items, last_active_route))
             })?;
+        // Reconcile: keep saved order, de-duplicate, then append any new canonical items.
         let mut seen = HashSet::new();
         let mut reconciled: Vec<NavItemData> = raw_items
             .into_iter()
@@ -69,6 +80,7 @@ impl AppState {
         })
     }
 
+    /// Serializes and writes the current state to the Veilid table store.
     pub async fn persist(&self, username: &str) -> Result<()> {
         let buf = self.to_capnp()?;
         table_store::store(

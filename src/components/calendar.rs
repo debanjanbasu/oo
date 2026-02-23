@@ -1,5 +1,8 @@
+//! Calendar page placeholder.
+
 use dioxus::prelude::*;
 
+/// Placeholder page for the calendar feature.
 #[component]
 pub fn Calendar() -> Element {
     rsx! {

@@ -1,8 +1,13 @@
+//! Main app navigation layout with a bottom dock, drag-and-drop reorder,
+//! and a hidden-checkbox popup for overflow items.
+
 use crate::{APP_STATE, USER, router::Route, router::nav_item::NavItemData};
 use dioxus::prelude::*;
 
+/// Maximum number of items shown directly in the dock; extras go into a "More" popup.
 const DOCK_ITEMS_COUNT: usize = 4;
 
+/// Splits nav items into dock-visible and overflow groups.
 const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[NavItemData]) {
     if nav_bar_items.len() > DOCK_ITEMS_COUNT {
         nav_bar_items.split_at(DOCK_ITEMS_COUNT)
@@ -11,6 +16,11 @@ const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[Na
     }
 }
 
+/// A single draggable navigation link.
+///
+/// Drag-and-drop reorder: `ondragstart` captures the dragged item into a shared
+/// signal, `ondragover` swaps positions in `APP_STATE.nav_bar_items` when the
+/// cursor enters a different item, and `ondrop`/`ondragend` clear the dragging flag.
 #[component]
 fn NavItem(
     nav_item_data: NavItemData,
@@ -44,17 +54,15 @@ fn NavItem(
                             .position(|item| item == &nav_item_data);
                         drag_pos.zip(drop_pos)
                     };
-                    if let Some((drag_pos, drop_pos)) = positions {
-                        if drag_pos != drop_pos {
-                            APP_STATE.write().nav_bar_items.swap(drag_pos, drop_pos);
-                            dirty.set(true);
-                        }
+                    if let Some((drag_pos, drop_pos)) = positions
+                        && drag_pos != drop_pos
+                    {
+                        APP_STATE.write().nav_bar_items.swap(drag_pos, drop_pos);
+                        dirty.set(true);
                     }
                     e.prevent_default();
                 }
             },
-            ondrop: move | _ | is_dragging
-                    .set(false),
             ondragend: move |_| is_dragging.set(false),
             Link {
                 draggable: false,
@@ -68,12 +76,14 @@ fn NavItem(
     }
 }
 
+/// Root layout wrapping all authenticated routes with a responsive dock nav.
 #[component]
 pub fn NavLayout() -> Element {
     let dragging = use_signal(NavItemData::default);
     let mut dirty = use_signal(bool::default);
     let is_dragging = use_signal(bool::default);
 
+    // Persist last active route whenever navigation changes.
     let current_route: Route = use_route();
     use_effect(move || {
         let path = current_route.to_string();
@@ -91,6 +101,7 @@ pub fn NavLayout() -> Element {
         }
     });
 
+    // Persist nav bar order after drag-and-drop reorder completes.
     use_effect(move || {
         if !dirty() {
             return;
@@ -111,22 +122,29 @@ pub fn NavLayout() -> Element {
 
     rsx! {
         div { class: "flex flex-col h-screen landscape:flex-row",
+            // Hidden checkbox tracks drag state; CSS uses #nav-drag-toggle:checked
+            // to apply visual feedback (e.g. opacity changes) during reorder.
             input {
                 id: "nav-drag-toggle",
                 r#type: "checkbox",
                 class: "hidden",
                 checked: is_dragging(),
             }
+            // Hidden checkbox for the "More" popup. A <label for="show-more-toggle">
+            // toggles it; `peer-checked:` classes on siblings control visibility
+            // of the overflow panel and its backdrop, all without Rust signals.
             input {
                 id: "show-more-toggle",
                 r#type: "checkbox",
                 class: "peer hidden",
             }
             {has_more.then(|| rsx! {
+                // Backdrop: invisible by default, becomes visible + pointer-active via peer-checked.
                 label {
                     r#for: "show-more-toggle",
                     class: "fixed inset-0 z-1 bg-black/0 cursor-default opacity-0 invisible peer-checked:opacity-100 peer-checked:visible pointer-events-none peer-checked:pointer-events-auto transition-opacity duration-100",
                 }
+                // Overflow panel: slides up from below the dock via peer-checked:translate-y-0.
                 div { class: "fixed left-1/2 -translate-x-1/2 bottom-16 landscape:bottom-0 w-full landscape:w-sm z-2 pointer-events-none transition-transform duration-100 opacity-0 invisible translate-y-full peer-checked:opacity-100 peer-checked:visible peer-checked:translate-y-0 rounded-t-2xl border-2 border-dotted border-b-0 border-base-content pt-2 bg-base-100",
                     div { class: "dock grid grid-cols-5 auto-rows-[3.5rem] gap-2 w-full pointer-events-auto",
                         {more_items.iter().map(|item| rsx! {
@@ -141,6 +159,7 @@ pub fn NavLayout() -> Element {
                     }
                 }
             })}
+            // Primary dock: portrait=bottom, landscape=left sidebar.
             div { class: "dock z-3 order-last landscape:order-first landscape:absolute landscape:top-0 landscape:left-0 landscape:h-full landscape:w-16 landscape:flex landscape:flex-col",
                 {dock_items.iter().map(|item| rsx! {
                     NavItem {

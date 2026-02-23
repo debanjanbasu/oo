@@ -1,8 +1,12 @@
+//! Global error toast rendered by the root `ErrorBoundary`.
+
 use dioxus::prelude::*;
 
+/// Displays a dismissible error alert that slides in from the top.
 #[component]
 pub fn ErrorToast(error: ErrorContext) -> Element {
     rsx! {
+        // Top-center on mobile, top-right on sm+; slides down with a motion preset animation.
         div { class: "toast toast-top toast-center sm:toast-end z-100 max-w-md p-4 motion-preset-slide-down motion-duration-500",
             div { class: "alert alert-error alert-horizontal shadow-lg",
                 span { class: "icon-[line-md--alert-circle-twotone-loop] text-2xl" }

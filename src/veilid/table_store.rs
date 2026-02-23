@@ -1,3 +1,5 @@
+//! Thin wrappers around Veilid's `TableDB` for key-value persistence.
+
 use crate::veilid::veilid_core::get_veilid_api;
 use anyhow::Result;
 use veilid_core::TableDB;
@@ -7,6 +9,7 @@ async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
     Ok(api.table_store()?.open(table_name, column_count).await?)
 }
 
+/// Writes `value` under `key` in the specified table and column.
 pub async fn store(
     table_name: &str,
     column_count: u32,
@@ -21,6 +24,7 @@ pub async fn store(
     Ok(())
 }
 
+/// Loads a value by key, returning `None` if the key does not exist.
 pub async fn load_opt(
     table_name: &str,
     column_count: u32,
@@ -33,6 +37,7 @@ pub async fn load_opt(
         .await?)
 }
 
+/// Returns all keys stored in the given table column.
 pub async fn keys(table_name: &str, column_count: u32, column: u32) -> Result<Vec<Vec<u8>>> {
     Ok(open_table(table_name, column_count)
         .await?

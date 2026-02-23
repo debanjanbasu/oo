@@ -1,3 +1,5 @@
+//! UI component modules. Each sub-module is a Dioxus page or reusable widget.
+
 mod ai;
 mod calendar;
 mod calls;

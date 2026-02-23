@@ -1,3 +1,5 @@
+//! Route enum definitions for auth, onboarding, and main app flows.
+
 use crate::{
     components::{
         Ai, Calendar, Calls, Chat, LoginSignup, PageNotFound, PostRegister, Settings, Totp,
@@ -6,6 +8,7 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+/// Routes available before the user is authenticated.
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum AuthRoute {
@@ -14,6 +17,7 @@ pub enum AuthRoute {
     LoginSignup,
 }
 
+/// Routes shown during post-registration onboarding.
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum OnboardingRoute {
@@ -22,6 +26,7 @@ pub enum OnboardingRoute {
     PostRegister,
 }
 
+/// Main application routes, wrapped in `NavLayout` for the dock navigation.
 #[derive(Routable, Clone, Default, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum Route {

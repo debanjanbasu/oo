@@ -1,3 +1,5 @@
+//! Routing definitions, navigation layout, and nav-item data.
+
 pub mod nav_item;
 mod nav_layout;
 mod routes;

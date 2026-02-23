@@ -1,8 +1,13 @@
+//! Application-level pepper for password hashing, injected at compile time via
+//! the `OO_APP_PEPPER` environment variable.
+
 use anyhow::{Result, bail};
 use std::sync::OnceLock;
 
+/// Lazily initialized compile-time pepper for Veilid's `hash_password`.
 static APP_PEPPER: OnceLock<&'static [u8]> = OnceLock::new();
 
+/// Returns the application pepper bytes, or an error if `OO_APP_PEPPER` was not set at build time.
 pub fn app_pepper() -> Result<&'static [u8]> {
     if let Some(pepper) = APP_PEPPER.get() {
         return Ok(*pepper);

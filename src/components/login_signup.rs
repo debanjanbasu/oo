@@ -1,3 +1,6 @@
+//! Login and signup page. Uses a reactive auto-login pattern: credential
+//! validation triggers automatically whenever the username/password signals change.
+
 use crate::{
     USER,
     helpers::login_signup::{validate_password, validate_username},
@@ -6,13 +9,21 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+/// Result of a credential check against the local Veilid store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AuthStatus {
+    /// Username not found in the local store.
     NotFound,
+    /// Password did not match (keypair decryption failed).
     Incorrect,
+    /// Unexpected error during authentication.
     Error(String),
 }
 
+/// Combined login / signup form.
+///
+/// As the user types, a `use_effect` reactively calls `check_credentials`.
+/// If the user is not found, a "create" button appears to register locally.
 #[component]
 pub fn LoginSignup() -> Element {
     let nav = use_navigator();
@@ -22,6 +33,7 @@ pub fn LoginSignup() -> Element {
     let mut status = use_signal(|| None::<AuthStatus>);
     let mut creating = use_signal(|| false);
 
+    // Redirect away if the user is already authenticated (e.g. browser back-nav).
     use_effect(move || {
         if let Some(ref user) = *USER.read() {
             if user.needs_onboarding() {
@@ -37,6 +49,9 @@ pub fn LoginSignup() -> Element {
     });
     let show_create = use_memo(move || matches!(*status.read(), Some(AuthStatus::NotFound)));
 
+    // Reactive auto-login: whenever username or password changes (and both are
+    // valid), spawn a credential check. Stale results are discarded by comparing
+    // current signal values against the captured snapshot.
     use_effect(move || {
         if !is_valid() {
             status.set(None);
@@ -47,6 +62,7 @@ pub fn LoginSignup() -> Element {
         let remember = *remember_me.peek();
         status.set(None);
         spawn(async move {
+            // Skip if signals changed while this task was queued.
             if username.peek().as_str() != u || password.peek().as_str() != p {
                 return;
             }
