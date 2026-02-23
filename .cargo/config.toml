@@ -1,2 +1,53 @@
 [build]
-rustflags = ["--cfg", "tokio_unstable"]
+rustflags = [
+    "--cfg", "tokio_unstable",
+    "-Zthreads=32",
+    "-Zvirtual-function-elimination",
+    "-Zlocation-detail=none",
+    "-Zfmt-debug=none",
+    "-Zunstable-options", "-Cpanic=immediate-abort",
+]
+
+# ──────────────────────────────────────────────────────────────────
+# build-std: rebuild core/alloc/std from source with
+# panic_immediate_abort — strips all panic formatting strings.
+# Requires: `rustup component add rust-src`
+# WARNING: panic messages become "panic in a function that cannot
+# unwind" with zero context.
+# ──────────────────────────────────────────────────────────────────
+[unstable]
+build-std = ["std", "panic_abort", "core", "alloc"]
+
+# Per-target WASM features.
+# Cannot use +atomics: veilid doesn't support them yet (requires COEP).
+# Cannot use +wide-arithmetic: walrus/wasm-bindgen can't parse the opcodes yet.
+# Cannot use +gc: Rust manages its own memory; wasm GC is for managed-language runtimes.
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-C", "target-feature=+bulk-memory,+bulk-memory-opt,+crt-static,+exception-handling,+extended-const,+fp16,+multimemory,+multivalue,+mutable-globals,+nontrapping-fptoint,+reference-types,+relaxed-simd,+sign-ext,+simd128,+tail-call",
+    "-C", "panic=abort",
+]
+
+# Apple Silicon: enable all M1+ SIMD/crypto features.
+# Regenerate with: rustc --print cfg -C target-cpu=apple-m1 | grep feature | cut -d'"' -f2 | sed 's/^/+/' | paste -sd, - | sed 's/^/target-feature=/'
+[target.aarch64-apple-darwin]
+rustflags = [
+    "-C", "target-feature=+aes,+crc,+dit,+dotprod,+dpb,+dpb2,+fcma,+fhm,+flagm,+fp16,+frintts,+jsconv,+lor,+lse,+neon,+paca,+pacg,+pan,+pmuv3,+ras,+rcpc,+rcpc2,+rdm,+sb,+sha2,+sha3,+ssbs,+vh",
+    "-C", "panic=abort",
+]
+
+# iOS Simulator
+[target.aarch64-apple-ios-sim]
+rustflags = ["-C", "panic=abort"]
+
+# Linux x86_64: baseline x86-64-v3 (Haswell+, AVX2/BMI2/FMA).
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "panic=abort"]
+
+# Linux aarch64: use native CPU features.
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=native", "-C", "panic=abort"]
+
+# Windows x86_64: baseline x86-64-v3.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "panic=abort"]

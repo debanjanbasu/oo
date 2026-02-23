@@ -55,3 +55,20 @@ default = ["mobile"]
 web = ["dioxus/web", "veilid-core/default-wasm"]
 desktop = ["dioxus/desktop", "veilid-core/default-tokio"]
 mobile = ["dioxus/mobile", "veilid-core/default-tokio"]
+
+[profile.dev]
+opt-level = 1
+panic = "abort"
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+incremental = false
+overflow-checks = false

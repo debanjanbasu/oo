@@ -34,3 +34,9 @@ script = []
 # Javascript code file
 # serve: [dev-server] only
 script = []
+
+# WASM binary optimizer (runs on `dx build --release`).
+# Requires wasm-opt: `cargo install wasm-opt` or via binaryen.
+[web.wasm_opt]
+level = "s"
+extra_flags = ["--all-features", "--closed-world"]
