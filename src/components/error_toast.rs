@@ -15,7 +15,7 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
                 span { class: "icon-[line-md--alert-circle-twotone-loop] text-2xl", "aria-hidden": "true" }
                 div {
                     h3 { class: "font-bold text-sm", "Application Error" }
-                    div { class: "text-xs opacity-90 wrap-break-word",
+                    div { class: "text-xs wrap-break-word",
                         if let Some(err) = error.error() {
                             "{err}"
                         }

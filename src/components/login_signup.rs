@@ -93,11 +93,11 @@ pub fn LoginSignup() -> Element {
 
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
-            fieldset { class: "fieldset w-full max-w-xs gap-2",
+            fieldset { class: "fieldset w-full max-w-xs gap-2 text-sm",
                 div {
                     label { class: "input validator",
                         span {
-                            class: "icon-[line-md--person-twotone] opacity-70",
+                            class: "icon-[line-md--person-twotone]",
                             "aria-hidden": "true",
                         }
                         input {
@@ -110,7 +110,7 @@ pub fn LoginSignup() -> Element {
                             minlength: 3,
                             maxlength: 256,
                             oninput: move | ev
-                                                                                                                                                                                                                                                                                                                                                                                    | username.set(ev.value()),
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | username.set(ev.value()),
                         }
                     }
                     p { class: "validator-hint", "3-256 characters" }
@@ -118,7 +118,7 @@ pub fn LoginSignup() -> Element {
                 div { class: "join w-full",
                     label { class: "input validator join-item grow",
                         span {
-                            class: "icon-[line-md--security-twotone] opacity-70",
+                            class: "icon-[line-md--security-twotone]",
                             "aria-hidden": "true",
                         }
                         input {
@@ -165,7 +165,7 @@ pub fn LoginSignup() -> Element {
                     "8-256 characters, including 0-9, a-z, A-Z, & [!@#$%^&*()_+-]"
                 }
                 if is_valid() {
-                    label { class: "flex items-center gap-4 cursor-pointer justify-center text-sm my-2",
+                    label { class: "flex items-center gap-4 cursor-pointer justify-center my-4",
                         input {
                             r#type: "checkbox",
                             class: "checkbox checkbox-primary",
@@ -176,19 +176,11 @@ pub fn LoginSignup() -> Element {
                         "Remember on this device"
                     }
                 }
-                div {
-                    class: "text-sm opacity-80 min-h-5 text-center",
-                    "aria-live": "polite",
+                div { class: "min-h-5 text-center", "aria-live": "polite",
                     match &*status.read() {
-                        None => rsx! {
-                            span { "" }
-                        },
-                        Some(AuthStatus::NotFound) => rsx! {
-                            span { "No local user found. You should create one." }
-                        },
-                        Some(AuthStatus::Incorrect) => rsx! {
-                            span { "Credentials don't match." }
-                        },
+                        None => rsx! {},
+                        Some(AuthStatus::NotFound) => rsx! { "No local user found. You should create one." },
+                        Some(AuthStatus::Incorrect) => rsx! { "Credentials don't match." },
                         Some(AuthStatus::Error(err)) => rsx! {
                             span { class: "text-error", "{err}" }
                         },

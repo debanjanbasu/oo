@@ -46,7 +46,7 @@ pub fn PostRegister() -> Element {
             div { class: "grid min-h-dvh place-items-center p-4",
                 div { class: "prose text-center",
                     h2 { "No user session" }
-                    p { class: "opacity-70", "Return to the login screen." }
+                    p { "Return to the login screen." }
                 }
             }
         };
@@ -83,7 +83,7 @@ pub fn PostRegister() -> Element {
             div { class: "w-full max-w-md",
                 div { class: "prose text-center mb-6",
                     h1 { "Finish Setup" }
-                    p { class: "opacity-70",
+                    p {
                         "Welcome, "
                         strong { "{username}" }
                     }

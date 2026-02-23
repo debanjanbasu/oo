@@ -7202,7 +7202,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 [[package]]
 name = "veilid-core"
 version = "0.5.2"
-source = "git+https://gitlab.com/veilid/veilid.git#1852f6985544f67d967944b90cada726387253dc"
+source = "git+https://gitlab.com/veilid/veilid.git#290a16b882b3c0a5d0cb2e0400a22ec82234e1ee"
 dependencies = [
  "arc-swap",
  "argon2",
@@ -7303,7 +7303,7 @@ dependencies = [
 [[package]]
 name = "veilid-tools"
 version = "0.5.2"
-source = "git+https://gitlab.com/veilid/veilid.git#1852f6985544f67d967944b90cada726387253dc"
+source = "git+https://gitlab.com/veilid/veilid.git#290a16b882b3c0a5d0cb2e0400a22ec82234e1ee"
 dependencies = [
  "android_logger 0.13.3",
  "async-io",
