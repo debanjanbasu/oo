@@ -2,10 +2,10 @@
 //! validation triggers automatically whenever the username/password signals change.
 
 use crate::{
-    USER,
     helpers::login_signup::{validate_password, validate_username},
     models::user::{self, CredentialCheck},
     router::{OnboardingRoute, Route},
+    admit_user, USER,
 };
 use dioxus::prelude::*;
 
@@ -67,13 +67,7 @@ pub fn LoginSignup() -> Element {
             }
             match user::check_credentials(&u, &p, remember).await {
                 Ok((CredentialCheck::Success, Some(user))) => {
-                    let needs_onboarding = user.needs_onboarding();
-                    USER.with_mut(|state| *state = Some(user));
-                    if needs_onboarding {
-                        let _ = nav.replace(OnboardingRoute::PostRegister);
-                    } else {
-                        let _ = nav.replace(Route::default());
-                    }
+                    admit_user(user);
                 }
                 Ok((CredentialCheck::NotFound, _)) => {
                     status.set(Some(AuthStatus::NotFound));
@@ -109,8 +103,7 @@ pub fn LoginSignup() -> Element {
                             required: true,
                             minlength: 3,
                             maxlength: 256,
-                            oninput: move | ev
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | username.set(ev.value()),
+                            oninput: move |ev| username.set(ev.value()),
                         }
                     }
                     p { class: "validator-hint", "3-256 characters" }
@@ -144,13 +137,7 @@ pub fn LoginSignup() -> Element {
                                 let remember = remember_me();
                                 async move {
                                     let user = user::signup(&u, &p, remember).await?;
-                                    let needs_onboarding = user.needs_onboarding();
                                     USER.with_mut(|state| *state = Some(user));
-                                    if needs_onboarding {
-                                        let _ = nav.replace(OnboardingRoute::PostRegister);
-                                    } else {
-                                        let _ = nav.replace(Route::default());
-                                    }
                                     Ok(())
                                 }
                             },

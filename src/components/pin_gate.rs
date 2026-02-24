@@ -1,0 +1,63 @@
+//! PIN verification gate. Shown after successful credential check when
+//! biometric authentication is unavailable or not enabled.
+
+use crate::{PENDING_USER, USER};
+use dioxus::prelude::*;
+
+/// Prompts the user for their PIN before granting full access.
+#[component]
+pub fn PinGate() -> Element {
+    let mut pin = use_signal(String::new);
+    let mut error = use_signal(|| false);
+
+    // Reactive: verify PIN as the user types, just like login auto-checks credentials.
+    use_effect(move || {
+        let value = pin.read();
+        if value.len() < 6 {
+            return;
+        }
+        let Some(user) = PENDING_USER.with(Clone::clone) else {
+            return;
+        };
+        if *value == user.pin() {
+            drop(value);
+            PENDING_USER.with_mut(|p| *p = None);
+            USER.with_mut(|u| *u = Some(user));
+        } else {
+            error.set(true);
+        }
+    });
+
+    rsx! {
+        div { class: "grid min-h-dvh place-items-center p-4",
+            fieldset { class: "fieldset w-full max-w-xs gap-2 text-sm",
+                div {
+                    label { class: "input validator w-full",
+                        span {
+                            class: "icon-[line-md--hash-small]",
+                            "aria-hidden": "true",
+                        }
+                        input {
+                            r#type: "password",
+                            inputmode: "numeric",
+                            "aria-label": "PIN",
+                            placeholder: "PIN",
+                            value: pin,
+                            required: true,
+                            pattern: "[0-9]{{6,}}",
+                            autofocus: true,
+                            oninput: move |ev| pin.set(ev.value()),
+                        }
+                    }
+                    p { class: "validator-hint",
+                        if error() {
+                            span { class: "text-error", "Incorrect PIN" }
+                        } else {
+                            "6 or more digits"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -7,7 +7,8 @@ mod models;
 mod router;
 mod veilid;
 use crate::{
-    components::ErrorToast,
+    components::{ErrorToast, PinGate},
+    helpers::biometric,
     models::{app_state::AppState, user::User},
     router::nav_item::NAV_ITEMS,
     router::{AuthRoute, OnboardingRoute, Route},
@@ -23,10 +24,33 @@ const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 /// Persisted UI state (nav bar order, last active route) for the logged-in user.
 static APP_STATE: GlobalSignal<AppState> = Signal::global(AppState::default);
+/// User authenticated by credentials but awaiting PIN verification.
+static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 
 fn main() {
     let _ = dioxus::logger::init(Level::INFO);
     dioxus::launch(App);
+}
+
+/// Attempts biometric verification if enabled and available.
+/// Returns `true` (user verified) or `false` (needs PIN gate).
+/// Users without a PIN or still onboarding skip second-factor entirely.
+fn try_biometric(user: &User) -> bool {
+    if user.pin().is_empty() || user.needs_onboarding() {
+        return true;
+    }
+    user.biometrics_enabled()
+        && biometric::can_check()
+        && biometric::authenticate_user("Verify your identity")
+}
+
+/// Routes a credential-verified user through second-factor (biometric or PIN gate).
+fn admit_user(user: User) {
+    if try_biometric(&user) {
+        USER.with_mut(|state| *state = Some(user));
+    } else {
+        PENDING_USER.with_mut(|p| *p = Some(user));
+    }
 }
 
 #[component]
@@ -35,11 +59,14 @@ fn App() -> Element {
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
         let _ = get_veilid_api().await;
-        let user = crate::models::user::hydrate_remembered_user()
+        let Some(user) = crate::models::user::hydrate_remembered_user()
             .await
             .ok()
-            .flatten();
-        USER.with_mut(|state| *state = user);
+            .flatten()
+        else {
+            return;
+        };
+        admit_user(user);
     });
 
     // Reactive: hydrate APP_STATE whenever USER changes (covers auto-login,
@@ -88,22 +115,17 @@ fn App() -> Element {
             handle_error: move |error: ErrorContext| rsx! {
                 ErrorToast { error }
             },
-            {
-                if hydration.read().is_none() {
-                    None
+            if hydration.read().is_some() {
+                if PENDING_USER.read().is_some() {
+                    PinGate {}
+                } else if let Some(ref user) = *USER.read() {
+                    if user.needs_onboarding() {
+                        Router::<OnboardingRoute> {}
+                    } else {
+                        Router::<Route> {}
+                    }
                 } else {
-                    Some(
-                        USER.read().as_ref().map_or_else(
-                            || rsx! { Router::<AuthRoute> {} },
-                            |user| {
-                                if user.needs_onboarding() {
-                                    rsx! { Router::<OnboardingRoute> {} }
-                                } else {
-                                    rsx! { Router::<Route> {} }
-                                }
-                            },
-                        ),
-                    )
+                    Router::<AuthRoute> {}
                 }
             }
         }

@@ -2,6 +2,12 @@ You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer the l
 
 Provide concise code examples with detailed descriptions
 
+# Development Environment
+
+* `dx serve` is always running in the background. **Never** run `dx serve`, `dx build`, or any Dioxus CLI serve/build commands.
+* Use `cargo check` / `cargo clippy` for build verification.
+* Use `swift build` in `native/apple/` to verify Swift changes.
+
 # Rust Coding Standards
 
 * Hoist all `use` statements to the top of the file. No nested full paths (e.g., `std::mem::replace` or `crate::foo::bar()`) allowed inside functions or components.

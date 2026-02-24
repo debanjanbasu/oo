@@ -4632,6 +4632,7 @@ dependencies = [
  "dioxus",
  "getrandom 0.4.1",
  "gloo-timers 0.3.0",
+ "manganis",
  "rand 0.10.0",
  "recapn",
  "recapnc",

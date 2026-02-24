@@ -9,5 +9,7 @@
         <string>_veilid._udp</string>
         <string>_veilid._tcp</string>
     </array>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Authenticate with Face ID to unlock your account.</string>
 </dict>
 </plist>

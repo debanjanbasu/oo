@@ -20,6 +20,7 @@ keywords = [
 dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
     "router",
 ] }
+manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
 veilid-core = { git = "https://gitlab.com/veilid/veilid.git", default-features = false }
 rand = { version = "0.10", features = ["simd_support"] }
 recapn = { git = "https://github.com/cloudflare/recapn" }

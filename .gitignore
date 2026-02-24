@@ -16,3 +16,8 @@
 .env
 .env.local
 .env.*.local
+
+# Native plugin build artifacts
+native/apple/.build/
+native/android/build/
+native/android/.gradle/

@@ -20,7 +20,7 @@ pub fn input_to_yyyymmdd(value: &str) -> Option<i32> {
     digits.parse::<i32>().ok()
 }
 
-/// Validate that a PIN is exactly 6 ASCII digits.
+/// Validate that a PIN is 6 or more ASCII digits.
 pub fn validate_pin(pin: &str) -> bool {
-    pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit())
+    pin.len() >= 6 && pin.chars().all(|c| c.is_ascii_digit())
 }

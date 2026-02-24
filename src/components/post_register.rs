@@ -4,7 +4,7 @@
 
 use crate::{
     helpers::{
-        biometric::MockBiometricService,
+        biometric,
         post_register::{input_to_yyyymmdd, validate_pin, yyyymmdd_to_input},
     },
     models::user,
@@ -210,33 +210,31 @@ pub fn PostRegister() -> Element {
                         }
                         div { class: "collapse-content text-sm",
                             p { class: "mb-3",
-                                "Create a 6-digit PIN for secure access to your account."
+                                "Create a PIN (6 or more digits) for secure access to your account."
                             }
                             label { class: "input validator w-full",
                                 input {
                                     r#type: "password",
                                     inputmode: "numeric",
-                                    "aria-label": "6-digit PIN",
-                                    maxlength: 6,
+                                    "aria-label": "PIN",
                                     value: pin,
                                     required: true,
-                                    pattern: "[0-9]{6}",
-                                    oninput: move
-                                            | ev | pin.set(ev.value()),
+                                    pattern: "[0-9]{{6,}}",
+                                    oninput: move |ev| pin.set(ev.value()),
                                 }
                             }
                             p { class: "validator-hint mt-1",
                                 if pin.read().is_empty() {
                                     "Required"
                                 } else if !validate_pin(&pin.read()) {
-                                    "Must be 6 digits"
+                                    "At least 6 digits"
                                 } else {
                                     ""
                                 }
                             }
                         }
                     }
-                    if MockBiometricService::can_check() {
+                    if biometric::can_check() {
                         div { class: "collapse collapse-arrow join-item border border-base-300",
                             input {
                                 r#type: "radio",
