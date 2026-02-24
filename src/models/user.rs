@@ -14,8 +14,19 @@ use crate::{
     veilid::veilid_core::get_veilid_api,
 };
 use anyhow::{Context, Result, bail};
-use std::{mem, str::FromStr};
-use veilid_core::{KeyPair, Nonce, VALID_CRYPTO_KINDS, VeilidAPIError};
+use std::{mem, str, str::FromStr};
+use veilid_core::{KeyPair, Nonce, VALID_CRYPTO_KINDS};
+
+/// Obtains the default async crypto system from Veilid.
+/// Binds the `Crypto` owner so the returned guard lives long enough.
+macro_rules! crypto {
+    ($binding:ident) => {
+        let $binding = get_veilid_api().await?.crypto()?;
+        let $binding = $binding
+            .get_async(VALID_CRYPTO_KINDS[0])
+            .context("no supported crypto kind")?;
+    };
+}
 
 /// Internal helpers for reading/writing user rows in Veilid's table store.
 mod store {
@@ -26,6 +37,11 @@ mod store {
     const USER_TABLE_COLS: u32 = 2;
     const COL_USER: u32 = 0;
     const COL_PASSWORD_HASH: u32 = 1;
+
+    const SESSION_TABLE: &str = "oo_session";
+    const SESSION_TABLE_COLS: u32 = 1;
+    const SESSION_COL: u32 = 0;
+    const LAST_ACTIVE_KEY: &[u8] = b"last_active";
 
     const fn key(username: &str) -> &[u8] {
         username.as_bytes()
@@ -41,14 +57,6 @@ mod store {
 
     pub async fn store_user_bytes(username: &str, bytes: &[u8]) -> Result<()> {
         table_store::store(USER_TABLE, USER_TABLE_COLS, COL_USER, key(username), bytes).await
-    }
-
-    pub async fn first_remembered_username() -> Result<Option<String>> {
-        let keys = table_store::keys(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH).await?;
-        let Some(username_bytes) = keys.first() else {
-            return Ok(None);
-        };
-        Ok(Some(String::from_utf8(username_bytes.clone())?))
     }
 
     pub async fn load_password_hash_opt(username: &str) -> Result<Option<Vec<u8>>> {
@@ -74,6 +82,35 @@ mod store {
 
     pub async fn delete_password_hash(username: &str) -> Result<()> {
         table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, key(username)).await
+    }
+
+    pub async fn store_last_active(username: &str) -> Result<()> {
+        table_store::store(
+            SESSION_TABLE,
+            SESSION_TABLE_COLS,
+            SESSION_COL,
+            LAST_ACTIVE_KEY,
+            key(username),
+        )
+        .await
+    }
+
+    pub async fn load_last_active() -> Result<Option<String>> {
+        let Some(bytes) = table_store::load_opt(
+            SESSION_TABLE,
+            SESSION_TABLE_COLS,
+            SESSION_COL,
+            LAST_ACTIVE_KEY,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(String::from_utf8(bytes)?))
+    }
+
+    pub async fn clear_last_active() -> Result<()> {
+        table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await
     }
 }
 
@@ -164,24 +201,6 @@ pub enum CredentialCheck {
     NotFound,
 }
 
-/// Internal error type distinguishing "wrong password" from other failures.
-enum LoginAttemptError {
-    Incorrect,
-    Other(anyhow::Error),
-}
-
-impl From<anyhow::Error> for LoginAttemptError {
-    fn from(value: anyhow::Error) -> Self {
-        Self::Other(value)
-    }
-}
-
-impl From<VeilidAPIError> for LoginAttemptError {
-    fn from(value: VeilidAPIError) -> Self {
-        Self::Other(anyhow::Error::new(value))
-    }
-}
-
 async fn load_user_opt(username: &str) -> Result<Option<User>> {
     let Some(bytes) = store::load_user_bytes_opt(username).await? else {
         return Ok(None);
@@ -193,10 +212,16 @@ async fn store_user(user: &User) -> Result<()> {
     store::store_user_bytes(user.username(), &user.to_packed_capnp()?).await
 }
 
+/// Clears the remembered session for the given user (password hash + last-active).
+pub async fn logout(username: &str) {
+    let _ = store::delete_password_hash(username).await;
+    let _ = store::clear_last_active().await;
+}
+
 /// Attempts to auto-login a remembered user by loading a stored password hash.
 pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     store::ensure_initialized().await;
-    let Some(username) = store::first_remembered_username().await? else {
+    let Some(username) = store::load_last_active().await? else {
         return Ok(None);
     };
     let Some(password_hash) = store::load_password_hash_opt(&username).await? else {
@@ -213,22 +238,12 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     if load_user_opt(username).await?.is_some() {
         bail!("User already exists");
     }
-    let api = get_veilid_api().await?;
-    let crypto_api = api.crypto()?;
-    let crypto = crypto_api
-        .get_async(VALID_CRYPTO_KINDS[0])
-        .context("no supported crypto kind")?;
+    crypto!(crypto);
     let pepper = app_pepper()?;
-
-    // Hash the password with the app pepper (Argon2 under the hood).
     let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
-
-    // Generate a fresh keypair; keep the plaintext for the returned User.
     let keypair = crypto.generate_keypair().await;
     let mut keypair_encrypted = keypair.to_string().into_bytes();
     let nonce = crypto.random_nonce().await;
-
-    // Derive a symmetric secret from the password hash + pepper for AEAD encryption.
     let shared_secret = crypto
         .derive_shared_secret(password_hash.as_bytes(), pepper)
         .await?;
@@ -250,6 +265,7 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     if remember_me {
         store::store_password_hash(username, password_hash.as_bytes()).await?;
     }
+    store::store_last_active(username).await?;
     Ok(user)
 }
 
@@ -259,20 +275,14 @@ pub async fn check_credentials(
     password: &str,
     remember_me: bool,
 ) -> Result<(CredentialCheck, Option<User>)> {
-    if load_user_opt(username).await?.is_none() {
-        return Ok((CredentialCheck::NotFound, None));
-    }
-    let api = get_veilid_api().await?;
-    let crypto_api = api.crypto()?;
-    let crypto = crypto_api
-        .get_async(VALID_CRYPTO_KINDS[0])
-        .context("no supported crypto kind")?;
+    crypto!(crypto);
     let pepper = app_pepper()?;
     let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
-    match try_login_with_password_hash(username, password_hash.as_bytes(), remember_me).await {
+    match try_login(username, password_hash.as_bytes(), remember_me).await {
         Ok(user) => Ok((CredentialCheck::Success, Some(user))),
-        Err(LoginAttemptError::Incorrect) => Ok((CredentialCheck::Incorrect, None)),
-        Err(LoginAttemptError::Other(err)) => Err(err),
+        Err(LoginResult::NotFound) => Ok((CredentialCheck::NotFound, None)),
+        Err(LoginResult::Incorrect) => Ok((CredentialCheck::Incorrect, None)),
+        Err(LoginResult::Other(err)) => Err(err),
     }
 }
 
@@ -305,60 +315,78 @@ async fn login_with_password_hash(
     password_hash: &[u8],
     remember_me: bool,
 ) -> Result<User> {
-    try_login_with_password_hash(username, password_hash, remember_me)
+    try_login(username, password_hash, remember_me)
         .await
         .map_err(|err| match err {
-            LoginAttemptError::Incorrect => anyhow::anyhow!("invalid credentials"),
-            LoginAttemptError::Other(err) => err,
+            LoginResult::Incorrect | LoginResult::NotFound => {
+                anyhow::anyhow!("invalid credentials")
+            }
+            LoginResult::Other(err) => err,
         })
+}
+
+/// Internal error type for login attempts.
+enum LoginResult {
+    NotFound,
+    Incorrect,
+    Other(anyhow::Error),
+}
+
+impl From<anyhow::Error> for LoginResult {
+    fn from(value: anyhow::Error) -> Self {
+        Self::Other(value)
+    }
+}
+
+impl From<veilid_core::VeilidAPIError> for LoginResult {
+    fn from(value: veilid_core::VeilidAPIError) -> Self {
+        Self::Other(value.into())
+    }
 }
 
 /// Decrypts the stored keypair using the password hash and AEAD.
 ///
 /// Flow: load user → derive shared secret from password hash + pepper →
 /// AEAD-decrypt the keypair ciphertext → validate the keypair → return user.
-async fn try_login_with_password_hash(
+async fn try_login(
     username: &str,
     password_hash: &[u8],
     remember_me: bool,
-) -> std::result::Result<User, LoginAttemptError> {
-    let mut user = load_user_opt(username).await?.context("user not found")?;
-    // Take ownership of encrypted bytes so User struct is clean for the caller.
+) -> std::result::Result<User, LoginResult> {
+    let Some(mut user) = load_user_opt(username).await? else {
+        return Err(LoginResult::NotFound);
+    };
     let mut encrypted = mem::take(&mut user.keypair_encrypted);
     let nonce_bytes = mem::take(&mut user.nonce);
-    let api = get_veilid_api().await?;
-    let crypto_api = api.crypto()?;
-    let crypto = crypto_api
-        .get_async(VALID_CRYPTO_KINDS[0])
-        .context("no supported crypto kind")?;
+    crypto!(crypto);
     let pepper = app_pepper()?;
     let shared_secret = crypto.derive_shared_secret(password_hash, pepper).await?;
     let nonce = Nonce::new(nonce_bytes.as_slice());
-    // AEAD decryption: if it fails, the password was wrong.
     if crypto
         .decrypt_in_place_aead(&mut encrypted, &nonce, &shared_secret, None)
         .await
         .is_err()
     {
-        return Err(LoginAttemptError::Incorrect);
+        return Err(LoginResult::Incorrect);
     }
-    let Ok(keypair_str) = std::str::from_utf8(&encrypted) else {
-        return Err(LoginAttemptError::Incorrect);
+    let Ok(keypair_str) = str::from_utf8(&encrypted) else {
+        return Err(LoginResult::Incorrect);
     };
     let Ok(keypair) = KeyPair::from_str(keypair_str) else {
-        return Err(LoginAttemptError::Incorrect);
+        return Err(LoginResult::Incorrect);
     };
     if !crypto
         .validate_keypair(&keypair.key(), &keypair.secret())
         .await?
     {
-        return Err(LoginAttemptError::Incorrect);
+        return Err(LoginResult::Incorrect);
     }
     if remember_me {
-        let _ = store::store_password_hash(username, password_hash).await;
+        store::store_password_hash(username, password_hash).await?;
     } else {
-        let _ = store::delete_password_hash(username).await;
+        store::delete_password_hash(username).await?;
     }
+    store::store_last_active(username).await?;
     user.keypair = Some(keypair);
     Ok(user)
 }

@@ -2,10 +2,11 @@
 //! validation triggers automatically whenever the username/password signals change.
 
 use crate::{
-    helpers::login_signup::{validate_password, validate_username},
+    helpers::{
+        auth::admit_user,
+        login_signup::{validate_password, validate_username},
+    },
     models::user::{self, CredentialCheck},
-    router::{OnboardingRoute, Route},
-    admit_user, USER,
 };
 use dioxus::prelude::*;
 
@@ -26,22 +27,10 @@ enum AuthStatus {
 /// If the user is not found, a "create" button appears to register locally.
 #[component]
 pub fn LoginSignup() -> Element {
-    let nav = use_navigator();
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut remember_me = use_signal(|| true);
     let mut status = use_signal(|| None::<AuthStatus>);
-
-    // Redirect away if the user is already authenticated (e.g. browser back-nav).
-    use_effect(move || {
-        if let Some(ref user) = *USER.read() {
-            if user.needs_onboarding() {
-                let _ = nav.replace(OnboardingRoute::PostRegister);
-            } else {
-                let _ = nav.replace(Route::default());
-            }
-        }
-    });
 
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
@@ -61,13 +50,12 @@ pub fn LoginSignup() -> Element {
         let remember = *remember_me.peek();
         status.set(None);
         spawn(async move {
-            // Skip if signals changed while this task was queued.
             if username.peek().as_str() != u || password.peek().as_str() != p {
                 return;
             }
             match user::check_credentials(&u, &p, remember).await {
                 Ok((CredentialCheck::Success, Some(user))) => {
-                    admit_user(user);
+                    admit_user(user).await;
                 }
                 Ok((CredentialCheck::NotFound, _)) => {
                     status.set(Some(AuthStatus::NotFound));
@@ -137,7 +125,7 @@ pub fn LoginSignup() -> Element {
                                 let remember = remember_me();
                                 async move {
                                     let user = user::signup(&u, &p, remember).await?;
-                                    USER.with_mut(|state| *state = Some(user));
+                                    admit_user(user).await;
                                     Ok(())
                                 }
                             },

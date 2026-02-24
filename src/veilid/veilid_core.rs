@@ -3,7 +3,10 @@
 
 #[cfg(debug_assertions)]
 use dioxus::logger::tracing::info;
-use std::sync::{Arc, OnceLock};
+use std::{
+    env,
+    sync::{Arc, OnceLock},
+};
 use tokio::sync::mpsc;
 use veilid_core::{
     VeilidAPI,
@@ -34,7 +37,7 @@ fn create_config() -> VeilidConfig {
         // Mobile: store under Documents for sandbox compatibility.
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
-            std::env::var("HOME")
+            env::var("HOME")
                 .map(|h| format!("{}/Documents/.veilid", h))
                 .unwrap_or_else(|_| "./.veilid".to_string())
         }
@@ -42,9 +45,9 @@ fn create_config() -> VeilidConfig {
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             let project_name = "com.oo";
-            std::env::var("APPDATA").map_or_else(
+            env::var("APPDATA").map_or_else(
                 |_| {
-                    std::env::var("HOME")
+                    env::var("HOME")
                             .map_or_else(
                                 |_| "./.veilid".to_string(),
                                 |home| {

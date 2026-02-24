@@ -50,11 +50,3 @@ pub async fn delete(
         .await?;
     Ok(())
 }
-
-/// Returns all keys stored in the given table column.
-pub async fn keys(table_name: &str, column_count: u32, column: u32) -> Result<Vec<Vec<u8>>> {
-    Ok(open_table(table_name, column_count)
-        .await?
-        .get_keys(column)
-        .await?)
-}

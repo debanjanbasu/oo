@@ -8,13 +8,13 @@ mod router;
 mod veilid;
 use crate::{
     components::{ErrorToast, PinGate},
-    helpers::biometric,
-    models::{app_state::AppState, user::User},
+    helpers::auth::admit_user,
+    models::{app_state::AppState, user, user::User},
     router::nav_item::NAV_ITEMS,
     router::{AuthRoute, OnboardingRoute, Route},
     veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
-use dioxus::{core::use_drop, logger::tracing::Level, prelude::*};
+use dioxus::{core::use_drop, logger, logger::tracing::Level, prelude::*};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -28,29 +28,8 @@ static APP_STATE: GlobalSignal<AppState> = Signal::global(AppState::default);
 static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 
 fn main() {
-    let _ = dioxus::logger::init(Level::INFO);
+    let _ = logger::init(Level::INFO);
     dioxus::launch(App);
-}
-
-/// Attempts biometric verification if enabled and available.
-/// Returns `true` (user verified) or `false` (needs PIN gate).
-/// Users without a PIN or still onboarding skip second-factor entirely.
-fn try_biometric(user: &User) -> bool {
-    if user.pin().is_empty() || user.needs_onboarding() {
-        return true;
-    }
-    user.biometrics_enabled()
-        && biometric::can_check()
-        && biometric::authenticate_user("Verify your identity")
-}
-
-/// Routes a credential-verified user through second-factor (biometric or PIN gate).
-fn admit_user(user: User) {
-    if try_biometric(&user) {
-        USER.with_mut(|state| *state = Some(user));
-    } else {
-        PENDING_USER.with_mut(|p| *p = Some(user));
-    }
 }
 
 #[component]
@@ -58,15 +37,11 @@ fn App() -> Element {
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
-        let _ = get_veilid_api().await;
-        let Some(user) = crate::models::user::hydrate_remembered_user()
-            .await
-            .ok()
-            .flatten()
-        else {
-            return;
-        };
-        admit_user(user);
+        get_veilid_api().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        if let Some(user) = user::hydrate_remembered_user().await? {
+            admit_user(user).await;
+        }
+        anyhow::Ok(())
     });
 
     // Reactive: hydrate APP_STATE whenever USER changes (covers auto-login,
@@ -74,10 +49,10 @@ fn App() -> Element {
     use_resource(move || async move {
         if let Some(ref user) = *USER.read() {
             let username = user.username().to_string();
-            if let Ok(state) = AppState::hydrate(&username, &NAV_ITEMS).await {
-                *APP_STATE.write() = state;
-            }
+            let state = AppState::hydrate(&username, &NAV_ITEMS).await?;
+            *APP_STATE.write() = state;
         }
+        anyhow::Ok(())
     });
 
     use_drop(|| {
@@ -115,17 +90,31 @@ fn App() -> Element {
             handle_error: move |error: ErrorContext| rsx! {
                 ErrorToast { error }
             },
-            if hydration.read().is_some() {
-                if PENDING_USER.read().is_some() {
-                    PinGate {}
-                } else if let Some(ref user) = *USER.read() {
-                    if user.needs_onboarding() {
-                        Router::<OnboardingRoute> {}
-                    } else {
-                        Router::<Route> {}
+            match hydration.read().as_ref() {
+                None => rsx! {},
+                Some(Err(err)) => {
+                    let msg = err.to_string();
+                    rsx! {
+                        div { class: "grid min-h-dvh place-items-center p-4",
+                            div { class: "alert alert-error max-w-md shadow-lg",
+                                span { class: "icon-[line-md--alert-circle-twotone-loop] text-2xl", "aria-hidden": "true" }
+                                span { "{msg}" }
+                            }
+                        }
                     }
-                } else {
-                    Router::<AuthRoute> {}
+                }
+                Some(Ok(())) => {
+                    if PENDING_USER.read().is_some() {
+                        rsx! { PinGate {} }
+                    } else if let Some(ref user) = *USER.read() {
+                        if user.needs_onboarding() {
+                            rsx! { Router::<OnboardingRoute> {} }
+                        } else {
+                            rsx! { Router::<Route> {} }
+                        }
+                    } else {
+                        rsx! { Router::<AuthRoute> {} }
+                    }
                 }
             }
         }

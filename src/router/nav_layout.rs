@@ -1,7 +1,7 @@
 //! Main app navigation layout with a bottom dock, drag-and-drop reorder,
 //! and a hidden-checkbox popup for overflow items.
 
-use crate::{APP_STATE, USER, router::Route, router::nav_item::NavItemData};
+use crate::{APP_STATE, USER, components::ErrorToast, router::Route, router::nav_item::NavItemData};
 use dioxus::prelude::*;
 
 /// Maximum number of items shown directly in the dock; extras go into a "More" popup.
@@ -189,7 +189,14 @@ pub fn NavLayout() -> Element {
                 div { class: "hidden landscape:block landscape:flex-1" }
             }
             div { class: "flex-1 overflow-y-auto landscape:pl-16",
-                main { Outlet::<Route> {} }
+                main {
+                    ErrorBoundary {
+                        handle_error: move |error: ErrorContext| rsx! {
+                            ErrorToast { error }
+                        },
+                        Outlet::<Route> {}
+                    }
+                }
             }
         }
     }
