@@ -30,7 +30,7 @@ fn NavItem(
 ) -> Element {
     rsx! {
         div {
-            class: "landscape:max-h-16",
+            class: "relative landscape:max-h-16 flex flex-col items-center justify-center",
             draggable: true,
             ondragstart: {
                 let data = nav_item_data.clone();
@@ -40,6 +40,7 @@ fn NavItem(
                 }
             },
             ondragover: {
+                let data = nav_item_data.clone();
                 move |e| {
                     let positions = {
                         let state = APP_STATE.read();
@@ -51,7 +52,7 @@ fn NavItem(
                         let drop_pos = state
                             .nav_bar_items
                             .iter()
-                            .position(|item| item == &nav_item_data);
+                            .position(|item| item == &data);
                         drag_pos.zip(drop_pos)
                     };
                     if let Some((drag_pos, drop_pos)) = positions
@@ -63,14 +64,19 @@ fn NavItem(
                     e.prevent_default();
                 }
             },
+            ondragenter: move |e| e.prevent_default(),
             ondragend: move |_| is_dragging.set(false),
+
+            // Icon and Label are NOT children of Link to prevent re-animation
+            // when the Link re-renders for active state changes.
+            span { class: "{nav_item_data.icon}", "aria-hidden": "true" }
+            span { class: "dock-label text-center", "{nav_item_data.label}" }
+
             Link {
                 draggable: false,
-                class: "nav-link w-full h-full select-none flex flex-col items-center justify-center",
+                class: "nav-link absolute inset-0 select-none",
                 to: nav_item_data.route.clone(),
                 active_class: "dock-active",
-                span { class: "{nav_item_data.icon}", "aria-hidden": "true" }
-                span { class: "dock-label text-center", "{nav_item_data.label}" }
             }
         }
     }
@@ -121,7 +127,8 @@ pub fn NavLayout() -> Element {
     let has_more = !more_items.is_empty();
 
     rsx! {
-        div { class: "flex flex-col h-screen landscape:flex-row",
+        div {
+            class: "flex flex-col h-screen landscape:flex-row",
             // Hidden checkbox tracks drag state; CSS uses #nav-drag-toggle:checked
             // to apply visual feedback (e.g. opacity changes) during reorder.
             input {
@@ -148,8 +155,8 @@ pub fn NavLayout() -> Element {
                     r#for: "show-more-toggle",
                     class: "fixed inset-0 z-1 bg-black/0 cursor-default opacity-0 invisible peer-checked:opacity-100 peer-checked:visible pointer-events-none peer-checked:pointer-events-auto transition-opacity duration-100",
                 }
-                // Overflow panel: slides up from below the dock via peer-checked:translate-y-0.
-                div { class: "fixed left-1/2 -translate-x-1/2 bottom-16 landscape:bottom-0 w-full landscape:w-sm z-2 pointer-events-none transition-transform duration-100 opacity-0 invisible translate-y-full peer-checked:opacity-100 peer-checked:visible peer-checked:translate-y-0 rounded-t-2xl border-2 border-dotted border-b-0 border-base-content pt-2 bg-base-100",
+                // Overflow panel: positioned with bottom/inset instead of translate to avoid ghost offset.
+                div { class: "fixed inset-x-0 mx-auto w-full landscape:w-sm z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-16 landscape:peer-checked:bottom-0 rounded-t-2xl border-2 border-dotted border-b-0 border-base-content pt-2 bg-base-100",
                     div { class: "dock grid grid-cols-5 auto-rows-[3.5rem] gap-2 w-full pointer-events-auto",
                         {more_items.iter().map(|item| rsx! {
                             NavItem {

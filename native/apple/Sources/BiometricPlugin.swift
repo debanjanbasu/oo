@@ -1,46 +1,40 @@
-import LocalAuthentication
 import Foundation
-import Dispatch
+import LocalAuthentication
 
-/// Thread-safe mutable box for use across sendability boundaries.
-private final class SendableBox<T: Sendable>: @unchecked Sendable {
-    var value: T
-    init(_ value: T) { self.value = value }
+/// A simple thread-safe box to store results from concurrent closures.
+private final class SendableBox: @unchecked Sendable {
+    var value: Bool = false
 }
 
 @objc(BiometricPlugin)
 public class BiometricPlugin: NSObject {
-
-    override init() {
-        super.init()
-    }
-
-    /// Returns "true" if any biometric (Face ID / Touch ID / Optic ID) is enrolled.
-    @objc public func canCheck() -> String {
+    
+    /// Returns "true" if biometrics or passcode are available.
+    @objc(canCheck)
+    public func canCheck() -> String {
         let context = LAContext()
         var error: NSError?
-        let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
-        return available ? "true" : "false"
+        return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) ? "true" : "false"
     }
 
-    /// Prompts for biometric authentication. Blocks until the user responds.
-    /// Returns "true" on success, "false" on failure/cancel.
-    @objc public func authenticate(_ reason: String) -> String {
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
-            return "false"
-        }
-
+    /// Prompts for authentication. 
+    /// This function blocks the caller, so it MUST be called from a background thread in Rust.
+    @objc(authenticate:)
+    public func authenticate(_ reason: String) -> String {
         let semaphore = DispatchSemaphore(value: 0)
-        let result = SendableBox(false)
-
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { success, _ in
-            result.value = success
-            semaphore.signal()
+        let result = SendableBox()
+        
+        // Ensure UI work happens on the main thread
+        DispatchQueue.main.async {
+            let context = LAContext()
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+                result.value = success
+                semaphore.signal()
+            }
         }
-
-        semaphore.wait()
+        
+        // Wait for the main thread to signal completion (blocking the background thread)
+        _ = semaphore.wait(timeout: .now() + 60.0)
         return result.value ? "true" : "false"
     }
 }

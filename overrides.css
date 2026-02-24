@@ -23,6 +23,19 @@ input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !impo
     display: none !important;
 }
 
+/* 1. Prevent mobile gestures from interfering with drag and drop */
+.dock {
+    touch-action: none !important;
+    user-select: none !important;
+}
+
+/* Enable element dragging on iOS/Android and disable long-press menus */
+.nav-link {
+    -webkit-user-drag: element !important;
+    -webkit-touch-callout: none !important;
+    user-select: none !important;
+}
+
 /* Hoist indicator to parent of .dock-active */
 .dock > *:has(.dock-active)::after {
     @apply w-10 bg-current text-current;

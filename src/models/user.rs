@@ -8,6 +8,8 @@ use crate::{
     helpers::{
         capnp::{pack, unpack},
         encryption::app_pepper,
+        login_signup::{validate_password, validate_username},
+        post_register::validate_pin,
     },
     models::generated::user_capnp,
     veilid::table_store,
@@ -156,19 +158,20 @@ impl User {
     pub const fn biometrics_enabled(&self) -> bool {
         self.biometrics_enabled
     }
+    pub fn set_dob(&mut self, dob_yyyymmdd: i32) {
+        self.dob = i64::from(dob_yyyymmdd);
+    }
     pub fn set_pin(&mut self, pin: &str) {
         self.pin = pin.to_string();
     }
-    pub const fn set_biometrics_enabled(&mut self, enabled: bool) {
+    pub fn set_biometrics_enabled(&mut self, enabled: bool) {
         self.biometrics_enabled = enabled;
-    }
-    pub fn set_dob(&mut self, dob_yyyymmdd: i32) {
-        self.dob = i64::from(dob_yyyymmdd);
     }
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
-        !self.terms_accepted || self.pin.is_empty() || self.dob == 0
+        let security_satisfied = self.biometrics_enabled || !self.pin.is_empty();
+        !self.terms_accepted || !security_satisfied || self.dob == 0
     }
 
     fn to_packed_capnp(&self) -> Result<Vec<u8>> {
@@ -248,6 +251,12 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
 /// Creates a new user: generates a Veilid keypair, encrypts it with the
 /// password-derived secret, and stores the result in the table store.
 pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result<User> {
+    if !validate_username(username) {
+        bail!("Invalid username");
+    }
+    if !validate_password(password) {
+        bail!("Invalid password");
+    }
     if load_user_opt(username).await?.is_some() {
         bail!("User already exists");
     }
@@ -307,6 +316,9 @@ pub async fn update_onboarding(
     terms_accepted: bool,
     biometrics_enabled: bool,
 ) -> Result<User> {
+    if !validate_pin(pin) {
+        bail!("Invalid PIN");
+    }
     store::ensure_initialized().await;
     let mut user = load_user_opt(username).await?.context("user not found")?;
     user.dob = i64::from(dob_yyyymmdd);
@@ -329,6 +341,9 @@ pub async fn update_security(
     pin: &str,
     biometrics_enabled: bool,
 ) -> Result<()> {
+    if !validate_pin(pin) {
+        bail!("Invalid PIN");
+    }
     store::ensure_initialized().await;
     let mut user = load_user_opt(username).await?.context("user not found")?;
     user.pin = pin.to_string();
@@ -350,6 +365,9 @@ pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
 /// re-encrypts it with the new password-derived secret. If "remember me"
 /// is active, the stored password hash is also updated.
 pub async fn change_password(username: &str, old_password: &str, new_password: &str) -> Result<()> {
+    if !validate_password(new_password) {
+        bail!("Invalid new password");
+    }
     crypto!(crypto);
     let pepper = app_pepper()?;
     let mut user = load_user_opt(username).await?.context("user not found")?;

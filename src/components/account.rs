@@ -1,6 +1,6 @@
 //! Account page — profile overview, settings sections, and logout.
 
-use crate::{helpers::auth::log_out, router::Route, USER};
+use crate::{helpers::auth::log_out, helpers::biometric, router::Route, USER};
 use dioxus::prelude::*;
 
 /// Account & settings page.
@@ -43,10 +43,10 @@ pub fn Account() -> Element {
                 }
                 Link { to: Route::Security, class: "list-row",
                     span { class: "icon-[line-md--security-twotone]", "aria-hidden": "true" }
-                    div {
-                        div { "Security" }
-                        div { class: "text-xs opacity-60", "PIN · Password · Biometrics" }
-                    }
+                        div {
+                            div { "Security" }
+                            div { class: "text-xs opacity-60", if biometric::can_check() { "Password" } else { "PIN · Password" } }
+                        }
                 }
                 li { class: "list-row",
                     span { class: "icon-[line-md--paint-drop-twotone]", "aria-hidden": "true" }

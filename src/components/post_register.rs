@@ -1,6 +1,5 @@
-//! Post-registration onboarding wizard. Uses a `DaisyUI` radio-accordion pattern:
-//! each step is a `collapse` panel sharing a radio-group name, so only one step
-//! is expanded at a time. Completed steps show a ✓ prefix in the title.
+//! Post-registration onboarding wizard.
+//! Consolidates form state into a single signal for simplicity and performance.
 
 use crate::{
     helpers::{
@@ -8,12 +7,11 @@ use crate::{
         post_register::{input_to_yyyymmdd, validate_pin, yyyymmdd_to_input},
     },
     models::user,
-    router::{AuthRoute, Route},
+    router::Route,
     USER,
 };
 use dioxus::prelude::*;
 
-/// Sequential onboarding steps presented as an accordion.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Step {
     #[default]
@@ -23,272 +21,242 @@ enum Step {
     Biometrics,
 }
 
-/// Multi-step onboarding form shown after initial signup.
+struct OnboardingDraft {
+    dob: String,
+    dob_confirmed: bool,
+    pin: String,
+    terms: bool,
+    biometric_verified: bool,
+}
+
 #[component]
 pub fn PostRegister() -> Element {
     let nav = use_navigator();
+    let mut error_msg = use_signal(|| None::<String>);
 
-    // Guard: redirect if no user or already onboarded.
-    use_effect(move || match *USER.read() {
-        None => {
-            let _ = nav.replace(AuthRoute::default());
-        }
-        Some(ref user) if !user.needs_onboarding() => {
-            let _ = nav.replace(Route::default());
-        }
-        _ => {}
+    // Optimization: check biometrics once, not every render.
+    let is_bio_available = use_resource(move || async move {
+        biometric::can_check()
     });
 
-    let user_guard = USER.read();
-    let Some(ref current) = *user_guard else {
-        drop(user_guard);
-        return rsx! {
-            div { class: "grid min-h-dvh place-items-center p-4",
-                div { class: "prose text-center",
-                    h2 { "No user session" }
-                    p { "Return to the login screen." }
-                }
-            }
+    let (username, initial_draft) = {
+        let user_guard = USER.read();
+        let Some(ref current) = *user_guard else {
+            return rsx! { "No session found" };
         };
-    };
-    let username = use_signal(|| current.username().to_string());
-    let session_keypair = use_signal(|| current.keypair.clone());
-    let mut dob = use_signal(|| yyyymmdd_to_input(current.dob_yyyymmdd()));
-    let mut dob_confirmed =
-        use_signal(|| input_to_yyyymmdd(&yyyymmdd_to_input(current.dob_yyyymmdd())).is_some());
-    let mut pin = use_signal(|| current.pin().to_string());
-    let mut terms = use_signal(|| current.terms_accepted());
-    let mut biometrics = use_signal(|| current.biometrics_enabled());
-    // Resume the accordion at the first incomplete step.
-    let mut active_step = use_signal(|| {
-        if current.terms_accepted() {
-            if !dob_confirmed() {
-                Step::Dob
-            } else if !validate_pin(current.pin()) {
-                Step::Pin
-            } else {
-                Step::Biometrics
+        (
+            current.username().to_string(),
+            OnboardingDraft {
+                dob: yyyymmdd_to_input(current.dob_yyyymmdd()),
+                dob_confirmed: input_to_yyyymmdd(&yyyymmdd_to_input(current.dob_yyyymmdd())).is_some(),
+                pin: current.pin().to_string(),
+                terms: current.terms_accepted(),
+                biometric_verified: current.biometrics_enabled(),
             }
-        } else {
-            Step::Terms
-        }
-    });
-    drop(user_guard);
+        )
+    };
 
-    let can_continue =
-        use_memo(move || terms() && dob_confirmed() && validate_pin(&pin.read()));
+    let mut draft = use_signal(|| initial_draft);
+    
+    // Derived state
+    let bio_ready = *is_bio_available.read() == Some(true);
+    let is_pin_valid = validate_pin(&draft.read().pin);
+    let is_security_satisfied = if bio_ready { 
+        draft.read().biometric_verified 
+    } else { 
+        is_pin_valid 
+    };
+    let can_continue = draft.read().terms && draft.read().dob_confirmed && is_security_satisfied;
+
+    let mut active_step = use_signal(|| {
+        let d = draft.read();
+        if !d.terms { Step::Terms }
+        else if !d.dob_confirmed { Step::Dob }
+        else if !is_pin_valid { Step::Pin }
+        else if bio_ready && !d.biometric_verified { Step::Biometrics }
+        else { Step::Terms }
+    });
 
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
             div { class: "w-full max-w-md",
                 div { class: "prose text-center mb-6",
                     h1 { "Finish Setup" }
-                    p {
-                        "Welcome, "
-                        strong { "{username}" }
-                    }
+                    p { "Welcome, " strong { "{username}" } }
                 }
-                // Radio-accordion: all collapse panels share `name="post_register_accordion"`,
-            // so the browser natively ensures mutual exclusion (only one open at a time).
+
                 div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
-                    div { class: "collapse collapse-arrow join-item border-b border-base-content/5",
-                        input {
-                            r#type: "radio",
-                            name: "post_register_accordion",
-                            "aria-label": "Terms of Service step",
-                            checked: active_step() ==
-                                    Step::Terms,
-                            onchange: move |_| active_step.set(Step::Terms),
-                        }
-                        div { class: "collapse-title font-semibold",
-                            if terms() {
-                                "✓ Terms of Service & Privacy Policy"
-                            } else {
-                                "Terms of Service & Privacy Policy"
-                            }
-                        }
-                        div { class: "collapse-content text-sm",
-                            div { class: "space-y-3 mb-4",
-                                p {
-                                    "By proceeding with registration, you acknowledge and agree to our Terms of Service and Privacy Policy."
-                                }
-                                p {
-                                    "We emphasize that we do not collect any personally identifiable information (PII) from users. The platform operates through a network of volunteers, and we cannot endorse or control all user contributions or content."
-                                }
-                                p {
-                                    "You are solely responsible for your conduct on the network and must interact with all users respectfully. We disclaim all liability for any damages, losses, or harm arising from your use of the platform."
+                    StepCollapse {
+                        title: "Terms of Service",
+                        step: Step::Terms,
+                        active_step,
+                        completed: draft.read().terms,
+                        p { "Please accept the terms to continue." }
+                        label { class: "label cursor-pointer gap-4",
+                            input {
+                                r#type: "checkbox",
+                                class: "checkbox checkbox-primary",
+                                checked: draft.read().terms,
+                                oninput: move |ev| {
+                                    draft.write().terms = ev.checked();
+                                    if ev.checked() { active_step.set(Step::Dob); }
                                 }
                             }
-                            label { class: "label cursor-pointer gap-4",
-                                input {
-                                    r#type: "checkbox",
-                                    class: "checkbox checkbox-primary",
-                                    checked: terms,
-                                    oninput: move |ev| {
-                                        terms.set(ev.checked());
-                                        if ev.checked() {
-                                            active_step.set(Step::Dob);
-                                        }
-                                    },
-                                }
-                                "I accept the terms and conditions"
-                            }
+                            "I accept the terms and conditions"
                         }
                     }
-                    div { class: "collapse collapse-arrow join-item border-b border-base-content/5",
-                        input {
-                            r#type: "radio",
-                            name: "post_register_accordion",
-                            "aria-label": "Date of Birth step",
-                            checked: active_step() == Step::Dob,
-                            onchange: move |_| active_step.set(Step::Dob),
+
+                    StepCollapse {
+                        title: "Date of Birth",
+                        step: Step::Dob,
+                        active_step,
+                        completed: draft.read().dob_confirmed,
+                        label { class: "input validator w-full",
+                            input {
+                                r#type: "date",
+                                value: draft.read().dob.clone(),
+                                onchange: move |ev| {
+                                    draft.write().dob = ev.value();
+                                    draft.write().dob_confirmed = false;
+                                }
+                            }
                         }
-                        div { class: "collapse-title font-semibold",
-                            if dob_confirmed() {
-                                "✓ Date of Birth"
-                            } else {
-                                "Date of Birth"
-                            }
-                        }
-                        div { class: "collapse-content text-sm",
-                            p { class: "mb-3",
-                                "Your date of birth is used for account recovery and verification purposes."
-                            }
-                            label { class: "input validator w-full",
-                                input {
-                                    r#type: "date",
-                                    "aria-label": "Date of birth",
-                                    value: dob,
-                                    required: true,
-                                    onchange: move |ev| {
-                                        dob.set(ev.value());
-                                        dob_confirmed.set(false);
-                                    },
+                        label { class: "label cursor-pointer gap-4 mt-3",
+                            input {
+                                r#type: "checkbox",
+                                class: "checkbox checkbox-primary",
+                                checked: draft.read().dob_confirmed,
+                                disabled: input_to_yyyymmdd(&draft.read().dob).is_none(),
+                                oninput: move |ev| {
+                                    draft.write().dob_confirmed = ev.checked();
+                                    if ev.checked() {
+                                        active_step.set(Step::Pin);
+                                    }
                                 }
                             }
-                            p { class: "validator-hint mt-1",
-                                if dob.read().is_empty() {
-                                    "Required"
-                                } else if input_to_yyyymmdd(&dob.read()).is_none() {
-                                    "Invalid date"
-                                } else {
-                                    ""
-                                }
-                            }
-                            label { class: "label cursor-pointer gap-4 mt-3",
-                                input {
-                                    r#type: "checkbox",
-                                    class: "checkbox checkbox-primary",
-                                    checked: dob_confirmed,
-                                    disabled: input_to_yyyymmdd(&dob.read()).is_none(),
-                                    oninput: move |ev| {
-                                        dob_confirmed.set(ev.checked());
-                                        if ev.checked() {
-                                            active_step.set(Step::Pin);
-                                        }
-                                    },
-                                }
-                                "I confirm this is my true date of birth"
-                            }
+                            "I confirm my date of birth"
                         }
                     }
-                    div { class: "collapse collapse-arrow join-item border-b border-base-content/5",
-                        input {
-                            r#type: "radio",
-                            name: "post_register_accordion",
-                            "aria-label": "Create PIN step",
-                            checked: active_step() ==
-                                    Step::Pin,
-                            onchange: move |_| active_step.set(Step::Pin),
-                        }
-                        div { class: "collapse-title font-semibold",
-                            if validate_pin(&pin.read()) {
-                                "✓ Create PIN"
-                            } else {
-                                "Create PIN"
-                            }
-                        }
-                        div { class: "collapse-content text-sm",
-                            p { class: "mb-3",
-                                "Create a PIN (6 or more digits) for secure access to your account."
-                            }
+
+                    StepCollapse {
+                        title: "Security PIN",
+                        step: Step::Pin,
+                        active_step,
+                        completed: is_pin_valid,
+                        div { class: "space-y-4",
+                            p { "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics." }
                             label { class: "input validator w-full",
                                 input {
                                     r#type: "password",
                                     inputmode: "numeric",
-                                    "aria-label": "PIN",
-                                    value: pin,
+                                    placeholder: "At least 6 digits",
                                     required: true,
                                     pattern: "[0-9]{{6,}}",
-                                    oninput: move |ev| pin.set(ev.value()),
+                                    value: draft.read().pin.clone(),
+                                    oninput: move |ev| {
+                                        draft.write().pin = ev.value();
+                                        if validate_pin(&ev.value()) && bio_ready {
+                                            active_step.set(Step::Biometrics);
+                                        }
+                                    },
                                 }
-                            }
-                            p { class: "validator-hint mt-1",
-                                if pin.read().is_empty() {
-                                    "Required"
-                                } else if !validate_pin(&pin.read()) {
-                                    "At least 6 digits"
-                                } else {
-                                    ""
-                                }
+                                p { class: "validator-hint", "6 or more digits" }
                             }
                         }
                     }
-                    if biometric::can_check() {
-                        div { class: "collapse collapse-arrow join-item",
-                            input {
-                                r#type: "radio",
-                                name: "post_register_accordion",
-                                "aria-label": "Biometric Authentication step",
-                                checked: active_step() ==
-                                        Step::Biometrics,
-                                onchange: move |_| active_step.set(Step::Biometrics),
-                            }
-                            div { class: "collapse-title font-semibold", "Biometric Authentication" }
-                            div { class: "collapse-content text-sm",
-                                p { class: "mb-3",
-                                    "Enable biometric authentication (fingerprint or facial recognition) for secure and convenient access."
-                                }
-                                label { class: "label cursor-pointer gap-4",
-                                    input {
-                                        r#type: "checkbox",
-                                        class: "checkbox checkbox-primary",
-                                        checked: biometrics,
-                                        oninput: move |ev| biometrics.set(ev.checked()),
+
+                    if bio_ready {
+                        StepCollapse {
+                            title: "Biometric Identity",
+                            step: Step::Biometrics,
+                            active_step,
+                            completed: draft.read().biometric_verified,
+                            div { class: "flex items-center gap-4",
+                                div { class: "list-col-grow",
+                                    p { "Your device supports secure biometrics. Please verify to enable secure access." }
+                                    if draft.read().biometric_verified {
+                                        p { class: "text-success font-semibold mt-1", "Identity Verified ✓" }
                                     }
-                                    "Enable biometrics"
+                                }
+                                button {
+                                    class: "btn btn-circle btn-primary",
+                                    disabled: draft.read().biometric_verified,
+                                    onclick: move |_| async move {
+                                        let success = tokio::task::spawn_blocking(|| {
+                                            biometric::authenticate_user("Verify Identity")
+                                        }).await.unwrap_or(false);
+                                        if success {
+                                            draft.write().biometric_verified = true;
+                                        }
+                                    },
+                                    span { class: "icon-[line-md--emoji-smile-twotone] text-2xl" }
                                 }
                             }
                         }
                     }
                 }
+
+                if let Some(err) = error_msg() {
+                    div { class: "alert alert-error mt-4 shadow-sm",
+                        span { "{err}" }
+                    }
+                }
+
                 button {
-                    class: "btn btn-secondary w-full mt-4",
-                    disabled: !can_continue(),
+                    class: "btn btn-secondary w-full mt-6",
+                    disabled: !can_continue,
                     onclick: move |_| {
+                        let name = username.clone();
                         async move {
-                            let dob_value = input_to_yyyymmdd(&dob.read()).unwrap_or_default();
-                            let mut updated = user::update_onboarding(
-                                    &username.read(),
-                                    dob_value,
-                                    &pin.read(),
-                                    terms(),
-                                    biometrics(),
-                                )
-                                .await?;
-                            if updated.keypair.is_none() {
-                                updated.keypair.clone_from(&session_keypair.read());
+                            let d = draft.read();
+                            let dob_val = input_to_yyyymmdd(&d.dob).unwrap_or_default();
+                            let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
+                            
+                            match user::update_onboarding(&name, dob_val, &d.pin, d.terms, d.biometric_verified).await {
+                                Ok(mut updated) => {
+                                    if updated.keypair.is_none() {
+                                        updated.keypair = existing_keypair;
+                                    }
+                                    let needs = updated.needs_onboarding();
+                                    USER.with_mut(|state| *state = Some(updated));
+                                    if !needs {
+                                        nav.replace(Route::default());
+                                    }
+                                }
+                                Err(e) => {
+                                    error_msg.set(Some(format!("Failed to complete setup: {e}")));
+                                }
                             }
-                            let needs_onboarding = updated.needs_onboarding();
-                            USER.with_mut(|state| *state = Some(updated));
-                            if !needs_onboarding {
-                                let _ = nav.replace(Route::default());
-                            }
-                            Ok(())
                         }
                     },
-                    "Continue"
+                    "Complete Setup"
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn StepCollapse(
+    title: &'static str,
+    step: Step,
+    active_step: Signal<Step>,
+    completed: bool,
+    children: Element,
+) -> Element {
+    rsx! {
+        div { class: "collapse collapse-arrow join-item border-b border-base-content/5",
+            input {
+                r#type: "radio",
+                name: "onboarding",
+                checked: active_step() == step,
+                onchange: move |_| active_step.set(step),
+            }
+            div { class: "collapse-title font-semibold",
+                if completed { "✓ {title}" } else { "{title}" }
+            }
+            div { class: "collapse-content text-sm space-y-4",
+                {children}
             }
         }
     }

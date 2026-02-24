@@ -9,12 +9,16 @@ use dioxus::prelude::*;
 
 /// Attempts biometric verification if enabled and available.
 /// Returns `true` (user verified) or `false` (needs PIN gate).
-/// Users without a PIN or still onboarding skip second-factor entirely.
+/// Users without security fields or still onboarding skip second-factor entirely.
 async fn try_biometric(user: &User) -> bool {
-    if user.pin().is_empty() || user.needs_onboarding() {
+    let has_pin = !user.pin().is_empty();
+    let has_bio = user.biometrics_enabled();
+
+    if (!has_pin && !has_bio) || user.needs_onboarding() {
         return true;
     }
-    if !user.biometrics_enabled() || !biometric::can_check() {
+
+    if !has_bio || !biometric::can_check() {
         return false;
     }
     #[cfg(not(target_arch = "wasm32"))]

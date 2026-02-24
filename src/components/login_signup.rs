@@ -114,6 +114,9 @@ pub fn LoginSignup() -> Element {
                             pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
                             oninput: move |ev| password.set(ev.value()),
                         }
+                        p { class: "validator-hint",
+                            "8-256 chars, with digit, lower, upper & special"
+                        }
                     }
                     if show_create() {
                         button {
@@ -135,9 +138,6 @@ pub fn LoginSignup() -> Element {
                             }
                         }
                     }
-                }
-                p { class: "validator-hint",
-                    "8-256 characters, including 0-9, a-z, A-Z, & [!@#$%^&*()_+-]"
                 }
                 if is_valid() {
                     label { class: "label cursor-pointer gap-4 justify-center my-4",

@@ -1,5 +1,6 @@
-//! Security settings page — PIN change, password change, and biometrics toggle.
-//! Each section auto-saves when the confirm field matches and all validations pass.
+//! Security settings page.
+//! Minimal UI focusing on password management. PIN management is only
+//! available on devices without biometric security.
 
 use crate::{
     helpers::{biometric, login_signup::validate_password, post_register::validate_pin},
@@ -8,266 +9,255 @@ use crate::{
 };
 use dioxus::prelude::*;
 
-/// Security settings: change PIN, change password, toggle biometrics.
+#[derive(Default)]
+struct SecurityDraft {
+    cur_pw: String,
+    new_pw: String,
+    confirm_pw: String,
+    pw_saved: bool,
+    pw_error: Option<String>,
+
+    cur_pin: String,
+    next_pin: String,
+    check_pin: String,
+    bio_enabled: bool,
+    pin_saved: bool,
+}
+
 #[component]
 pub fn Security() -> Element {
     let user_guard = USER.read();
     let Some(user) = user_guard.as_ref() else {
         return rsx! {};
     };
+
     let username = user.username().to_string();
-    let mut current_pin = use_signal(String::new);
-    let mut new_pin = use_signal(String::new);
-    let mut confirm_pin = use_signal(String::new);
-    let mut biometrics = use_signal(|| user.biometrics_enabled());
-    let mut stored_pin = use_signal(|| user.pin().to_string());
+    let stored_pin_val = user.pin().to_string();
+    let is_bio_available = biometric::can_check();
+    let bio_enabled = user.biometrics_enabled();
     drop(user_guard);
 
-    let current_pin_ok = use_memo(move || *current_pin.read() == *stored_pin.read());
-    let new_pin_ok = use_memo(move || validate_pin(&new_pin.read()));
-    let pin_match = use_memo(move || {
-        !confirm_pin.read().is_empty() && *new_pin.read() == *confirm_pin.read()
+    let mut draft = use_signal(|| SecurityDraft {
+        bio_enabled,
+        ..Default::default()
     });
-    let mut pin_error = use_signal(|| None::<String>);
-    let mut pin_saved = use_signal(|| false);
-
-    // ── Password state ──
-    let mut cur_pw = use_signal(String::new);
-    let mut new_pw = use_signal(String::new);
-    let mut confirm_pw = use_signal(String::new);
-    let mut pw_error = use_signal(|| None::<String>);
-    let mut pw_saved = use_signal(|| false);
-    let new_pw_ok = use_memo(move || validate_password(&new_pw.read()));
-    let pw_match = use_memo(move || {
-        !confirm_pw.read().is_empty() && *new_pw.read() == *confirm_pw.read()
-    });
-
-    let pin_uname = username.clone();
 
     rsx! {
         div { class: "mx-auto max-w-lg p-4 pb-20 space-y-6",
-            // ── Header ──
             ul { class: "list bg-base-100 rounded-box shadow-md",
                 li { class: "list-row",
                     span { class: "icon-[line-md--security-twotone]", "aria-hidden": "true" }
-                    div { "Security" }
+                    div { "Security Settings" }
                 }
             }
 
-            // ── Change PIN ──
+            // PIN management
             ul { class: "list bg-base-100 rounded-box shadow-md",
-                li { class: "p-4 pb-0 text-xs opacity-60 tracking-wide", "Change PIN" }
+                li { class: "p-4 pb-0 text-xs opacity-60 tracking-wide", "Device PIN" }
                 li { class: "list-row",
                     fieldset { class: "fieldset list-col-grow gap-2 text-sm",
-                        div {
-                            label { class: "input validator w-full",
-                                input {
-                                    r#type: "password",
-                                    inputmode: "numeric",
-                                    placeholder: "Current PIN",
-                                    value: current_pin,
-                                    required: true,
-                                    pattern: "[0-9]{{6,}}",
-                                    oninput: move |ev| {
-                                        current_pin.set(ev.value());
-                                        pin_saved.set(false);
-                                    },
+                        label { class: "input validator w-full",
+                            input {
+                                r#type: "password",
+                                inputmode: "numeric",
+                                placeholder: "Current PIN",
+                                required: true,
+                                pattern: "[0-9]{{6,}}",
+                                value: draft.read().cur_pin.clone(),
+                                oninput: move |ev| {
+                                    draft.write().cur_pin = ev.value();
+                                    draft.write().pin_saved = false;
                                 }
                             }
                             p { class: "validator-hint",
-                                if !current_pin.read().is_empty() && !current_pin_ok() {
-                                    span { class: "text-error", "Incorrect PIN" }
-                                }
-                            }
-                        }
-                        div {
-                            label { class: "input validator w-full",
-                                input {
-                                    r#type: "password",
-                                    inputmode: "numeric",
-                                    placeholder: "New PIN",
-                                    value: new_pin,
-                                    required: true,
-                                    pattern: "[0-9]{{6,}}",
-                                    oninput: move |ev| new_pin.set(ev.value()),
-                                }
-                            }
-                            p { class: "validator-hint",
-                                if !new_pin.read().is_empty() && !new_pin_ok() {
+                                if draft.read().cur_pin.len() >= 6 && draft.read().cur_pin != stored_pin_val {
+                                    "Incorrect current PIN"
+                                } else {
                                     "6 or more digits"
                                 }
                             }
                         }
-                        div {
-                            label { class: "input validator w-full",
-                                input {
-                                    r#type: "password",
-                                    inputmode: "numeric",
-                                    placeholder: "Confirm New PIN",
-                                    value: confirm_pin,
-                                    required: true,
-                                    pattern: "[0-9]{{6,}}",
-                                    oninput: move |ev| {
-                                        confirm_pin.set(ev.value());
+                        label { class: "input validator w-full",
+                            input {
+                                r#type: "password",
+                                inputmode: "numeric",
+                                placeholder: "New PIN",
+                                required: true,
+                                pattern: "[0-9]{{6,}}",
+                                value: draft.read().next_pin.clone(),
+                                oninput: move |ev| draft.write().next_pin = ev.value()
+                            }
+                            p { class: "validator-hint", "6 or more digits" }
+                        }
+                        label { class: "input validator w-full",
+                            input {
+                                r#type: "password",
+                                inputmode: "numeric",
+                                placeholder: "Confirm PIN",
+                                required: true,
+                                pattern: "[0-9]{{6,}}",
+                                value: draft.read().check_pin.clone(),
+                                oninput: {
+                                    let name = username.clone();
+                                    let stored = stored_pin_val.clone();
+                                    move |ev| {
+                                        draft.write().check_pin = ev.value();
                                         let val = ev.value();
-                                        let uname = pin_uname.clone();
+                                        let name = name.clone();
+                                        let stored = stored.clone();
                                         async move {
-                                            if *current_pin.read() == *stored_pin.read()
-                                                && validate_pin(&new_pin.read())
-                                                && val == *new_pin.read()
-                                            {
-                                                let pin_val = new_pin();
-                                                let bio = biometrics();
-                                                match user::update_security(&uname, &pin_val, bio)
-                                                    .await
-                                                {
-                                                    Ok(()) => {
-                                                        USER.with_mut(|u| {
-                                                            if let Some(u) = u.as_mut() {
-                                                                u.set_pin(&pin_val);
-                                                                u.set_biometrics_enabled(bio);
-                                                            }
-                                                        });
-                                                        stored_pin.set(pin_val);
-                                                        current_pin.set(String::new());
-                                                        new_pin.set(String::new());
-                                                        confirm_pin.set(String::new());
-                                                        pin_error.set(None);
-                                                        pin_saved.set(true);
-                                                    }
-                                                    Err(err) => {
-                                                        pin_error.set(Some(err.to_string()));
-                                                    }
+                                            let (cur, next, bio) = {
+                                                let d = draft.read();
+                                                (d.cur_pin.clone(), d.next_pin.clone(), d.bio_enabled)
+                                            };
+                                            if cur == stored && validate_pin(&next) && val == next {
+                                                if user::update_security(&name, &val, bio).await.is_ok() {
+                                                    USER.with_mut(|u| {
+                                                        if let Some(u) = u.as_mut() {
+                                                            u.set_pin(&val);
+                                                        }
+                                                    });
+                                                    let mut d = draft.write();
+                                                    d.cur_pin.clear();
+                                                    d.next_pin.clear();
+                                                    d.check_pin.clear();
+                                                    d.pin_saved = true;
                                                 }
                                             }
                                         }
-                                    },
+                                    }
                                 }
                             }
                             p { class: "validator-hint",
-                                if !confirm_pin.read().is_empty() && !pin_match() {
-                                    span { class: "text-error", "PINs don't match" }
+                                if !draft.read().check_pin.is_empty() && draft.read().check_pin != draft.read().next_pin {
+                                    "PINs do not match"
+                                } else {
+                                    "6 or more digits"
                                 }
                             }
                         }
                     }
                 }
+                if draft.read().pin_saved {
+                    li { class: "p-4 pt-0 text-success text-xs text-center", "PIN updated ✓" }
+                }
             }
 
-            if pin_saved() {
-                div { class: "text-success text-sm text-center", "PIN updated ✓" }
-            }
-            if let Some(err) = pin_error.read().as_ref() {
-                div { class: "text-error text-sm text-center", "{err}" }
-            }
-
-            // ── Biometrics toggle ──
-            if biometric::can_check() {
+            // Biometrics Toggle
+            if is_bio_available {
                 ul { class: "list bg-base-100 rounded-box shadow-md",
                     li { class: "list-row",
-                        div {
+                        div { class: "list-col-grow",
                             div { "Biometric Authentication" }
-                            div { class: "text-xs opacity-60", "Fingerprint or face recognition" }
+                            div { class: "text-xs opacity-60", "Use FaceID/TouchID for quick access" }
                         }
                         input {
                             r#type: "checkbox",
                             class: "toggle toggle-primary",
-                            checked: biometrics,
-                            oninput: move |ev| biometrics.set(ev.checked()),
+                            checked: draft.read().bio_enabled,
+                            oninput: {
+                                let name = username.clone();
+                                let pin = stored_pin_val.clone();
+                                move |ev| {
+                                    let checked = ev.checked();
+                                    draft.write().bio_enabled = checked;
+                                    let name = name.clone();
+                                    let pin = pin.clone();
+                                    async move {
+                                        if user::update_security(&name, &pin, checked).await.is_ok() {
+                                            USER.with_mut(|u| {
+                                                if let Some(u) = u.as_mut() {
+                                                    u.set_biometrics_enabled(checked);
+                                                }
+                                            });
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // ── Change Password ──
+            // Password management (Always show)
             ul { class: "list bg-base-100 rounded-box shadow-md",
-                li { class: "p-4 pb-0 text-xs opacity-60 tracking-wide", "Change Password" }
+                li { class: "p-4 pb-0 text-xs opacity-60 tracking-wide", "Account Password" }
                 li { class: "list-row",
                     fieldset { class: "fieldset list-col-grow gap-2 text-sm",
                         label { class: "input validator w-full",
                             input {
                                 r#type: "password",
                                 placeholder: "Current Password",
-                                value: cur_pw,
                                 required: true,
+                                value: draft.read().cur_pw.clone(),
                                 oninput: move |ev| {
-                                    cur_pw.set(ev.value());
-                                    pw_error.set(None);
-                                    pw_saved.set(false);
-                                },
-                            }
-                        }
-                        div {
-                            label { class: "input validator w-full",
-                                input {
-                                    r#type: "password",
-                                    placeholder: "New Password",
-                                    value: new_pw,
-                                    required: true,
-                                    minlength: 8,
-                                    maxlength: 256,
-                                    pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
-                                    oninput: move |ev| new_pw.set(ev.value()),
+                                    draft.write().cur_pw = ev.value();
+                                    draft.write().pw_saved = false;
                                 }
                             }
-                            p { class: "validator-hint",
-                                if !new_pw.read().is_empty() && !new_pw_ok() {
-                                    "8+ chars, with digit, lower, upper & special"
-                                }
-                            }
+                            p { class: "validator-hint", "Required" }
                         }
-                        div {
-                            label { class: "input validator w-full",
-                                input {
-                                    r#type: "password",
-                                    placeholder: "Confirm New Password",
-                                    value: confirm_pw,
-                                    required: true,
-                                    oninput: move |ev| {
-                                        confirm_pw.set(ev.value());
-                                        let val = ev.value();
-                                        let uname = username.clone();
-                                        async move {
-                                            let cur = cur_pw();
-                                            let new_val = new_pw();
-                                            if !cur.is_empty()
-                                                && validate_password(&new_val)
-                                                && val == new_val
-                                            {
-                                                match user::change_password(&uname, &cur, &new_val)
-                                                    .await
-                                                {
-                                                    Ok(()) => {
-                                                        cur_pw.set(String::new());
-                                                        new_pw.set(String::new());
-                                                        confirm_pw.set(String::new());
-                                                        pw_error.set(None);
-                                                        pw_saved.set(true);
-                                                    }
-                                                    Err(err) => {
-                                                        pw_error.set(Some(err.to_string()));
-                                                    }
+                        label { class: "input validator w-full",
+                            input {
+                                r#type: "password",
+                                placeholder: "New Password",
+                                required: true,
+                                minlength: 8,
+                                pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
+                                value: draft.read().new_pw.clone(),
+                                oninput: move |ev| draft.write().new_pw = ev.value()
+                            }
+                            p { class: "validator-hint", "8+ chars, with digit, lower, upper & special" }
+                        }
+                        label { class: "input validator w-full",
+                            input {
+                                r#type: "password",
+                                placeholder: "Confirm Password",
+                                required: true,
+                                value: draft.read().confirm_pw.clone(),
+                                oninput: move |ev| {
+                                    draft.write().confirm_pw = ev.value();
+                                    let val = ev.value();
+                                    let name = username.clone();
+                                    async move {
+                                        let (cur, new_v) = {
+                                            let d = draft.read();
+                                            (d.cur_pw.clone(), d.new_pw.clone())
+                                        };
+                                        if !cur.is_empty() && validate_password(&new_v) && val == new_v {
+                                            match user::change_password(&name, &cur, &new_v).await {
+                                                Ok(()) => {
+                                                    let mut d = draft.write();
+                                                    d.cur_pw.clear();
+                                                    d.new_pw.clear();
+                                                    d.confirm_pw.clear();
+                                                    d.pw_saved = true;
+                                                    d.pw_error = None;
+                                                }
+                                                Err(e) => {
+                                                    draft.write().pw_error = Some(e.to_string());
                                                 }
                                             }
                                         }
-                                    },
+                                    }
                                 }
                             }
                             p { class: "validator-hint",
-                                if !confirm_pw.read().is_empty() && !pw_match() {
-                                    span { class: "text-error", "Passwords don't match" }
+                                if !draft.read().confirm_pw.is_empty() && draft.read().confirm_pw != draft.read().new_pw {
+                                    "Passwords do not match"
+                                } else {
+                                    "Required"
                                 }
                             }
                         }
                     }
                 }
-            }
-
-            if pw_saved() {
-                div { class: "text-success text-sm text-center", "Password updated ✓" }
-            }
-            if let Some(err) = pw_error.read().as_ref() {
-                div { class: "text-error text-sm text-center", "{err}" }
+                if draft.read().pw_saved {
+                    li { class: "p-4 pt-0 text-success text-xs text-center", "Password updated ✓" }
+                }
+                if let Some(ref err) = draft.read().pw_error {
+                    li { class: "p-4 pt-0", div { class: "text-error text-xs text-center", "{err}" } }
+                }
             }
         }
     }

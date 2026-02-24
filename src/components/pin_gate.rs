@@ -1,7 +1,7 @@
 //! PIN verification gate. Shown after successful credential check when
 //! biometric authentication is unavailable or not enabled.
 
-use crate::{PENDING_USER, USER};
+use crate::{helpers::biometric, PENDING_USER, USER};
 use dioxus::prelude::*;
 
 /// Prompts the user for their PIN before granting full access.
@@ -34,6 +34,20 @@ pub fn PinGate() -> Element {
         }
     });
 
+    // Try biometric again in case it was missed during the initial transition
+    use_resource(move || async move {
+        let Some(user) = PENDING_USER.with(Clone::clone) else {
+            return;
+        };
+        if user.biometrics_enabled()
+            && biometric::can_check()
+            && biometric::authenticate_user("Verify your identity")
+        {
+            PENDING_USER.with_mut(|p| *p = None);
+            USER.with_mut(|u| *u = Some(user));
+        }
+    });
+
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
             fieldset { class: "fieldset w-full max-w-xs gap-2 text-sm",
@@ -57,12 +71,8 @@ pub fn PinGate() -> Element {
                             autofocus: true,
                             oninput: move |ev| pin.set(ev.value()),
                         }
-                    }
-                    p { class: "validator-hint",
-                        if error() {
-                            span { class: "text-error", "Incorrect PIN" }
-                        } else {
-                            "6 or more digits"
+                        p { class: "validator-hint", 
+                            if error() { "Incorrect PIN" } else { "6 or more digits" }
                         }
                     }
                 }

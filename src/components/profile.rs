@@ -39,22 +39,24 @@ pub fn Profile() -> Element {
                 li { class: "list-row",
                     fieldset { class: "fieldset list-col-grow",
                         legend { class: "fieldset-legend text-xs", "Date of Birth" }
-                        input {
-                            r#type: "date",
-                            class: "input w-full",
-                            value: dob,
-                            oninput: move |ev| {
-                                dob.set(ev.value());
-                                confirmed.set(false);
-                            },
+                        label { class: "input validator w-full",
+                            input {
+                                r#type: "date",
+                                required: true,
+                                value: dob,
+                                oninput: move |ev| {
+                                    dob.set(ev.value());
+                                    confirmed.set(false);
+                                },
+                            }
+                            p { class: "validator-hint", "Required" }
                         }
-                        if !dob.read().is_empty() && !dob_valid() {
-                            p { class: "text-error text-xs mt-1", "Invalid date" }
-                        }
-                        label { class: "label cursor-pointer gap-4 mt-3",
+
+                        label { class: "label cursor-pointer gap-4 mt-3 validator",
                             input {
                                 r#type: "checkbox",
                                 class: "checkbox checkbox-primary",
+                                required: true,
                                 checked: confirmed,
                                 disabled: !dob_valid(),
                                 oninput: move |ev| {
@@ -78,6 +80,7 @@ pub fn Profile() -> Element {
                                 },
                             }
                             "I confirm this is my true date of birth"
+                            p { class: "validator-hint", "Please confirm" }
                         }
                     }
                 }
