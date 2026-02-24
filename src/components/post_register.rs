@@ -90,8 +90,8 @@ pub fn PostRegister() -> Element {
                 }
                 // Radio-accordion: all collapse panels share `name="post_register_accordion"`,
             // so the browser natively ensures mutual exclusion (only one open at a time).
-            div { class: "join join-vertical rounded-2xl w-full",
-                    div { class: "collapse collapse-arrow join-item border border-base-300",
+                div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
+                    div { class: "collapse collapse-arrow join-item border-b border-base-content/5",
                         input {
                             r#type: "radio",
                             name: "post_register_accordion",
@@ -119,7 +119,7 @@ pub fn PostRegister() -> Element {
                                     "You are solely responsible for your conduct on the network and must interact with all users respectfully. We disclaim all liability for any damages, losses, or harm arising from your use of the platform."
                                 }
                             }
-                            label { class: "flex items-center gap-4 cursor-pointer",
+                            label { class: "label cursor-pointer gap-4",
                                 input {
                                     r#type: "checkbox",
                                     class: "checkbox checkbox-primary",
@@ -135,7 +135,7 @@ pub fn PostRegister() -> Element {
                             }
                         }
                     }
-                    div { class: "collapse collapse-arrow join-item border border-base-300",
+                    div { class: "collapse collapse-arrow join-item border-b border-base-content/5",
                         input {
                             r#type: "radio",
                             name: "post_register_accordion",
@@ -175,7 +175,7 @@ pub fn PostRegister() -> Element {
                                     ""
                                 }
                             }
-                            label { class: "flex items-center gap-4 cursor-pointer mt-3",
+                            label { class: "label cursor-pointer gap-4 mt-3",
                                 input {
                                     r#type: "checkbox",
                                     class: "checkbox checkbox-primary",
@@ -192,7 +192,7 @@ pub fn PostRegister() -> Element {
                             }
                         }
                     }
-                    div { class: "collapse collapse-arrow join-item border border-base-300",
+                    div { class: "collapse collapse-arrow join-item border-b border-base-content/5",
                         input {
                             r#type: "radio",
                             name: "post_register_accordion",
@@ -235,7 +235,7 @@ pub fn PostRegister() -> Element {
                         }
                     }
                     if biometric::can_check() {
-                        div { class: "collapse collapse-arrow join-item border border-base-300",
+                        div { class: "collapse collapse-arrow join-item",
                             input {
                                 r#type: "radio",
                                 name: "post_register_accordion",
@@ -249,7 +249,7 @@ pub fn PostRegister() -> Element {
                                 p { class: "mb-3",
                                     "Enable biometric authentication (fingerprint or facial recognition) for secure and convenient access."
                                 }
-                                label { class: "flex items-center gap-4 cursor-pointer",
+                                label { class: "label cursor-pointer gap-4",
                                     input {
                                         r#type: "checkbox",
                                         class: "checkbox checkbox-primary",
@@ -261,35 +261,33 @@ pub fn PostRegister() -> Element {
                             }
                         }
                     }
-                    div { class: "p-4",
-                        button {
-                            class: "btn btn-secondary w-full",
-                            disabled: !can_continue(),
-                            onclick: move |_| {
-                                async move {
-                                    let dob_value = input_to_yyyymmdd(&dob.read()).unwrap_or_default();
-                                    let mut updated = user::update_onboarding(
-                                            &username.read(),
-                                            dob_value,
-                                            pin(),
-                                            terms(),
-                                            biometrics(),
-                                        )
-                                        .await?;
-                                    if updated.keypair.is_none() {
-                                        updated.keypair.clone_from(&session_keypair.read());
-                                    }
-                                    let needs_onboarding = updated.needs_onboarding();
-                                    USER.with_mut(|state| *state = Some(updated));
-                                    if !needs_onboarding {
-                                        let _ = nav.replace(Route::default());
-                                    }
-                                    Ok(())
-                                }
-                            },
-                            "Continue"
+                }
+                button {
+                    class: "btn btn-secondary w-full mt-4",
+                    disabled: !can_continue(),
+                    onclick: move |_| {
+                        async move {
+                            let dob_value = input_to_yyyymmdd(&dob.read()).unwrap_or_default();
+                            let mut updated = user::update_onboarding(
+                                    &username.read(),
+                                    dob_value,
+                                    pin(),
+                                    terms(),
+                                    biometrics(),
+                                )
+                                .await?;
+                            if updated.keypair.is_none() {
+                                updated.keypair.clone_from(&session_keypair.read());
+                            }
+                            let needs_onboarding = updated.needs_onboarding();
+                            USER.with_mut(|state| *state = Some(updated));
+                            if !needs_onboarding {
+                                let _ = nav.replace(Route::default());
+                            }
+                            Ok(())
                         }
-                    }
+                    },
+                    "Continue"
                 }
             }
         }

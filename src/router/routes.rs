@@ -2,8 +2,8 @@
 
 use crate::{
     components::{
-        Ai, Calendar, Calls, Chat, LoginSignup, LoginSignupCatchAll, PageNotFound, PostRegister,
-        PostRegisterCatchAll, Settings, Totp,
+        Account, Ai, Calendar, Calls, Chat, LoginSignup, LoginSignupCatchAll, PageNotFound,
+        PostRegister, PostRegisterCatchAll, Totp,
     },
     router::nav_layout::NavLayout,
 };
@@ -42,8 +42,8 @@ pub enum Route {
         #[route("/totp")]
         #[default]
         Totp,
-        #[route("/settings")]
-        Settings,
+        #[route("/account")]
+        Account,
         #[route("/chat")]
         Chat,
         #[route("/ai")]

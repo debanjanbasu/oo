@@ -137,6 +137,10 @@ impl User {
         &self.username
     }
     #[must_use]
+    pub fn dht_key(&self) -> &str {
+        &self.dht_key
+    }
+    #[must_use]
     pub const fn terms_accepted(&self) -> bool {
         self.terms_accepted
     }

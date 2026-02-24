@@ -18,7 +18,7 @@ pub static NAV_ITEMS: LazyLock<Vec<NavItemData>> = LazyLock::new(|| {
         ("icon-[line-md--chat-twotone]", "Chat", "/chat"),
         ("icon-[line-md--calendar]", "Calendar", "/calendar"),
         ("icon-[line-md--phone-call-twotone]", "Calls", "/calls"),
-        ("icon-[line-md--cog]", "Settings", "/settings"),
+        ("icon-[line-md--account]", "Account", "/account"),
     ]
     .iter()
     .map(|&(icon, label, route)| NavItemData {

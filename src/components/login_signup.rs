@@ -140,7 +140,7 @@ pub fn LoginSignup() -> Element {
                     "8-256 characters, including 0-9, a-z, A-Z, & [!@#$%^&*()_+-]"
                 }
                 if is_valid() {
-                    label { class: "flex items-center gap-4 cursor-pointer justify-center my-4",
+                    label { class: "label cursor-pointer gap-4 justify-center my-4",
                         input {
                             r#type: "checkbox",
                             class: "checkbox checkbox-primary",
