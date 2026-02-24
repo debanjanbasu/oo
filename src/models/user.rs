@@ -156,6 +156,12 @@ impl User {
     pub const fn biometrics_enabled(&self) -> bool {
         self.biometrics_enabled
     }
+    pub fn set_pin(&mut self, pin: String) {
+        self.pin = pin;
+    }
+    pub const fn set_biometrics_enabled(&mut self, enabled: bool) {
+        self.biometrics_enabled = enabled;
+    }
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
@@ -312,6 +318,19 @@ pub async fn update_onboarding(
         return Ok(user);
     }
     login_with_password_hash(username, &password_hash, true).await
+}
+
+/// Updates the user's PIN and biometrics preference.
+pub async fn update_security(
+    username: &str,
+    pin: String,
+    biometrics_enabled: bool,
+) -> Result<()> {
+    store::ensure_initialized().await;
+    let mut user = load_user_opt(username).await?.context("user not found")?;
+    user.pin = pin;
+    user.biometrics_enabled = biometrics_enabled;
+    store_user(&user).await
 }
 
 async fn login_with_password_hash(

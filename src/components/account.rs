@@ -1,6 +1,6 @@
 //! Account page — profile overview, settings sections, and logout.
 
-use crate::{helpers::auth::log_out, USER};
+use crate::{helpers::auth::log_out, router::Route, USER};
 use dioxus::prelude::*;
 
 /// Account & settings page.
@@ -17,7 +17,7 @@ pub fn Account() -> Element {
         div { class: "mx-auto max-w-lg p-4 pb-20 space-y-6",
             // ── Profile header ──
             ul { class: "list bg-base-100 rounded-box shadow-md",
-                li { class: "list-row",
+                li { class: "list-row items-center",
                     div { class: "avatar avatar-placeholder",
                         div { class: "bg-neutral text-neutral-content w-10 rounded-full",
                             span { "{&username[..1].to_uppercase()}" }
@@ -34,7 +34,7 @@ pub fn Account() -> Element {
 
             // ── Settings sections ──
             ul { class: "list bg-base-100 rounded-box shadow-md",
-                li { class: "list-row",
+                Link { to: Route::Security, class: "list-row",
                     span { class: "icon-[line-md--security-twotone]", "aria-hidden": "true" }
                     div {
                         div { "Security" }
