@@ -156,11 +156,14 @@ impl User {
     pub const fn biometrics_enabled(&self) -> bool {
         self.biometrics_enabled
     }
-    pub fn set_pin(&mut self, pin: String) {
-        self.pin = pin;
+    pub fn set_pin(&mut self, pin: &str) {
+        self.pin = pin.to_string();
     }
     pub const fn set_biometrics_enabled(&mut self, enabled: bool) {
         self.biometrics_enabled = enabled;
+    }
+    pub fn set_dob(&mut self, dob_yyyymmdd: i32) {
+        self.dob = i64::from(dob_yyyymmdd);
     }
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
@@ -300,14 +303,14 @@ pub async fn check_credentials(
 pub async fn update_onboarding(
     username: &str,
     dob_yyyymmdd: i32,
-    pin: String,
+    pin: &str,
     terms_accepted: bool,
     biometrics_enabled: bool,
 ) -> Result<User> {
     store::ensure_initialized().await;
     let mut user = load_user_opt(username).await?.context("user not found")?;
     user.dob = i64::from(dob_yyyymmdd);
-    user.pin = pin;
+    user.pin = pin.to_string();
     user.terms_accepted = terms_accepted;
     user.biometrics_enabled = biometrics_enabled;
     store_user(&user).await?;
@@ -323,14 +326,68 @@ pub async fn update_onboarding(
 /// Updates the user's PIN and biometrics preference.
 pub async fn update_security(
     username: &str,
-    pin: String,
+    pin: &str,
     biometrics_enabled: bool,
 ) -> Result<()> {
     store::ensure_initialized().await;
     let mut user = load_user_opt(username).await?.context("user not found")?;
-    user.pin = pin;
+    user.pin = pin.to_string();
     user.biometrics_enabled = biometrics_enabled;
     store_user(&user).await
+}
+
+/// Updates the user's date of birth.
+pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
+    store::ensure_initialized().await;
+    let mut user = load_user_opt(username).await?.context("user not found")?;
+    user.dob = i64::from(dob_yyyymmdd);
+    store_user(&user).await
+}
+
+/// Changes the user's password by re-encrypting the keypair.
+///
+/// Verifies the old password by decrypting the stored keypair, then
+/// re-encrypts it with the new password-derived secret. If "remember me"
+/// is active, the stored password hash is also updated.
+pub async fn change_password(username: &str, old_password: &str, new_password: &str) -> Result<()> {
+    crypto!(crypto);
+    let pepper = app_pepper()?;
+    let mut user = load_user_opt(username).await?.context("user not found")?;
+
+    // Decrypt keypair with old password
+    let mut data = mem::take(&mut user.keypair_encrypted);
+    let nonce_bytes = mem::take(&mut user.nonce);
+    let old_hash = crypto.hash_password(old_password.as_bytes(), pepper).await?;
+    let old_secret = crypto
+        .derive_shared_secret(old_hash.as_bytes(), pepper)
+        .await?;
+    let old_nonce = Nonce::new(nonce_bytes.as_slice());
+    crypto
+        .decrypt_in_place_aead(&mut data, &old_nonce, &old_secret, None)
+        .await
+        .map_err(|_| anyhow::anyhow!("Incorrect password"))?;
+
+    // Re-encrypt with new password
+    let new_hash = crypto.hash_password(new_password.as_bytes(), pepper).await?;
+    let new_secret = crypto
+        .derive_shared_secret(new_hash.as_bytes(), pepper)
+        .await?;
+    let new_nonce = crypto.random_nonce().await;
+    crypto
+        .encrypt_in_place_aead(&mut data, &new_nonce, &new_secret, None)
+        .await?;
+
+    user.keypair_encrypted = data;
+    user.nonce = new_nonce.bytes().to_vec();
+    store_user(&user).await?;
+
+    // Update stored hash if the user has "remember me" active
+    if let Some(hash) = store::load_password_hash_opt(username).await?
+        && !hash.is_empty()
+    {
+        store::store_password_hash(username, new_hash.as_bytes()).await?;
+    }
+    Ok(())
 }
 
 async fn login_with_password_hash(

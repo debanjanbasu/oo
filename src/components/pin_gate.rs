@@ -10,6 +10,12 @@ pub fn PinGate() -> Element {
     let mut pin = use_signal(String::new);
     let mut error = use_signal(|| false);
 
+    let username = PENDING_USER
+        .read()
+        .as_ref()
+        .map(|u| u.username().to_string())
+        .unwrap_or_default();
+
     // Reactive: verify PIN as the user types, just like login auto-checks credentials.
     use_effect(move || {
         let value = pin.read();
@@ -31,6 +37,9 @@ pub fn PinGate() -> Element {
     rsx! {
         div { class: "grid min-h-dvh place-items-center p-4",
             fieldset { class: "fieldset w-full max-w-xs gap-2 text-sm",
+                div { class: "text-center mb-2",
+                    p { class: "font-semibold", "{username}" }
+                }
                 div {
                     label { class: "input validator w-full",
                         span {
@@ -56,6 +65,13 @@ pub fn PinGate() -> Element {
                             "6 or more digits"
                         }
                     }
+                }
+                button {
+                    class: "btn btn-ghost btn-sm btn-block mt-4",
+                    onclick: move |_| {
+                        PENDING_USER.with_mut(|p| *p = None);
+                    },
+                    "Use a different account"
                 }
             }
         }

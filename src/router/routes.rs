@@ -3,7 +3,7 @@
 use crate::{
     components::{
         Account, Ai, Calendar, Calls, Chat, LoginSignup, LoginSignupCatchAll, PageNotFound,
-        PostRegister, PostRegisterCatchAll, Security, Totp,
+        PostRegister, PostRegisterCatchAll, Profile, Security, Totp,
     },
     router::{account_layout::AccountLayout, nav_layout::NavLayout},
 };
@@ -46,6 +46,8 @@ pub enum Route {
         #[layout(AccountLayout)]
             #[route("/")]
             Account,
+            #[route("/profile")]
+            Profile,
             #[route("/security")]
             Security,
         #[end_layout]

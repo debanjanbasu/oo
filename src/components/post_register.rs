@@ -271,7 +271,7 @@ pub fn PostRegister() -> Element {
                             let mut updated = user::update_onboarding(
                                     &username.read(),
                                     dob_value,
-                                    pin(),
+                                    &pin.read(),
                                     terms(),
                                     biometrics(),
                                 )

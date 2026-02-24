@@ -20,7 +20,7 @@ pub fn Account() -> Element {
                 li { class: "list-row items-center",
                     div { class: "avatar avatar-placeholder",
                         div { class: "bg-neutral text-neutral-content w-10 rounded-full",
-                            span { "{&username[..1].to_uppercase()}" }
+                            span { "{username.chars().next().unwrap_or('?').to_uppercase()}" }
                         }
                     }
                     div {
@@ -34,11 +34,18 @@ pub fn Account() -> Element {
 
             // ── Settings sections ──
             ul { class: "list bg-base-100 rounded-box shadow-md",
+                Link { to: Route::Profile, class: "list-row",
+                    span { class: "icon-[line-md--person-twotone]", "aria-hidden": "true" }
+                    div {
+                        div { "Profile" }
+                        div { class: "text-xs opacity-60", "Date of Birth" }
+                    }
+                }
                 Link { to: Route::Security, class: "list-row",
                     span { class: "icon-[line-md--security-twotone]", "aria-hidden": "true" }
                     div {
                         div { "Security" }
-                        div { class: "text-xs opacity-60", "PIN · Biometrics" }
+                        div { class: "text-xs opacity-60", "PIN · Password · Biometrics" }
                     }
                 }
                 li { class: "list-row",
