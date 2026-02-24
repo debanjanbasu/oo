@@ -2,19 +2,17 @@
 :root, [data-theme] { --color-success: var(--color-secondary) !important; }
 input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !important; }
 
-/* Validator: Collapse space by default */
-.validator-hint { display: none; }
+/* Validator: DaisyUI 5 uses :has(:invalid) to show .validator-hint.
+   We add support for manual error state via .validator-error class on the parent. */
+.validator-error {
+    --input-color: var(--color-error) !important;
+    border-color: var(--color-error) !important;
+}
 
 /* Sync Immediate Red Border + Show Hint while typing invalid content */
 .validator:is(:has(:invalid:not(:placeholder-shown)), :has(:user-invalid)) {
     --input-color: var(--color-error) !important;
     border-color: var(--color-error) !important;
-    & ~ .validator-hint { display: block; visibility: visible; color: var(--color-error); }
-}
-/* Trigger hint when .validator is inside a container (e.g. .join) sibling of the hint */
-:has(> .validator :invalid:not(:placeholder-shown)) ~ .validator-hint,
-:has(> .validator :user-invalid) ~ .validator-hint {
-    display: block; visibility: visible; color: var(--color-error);
 }
 
 /* Remove indicator from .dock-active itself */

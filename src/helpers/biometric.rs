@@ -92,11 +92,8 @@ use fallback::*;
 // ---------------------------------------------------------------------------
 
 pub fn can_check() -> bool {
-    let plugin = match BiometricPlugin::new() {
-        Ok(p) => p,
-        Err(_) => {
-            return false;
-        }
+    let Ok(plugin) = BiometricPlugin::new() else {
+        return false;
     };
     #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
     {
@@ -109,11 +106,8 @@ pub fn can_check() -> bool {
 }
 
 pub fn authenticate_user(reason: &str) -> bool {
-    let plugin = match BiometricPlugin::new() {
-        Ok(p) => p,
-        Err(_) => {
-            return false;
-        }
+    let Ok(plugin) = BiometricPlugin::new() else {
+        return false;
     };
     #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
     {

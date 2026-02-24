@@ -32,7 +32,7 @@ struct OnboardingDraft {
 #[component]
 pub fn PostRegister() -> Element {
     let nav = use_navigator();
-    let mut error_msg = use_signal(|| None::<String>);
+    let error_msg = use_signal(|| None::<String>);
 
     // Optimization: check biometrics once, not every render.
     let is_bio_available = use_resource(move || async move {
@@ -92,17 +92,21 @@ pub fn PostRegister() -> Element {
                         active_step,
                         completed: draft.read().terms,
                         p { "Please accept the terms to continue." }
-                        label { class: "label cursor-pointer gap-4",
-                            input {
-                                r#type: "checkbox",
-                                class: "checkbox checkbox-primary",
-                                checked: draft.read().terms,
-                                oninput: move |ev| {
-                                    draft.write().terms = ev.checked();
-                                    if ev.checked() { active_step.set(Step::Dob); }
+                        div {
+                            label { class: "label cursor-pointer gap-4 validator",
+                                input {
+                                    r#type: "checkbox",
+                                    class: "checkbox checkbox-primary",
+                                    required: true,
+                                    checked: draft.read().terms,
+                                    oninput: move |ev| {
+                                        draft.write().terms = ev.checked();
+                                        if ev.checked() { active_step.set(Step::Dob); }
+                                    }
                                 }
+                                "I accept the terms and conditions"
                             }
-                            "I accept the terms and conditions"
+                            p { class: "validator-hint", "Please accept terms" }
                         }
                     }
 
@@ -111,30 +115,38 @@ pub fn PostRegister() -> Element {
                         step: Step::Dob,
                         active_step,
                         completed: draft.read().dob_confirmed,
-                        label { class: "input validator w-full",
-                            input {
-                                r#type: "date",
-                                value: draft.read().dob.clone(),
-                                onchange: move |ev| {
-                                    draft.write().dob = ev.value();
-                                    draft.write().dob_confirmed = false;
-                                }
-                            }
-                        }
-                        label { class: "label cursor-pointer gap-4 mt-3",
-                            input {
-                                r#type: "checkbox",
-                                class: "checkbox checkbox-primary",
-                                checked: draft.read().dob_confirmed,
-                                disabled: input_to_yyyymmdd(&draft.read().dob).is_none(),
-                                oninput: move |ev| {
-                                    draft.write().dob_confirmed = ev.checked();
-                                    if ev.checked() {
-                                        active_step.set(Step::Pin);
+                        div {
+                            label { class: "input validator w-full",
+                                input {
+                                    r#type: "date",
+                                    required: true,
+                                    value: draft.read().dob.clone(),
+                                    onchange: move |ev| {
+                                        draft.write().dob = ev.value();
+                                        draft.write().dob_confirmed = false;
                                     }
                                 }
                             }
-                            "I confirm my date of birth"
+                            p { class: "validator-hint", "Required" }
+                        }
+                        div {
+                            label { class: "label cursor-pointer gap-4 mt-3 validator",
+                                input {
+                                    r#type: "checkbox",
+                                    class: "checkbox checkbox-primary",
+                                    required: true,
+                                    checked: draft.read().dob_confirmed,
+                                    disabled: input_to_yyyymmdd(&draft.read().dob).is_none(),
+                                    oninput: move |ev| {
+                                        draft.write().dob_confirmed = ev.checked();
+                                        if ev.checked() {
+                                            active_step.set(Step::Pin);
+                                        }
+                                    }
+                                }
+                                "I confirm my date of birth"
+                            }
+                            p { class: "validator-hint", "Please confirm" }
                         }
                     }
 
@@ -145,20 +157,22 @@ pub fn PostRegister() -> Element {
                         completed: is_pin_valid,
                         div { class: "space-y-4",
                             p { "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics." }
-                            label { class: "input validator w-full",
-                                input {
-                                    r#type: "password",
-                                    inputmode: "numeric",
-                                    placeholder: "At least 6 digits",
-                                    required: true,
-                                    pattern: "[0-9]{{6,}}",
-                                    value: draft.read().pin.clone(),
-                                    oninput: move |ev| {
-                                        draft.write().pin = ev.value();
-                                        if validate_pin(&ev.value()) && bio_ready {
-                                            active_step.set(Step::Biometrics);
-                                        }
-                                    },
+                            div {
+                                label { class: "input validator w-full",
+                                    input {
+                                        r#type: "password",
+                                        inputmode: "numeric",
+                                        placeholder: "At least 6 digits",
+                                        required: true,
+                                        pattern: "[0-9]{{6,}}",
+                                        value: draft.read().pin.clone(),
+                                        oninput: move |ev| {
+                                            draft.write().pin = ev.value();
+                                            if validate_pin(&ev.value()) && bio_ready {
+                                                active_step.set(Step::Biometrics);
+                                            }
+                                        },
+                                    }
                                 }
                                 p { class: "validator-hint", "6 or more digits" }
                             }
@@ -212,21 +226,16 @@ pub fn PostRegister() -> Element {
                             let dob_val = input_to_yyyymmdd(&d.dob).unwrap_or_default();
                             let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
                             
-                            match user::update_onboarding(&name, dob_val, &d.pin, d.terms, d.biometric_verified).await {
-                                Ok(mut updated) => {
-                                    if updated.keypair.is_none() {
-                                        updated.keypair = existing_keypair;
-                                    }
-                                    let needs = updated.needs_onboarding();
-                                    USER.with_mut(|state| *state = Some(updated));
-                                    if !needs {
-                                        nav.replace(Route::default());
-                                    }
-                                }
-                                Err(e) => {
-                                    error_msg.set(Some(format!("Failed to complete setup: {e}")));
-                                }
+                            let mut updated = user::update_onboarding(&name, dob_val, &d.pin, d.terms, d.biometric_verified).await?;
+                            if updated.keypair.is_none() {
+                                updated.keypair = existing_keypair;
                             }
+                            let needs = updated.needs_onboarding();
+                            USER.with_mut(|state| *state = Some(updated));
+                            if !needs {
+                                nav.replace(Route::default());
+                            }
+                            Ok(())
                         }
                     },
                     "Complete Setup"

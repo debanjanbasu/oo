@@ -164,7 +164,7 @@ impl User {
     pub fn set_pin(&mut self, pin: &str) {
         self.pin = pin.to_string();
     }
-    pub fn set_biometrics_enabled(&mut self, enabled: bool) {
+    pub const fn set_biometrics_enabled(&mut self, enabled: bool) {
         self.biometrics_enabled = enabled;
     }
     /// Returns `true` if the user still needs to complete post-registration steps.

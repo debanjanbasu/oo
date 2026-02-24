@@ -2892,9 +2892,6 @@
     width: calc(var(--spacing) * 5);
     height: calc(var(--spacing) * 5);
   }
-  .h-full {
-    height: 100%;
-  }
   .h-screen {
     height: 100vh;
   }
@@ -3450,22 +3447,13 @@
 input:-webkit-autofill {
   transition: background-color 5000s ease-in-out 0s !important;
 }
-.validator-hint {
-  display: none;
+.validator-error {
+  --input-color: var(--color-error) !important;
+  border-color: var(--color-error) !important;
 }
 .validator:is(:has(:invalid:not(:placeholder-shown)), :has(:user-invalid)) {
   --input-color: var(--color-error) !important;
   border-color: var(--color-error) !important;
-  & ~ .validator-hint {
-    display: block;
-    visibility: visible;
-    color: var(--color-error);
-  }
-}
-:has(> .validator :invalid:not(:placeholder-shown)) ~ .validator-hint, :has(> .validator :user-invalid) ~ .validator-hint {
-  display: block;
-  visibility: visible;
-  color: var(--color-error);
 }
 .dock-active::after {
   content: none !important;

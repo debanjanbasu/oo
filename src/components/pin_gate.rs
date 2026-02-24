@@ -71,9 +71,9 @@ pub fn PinGate() -> Element {
                             autofocus: true,
                             oninput: move |ev| pin.set(ev.value()),
                         }
-                        p { class: "validator-hint", 
-                            if error() { "Incorrect PIN" } else { "6 or more digits" }
-                        }
+                    }
+                    p { class: "validator-hint", 
+                        if error() { "Incorrect PIN" } else { "6 or more digits" }
                     }
                 }
                 button {

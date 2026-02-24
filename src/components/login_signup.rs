@@ -77,33 +77,25 @@ pub fn LoginSignup() -> Element {
         div { class: "grid min-h-dvh place-items-center p-4",
             fieldset { class: "fieldset w-full max-w-xs gap-2 text-sm",
                 div {
-                    label { class: "input validator",
-                        span {
-                            class: "icon-[line-md--person-twotone]",
-                            "aria-hidden": "true",
-                        }
-                        input {
-                            r#type: "text",
-                            value: username,
-                            name: "username",
-                            autocomplete: "username",
-                            placeholder: "Username",
-                            required: true,
-                            minlength: 3,
-                            maxlength: 256,
-                            oninput: move |ev| username.set(ev.value()),
-                        }
+                    input {
+                        r#type: "text",
+                        class: "input validator w-full",
+                        value: username,
+                        name: "username",
+                        autocomplete: "username",
+                        placeholder: "Username",
+                        required: true,
+                        minlength: 3,
+                        maxlength: 256,
+                        oninput: move |ev| username.set(ev.value()),
                     }
                     p { class: "validator-hint", "3-256 characters" }
                 }
                 div { class: "join w-full",
-                    label { class: "input validator join-item grow",
-                        span {
-                            class: "icon-[line-md--security-twotone]",
-                            "aria-hidden": "true",
-                        }
+                    div { class: "join-item grow relative",
                         input {
                             r#type: "password",
+                            class: "input validator w-full",
                             value: password,
                             name: "password",
                             autocomplete: "current-password",
