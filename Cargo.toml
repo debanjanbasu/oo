@@ -56,7 +56,9 @@ rqrr = "0.10"
 zstd = { version = "0.13", features = ["fat-lto", "bindgen"] }
 zstd-sys = { version = "=2.0.15", features = ["no_asm"] }
 tokio = { version = "1", features = ["rt", "sync"] }
-getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom_03 = { package = "getrandom", version = "^0.3", features = [
+    "wasm_js",
+] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 gloo-timers = { version = "0.3", features = ["futures"] }
 
