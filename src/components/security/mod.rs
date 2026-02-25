@@ -35,14 +35,14 @@ pub fn Security() -> Element {
                 stored_pin: stored_pin.clone(),
                 bio_enabled,
             }
+            password_change::PasswordChange { username: username.clone() }
             if is_bio_available {
                 biometric_toggle::BiometricToggle {
-                    username: username.clone(),
+                    username,
                     stored_pin,
                     bio_enabled,
                 }
             }
-            password_change::PasswordChange { username }
         }
     }
 }

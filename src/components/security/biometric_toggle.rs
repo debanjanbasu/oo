@@ -1,6 +1,6 @@
 //! Biometric authentication toggle sub-component.
 
-use crate::{models::user, USER};
+use crate::{helpers::biometric, models::user, USER};
 use dioxus::prelude::*;
 
 #[component]
@@ -23,10 +23,14 @@ pub(super) fn BiometricToggle(
                     oninput: {
                         move |ev| {
                             let checked = ev.checked();
-                            bio_enabled.set(checked);
                             let name = username.clone();
                             let pin = stored_pin.clone();
                             async move {
+                                // Verify identity before enabling; disabling needs no prompt.
+                                if checked && !biometric::authenticate_async("Confirm to enable biometrics").await {
+                                    return Ok(());
+                                }
+                                bio_enabled.set(checked);
                                 user::update_security(&name, &pin, checked).await?;
                                 USER.with_mut(|u| {
                                     if let Some(u) = u.as_mut() {

@@ -2,6 +2,7 @@
 :root, [data-theme] { --color-success: var(--color-secondary) !important; }
 input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !important; }
 
+
 /* Validator hints: override DaisyUI's visibility:hidden with display:none
    so hints take zero space when valid. DaisyUI's rules sit inside @layer,
    so plain (unlayered) CSS here wins automatically.
@@ -30,17 +31,12 @@ input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !impo
     display: none !important;
 }
 
-/* 1. Prevent mobile gestures from interfering with drag and drop */
-.dock {
-    touch-action: none !important;
-    user-select: none !important;
-}
-
-/* Enable element dragging on iOS/Android and disable long-press menus */
-.nav-link {
-    -webkit-user-drag: element !important;
-    -webkit-touch-callout: none !important;
-    user-select: none !important;
+/* Suppress long-press context menu and gesture interference on draggable items */
+[draggable="true"] {
+    -webkit-touch-callout: none;
+    -webkit-user-drag: element;
+    touch-action: none;
+    user-select: none;
 }
 
 /* Hoist indicator to parent of .dock-active */

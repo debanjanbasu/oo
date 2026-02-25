@@ -25,8 +25,6 @@
     --tracking-wide: 0.025em;
     --radius-sm: 0.25rem;
     --radius-2xl: 1rem;
-    --ease-out: cubic-bezier(0, 0, 0.2, 1);
-    --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
     --default-transition-duration: 150ms;
     --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
     --default-font-family: var(--font-sans);
@@ -3461,14 +3459,11 @@ input:-webkit-autofill {
   content: none !important;
   display: none !important;
 }
-.dock {
-  touch-action: none !important;
-  user-select: none !important;
-}
-.nav-link {
-  -webkit-user-drag: element !important;
-  -webkit-touch-callout: none !important;
-  user-select: none !important;
+[draggable="true"] {
+  -webkit-touch-callout: none;
+  -webkit-user-drag: element;
+  touch-action: none;
+  user-select: none;
 }
 .dock > *:has(.dock-active)::after {
   width: calc(var(--spacing) * 10);

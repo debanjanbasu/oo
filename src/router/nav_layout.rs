@@ -7,6 +7,18 @@ use dioxus::prelude::*;
 /// Maximum number of items shown directly in the dock; extras go into a "More" popup.
 const DOCK_ITEMS_COUNT: usize = 4;
 
+/// Minimum px of finger movement before a touch becomes a drag.
+const DRAG_THRESHOLD: f64 = 10.0;
+
+/// Cached bounding rect for the dock element (touch hit-testing).
+#[derive(Clone, Copy, PartialEq)]
+struct DockRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
 /// Splits nav items into dock-visible and overflow groups.
 const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[NavItemData]) {
     if nav_bar_items.len() > DOCK_ITEMS_COUNT {
@@ -32,17 +44,35 @@ fn displace_item(from_label: &str, to_label: &str) {
     state.nav_bar_items.insert(to, item);
 }
 
+/// Persists current nav order to storage.
+fn persist_nav_order() {
+    let username = USER.read().as_ref().map(|u| u.username().to_string());
+    if let Some(username) = username {
+        let state = APP_STATE.read().clone();
+        spawn(async move {
+            let _ = state.persist(&username).await;
+        });
+    }
+}
+
 /// A single draggable navigation link.
 #[component]
 fn NavItem(
     nav_item_data: NavItemData,
     dragging: Signal<NavItemData>,
     mut is_dragging: Signal<bool>,
+    dock_rect: Signal<Option<DockRect>>,
 ) -> Element {
+    // Track touch origin for drag-threshold detection (preserves tap-to-navigate).
+    let mut touch_start = use_signal(|| None::<(f64, f64)>);
+
     rsx! {
         div {
             class: "relative landscape:max-h-16 flex flex-col items-center justify-center",
             draggable: true,
+            oncontextmenu: move |e| e.prevent_default(),
+
+            // ── Desktop drag events ──
             ondragstart: {
                 let data = nav_item_data;
                 move |_| {
@@ -59,14 +89,65 @@ fn NavItem(
             },
             ondrop: move |_| {
                 is_dragging.set(false);
-                async move {
-                    if let Some(user) = USER.read().as_ref() {
-                        let state = APP_STATE.read().clone();
-                        let _ = state.persist(user.username()).await;
-                    }
-                }
+                persist_nav_order();
             },
             ondragend: move |_| is_dragging.set(false),
+
+            // ── Touch drag events (iOS / mobile) ──
+            ontouchstart: {
+                let data = nav_item_data;
+                move |e: TouchEvent| {
+                    if let Some(t) = e.data().touches().into_iter().next() {
+                        touch_start.set(Some((t.client_coordinates().x, t.client_coordinates().y)));
+                    }
+                    dragging.set(data);
+                }
+            },
+            ontouchmove: move |e: TouchEvent| {
+                let Some(touch) = e.data().touches().into_iter().next() else { return };
+                let Some((sx, sy)) = *touch_start.read() else { return };
+                let (x, y) = (touch.client_coordinates().x, touch.client_coordinates().y);
+
+                // Only start drag after finger moves past threshold
+                if !is_dragging() {
+                    if (x - sx).hypot(y - sy) < DRAG_THRESHOLD { return; }
+                    is_dragging.set(true);
+                }
+                e.prevent_default();
+
+                // Slot-based hit-testing against cached dock rect
+                let Some(rect) = *dock_rect.read() else { return };
+                let state = APP_STATE.read();
+                let dock_len = state.nav_bar_items.len().min(DOCK_ITEMS_COUNT);
+                let total = dock_len + usize::from(state.nav_bar_items.len() > DOCK_ITEMS_COUNT);
+                let (coord, size) = if rect.w > rect.h {
+                    (x - rect.x, rect.w)
+                } else {
+                    (y - rect.y, rect.h)
+                };
+                if coord < 0.0 || coord > size { return; }
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+                let slot = (coord / (size / total as f64)) as usize;
+                let target = state.nav_bar_items.get(slot.min(dock_len.saturating_sub(1))).map(|t| t.label);
+                drop(state);
+                if let Some(label) = target {
+                    displace_item(dragging.read().label, label);
+                }
+            },
+            ontouchend: move |_| {
+                touch_start.set(None);
+                if is_dragging() {
+                    is_dragging.set(false);
+                    persist_nav_order();
+                }
+            },
+            ontouchcancel: move |_| {
+                touch_start.set(None);
+                if is_dragging() {
+                    is_dragging.set(false);
+                    persist_nav_order();
+                }
+            },
 
             span { class: "{nav_item_data.icon}", "aria-hidden": "true" }
             span { class: "dock-label text-center", "{nav_item_data.label}" }
@@ -86,6 +167,7 @@ fn NavItem(
 pub fn NavLayout() -> Element {
     let dragging = use_signal(NavItemData::default);
     let is_dragging = use_signal(bool::default);
+    let mut dock_rect: Signal<Option<DockRect>> = use_signal(|| None);
 
     // Persist last active route whenever navigation changes.
     let current_route: Route = use_route();
@@ -138,6 +220,7 @@ pub fn NavLayout() -> Element {
                                 nav_item_data: *item,
                                 dragging,
                                 is_dragging,
+                                dock_rect,
                             }
                         })}
                     }
@@ -147,12 +230,26 @@ pub fn NavLayout() -> Element {
             nav {
                 class: "dock z-3 order-last landscape:order-first landscape:absolute landscape:top-0 landscape:left-0 landscape:h-full landscape:w-16 landscape:flex landscape:flex-col",
                 "aria-label": "Main navigation",
+                onmounted: move |e: MountedEvent| {
+                    let data = e.data();
+                    spawn(async move {
+                        if let Ok(rect) = data.get_client_rect().await {
+                            dock_rect.set(Some(DockRect {
+                                x: rect.origin.x,
+                                y: rect.origin.y,
+                                w: rect.size.width,
+                                h: rect.size.height,
+                            }));
+                        }
+                    });
+                },
                 {dock_items.iter().map(|item| rsx! {
                     NavItem {
                         key: "{item.label}",
                         nav_item_data: *item,
                         dragging,
                         is_dragging,
+                        dock_rect,
                     }
                 })}
                 { has_more

@@ -29,6 +29,19 @@ static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 
 fn main() {
     let _ = logger::init(Level::INFO);
+    #[cfg(any(feature = "desktop", feature = "mobile"))]
+    {
+        #[cfg(feature = "desktop")]
+        use dioxus::desktop::Config;
+        #[cfg(all(feature = "mobile", not(feature = "desktop")))]
+        use dioxus::mobile::Config;
+        dioxus::LaunchBuilder::new()
+            .with_cfg(
+                Config::new().with_custom_head(r#"<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"><style>html{padding-top:env(safe-area-inset-top)}</style>"#.into()),
+            )
+            .launch(App);
+    }
+    #[cfg(not(any(feature = "desktop", feature = "mobile")))]
     dioxus::launch(App);
 }
 
