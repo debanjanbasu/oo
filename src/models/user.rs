@@ -49,8 +49,9 @@ mod store {
         username.as_bytes()
     }
 
-    pub async fn ensure_initialized() {
-        let _ = get_veilid_api().await;
+    pub async fn ensure_initialized() -> anyhow::Result<()> {
+        get_veilid_api().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(())
     }
 
     pub async fn load_user_bytes_opt(username: &str) -> Result<Option<Vec<u8>>> {
@@ -125,7 +126,7 @@ pub struct User {
     keypair_encrypted: Vec<u8>,
     nonce: Vec<u8>,
     dht_key: String,
-    dob: i64,
+    dob: i32,
     pin: String,
     terms_accepted: bool,
     biometrics_enabled: bool,
@@ -147,8 +148,8 @@ impl User {
         self.terms_accepted
     }
     #[must_use]
-    pub fn dob_yyyymmdd(&self) -> i32 {
-        i32::try_from(self.dob).unwrap_or_default()
+    pub const fn dob_yyyymmdd(&self) -> i32 {
+        self.dob
     }
     #[must_use]
     pub fn pin(&self) -> &str {
@@ -158,8 +159,8 @@ impl User {
     pub const fn biometrics_enabled(&self) -> bool {
         self.biometrics_enabled
     }
-    pub fn set_dob(&mut self, dob_yyyymmdd: i32) {
-        self.dob = i64::from(dob_yyyymmdd);
+    pub const fn set_dob(&mut self, dob_yyyymmdd: i32) {
+        self.dob = dob_yyyymmdd;
     }
     pub fn set_pin(&mut self, pin: &str) {
         self.pin = pin.to_string();
@@ -236,7 +237,7 @@ pub async fn logout(username: &str) {
 
 /// Attempts to auto-login a remembered user by loading a stored password hash.
 pub async fn hydrate_remembered_user() -> Result<Option<User>> {
-    store::ensure_initialized().await;
+    store::ensure_initialized().await?;
     let Some(username) = store::load_last_active().await? else {
         return Ok(None);
     };
@@ -319,9 +320,9 @@ pub async fn update_onboarding(
     if !validate_pin(pin) {
         bail!("Invalid PIN");
     }
-    store::ensure_initialized().await;
+    store::ensure_initialized().await?;
     let mut user = load_user_opt(username).await?.context("user not found")?;
-    user.dob = i64::from(dob_yyyymmdd);
+    user.dob = dob_yyyymmdd;
     user.pin = pin.to_string();
     user.terms_accepted = terms_accepted;
     user.biometrics_enabled = biometrics_enabled;
@@ -344,7 +345,7 @@ pub async fn update_security(
     if !validate_pin(pin) {
         bail!("Invalid PIN");
     }
-    store::ensure_initialized().await;
+    store::ensure_initialized().await?;
     let mut user = load_user_opt(username).await?.context("user not found")?;
     user.pin = pin.to_string();
     user.biometrics_enabled = biometrics_enabled;
@@ -353,9 +354,9 @@ pub async fn update_security(
 
 /// Updates the user's date of birth.
 pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
-    store::ensure_initialized().await;
+    store::ensure_initialized().await?;
     let mut user = load_user_opt(username).await?.context("user not found")?;
-    user.dob = i64::from(dob_yyyymmdd);
+    user.dob = dob_yyyymmdd;
     store_user(&user).await
 }
 

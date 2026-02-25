@@ -2,17 +2,26 @@
 :root, [data-theme] { --color-success: var(--color-secondary) !important; }
 input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !important; }
 
-/* Validator: DaisyUI 5 uses :has(:invalid) to show .validator-hint.
-   We add support for manual error state via .validator-error class on the parent. */
-.validator-error {
-    --input-color: var(--color-error) !important;
-    border-color: var(--color-error) !important;
+/* Validator hints: override DaisyUI's visibility:hidden with display:none
+   so hints take zero space when valid. DaisyUI's rules sit inside @layer,
+   so plain (unlayered) CSS here wins automatically.
+   Also add :invalid:not(:placeholder-shown) for real-time feedback while
+   typing — DaisyUI only uses :user-invalid which fires after blur. */
+.validator-hint {
+    display: none;
 }
 
-/* Sync Immediate Red Border + Show Hint while typing invalid content */
-.validator:is(:has(:invalid:not(:placeholder-shown)), :has(:user-invalid)) {
+:is(:user-invalid, :invalid:not(:placeholder-shown)) ~ .validator-hint,
+.validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown))) ~ .validator-hint,
+.validator-error ~ .validator-hint {
+    display: block;
+    visibility: visible;
+    color: var(--color-error);
+}
+
+.validator-error,
+.validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown))) {
     --input-color: var(--color-error) !important;
-    border-color: var(--color-error) !important;
 }
 
 /* Remove indicator from .dock-active itself */
@@ -49,13 +58,13 @@ input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !impo
     border-top: none;
 }
 
-/* iOS-style wiggle while any nav item is being dragged (driven by hidden checkbox) */
+/* iOS-style wiggle while any nav item is being dragged */
 @keyframes ios-wiggle {
     0%, 100% { transform: rotate(-1.5deg); }
     50% { transform: rotate(1.5deg); }
 }
 
-#nav-drag-toggle:checked ~ * .nav-link {
+.nav-reordering [draggable="true"] {
     animation: ios-wiggle 0.5s linear infinite;
     @apply origin-center;
 }

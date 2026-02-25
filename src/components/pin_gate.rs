@@ -20,6 +20,7 @@ pub fn PinGate() -> Element {
     use_effect(move || {
         let value = pin.read();
         if value.len() < 6 {
+            error.set(false);
             return;
         }
         let Some(user) = PENDING_USER.with(Clone::clone) else {
@@ -39,10 +40,11 @@ pub fn PinGate() -> Element {
         let Some(user) = PENDING_USER.with(Clone::clone) else {
             return;
         };
-        if user.biometrics_enabled()
-            && biometric::can_check()
-            && biometric::authenticate_user("Verify your identity")
-        {
+        if !user.biometrics_enabled() || !biometric::can_check() {
+            return;
+        }
+        let success = biometric::authenticate_async("Verify your identity").await;
+        if success {
             PENDING_USER.with_mut(|p| *p = None);
             USER.with_mut(|u| *u = Some(user));
         }
@@ -55,7 +57,9 @@ pub fn PinGate() -> Element {
                     p { class: "font-semibold", "{username}" }
                 }
                 div {
-                    label { class: "input validator w-full",
+                    label {
+                        class: "input validator w-full",
+                        class: if error() { "validator-error" },
                         span {
                             class: "icon-[line-md--hash-small]",
                             "aria-hidden": "true",
@@ -72,12 +76,16 @@ pub fn PinGate() -> Element {
                             oninput: move |ev| pin.set(ev.value()),
                         }
                     }
-                    p { class: "validator-hint", 
-                        if error() { "Incorrect PIN" } else { "6 or more digits" }
+                    p { class: "validator-hint",
+                        if error() {
+                            "Incorrect PIN"
+                        } else {
+                            "6 or more digits"
+                        }
                     }
                 }
                 button {
-                    class: "btn btn-ghost btn-sm btn-block mt-4",
+                    class: "btn btn-ghost btn-sm btn-block",
                     onclick: move |_| {
                         PENDING_USER.with_mut(|p| *p = None);
                     },

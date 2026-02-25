@@ -32,12 +32,7 @@ struct OnboardingDraft {
 #[component]
 pub fn PostRegister() -> Element {
     let nav = use_navigator();
-    let error_msg = use_signal(|| None::<String>);
-
-    // Optimization: check biometrics once, not every render.
-    let is_bio_available = use_resource(move || async move {
-        biometric::can_check()
-    });
+    let is_bio_available = biometric::can_check();
 
     let (username, initial_draft) = {
         let user_guard = USER.read();
@@ -48,7 +43,7 @@ pub fn PostRegister() -> Element {
             current.username().to_string(),
             OnboardingDraft {
                 dob: yyyymmdd_to_input(current.dob_yyyymmdd()),
-                dob_confirmed: input_to_yyyymmdd(&yyyymmdd_to_input(current.dob_yyyymmdd())).is_some(),
+                dob_confirmed: current.dob_yyyymmdd() != 0,
                 pin: current.pin().to_string(),
                 terms: current.terms_accepted(),
                 biometric_verified: current.biometrics_enabled(),
@@ -59,7 +54,7 @@ pub fn PostRegister() -> Element {
     let mut draft = use_signal(|| initial_draft);
     
     // Derived state
-    let bio_ready = *is_bio_available.read() == Some(true);
+    let bio_ready = is_bio_available;
     let is_pin_valid = validate_pin(&draft.read().pin);
     let is_security_satisfied = if bio_ready { 
         draft.read().biometric_verified 
@@ -82,7 +77,10 @@ pub fn PostRegister() -> Element {
             div { class: "w-full max-w-md",
                 div { class: "prose text-center mb-6",
                     h1 { "Finish Setup" }
-                    p { "Welcome, " strong { "{username}" } }
+                    p {
+                        "Welcome, "
+                        strong { "{username}" }
+                    }
                 }
 
                 div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
@@ -101,8 +99,10 @@ pub fn PostRegister() -> Element {
                                     checked: draft.read().terms,
                                     oninput: move |ev| {
                                         draft.write().terms = ev.checked();
-                                        if ev.checked() { active_step.set(Step::Dob); }
-                                    }
+                                        if ev.checked() {
+                                            active_step.set(Step::Dob);
+                                        }
+                                    },
                                 }
                                 "I accept the terms and conditions"
                             }
@@ -122,9 +122,10 @@ pub fn PostRegister() -> Element {
                                     required: true,
                                     value: draft.read().dob.clone(),
                                     onchange: move |ev| {
-                                        draft.write().dob = ev.value();
-                                        draft.write().dob_confirmed = false;
-                                    }
+                                        let mut d = draft.write();
+                                        d.dob = ev.value();
+                                        d.dob_confirmed = false;
+                                    },
                                 }
                             }
                             p { class: "validator-hint", "Required" }
@@ -142,7 +143,7 @@ pub fn PostRegister() -> Element {
                                         if ev.checked() {
                                             active_step.set(Step::Pin);
                                         }
-                                    }
+                                    },
                                 }
                                 "I confirm my date of birth"
                             }
@@ -156,13 +157,15 @@ pub fn PostRegister() -> Element {
                         active_step,
                         completed: is_pin_valid,
                         div { class: "space-y-4",
-                            p { "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics." }
+                            p {
+                                "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics."
+                            }
                             div {
                                 label { class: "input validator w-full",
                                     input {
                                         r#type: "password",
                                         inputmode: "numeric",
-                                        placeholder: "At least 6 digits",
+                                        placeholder: "PIN",
                                         required: true,
                                         pattern: "[0-9]{{6,}}",
                                         value: draft.read().pin.clone(),
@@ -187,19 +190,20 @@ pub fn PostRegister() -> Element {
                             completed: draft.read().biometric_verified,
                             div { class: "flex items-center gap-4",
                                 div { class: "list-col-grow",
-                                    p { "Your device supports secure biometrics. Please verify to enable secure access." }
+                                    p {
+                                        "Your device supports secure biometrics. Please verify to enable secure access."
+                                    }
                                     if draft.read().biometric_verified {
-                                        p { class: "text-success font-semibold mt-1", "Identity Verified ✓" }
+                                        p { class: "text-success font-semibold mt-1",
+                                            "Identity Verified ✓"
+                                        }
                                     }
                                 }
                                 button {
                                     class: "btn btn-circle btn-primary",
                                     disabled: draft.read().biometric_verified,
                                     onclick: move |_| async move {
-                                        let success = tokio::task::spawn_blocking(|| {
-                                            biometric::authenticate_user("Verify Identity")
-                                        }).await.unwrap_or(false);
-                                        if success {
+                                        if biometric::authenticate_async("Verify Identity").await {
                                             draft.write().biometric_verified = true;
                                         }
                                     },
@@ -207,12 +211,6 @@ pub fn PostRegister() -> Element {
                                 }
                             }
                         }
-                    }
-                }
-
-                if let Some(err) = error_msg() {
-                    div { class: "alert alert-error mt-4 shadow-sm",
-                        span { "{err}" }
                     }
                 }
 
@@ -225,8 +223,15 @@ pub fn PostRegister() -> Element {
                             let d = draft.read();
                             let dob_val = input_to_yyyymmdd(&d.dob).unwrap_or_default();
                             let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
-                            
-                            let mut updated = user::update_onboarding(&name, dob_val, &d.pin, d.terms, d.biometric_verified).await?;
+
+                            let mut updated = user::update_onboarding(
+                                    &name,
+                                    dob_val,
+                                    &d.pin,
+                                    d.terms,
+                                    d.biometric_verified,
+                                )
+                                .await?;
                             if updated.keypair.is_none() {
                                 updated.keypair = existing_keypair;
                             }
@@ -262,11 +267,13 @@ fn StepCollapse(
                 onchange: move |_| active_step.set(step),
             }
             div { class: "collapse-title font-semibold",
-                if completed { "✓ {title}" } else { "{title}" }
+                if completed {
+                    "✓ {title}"
+                } else {
+                    "{title}"
+                }
             }
-            div { class: "collapse-content text-sm space-y-4",
-                {children}
-            }
+            div { class: "collapse-content text-sm space-y-4", {children} }
         }
     }
 }
@@ -274,5 +281,7 @@ fn StepCollapse(
 /// Catch-all route handler: renders `PostRegister` for any unrecognised path.
 #[component]
 pub fn PostRegisterCatchAll(route: Vec<String>) -> Element {
-    rsx! { PostRegister {} }
+    rsx! {
+        PostRegister {}
+    }
 }

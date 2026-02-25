@@ -42,18 +42,11 @@ impl AppState {
                 last_active_route: String::new(),
             });
         };
-        let (raw_items, last_active_route) =
+        let (stored_labels, last_active_route) =
             unpack::<app_state_capnp::AppState, _>(&bytes, |root| {
                 let items = root.nav_bar_items().get();
-                let db_items: Vec<NavItemData> = (0..items.len())
-                    .filter_map(|i| {
-                        let item = items.at(i);
-                        Some(NavItemData {
-                            icon: item.icon().get().as_str().ok()?.to_string(),
-                            label: item.label().get().as_str().ok()?.to_string(),
-                            route: item.route().get().as_str().ok()?.to_string(),
-                        })
-                    })
+                let labels: Vec<String> = (0..items.len())
+                    .filter_map(|i| items.at(i).label().get().as_str().ok().map(str::to_string))
                     .collect();
                 let last_active_route = root
                     .last_active_route()
@@ -61,17 +54,20 @@ impl AppState {
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
-                Ok((db_items, last_active_route))
+                Ok((labels, last_active_route))
             })?;
         // Reconcile: keep saved order, de-duplicate, then append any new canonical items.
         let mut seen = HashSet::new();
-        let mut reconciled: Vec<NavItemData> = raw_items
-            .into_iter()
-            .filter(|item| seen.insert(item.label.clone()))
+        let mut reconciled: Vec<NavItemData> = stored_labels
+            .iter()
+            .filter_map(|label| {
+                canonical_items.iter().find(|c| c.label == label.as_str()).copied()
+            })
+            .filter(|item| seen.insert(item.label))
             .collect();
-        for canonical in canonical_items {
-            if !seen.contains(&canonical.label) {
-                reconciled.push(canonical.clone());
+        for &canonical in canonical_items {
+            if !seen.contains(canonical.label) {
+                reconciled.push(canonical);
             }
         }
         Ok(Self {
@@ -101,9 +97,9 @@ impl AppState {
             for (i, item) in self.nav_bar_items.iter().enumerate() {
                 let idx = u32::try_from(i).unwrap_or(u32::MAX);
                 let mut entry = items_builder.at(idx).get();
-                entry.icon().set_str(&item.icon);
-                entry.label().set_str(&item.label);
-                entry.route().set_str(&item.route);
+                entry.icon().set_str(item.icon);
+                entry.label().set_str(item.label);
+                entry.route().set_str(item.route);
             }
             root.last_active_route().set_str(&self.last_active_route);
         })

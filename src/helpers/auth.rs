@@ -21,16 +21,7 @@ async fn try_biometric(user: &User) -> bool {
     if !has_bio || !biometric::can_check() {
         return false;
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        tokio::task::spawn_blocking(|| biometric::authenticate_user("Verify your identity"))
-            .await
-            .unwrap_or(false)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        biometric::authenticate_user("Verify your identity")
-    }
+    biometric::authenticate_async("Verify your identity").await
 }
 
 /// Routes a credential-verified user through second-factor (biometric or PIN gate).

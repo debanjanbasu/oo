@@ -16,16 +16,27 @@ const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[Na
     }
 }
 
+/// Moves item at `from_label` to the position of `to_label`, shifting others.
+fn displace_item(from_label: &str, to_label: &str) {
+    if from_label == to_label {
+        return;
+    }
+    let mut state = APP_STATE.write();
+    let Some(from) = state.nav_bar_items.iter().position(|i| i.label == from_label) else {
+        return;
+    };
+    let Some(to) = state.nav_bar_items.iter().position(|i| i.label == to_label) else {
+        return;
+    };
+    let item = state.nav_bar_items.remove(from);
+    state.nav_bar_items.insert(to, item);
+}
+
 /// A single draggable navigation link.
-///
-/// Drag-and-drop reorder: `ondragstart` captures the dragged item into a shared
-/// signal, `ondragover` swaps positions in `APP_STATE.nav_bar_items` when the
-/// cursor enters a different item, and `ondrop`/`ondragend` clear the dragging flag.
 #[component]
 fn NavItem(
     nav_item_data: NavItemData,
     dragging: Signal<NavItemData>,
-    mut dirty: Signal<bool>,
     mut is_dragging: Signal<bool>,
 ) -> Element {
     rsx! {
@@ -33,49 +44,37 @@ fn NavItem(
             class: "relative landscape:max-h-16 flex flex-col items-center justify-center",
             draggable: true,
             ondragstart: {
-                let data = nav_item_data.clone();
+                let data = nav_item_data;
                 move |_| {
-                    dragging.set(data.clone());
+                    dragging.set(data);
                     is_dragging.set(true);
                 }
             },
             ondragover: {
-                let data = nav_item_data.clone();
+                let data = nav_item_data;
                 move |e| {
-                    let positions = {
-                        let state = APP_STATE.read();
-                        let dragging = dragging.read();
-                        let drag_pos = state
-                            .nav_bar_items
-                            .iter()
-                            .position(|item| item == &*dragging);
-                        let drop_pos = state
-                            .nav_bar_items
-                            .iter()
-                            .position(|item| item == &data);
-                        drag_pos.zip(drop_pos)
-                    };
-                    if let Some((drag_pos, drop_pos)) = positions
-                        && drag_pos != drop_pos
-                    {
-                        APP_STATE.write().nav_bar_items.swap(drag_pos, drop_pos);
-                        dirty.set(true);
-                    }
+                    displace_item(dragging.read().label, data.label);
                     e.prevent_default();
                 }
             },
-            ondragenter: move |e| e.prevent_default(),
+            ondrop: move |_| {
+                is_dragging.set(false);
+                async move {
+                    if let Some(user) = USER.read().as_ref() {
+                        let state = APP_STATE.read().clone();
+                        let _ = state.persist(user.username()).await;
+                    }
+                }
+            },
             ondragend: move |_| is_dragging.set(false),
 
-            // Icon and Label are NOT children of Link to prevent re-animation
-            // when the Link re-renders for active state changes.
             span { class: "{nav_item_data.icon}", "aria-hidden": "true" }
             span { class: "dock-label text-center", "{nav_item_data.label}" }
 
             Link {
                 draggable: false,
                 class: "nav-link absolute inset-0 select-none",
-                to: nav_item_data.route.clone(),
+                to: nav_item_data.route,
                 active_class: "dock-active",
             }
         }
@@ -86,36 +85,20 @@ fn NavItem(
 #[component]
 pub fn NavLayout() -> Element {
     let dragging = use_signal(NavItemData::default);
-    let mut dirty = use_signal(bool::default);
     let is_dragging = use_signal(bool::default);
 
     // Persist last active route whenever navigation changes.
     let current_route: Route = use_route();
     use_effect(move || {
         let path = current_route.to_string();
+        let username = USER.read().as_ref().map(|u| u.username().to_string());
         let mut state = APP_STATE.write();
         if state.last_active_route == path {
             return;
         }
         state.last_active_route = path;
-        let state = state.clone();
-        if let Some(user) = USER.read().as_ref() {
-            let username = user.username().to_string();
-            spawn(async move {
-                let _ = state.persist(&username).await;
-            });
-        }
-    });
-
-    // Persist nav bar order after drag-and-drop reorder completes.
-    use_effect(move || {
-        if !dirty() {
-            return;
-        }
-        dirty.set(false);
-        if let Some(user) = USER.read().as_ref() {
-            let username = user.username().to_string();
-            let state = APP_STATE.read().clone();
+        if let Some(username) = username {
+            let state = state.clone();
             spawn(async move {
                 let _ = state.persist(&username).await;
             });
@@ -129,16 +112,7 @@ pub fn NavLayout() -> Element {
     rsx! {
         div {
             class: "flex flex-col h-screen landscape:flex-row",
-            // Hidden checkbox tracks drag state; CSS uses #nav-drag-toggle:checked
-            // to apply visual feedback (e.g. opacity changes) during reorder.
-            input {
-                id: "nav-drag-toggle",
-                r#type: "checkbox",
-                class: "hidden",
-                "aria-hidden": "true",
-                tabindex: "-1",
-                checked: is_dragging(),
-            }
+            class: if is_dragging() { "nav-reordering" },
             // Hidden checkbox for the "More" popup. A <label for="show-more-toggle">
             // toggles it; `peer-checked:` classes on siblings control visibility
             // of the overflow panel and its backdrop, all without Rust signals.
@@ -161,9 +135,8 @@ pub fn NavLayout() -> Element {
                         {more_items.iter().map(|item| rsx! {
                             NavItem {
                                 key: "{item.label}",
-                                nav_item_data: item.clone(),
+                                nav_item_data: *item,
                                 dragging,
-                                dirty,
                                 is_dragging,
                             }
                         })}
@@ -177,9 +150,8 @@ pub fn NavLayout() -> Element {
                 {dock_items.iter().map(|item| rsx! {
                     NavItem {
                         key: "{item.label}",
-                        nav_item_data: item.clone(),
+                        nav_item_data: *item,
                         dragging,
-                        dirty,
                         is_dragging,
                     }
                 })}

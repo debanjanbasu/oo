@@ -41,21 +41,33 @@ fn create_config() -> VeilidConfig {
                 .map(|h| format!("{}/Documents/.veilid", h))
                 .unwrap_or_else(|_| "./.veilid".to_string())
         }
-        // Desktop: prefer APPDATA (Windows) → HOME/Library (macOS) → fallback.
+        // Desktop: prefer APPDATA (Windows) → XDG_DATA_HOME (Linux) → HOME/Library (macOS) → fallback.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             let project_name = "com.oo";
             env::var("APPDATA").map_or_else(
                 |_| {
-                    env::var("HOME")
-                            .map_or_else(
+                    // Linux: use XDG_DATA_HOME or ~/.local/share
+                    env::var("XDG_DATA_HOME").map_or_else(
+                        |_| {
+                            env::var("HOME").map_or_else(
                                 |_| "./.veilid".to_string(),
                                 |home| {
-                                    format!(
-                                        "{home}/Library/Application Support/{project_name}/.veilid",
-                                    )
+                                    #[cfg(target_os = "macos")]
+                                    {
+                                        format!(
+                                            "{home}/Library/Application Support/{project_name}/.veilid",
+                                        )
+                                    }
+                                    #[cfg(not(target_os = "macos"))]
+                                    {
+                                        format!("{home}/.local/share/{project_name}/.veilid")
+                                    }
                                 },
                             )
+                        },
+                        |xdg| format!("{xdg}/{project_name}/.veilid"),
+                    )
                 },
                 |appdata| format!("{appdata}/{project_name}/.veilid"),
             )
@@ -83,10 +95,14 @@ fn create_config() -> VeilidConfig {
 }
 
 /// Forwards Veilid updates to the processing task via the mpsc channel.
+/// In release mode, updates are discarded immediately (no channel overhead).
 fn update_callback(update: VeilidUpdate) {
+    #[cfg(debug_assertions)]
     if let Some(sender) = UPDATE_SENDER.get() {
         let _ = sender.try_send(update);
     }
+    #[cfg(not(debug_assertions))]
+    drop(update);
 }
 
 /// Drains the update channel, logging network stats in debug builds.
@@ -117,12 +133,15 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
 pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
     VEILID_API
         .get_or_try_init(|| async {
-            let (sender, receiver) = mpsc::channel(100);
-            UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
-            #[cfg(target_arch = "wasm32")]
-            dioxus::prelude::spawn(process_updates(receiver));
-            #[cfg(not(target_arch = "wasm32"))]
-            tokio::spawn(process_updates(receiver));
+            #[cfg(debug_assertions)]
+            {
+                let (sender, receiver) = mpsc::channel(100);
+                UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
+                #[cfg(target_arch = "wasm32")]
+                dioxus::prelude::spawn(process_updates(receiver));
+                #[cfg(not(target_arch = "wasm32"))]
+                tokio::spawn(process_updates(receiver));
+            }
             #[cfg(not(target_arch = "wasm32"))]
             let api = tokio::task::spawn(async move {
                 let api = api_startup(Arc::new(update_callback), create_config()).await?;

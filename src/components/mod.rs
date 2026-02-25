@@ -10,6 +10,7 @@ mod glitch_text;
 mod login_signup;
 mod page_not_found;
 mod pin_gate;
+mod placeholder;
 mod post_register;
 mod profile;
 mod security;

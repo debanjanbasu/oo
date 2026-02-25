@@ -19,7 +19,7 @@ pub fn validate_password(password: &str) -> bool {
                 '0'..='9' => 1,
                 'a'..='z' => 2,
                 'A'..='Z' => 4,
-                '!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(' | ')' | '_' | '+' | '-' => 8,
+                c if !c.is_alphanumeric() => 8,
                 _ => 0,
             };
             flags == 0xF

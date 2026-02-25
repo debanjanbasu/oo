@@ -95,7 +95,7 @@ pub fn LoginSignup() -> Element {
                     div { class: "join-item grow relative",
                         input {
                             r#type: "password",
-                            class: "input validator w-full",
+                            class: "input validator join-item w-full",
                             value: password,
                             name: "password",
                             autocomplete: "current-password",

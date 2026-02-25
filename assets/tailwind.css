@@ -25,6 +25,8 @@
     --tracking-wide: 0.025em;
     --radius-sm: 0.25rem;
     --radius-2xl: 1rem;
+    --ease-out: cubic-bezier(0, 0, 0.2, 1);
+    --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
     --default-transition-duration: 150ms;
     --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
     --default-font-family: var(--font-sans);
@@ -3133,9 +3135,6 @@
   .p-6 {
     padding: calc(var(--spacing) * 6);
   }
-  .pt-0 {
-    padding-top: calc(var(--spacing) * 0);
-  }
   .pt-2 {
     padding-top: calc(var(--spacing) * 2);
   }
@@ -3447,13 +3446,16 @@
 input:-webkit-autofill {
   transition: background-color 5000s ease-in-out 0s !important;
 }
-.validator-error {
-  --input-color: var(--color-error) !important;
-  border-color: var(--color-error) !important;
+.validator-hint {
+  display: none;
 }
-.validator:is(:has(:invalid:not(:placeholder-shown)), :has(:user-invalid)) {
+:is(:user-invalid, :invalid:not(:placeholder-shown)) ~ .validator-hint, .validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown))) ~ .validator-hint, .validator-error ~ .validator-hint {
+  display: block;
+  visibility: visible;
+  color: var(--color-error);
+}
+.validator-error, .validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown))) {
   --input-color: var(--color-error) !important;
-  border-color: var(--color-error) !important;
 }
 .dock-active::after {
   content: none !important;
@@ -3487,7 +3489,7 @@ input:-webkit-autofill {
     transform: rotate(1.5deg);
   }
 }
-#nav-drag-toggle:checked ~ * .nav-link {
+.nav-reordering [draggable="true"] {
   animation: ios-wiggle 0.5s linear infinite;
   transform-origin: center;
 }
