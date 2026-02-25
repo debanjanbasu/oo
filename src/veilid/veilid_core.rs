@@ -13,7 +13,7 @@ use veilid_core::{
     VeilidAPIError::NotInitialized,
     VeilidAPIResult, VeilidConfig, VeilidConfigBlockStore, VeilidConfigProtectedStore,
     VeilidConfigTableStore,
-    VeilidUpdate::{self, AppMessage, Network},
+    VeilidUpdate::{self},
     api_startup,
 };
 
@@ -95,23 +95,20 @@ fn create_config() -> VeilidConfig {
 }
 
 /// Forwards Veilid updates to the processing task via the mpsc channel.
-/// In release mode, updates are discarded immediately (no channel overhead).
 fn update_callback(update: VeilidUpdate) {
-    #[cfg(debug_assertions)]
     if let Some(sender) = UPDATE_SENDER.get() {
         let _ = sender.try_send(update);
     }
-    #[cfg(not(debug_assertions))]
-    drop(update);
 }
 
-/// Drains the update channel, logging network stats in debug builds.
+/// Drains the update channel, processing DHT value changes and logging in debug.
 async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
     while let Some(update) = receiver.recv().await {
-        #[cfg(debug_assertions)]
         match update {
-            AppMessage(msg) => info!("Veilid message: {:?}", msg.message()),
-            Network(msg) => {
+            #[cfg(debug_assertions)]
+            VeilidUpdate::AppMessage(msg) => info!("Veilid message: {:?}", msg.message()),
+            #[cfg(debug_assertions)]
+            VeilidUpdate::Network(msg) => {
                 info!(
                     "Veilid network: peers {}, bytes/sec [{} up] [{} down]",
                     msg.peers.len(),
@@ -119,10 +116,14 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
                     msg.bps_down
                 );
             }
+            VeilidUpdate::ValueChange(change) => {
+                // DHT value changed on a watched record — trigger re-sync
+                #[cfg(debug_assertions)]
+                info!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
+                let _ = change; // consumed by sync layer when wired
+            }
             _ => {}
         }
-        #[cfg(not(debug_assertions))]
-        drop(update);
     }
 }
 
@@ -133,15 +134,12 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
 pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
     VEILID_API
         .get_or_try_init(|| async {
-            #[cfg(debug_assertions)]
-            {
-                let (sender, receiver) = mpsc::channel(100);
-                UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
-                #[cfg(target_arch = "wasm32")]
-                dioxus::prelude::spawn(process_updates(receiver));
-                #[cfg(not(target_arch = "wasm32"))]
-                tokio::spawn(process_updates(receiver));
-            }
+            let (sender, receiver) = mpsc::channel(100);
+            UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
+            #[cfg(target_arch = "wasm32")]
+            dioxus::prelude::spawn(process_updates(receiver));
+            #[cfg(not(target_arch = "wasm32"))]
+            tokio::spawn(process_updates(receiver));
             #[cfg(not(target_arch = "wasm32"))]
             let api = tokio::task::spawn(async move {
                 let api = api_startup(Arc::new(update_callback), create_config()).await?;

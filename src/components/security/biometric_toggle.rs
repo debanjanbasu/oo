@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 #[component]
 pub(super) fn BiometricToggle(
     username: String,
-    stored_pin: String,
+    stored_pin: Signal<String>,
     mut bio_enabled: Signal<bool>,
 ) -> Element {
     rsx! {
@@ -24,7 +24,7 @@ pub(super) fn BiometricToggle(
                         move |ev| {
                             let checked = ev.checked();
                             let name = username.clone();
-                            let pin = stored_pin.clone();
+                            let pin = stored_pin();
                             async move {
                                 // Verify identity before enabling; disabling needs no prompt.
                                 if checked && !biometric::authenticate_async("Confirm to enable biometrics").await {

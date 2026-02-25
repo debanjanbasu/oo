@@ -6,4 +6,7 @@ pub mod biometric;
 pub mod capnp;
 pub mod encryption;
 pub mod login_signup;
+pub mod pairing;
 pub mod post_register;
+pub mod qr;
+pub mod qr_scanner;

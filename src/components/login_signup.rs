@@ -2,6 +2,7 @@
 //! validation triggers automatically whenever the username/password signals change.
 
 use crate::{
+    components::shared::{CenteredPage, OrDividerLink},
     helpers::{
         auth::admit_user,
         login_signup::{validate_password, validate_username},
@@ -74,8 +75,8 @@ pub fn LoginSignup() -> Element {
     });
 
     rsx! {
-        div { class: "grid min-h-dvh place-items-center p-4",
-            fieldset { class: "fieldset w-full max-w-xs gap-2 text-sm",
+        CenteredPage {
+            fieldset { class: "fieldset w-full max-w-xs gap-2",
                 div {
                     input {
                         r#type: "text",
@@ -143,7 +144,7 @@ pub fn LoginSignup() -> Element {
                         "Remember on this device"
                     }
                 }
-                div { class: "min-h-5 text-center", "aria-live": "polite",
+                div { class: "text-center", "aria-live": "polite",
                     match &*status.read() {
                         None => rsx! {},
                         Some(AuthStatus::NotFound) => rsx! { "No local user found. You should create one." },
@@ -152,6 +153,11 @@ pub fn LoginSignup() -> Element {
                             span { class: "text-error", "{err}" }
                         },
                     }
+                }
+                OrDividerLink {
+                    href: "/pair",
+                    label: "Pair from another device",
+                    icon_class: "icon-[line-md--link-twotone]",
                 }
             }
         }

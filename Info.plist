@@ -11,5 +11,18 @@
     </array>
     <key>NSFaceIDUsageDescription</key>
     <string>Authenticate with Face ID to unlock your account.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Camera access is needed to scan QR codes for device pairing.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>oo</string>
+            </array>
+            <key>CFBundleURLName</key>
+            <string>com.oo.pair</string>
+        </dict>
+    </array>
 </dict>
 </plist>

@@ -24,7 +24,12 @@ manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
 veilid-core = { git = "https://gitlab.com/veilid/veilid.git", default-features = false }
 rand = { version = "0.10", features = ["simd_support"] }
 recapn = { git = "https://github.com/cloudflare/recapn" }
+automerge = "0.7"
+autosurgeon = "0.10"
+qrcode = { version = "0.14", features = ["svg"] }
+base64 = "0.22"
 anyhow = "1"
+
 
 [build-dependencies]
 anyhow = "1"
@@ -33,15 +38,25 @@ recapnc = { git = "https://github.com/cloudflare/recapn" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+zstd = { version = "0.13", features = ["fat-lto", "zstdmt"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
     "Security_Credentials_UI",
     "Foundation",
+    "Graphics_Imaging",
+    "Media",
+    "Media_Capture",
+    "Media_MediaProperties",
+    "Storage_Streams",
 ] }
+rqrr = "0.10"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+zstd = { version = "0.13", features = ["fat-lto", "bindgen"] }
+zstd-sys = { version = "=2.0.15", features = ["no_asm"] }
 tokio = { version = "1", features = ["rt", "sync"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 gloo-timers = { version = "0.3", features = ["futures"] }
 

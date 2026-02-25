@@ -493,3 +493,16 @@ Prefer native browser capabilities over Rust-side UI state management. Reserve D
 * Per-element boolean signals purely for CSS class toggling — use a single parent-level class or checkbox instead.
 * Rust `format!` to conditionally build class strings for visual state — prefer CSS selectors that react to HTML state.
 * `use_signal` for show/hide when a checkbox + `peer-checked:` or `<details>` would suffice.
+
+---
+
+# DHT Sync & Device Pairing
+
+* Identity stored as a DFLT(4) DHT record: subkeys 0–2 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (zstd only).
+* `dht_store.rs` — generic DHT CRUD (compress + encrypt internally). `dht_sync.rs` — identity-specific layer with automerge.
+* `sync.rs` models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging.
+* Background sync fires after local mutations (`update_onboarding`, `update_security`, `update_dob`).
+* Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
+* Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
+* Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
+* Error handling: bubble with `?`; use `.context()` only to convert `Option` → `Result`.

@@ -1,6 +1,6 @@
 //! 404 page shown for unrecognised routes, with a glitch-text animation.
 
-use crate::components::GlitchText;
+use crate::components::{shared::CenteredPage, GlitchText};
 use dioxus::prelude::*;
 
 const NOT_FOUND_IMAGE: Asset = asset!("/assets/orig-content/vector-404-not-found.svg");
@@ -9,7 +9,7 @@ const NOT_FOUND_IMAGE: Asset = asset!("/assets/orig-content/vector-404-not-found
 #[component]
 pub fn PageNotFound(route: Vec<String>) -> Element {
     rsx! {
-        div { class: "grid min-h-dvh place-items-center p-4",
+        CenteredPage {
             div { class: "prose text-center",
                 h1 {
                     GlitchText { text: "Oops! 404" }

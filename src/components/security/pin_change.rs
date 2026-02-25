@@ -14,7 +14,7 @@ struct PinDraft {
 #[component]
 pub(super) fn PinChange(
     username: String,
-    stored_pin: String,
+    mut stored_pin: Signal<String>,
     bio_enabled: Signal<bool>,
 ) -> Element {
     let mut draft = use_signal(PinDraft::default);
@@ -23,10 +23,10 @@ pub(super) fn PinChange(
         ul { class: "list bg-base-100 rounded-box shadow-md",
             li { class: "p-4 pb-0 text-xs opacity-60 tracking-wide", "Device PIN" }
             li { class: "list-row",
-                fieldset { class: "fieldset list-col-grow gap-2 text-sm",
+                fieldset { class: "fieldset list-col-grow gap-2",
                     {
                         let d = draft.read();
-                        let cur_incorrect = d.cur.len() >= 6 && d.cur != stored_pin;
+                        let cur_incorrect = d.cur.len() >= 6 && d.cur != *stored_pin.read();
                         rsx! {
                             div { class: "w-full",
                                 label {
@@ -90,20 +90,20 @@ pub(super) fn PinChange(
                                                 draft.write().confirm = ev.value();
                                                 let val = ev.value();
                                                 let name = username.clone();
-                                                let stored = stored_pin.clone();
                                                 async move {
                                                     let (cur, next) = {
                                                         let d = draft.read();
                                                         (d.cur.clone(), d.next.clone())
                                                     };
                                                     let bio = bio_enabled();
-                                                    if cur == stored && validate_pin(&next) && val == next {
+                                                    if cur == *stored_pin.read() && validate_pin(&next) && val == next {
                                                         user::update_security(&name, &val, bio).await?;
                                                             USER.with_mut(|u| {
                                                                 if let Some(u) = u.as_mut() {
                                                                     u.set_pin(&val);
                                                                 }
                                                             });
+                                                            stored_pin.set(val);
                                                             let mut d = draft.write();
                                                             d.cur.clear();
                                                             d.next.clear();

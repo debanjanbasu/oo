@@ -12,7 +12,7 @@ use crate::{
         post_register::validate_pin,
     },
     models::generated::user_capnp,
-    veilid::table_store,
+    veilid::{dht_sync, table_store},
     veilid::veilid_core::get_veilid_api,
 };
 use anyhow::{Context, Result, bail};
@@ -159,6 +159,14 @@ impl User {
     pub const fn biometrics_enabled(&self) -> bool {
         self.biometrics_enabled
     }
+    #[must_use]
+    pub fn nonce(&self) -> &[u8] {
+        &self.nonce
+    }
+    #[must_use]
+    pub fn keypair_encrypted(&self) -> &[u8] {
+        &self.keypair_encrypted
+    }
     pub const fn set_dob(&mut self, dob_yyyymmdd: i32) {
         self.dob = dob_yyyymmdd;
     }
@@ -167,6 +175,9 @@ impl User {
     }
     pub const fn set_biometrics_enabled(&mut self, enabled: bool) {
         self.biometrics_enabled = enabled;
+    }
+    pub fn set_dht_key(&mut self, key: &str) {
+        self.dht_key = key.to_string();
     }
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
@@ -310,6 +321,7 @@ pub async fn check_credentials(
 }
 
 /// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
+/// Also creates the DHT identity record if not yet set.
 pub async fn update_onboarding(
     username: &str,
     dob_yyyymmdd: i32,
@@ -326,6 +338,20 @@ pub async fn update_onboarding(
     user.pin = pin.to_string();
     user.terms_accepted = terms_accepted;
     user.biometrics_enabled = biometrics_enabled;
+
+    // Create DHT identity record on first onboarding completion
+    let default_app_state = crate::models::app_state::AppState::default();
+    if user.dht_key.is_empty()
+        && user.keypair.is_some()
+        && let Ok(Some(hash)) = store::load_password_hash_opt(username).await
+        && let Ok(secret) = dht_sync::derive_dht_secret(&hash).await
+        && let Ok(key) =
+            dht_sync::create_identity_record(&user, &default_app_state, &secret).await
+    {
+        let _ = dht_sync::create_directory_entry(&user.username, &key).await;
+        user.dht_key = key.to_string();
+    }
+
     store_user(&user).await?;
     let Some(password_hash) = store::load_password_hash_opt(username).await? else {
         return Ok(user);
@@ -337,6 +363,7 @@ pub async fn update_onboarding(
 }
 
 /// Updates the user's PIN and biometrics preference.
+/// Syncs security subkey to DHT in the background.
 pub async fn update_security(
     username: &str,
     pin: &str,
@@ -349,15 +376,20 @@ pub async fn update_security(
     let mut user = load_user_opt(username).await?.context("user not found")?;
     user.pin = pin.to_string();
     user.biometrics_enabled = biometrics_enabled;
-    store_user(&user).await
+    store_user(&user).await?;
+    background_sync_security(&user).await;
+    Ok(())
 }
 
 /// Updates the user's date of birth.
+/// Syncs profile subkey to DHT in the background.
 pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
     store::ensure_initialized().await?;
     let mut user = load_user_opt(username).await?.context("user not found")?;
     user.dob = dob_yyyymmdd;
-    store_user(&user).await
+    store_user(&user).await?;
+    background_sync_profile(&user).await;
+    Ok(())
 }
 
 /// Changes the user's password by re-encrypting the keypair.
@@ -487,5 +519,94 @@ async fn try_login(
     }
     store::store_last_active(username).await?;
     user.keypair = Some(keypair);
+    Ok(user)
+}
+
+// ── Background DHT sync helpers ──────────────────────────────────────
+
+/// Derives a DHT secret for the user from the stored password hash.
+async fn dht_secret_for_user(user: &User) -> Option<veilid_core::SharedSecret> {
+    let hash = store::load_password_hash_opt(user.username()).await.ok()??;
+    dht_sync::derive_dht_secret(&hash).await.ok()
+}
+
+/// Parses the user's `dht_key` string into a `RecordKey`.
+fn parse_dht_key(user: &User) -> Option<veilid_core::RecordKey> {
+    if user.dht_key().is_empty() {
+        return None;
+    }
+    veilid_core::RecordKey::from_str(user.dht_key()).ok()
+}
+
+async fn background_sync_profile(user: &User) {
+    let Some((key, secret)) = dht_context(user).await else { return };
+    let _ = dht_sync::sync_profile(key, user, &secret).await;
+}
+
+async fn background_sync_security(user: &User) {
+    let Some((key, secret)) = dht_context(user).await else { return };
+    let _ = dht_sync::sync_security(key, user, &secret).await;
+}
+
+/// Returns the DHT key and derived secret for a user, or `None` if unavailable.
+async fn dht_context(user: &User) -> Option<(veilid_core::RecordKey, veilid_core::SharedSecret)> {
+    let key = parse_dht_key(user)?;
+    let secret = dht_secret_for_user(user).await?;
+    Some((key, secret))
+}
+
+// ── New-device login (pairing) ───────────────────────────────────────
+
+/// Creates a local user from a pairing payload (DHT key + keypair + password).
+///
+/// Pulls identity from DHT, re-encrypts the keypair with the provided
+/// password, and stores the user locally.
+pub async fn new_device_login(
+    dht_key: veilid_core::RecordKey,
+    keypair: KeyPair,
+    password: &str,
+    remember_me: bool,
+) -> Result<User> {
+    if !validate_password(password) {
+        bail!("Invalid password");
+    }
+    crypto!(crypto);
+    let pepper = app_pepper()?;
+    let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
+    let dht_secret = crypto
+        .derive_shared_secret(password_hash.as_bytes(), pepper)
+        .await?;
+
+    // Pull identity from DHT
+    let (profile, security, _app_state) =
+        dht_sync::sync_from_dht(dht_key.clone(), &dht_secret).await?;
+
+    // Re-encrypt the keypair with this device's password
+    let mut keypair_bytes = keypair.to_string().into_bytes();
+    let nonce = crypto.random_nonce().await;
+    let shared_secret = crypto
+        .derive_shared_secret(password_hash.as_bytes(), pepper)
+        .await?;
+    crypto
+        .encrypt_in_place_aead(&mut keypair_bytes, &nonce, &shared_secret, None)
+        .await?;
+
+    let user = User {
+        username: profile.username,
+        keypair_encrypted: keypair_bytes,
+        nonce: nonce.bytes().to_vec(),
+        dht_key: dht_key.to_string(),
+        dob: profile.dob,
+        pin: String::from_utf8(security.pin_hash).unwrap_or_default(),
+        terms_accepted: profile.terms_accepted,
+        biometrics_enabled: security.biometrics_enabled,
+        keypair: Some(keypair),
+    };
+    store::ensure_initialized().await?;
+    store_user(&user).await?;
+    if remember_me {
+        store::store_password_hash(&user.username, password_hash.as_bytes()).await?;
+    }
+    store::store_last_active(&user.username).await?;
     Ok(user)
 }

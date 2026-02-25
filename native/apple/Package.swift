@@ -3,25 +3,26 @@
 import PackageDescription
 
 let package = Package(
-    name: "BiometricPlugin",
+    name: "NativePlugins",
     platforms: [
         .iOS(.v13),
         .macOS(.v11),
     ],
     products: [
         .library(
-            name: "BiometricPlugin",
+            name: "NativePlugins",
             type: .static,
-            targets: ["BiometricPlugin"]
+            targets: ["NativePlugins"]
         )
     ],
     dependencies: [],
     targets: [
         .target(
-            name: "BiometricPlugin",
+            name: "NativePlugins",
             path: "Sources",
             linkerSettings: [
                 .linkedFramework("LocalAuthentication"),
+                .linkedFramework("AVFoundation"),
                 .linkedFramework("Foundation"),
             ]
         )

@@ -3,7 +3,7 @@
 use crate::{
     components::{
         Account, Ai, Calendar, Calls, Chat, LoginSignup, LoginSignupCatchAll, PageNotFound,
-        PostRegister, PostRegisterCatchAll, Profile, Security, Totp,
+        Pairing, PostRegister, PostRegisterCatchAll, Profile, Security, Totp,
     },
     router::{account_layout::AccountLayout, nav_layout::NavLayout},
 };
@@ -17,6 +17,8 @@ pub enum AuthRoute {
     #[route("/")]
     #[default]
     LoginSignup,
+    #[route("/pair")]
+    Pairing,
     #[route("/:..route")]
     LoginSignupCatchAll { route: Vec<String> },
 }
@@ -50,6 +52,8 @@ pub enum Route {
             Profile,
             #[route("/security")]
             Security,
+            #[route("/pair")]
+            Pairing,
         #[end_layout]
         #[end_nest]
         #[route("/chat")]

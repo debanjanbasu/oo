@@ -7,7 +7,7 @@ mod models;
 mod router;
 mod veilid;
 use crate::{
-    components::{ErrorToast, PinGate},
+    components::{CenteredPage, ErrorToast, PinGate},
     helpers::auth::admit_user,
     models::{app_state::AppState, user, user::User},
     router::nav_item::NAV_ITEMS,
@@ -108,7 +108,7 @@ fn App() -> Element {
                 Some(Err(err)) => {
                     let msg = err.to_string();
                     rsx! {
-                        div { class: "grid min-h-dvh place-items-center p-4",
+                        CenteredPage {
                             div { class: "alert alert-error max-w-md shadow-lg",
                                 span { class: "icon-[line-md--alert-circle-twotone-loop] text-2xl", "aria-hidden": "true" }
                                 span { "{msg}" }

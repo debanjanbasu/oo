@@ -13,3 +13,18 @@ pub async fn sleep_ms(ms: u64) {
     #[cfg(not(target_arch = "wasm32"))]
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
+
+/// Parses FFI string boolean results (`"true"` / `"false"`).
+pub const fn is_true(s: &str) -> bool {
+    s.eq_ignore_ascii_case("true")
+}
+
+/// Runs a WinRT async operation on a lightweight current-thread runtime.
+#[cfg(target_os = "windows")]
+pub fn block_on_winrt<F: std::future::Future>(f: F) -> Option<F::Output> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    Some(rt.block_on(f))
+}

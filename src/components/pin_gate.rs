@@ -1,7 +1,7 @@
 //! PIN verification gate. Shown after successful credential check when
 //! biometric authentication is unavailable or not enabled.
 
-use crate::{helpers::biometric, PENDING_USER, USER};
+use crate::{components::shared::CenteredPage, helpers::biometric, PENDING_USER, USER};
 use dioxus::prelude::*;
 
 /// Prompts the user for their PIN before granting full access.
@@ -51,8 +51,8 @@ pub fn PinGate() -> Element {
     });
 
     rsx! {
-        div { class: "grid min-h-dvh place-items-center p-4",
-            fieldset { class: "fieldset w-full max-w-xs gap-2 text-sm",
+        CenteredPage {
+            fieldset { class: "fieldset w-full max-w-xs gap-2",
                 div { class: "text-center mb-2",
                     p { class: "font-semibold", "{username}" }
                 }
@@ -85,7 +85,7 @@ pub fn PinGate() -> Element {
                     }
                 }
                 button {
-                    class: "btn btn-ghost btn-sm btn-block",
+                    class: "btn btn-ghost btn-block",
                     onclick: move |_| {
                         PENDING_USER.with_mut(|p| *p = None);
                     },

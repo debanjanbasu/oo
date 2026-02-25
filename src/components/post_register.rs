@@ -2,6 +2,7 @@
 //! Consolidates form state into a single signal for simplicity and performance.
 
 use crate::{
+    components::shared::CenteredPage,
     helpers::{
         biometric,
         post_register::{input_to_yyyymmdd, validate_pin, yyyymmdd_to_input},
@@ -73,7 +74,7 @@ pub fn PostRegister() -> Element {
     });
 
     rsx! {
-        div { class: "grid min-h-dvh place-items-center p-4",
+        CenteredPage {
             div { class: "w-full max-w-md",
                 div { class: "prose text-center mb-6",
                     h1 { "Finish Setup" }
@@ -85,13 +86,23 @@ pub fn PostRegister() -> Element {
 
                 div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
                     StepCollapse {
-                        title: "Terms of Service",
+                        title: "Terms of Service & Privacy Policy",
                         step: Step::Terms,
                         active_step,
                         completed: draft.read().terms,
-                        p { "Please accept the terms to continue." }
+                        div { class: "space-y-3 mb-4",
+                            p {
+                                "By proceeding with registration, you acknowledge and agree to our Terms of Service and Privacy Policy."
+                            }
+                            p {
+                                "We emphasize that we do not collect any personally identifiable information (PII) from users. The platform operates through a network of volunteers, and we cannot endorse or control all user contributions or content."
+                            }
+                            p {
+                                "You are solely responsible for your conduct on the network and must interact with all users respectfully. We disclaim all liability for any damages, losses, or harm arising from your use of the platform."
+                            }
+                        }
                         div {
-                            label { class: "label cursor-pointer gap-4 validator",
+                            label { class: "label cursor-pointer gap-4 mt-3 validator",
                                 input {
                                     r#type: "checkbox",
                                     class: "checkbox checkbox-primary",
@@ -273,7 +284,7 @@ fn StepCollapse(
                     "{title}"
                 }
             }
-            div { class: "collapse-content text-sm space-y-4", {children} }
+            div { class: "collapse-content space-y-4", {children} }
         }
     }
 }

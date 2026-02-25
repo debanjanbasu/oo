@@ -19,7 +19,7 @@ pub(super) fn PasswordChange(username: String) -> Element {
         ul { class: "list bg-base-100 rounded-box shadow-md",
             li { class: "p-4 pb-0 text-xs opacity-60 tracking-wide", "Account Password" }
             li { class: "list-row",
-                fieldset { class: "fieldset list-col-grow gap-2 text-sm",
+                fieldset { class: "fieldset list-col-grow gap-2",
                     div { class: "w-full",
                         label { class: "input validator w-full",
                             input {

@@ -1,0 +1,66 @@
+//! Deep link URL interception bridge.
+//!
+//! On iOS/macOS and Android, uses native FFI to retrieve the URL that opened
+//! the app (via `oo://pair?data=...` scheme). On other platforms, always
+//! returns an empty string.
+
+#![allow(non_snake_case)]
+
+// ---------------------------------------------------------------------------
+// iOS / macOS – Swift via ObjC runtime
+// ---------------------------------------------------------------------------
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+#[manganis::ffi("native/apple")]
+extern "Swift" {
+    pub type DeepLinkPlugin;
+    pub fn pendingUrl(this: &DeepLinkPlugin) -> String;
+}
+
+// ---------------------------------------------------------------------------
+// Android – Kotlin via JNI
+// ---------------------------------------------------------------------------
+#[cfg(target_os = "android")]
+#[manganis::ffi("native/android")]
+extern "Kotlin" {
+    pub type DeepLinkPlugin;
+    pub fn pendingUrl(this: &DeepLinkPlugin) -> String;
+}
+
+// ---------------------------------------------------------------------------
+// Fallback (web / desktop)
+// ---------------------------------------------------------------------------
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+mod fallback {
+    pub struct DeepLinkPlugin;
+    impl DeepLinkPlugin {
+        pub fn new() -> Result<Self, &'static str> {
+            Ok(Self)
+        }
+    }
+    pub fn pendingUrl(_: &DeepLinkPlugin) -> String {
+        String::new()
+    }
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+use fallback::*;
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/// Returns the URL that opened the app, or an empty string if none.
+/// Consumes the pending URL (subsequent calls return empty until a new one arrives).
+pub fn pending_url() -> String {
+    let Ok(plugin) = DeepLinkPlugin::new() else {
+        return String::new();
+    };
+    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+    {
+        pendingUrl(&plugin).ok().unwrap_or_default()
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+    {
+        pendingUrl(&plugin)
+    }
+}

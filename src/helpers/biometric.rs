@@ -43,6 +43,7 @@ extern "Kotlin" {
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "windows")]
 mod windows_impl {
+    use crate::helpers::async_utils::block_on_winrt;
     use windows::{
         Security::Credentials::UI::{
             UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
@@ -53,16 +54,6 @@ mod windows_impl {
     pub struct BiometricPlugin;
     impl BiometricPlugin {
         pub fn new() -> Result<Self, &'static str> { Ok(Self) }
-    }
-
-    /// Runs a WinRT async operation on a lightweight current-thread runtime.
-    /// Safe to call from any context (blocking thread, main thread, etc.).
-    fn block_on_winrt<F: std::future::Future>(f: F) -> Option<F::Output> {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .ok()?;
-        Some(rt.block_on(f))
     }
 
     pub fn canCheck(_: &BiometricPlugin) -> String {
@@ -118,10 +109,7 @@ use fallback::*;
 // Public API — parses string booleans at the FFI boundary
 // ---------------------------------------------------------------------------
 
-/// Returns `true` from the FFI string result.
-const fn is_true(s: &str) -> bool {
-    s.eq_ignore_ascii_case("true")
-}
+use crate::helpers::async_utils::is_true;
 
 /// Synchronous availability check — safe to call in component render functions.
 pub fn can_check() -> bool {
