@@ -17,9 +17,9 @@ pub fn CenteredPage(children: Element) -> Element {
 pub fn OrDividerLink(href: String, label: String, #[props(default)] icon_class: String) -> Element {
     rsx! {
         div { class: "divider text-xs opacity-50", "OR" }
-        a {
+        Link {
             class: "btn btn-ghost w-full",
-            href,
+            to: href,
             if !icon_class.is_empty() {
                 span {
                     class: "{icon_class} size-4",

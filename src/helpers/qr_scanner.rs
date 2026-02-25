@@ -6,6 +6,12 @@
 
 #![allow(non_snake_case)]
 
+use crate::helpers::async_utils::is_true;
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::task::spawn_blocking;
+#[cfg(target_arch = "wasm32")]
+use dioxus::document::eval;
+
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
 // ---------------------------------------------------------------------------
@@ -15,6 +21,7 @@ extern "Swift" {
     pub type QRScannerPlugin;
     pub fn canScan(this: &QRScannerPlugin) -> String;
     pub fn scan(this: &QRScannerPlugin) -> String;
+    pub fn scanImage(this: &QRScannerPlugin) -> String;
 }
 
 // ---------------------------------------------------------------------------
@@ -182,8 +189,6 @@ use fallback::*;
 // Public API
 // ---------------------------------------------------------------------------
 
-use crate::helpers::async_utils::is_true;
-
 /// Returns `true` if the device has a camera capable of QR scanning.
 pub fn can_scan() -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -227,13 +232,10 @@ fn scan_sync() -> String {
 pub async fn scan_async() -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        tokio::task::spawn_blocking(scan_sync)
-            .await
-            .unwrap_or_default()
+        spawn_blocking(scan_sync).await.unwrap_or_default()
     }
     #[cfg(target_arch = "wasm32")]
     {
-        use dioxus::document::eval;
         let mut js = eval(r#"
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({
@@ -295,16 +297,24 @@ pub async fn scan_async() -> String {
 pub fn stop_scan() {
     #[cfg(target_arch = "wasm32")]
     {
-        use dioxus::document::eval;
         eval("if (window.__oo_scan_cancel) window.__oo_scan_cancel();");
     }
+}
+
+#[cfg(any(target_arch = "wasm32", target_os = "macos"))]
+pub const fn can_decode_image_file() -> bool {
+    true
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
+pub const fn can_decode_image_file() -> bool {
+    false
 }
 
 /// Decodes a QR code from an uploaded image file via a hidden file input.
 /// Returns the decoded string, or empty on failure/cancel.
 #[cfg(target_arch = "wasm32")]
 pub async fn decode_image_file() -> String {
-    use dioxus::document::eval;
     let mut js = eval(r#"
         try {
             const input = document.createElement("input");
@@ -326,7 +336,19 @@ pub async fn decode_image_file() -> String {
     js.recv::<String>().await.unwrap_or_default()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "macos")]
+pub async fn decode_image_file() -> String {
+    spawn_blocking(|| {
+        let Ok(plugin) = QRScannerPlugin::new() else {
+            return String::new();
+        };
+        scanImage(&plugin).ok().unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
 #[allow(clippy::unused_async)]
 pub async fn decode_image_file() -> String {
     String::new()

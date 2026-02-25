@@ -37,6 +37,8 @@ pub fn Pairing() -> Element {
     let mut pin_input = use_signal(String::new);
     let mut password_input = use_signal(String::new);
     let can_scan = qr_scanner::can_scan();
+    let can_upload = qr_scanner::can_decode_image_file();
+    let show_web_scan_overlay = cfg!(target_arch = "wasm32");
 
     use_resource(move || async move {
         let pending = deep_link::pending_url();
@@ -91,13 +93,15 @@ pub fn Pairing() -> Element {
         async move {
             let result = qr_scanner::scan_async().await;
             scanning.set(false);
-            if !result.is_empty() {
-                payload_input.set(
-                    parse_pairing_url(&result)
-                        .map(String::from)
-                        .unwrap_or(result),
-                );
+            if result.is_empty() {
+                error.set(Some("No QR code detected from camera".to_string()));
+                return;
             }
+            payload_input.set(
+                parse_pairing_url(&result)
+                    .map(String::from)
+                    .unwrap_or(result),
+            );
         }
     };
 
@@ -134,13 +138,17 @@ pub fn Pairing() -> Element {
         error.set(None);
         async move {
             let result = qr_scanner::decode_image_file().await;
-            if !result.is_empty() {
-                payload_input.set(
-                    parse_pairing_url(&result)
-                        .map(String::from)
-                        .unwrap_or(result),
-                );
+            if result.is_empty() {
+                error.set(Some(
+                    "No QR code found in the selected image (or no file selected)".to_string(),
+                ));
+                return;
             }
+            payload_input.set(
+                parse_pairing_url(&result)
+                    .map(String::from)
+                    .unwrap_or(result),
+            );
         }
     };
 
@@ -153,7 +161,7 @@ pub fn Pairing() -> Element {
     let is_logged_in = USER.read().is_some();
 
     rsx! {
-        if scanning() {
+        if scanning() && show_web_scan_overlay {
             div { class: "fixed inset-0 z-50 bg-black flex flex-col items-center justify-center",
                 video {
                     id: "qr-preview",
@@ -232,17 +240,29 @@ pub fn Pairing() -> Element {
                                 }
                             }
                         }
-                        button {
-                            class: "btn btn-secondary btn-square join-item",
-                            "aria-label": "Upload QR image",
-                            onclick: on_upload,
-                            span {
-                                class: "icon-[line-md--image-twotone] size-5",
-                                "aria-hidden": "true",
+                        if can_upload {
+                            button {
+                                class: "btn btn-secondary btn-square join-item",
+                                "aria-label": "Upload QR image",
+                                onclick: on_upload,
+                                span {
+                                    class: "icon-[line-md--image-twotone] size-5",
+                                    "aria-hidden": "true",
+                                }
                             }
                         }
                     }
-                    p { class: "validator-hint", "Paste a link, scan from camera, or upload a QR image" }
+                    p { class: "validator-hint",
+                        if can_scan && can_upload {
+                            "Paste a link, scan from camera, or upload a QR image"
+                        } else if can_scan {
+                            "Paste a link or scan from camera"
+                        } else if can_upload {
+                            "Paste a link or upload a QR image"
+                        } else {
+                            "Paste a pairing link from your other device"
+                        }
+                    }
                     div {
                         input {
                             r#type: "text",
