@@ -5,8 +5,8 @@ import PackageDescription
 let package = Package(
     name: "NativePlugins",
     platforms: [
-        .iOS(.v18),
-        .macOS(.v15),
+        .iOS(.v13),
+        .macOS(.v13),
     ],
     products: [
         .library(
