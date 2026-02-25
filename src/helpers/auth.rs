@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 /// Returns `true` (user verified) or `false` (needs PIN gate).
 /// Users without security fields or still onboarding skip second-factor entirely.
 async fn try_biometric(user: &User) -> bool {
-    let has_pin = !user.pin().is_empty();
+    let has_pin = user.has_pin();
     let has_bio = user.biometrics_enabled();
 
     if (!has_pin && !has_bio) || user.needs_onboarding() {

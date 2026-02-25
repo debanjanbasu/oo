@@ -61,23 +61,6 @@ pub async fn create_identity_record(
     Ok(key)
 }
 
-/// Pushes local user state to DHT (all subkeys).
-pub async fn sync_to_dht(
-    dht_key: RecordKey,
-    user: &User,
-    app_state: &AppState,
-    password_secret: &SharedSecret,
-) -> Result<()> {
-    let keypair = user.keypair.clone().context("keypair not decrypted")?;
-    with_record(dht_key, Some(keypair), |key| async move {
-        write_profile(key.clone(), user, password_secret).await?;
-        write_security(key.clone(), user, password_secret).await?;
-        write_app_state(key.clone(), app_state, password_secret).await?;
-        write_keypair_blob(key, user).await
-    })
-    .await
-}
-
 /// Pulls identity from DHT and returns merged sync data.
 /// Used during new-device pairing after obtaining the keypair.
 pub async fn sync_from_dht(
@@ -92,14 +75,6 @@ pub async fn sync_from_dht(
         let app_state =
             read_subkey::<SyncAppState>(key, SUBKEY_APP_STATE, password_secret).await?;
         Ok((profile, security, app_state))
-    })
-    .await
-}
-
-/// Reads the raw encrypted keypair blob from DHT subkey 3.
-pub async fn read_keypair_blob(dht_key: RecordKey) -> Result<Option<Vec<u8>>> {
-    with_record(dht_key, None, |key| async move {
-        dht_store::load_unencrypted_opt(key, SUBKEY_KEYPAIR, true).await
     })
     .await
 }
@@ -138,20 +113,6 @@ pub async fn sync_security(
 ) -> Result<()> {
     sync_single_subkey(dht_key, user, |key| async move {
         write_security(key, user, password_secret).await
-    })
-    .await
-}
-
-/// Syncs only the app state subkey to DHT.
-pub async fn sync_app_state(
-    dht_key: RecordKey,
-    app_state: &AppState,
-    user: &User,
-    password_secret: &SharedSecret,
-) -> Result<()> {
-    let keypair = user.keypair.clone().context("keypair not decrypted")?;
-    with_record(dht_key, Some(keypair), |key| async move {
-        write_app_state(key, app_state, password_secret).await
     })
     .await
 }
@@ -195,7 +156,7 @@ async fn write_profile(key: RecordKey, user: &User, secret: &SharedSecret) -> Re
 
 async fn write_security(key: RecordKey, user: &User, secret: &SharedSecret) -> Result<()> {
     let security = SyncSecurity {
-        pin_hash: user.pin().as_bytes().to_vec(),
+        pin_hash: user.pin_hash().as_bytes().to_vec(),
         biometrics_enabled: user.biometrics_enabled(),
     };
     let bytes = to_automerge(&security)?;

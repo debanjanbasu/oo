@@ -17,6 +17,7 @@ pub struct SyncProfile {
 /// Security settings synced across devices (DHT subkey 1).
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct SyncSecurity {
+    /// UTF-8 bytes of Argon2 PHC hash (never plaintext PIN).
     pub pin_hash: Vec<u8>,
     pub biometrics_enabled: bool,
 }

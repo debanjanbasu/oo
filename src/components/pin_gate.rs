@@ -1,7 +1,7 @@
 //! PIN verification gate. Shown after successful credential check when
 //! biometric authentication is unavailable or not enabled.
 
-use crate::{components::shared::CenteredPage, helpers::biometric, PENDING_USER, USER};
+use crate::{components::shared::CenteredPage, helpers::biometric, models::user, PENDING_USER, USER};
 use dioxus::prelude::*;
 
 /// Prompts the user for their PIN before granting full access.
@@ -18,21 +18,28 @@ pub fn PinGate() -> Element {
 
     // Reactive: verify PIN as the user types, just like login auto-checks credentials.
     use_effect(move || {
-        let value = pin.read();
-        if value.len() < 6 {
+        let attempt = pin();
+        if attempt.len() < 6 {
             error.set(false);
             return;
         }
-        let Some(user) = PENDING_USER.with(Clone::clone) else {
+        let Some(pending) = PENDING_USER.with(Clone::clone) else {
             return;
         };
-        if *value == user.pin() {
-            drop(value);
-            PENDING_USER.with_mut(|p| *p = None);
-            USER.with_mut(|u| *u = Some(user));
-        } else {
-            error.set(true);
-        }
+        let pin_hash = pending.pin_hash().to_string();
+        error.set(false);
+        spawn(async move {
+            let ok = user::verify_pin_hash(&attempt, &pin_hash).await.unwrap_or(false);
+            if pin.peek().as_str() != attempt {
+                return;
+            }
+            if ok {
+                PENDING_USER.with_mut(|p| *p = None);
+                USER.with_mut(|u| *u = Some(pending));
+            } else {
+                error.set(true);
+            }
+        });
     });
 
     // Try biometric again in case it was missed during the initial transition

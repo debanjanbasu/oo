@@ -10,7 +10,8 @@ class DeepLinkPlugin(private val activity: Activity) {
         val data = intent.data ?: return ""
         val url = data.toString()
         // Clear after consumption
-        activity.intent = null
+        intent.data = null
+        activity.intent = intent
         return url
     }
 }

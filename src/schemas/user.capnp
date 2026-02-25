@@ -10,7 +10,7 @@ struct User {
   keyPair @1 :EncryptedBlob;
   dhtKey @2 :Text;
   dob @3 :Int32;           # YYYYMMDD integer
-  pin @4 :Text;            # String to preserve leading zeros
+  pinHash @4 :Text;        # Argon2 PHC string
   termsAccepted @5 :Bool;
   biometricsEnabled @6 :Bool;
 }

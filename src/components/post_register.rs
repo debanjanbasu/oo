@@ -35,17 +35,18 @@ pub fn PostRegister() -> Element {
     let nav = use_navigator();
     let is_bio_available = biometric::can_check();
 
-    let (username, initial_draft) = {
+    let (username, has_existing_pin, initial_draft) = {
         let user_guard = USER.read();
         let Some(ref current) = *user_guard else {
             return rsx! { "No session found" };
         };
         (
             current.username().to_string(),
+            current.has_pin(),
             OnboardingDraft {
                 dob: yyyymmdd_to_input(current.dob_yyyymmdd()),
                 dob_confirmed: current.dob_yyyymmdd() != 0,
-                pin: current.pin().to_string(),
+                pin: String::new(),
                 terms: current.terms_accepted(),
                 biometric_verified: current.biometrics_enabled(),
             }
@@ -56,7 +57,7 @@ pub fn PostRegister() -> Element {
     
     // Derived state
     let bio_ready = is_bio_available;
-    let is_pin_valid = validate_pin(&draft.read().pin);
+    let is_pin_valid = has_existing_pin || validate_pin(&draft.read().pin);
     let is_security_satisfied = if bio_ready { 
         draft.read().biometric_verified 
     } else { 

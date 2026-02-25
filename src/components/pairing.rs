@@ -7,6 +7,7 @@ use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     helpers::{
         auth::admit_user,
+        deep_link,
         pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url},
         qr::render_svg,
         qr_scanner,
@@ -29,26 +30,49 @@ pub fn Pairing() -> Element {
 
     // Share mode: (svg, pin) once generated
     let mut share_data = use_signal(|| None::<(String, String)>);
+    let mut share_password = use_signal(String::new);
 
     // Pair mode form inputs
     let mut payload_input = use_signal(String::new);
     let mut pin_input = use_signal(String::new);
     let mut password_input = use_signal(String::new);
+    let can_scan = qr_scanner::can_scan();
+
+    use_resource(move || async move {
+        let pending = deep_link::pending_url();
+        if pending.is_empty() {
+            return;
+        }
+        payload_input.set(
+            parse_pairing_url(&pending)
+                .map(String::from)
+                .unwrap_or(pending),
+        );
+    });
 
     let on_generate = move |_| {
         loading.set(true);
         error.set(None);
+        let password = share_password();
         async move {
             let result: anyhow::Result<(String, String)> = async {
                 let user_ref = USER.read();
-                let user = user_ref.as_ref().context("Not logged in")?;
-                let dht_key_str = user.dht_key();
+                let current_user = user_ref.as_ref().context("Not logged in")?;
+                let dht_key_str = current_user.dht_key();
                 anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
                 let dht_key = RecordKey::from_str(dht_key_str)
                     .map_err(|_| anyhow::anyhow!("Invalid DHT key"))?;
-                let keypair = user.keypair.clone().context("Keypair not decrypted")?;
+                let keypair = current_user
+                    .keypair
+                    .clone()
+                    .context("Keypair not decrypted")?;
+                let username = current_user.username().to_string();
                 drop(user_ref);
-                let (payload, pin) = generate_pairing_payload(&dht_key, &keypair).await?;
+                anyhow::ensure!(
+                    user::verify_password(&username, &password).await?,
+                    "Invalid account password"
+                );
+                let (payload, pin) = generate_pairing_payload(&dht_key, &keypair, &password).await?;
                 let svg = render_svg(&payload)?;
                 Ok((svg, pin))
             }
@@ -93,7 +117,7 @@ pub fn Pairing() -> Element {
                 .map(String::from)
                 .unwrap_or(payload);
             let result: anyhow::Result<()> = async {
-                let (dht_key, keypair) = decrypt_pairing_payload(&data, &pin).await?;
+                let (dht_key, keypair) = decrypt_pairing_payload(&data, &pin, &password).await?;
                 let user = user::new_device_login(dht_key, keypair, &password, true).await?;
                 admit_user(user).await;
                 Ok(())
@@ -160,9 +184,25 @@ pub fn Pairing() -> Element {
                             "Share this PIN with your new device"
                         }
                     } else {
+                        div {
+                            input {
+                                r#type: "password",
+                                class: "input validator w-full",
+                                placeholder: "Account password",
+                                autocomplete: "current-password",
+                                required: true,
+                                minlength: 8,
+                                maxlength: 256,
+                                value: share_password,
+                                oninput: move |ev| share_password.set(ev.value()),
+                            }
+                            p { class: "validator-hint",
+                                "Required to encrypt pairing payload"
+                            }
+                        }
                         button {
                             class: "btn btn-primary w-full",
-                            disabled: loading(),
+                            disabled: loading() || share_password.read().len() < 8,
                             onclick: on_generate,
                             if loading() {
                                 "Generating…"
@@ -181,13 +221,15 @@ pub fn Pairing() -> Element {
                             value: payload_input,
                             oninput: move |ev| payload_input.set(ev.value()),
                         }
-                        button {
-                            class: "btn btn-secondary btn-square join-item",
-                            "aria-label": "Scan QR from camera",
-                            onclick: on_scan,
-                            span {
-                                class: "icon-[heroicons--qr-code] size-5",
-                                "aria-hidden": "true",
+                        if can_scan {
+                            button {
+                                class: "btn btn-secondary btn-square join-item",
+                                "aria-label": "Scan QR from camera",
+                                onclick: on_scan,
+                                span {
+                                    class: "icon-[heroicons--qr-code] size-5",
+                                    "aria-hidden": "true",
+                                }
                             }
                         }
                         button {

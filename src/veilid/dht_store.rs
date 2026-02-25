@@ -6,8 +6,7 @@ use crate::helpers::encryption::crypto_system;
 use crate::veilid::veilid_core::get_veilid_api;
 use anyhow::{Context, Result};
 use veilid_core::{
-    DHTRecordDescriptor, DHTSchema, KeyPair, Nonce, RecordKey, SharedSecret,
-    VALID_CRYPTO_KINDS, ValueSubkeyRangeSet,
+    DHTRecordDescriptor, DHTSchema, KeyPair, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS,
 };
 
 /// Maximum zstd compression level.
@@ -127,27 +126,4 @@ pub async fn store_unencrypted(key: RecordKey, subkey: u32, data: &[u8]) -> Resu
     let rc = routing_context().await?;
     rc.set_dht_value(key, subkey, compressed, None).await?;
     Ok(())
-}
-
-/// Reads raw bytes from a subkey **without** decryption (only zstd decompressed).
-pub async fn load_unencrypted_opt(
-    key: RecordKey,
-    subkey: u32,
-    force_refresh: bool,
-) -> Result<Option<Vec<u8>>> {
-    let rc = routing_context().await?;
-    let Some(value) = rc.get_dht_value(key, subkey, force_refresh).await? else {
-        return Ok(None);
-    };
-    let decompressed = decompress(value.data())?;
-    Ok(Some(decompressed))
-}
-
-/// Registers a watch on the given subkeys so `VeilidUpdate::ValueChange`
-/// fires when they are modified by another device.
-pub async fn watch(key: RecordKey, subkeys: ValueSubkeyRangeSet) -> Result<bool> {
-    let rc = routing_context().await?;
-    Ok(rc
-        .watch_dht_values(key, Some(subkeys), None, None)
-        .await?)
 }

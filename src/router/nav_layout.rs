@@ -49,9 +49,7 @@ fn persist_nav_order() {
     let username = USER.read().as_ref().map(|u| u.username().to_string());
     if let Some(username) = username {
         let state = APP_STATE.read().clone();
-        spawn(async move {
-            let _ = state.persist(&username).await;
-        });
+        state.enqueue_persist(username);
     }
 }
 
@@ -181,9 +179,7 @@ pub fn NavLayout() -> Element {
         state.last_active_route = path;
         if let Some(username) = username {
             let state = state.clone();
-            spawn(async move {
-                let _ = state.persist(&username).await;
-            });
+            state.enqueue_persist(username);
         }
     });
 

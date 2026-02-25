@@ -15,7 +15,6 @@ pub fn Security() -> Element {
     };
 
     let username = user.username().to_string();
-    let stored_pin = use_signal(|| user.pin().to_string());
     let is_bio_available = biometric::can_check();
     let bio_initial = user.biometrics_enabled();
     drop(user_guard);
@@ -32,14 +31,12 @@ pub fn Security() -> Element {
             }
             pin_change::PinChange {
                 username: username.clone(),
-                stored_pin,
                 bio_enabled,
             }
             password_change::PasswordChange { username: username.clone() }
             if is_bio_available {
                 biometric_toggle::BiometricToggle {
                     username,
-                    stored_pin,
                     bio_enabled,
                 }
             }

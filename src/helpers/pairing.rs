@@ -2,21 +2,127 @@
 //!
 //! A pairing payload contains everything a new device needs to join an
 //! existing identity: the DHT record key and the Veilid keypair, encrypted
-//! with a one-time pairing PIN. The payload is transported via QR code or
-//! deep link URL (`oo://pair?data=<base64url>`).
+//! with a one-time pairing PIN plus the account password. The payload is
+//! transported via QR code or deep link URL (`oo://pair?data=<base64url>`).
 
 use crate::helpers::encryption::crypto_system;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::{
+    str,
+    str::FromStr,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use veilid_core::{KeyPair, Nonce, RecordKey};
+
+const PAIRING_VERSION: u8 = 1;
+const PAIRING_PIN_LEN: usize = 6;
+const PAIRING_TTL_SECS: u64 = 300;
+
+fn pairing_key_material(password: &str, pin: &str) -> Vec<u8> {
+    let mut material = Vec::with_capacity(password.len() + pin.len() + 1);
+    material.extend_from_slice(password.as_bytes());
+    material.push(0);
+    material.extend_from_slice(pin.as_bytes());
+    material
+}
+
+fn validate_pairing_pin(pin: &str) -> bool {
+    pin.len() == PAIRING_PIN_LEN && pin.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn unix_now_secs() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("system clock before unix epoch")?
+        .as_secs())
+}
+
+fn read_u32_le(bytes: &[u8], cursor: &mut usize, what: &str) -> Result<u32> {
+    let end = cursor
+        .checked_add(4)
+        .context("pairing payload cursor overflow")?;
+    let chunk: [u8; 4] = bytes
+        .get(*cursor..end)
+        .with_context(|| format!("pairing payload missing {what}"))?
+        .try_into()
+        .with_context(|| format!("invalid {what} length"))?;
+    *cursor = end;
+    Ok(u32::from_le_bytes(chunk))
+}
+
+fn read_u64_le(bytes: &[u8], cursor: &mut usize, what: &str) -> Result<u64> {
+    let end = cursor
+        .checked_add(8)
+        .context("pairing payload cursor overflow")?;
+    let chunk: [u8; 8] = bytes
+        .get(*cursor..end)
+        .with_context(|| format!("pairing payload missing {what}"))?
+        .try_into()
+        .with_context(|| format!("invalid {what} length"))?;
+    *cursor = end;
+    Ok(u64::from_le_bytes(chunk))
+}
+
+fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Result<Vec<u8>> {
+    let dht_bytes = dht_key.to_string().into_bytes();
+    let keypair_bytes = keypair.to_string().into_bytes();
+    let dht_len = u32::try_from(dht_bytes.len()).context("DHT key too large")?;
+    let keypair_len = u32::try_from(keypair_bytes.len()).context("keypair too large")?;
+
+    let mut out = Vec::with_capacity(1 + 8 + 4 + 4 + dht_bytes.len() + keypair_bytes.len());
+    out.push(PAIRING_VERSION);
+    out.extend_from_slice(&expires_at.to_le_bytes());
+    out.extend_from_slice(&dht_len.to_le_bytes());
+    out.extend_from_slice(&keypair_len.to_le_bytes());
+    out.extend_from_slice(&dht_bytes);
+    out.extend_from_slice(&keypair_bytes);
+    Ok(out)
+}
+
+fn decode_plaintext(bytes: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
+    let Some(&version) = bytes.first() else {
+        bail!("pairing payload missing version");
+    };
+    if version != PAIRING_VERSION {
+        bail!("unsupported pairing payload version");
+    }
+
+    let mut cursor = 1;
+    let expires_at = read_u64_le(bytes, &mut cursor, "expiry")?;
+    let dht_len = usize::try_from(read_u32_le(bytes, &mut cursor, "DHT key length")?)
+        .context("DHT key length overflow")?;
+    let keypair_len = usize::try_from(read_u32_le(bytes, &mut cursor, "keypair length")?)
+        .context("keypair length overflow")?;
+    let total = cursor
+        .checked_add(dht_len)
+        .and_then(|n| n.checked_add(keypair_len))
+        .context("pairing payload length overflow")?;
+    if bytes.len() != total {
+        bail!("pairing payload malformed");
+    }
+
+    let dht_slice = bytes
+        .get(cursor..cursor + dht_len)
+        .context("pairing payload missing DHT key")?;
+    cursor += dht_len;
+    let keypair_slice = bytes
+        .get(cursor..cursor + keypair_len)
+        .context("pairing payload missing keypair")?;
+
+    let dht_key = RecordKey::from_str(str::from_utf8(dht_slice).context("invalid DHT key")?)?;
+    let keypair = KeyPair::from_str(str::from_utf8(keypair_slice).context("invalid keypair")?)?;
+    Ok((dht_key, keypair, expires_at))
+}
 
 /// Generates an encrypted pairing payload from the user's identity.
 ///
 /// The payload is encrypted with a one-time PIN (displayed to the user on the
-/// old device). Returns `(base64url_payload, pairing_pin)`.
+/// old device) plus the account password. Returns `(base64url_payload, pairing_pin)`.
 pub async fn generate_pairing_payload(
     dht_key: &RecordKey,
     keypair: &KeyPair,
+    password: &str,
 ) -> Result<(String, String)> {
     crypto_system!(crypto);
 
@@ -26,16 +132,15 @@ pub async fn generate_pairing_payload(
         let n = u32::from_le_bytes([bytes.bytes()[0], bytes.bytes()[1], bytes.bytes()[2], bytes.bytes()[3]]);
         n % 900_000 + 100_000
     };
-    let pin_str = pin.to_string();
+    let pin_str = format!("{pin:0>6}");
 
-    // Derive encryption key from the PIN
+    // Derive encryption key from account password + pairing PIN.
     let pepper = crate::helpers::encryption::app_pepper()?;
-    let pin_secret = crypto.derive_shared_secret(pin_str.as_bytes(), pepper)?;
+    let pin_secret = crypto.derive_shared_secret(&pairing_key_material(password, &pin_str), pepper)?;
 
-    // Build plaintext: dht_key_str + "\n" + keypair_str
-    let mut plaintext = dht_key.to_string().into_bytes();
-    plaintext.push(b'\n');
-    plaintext.extend_from_slice(keypair.to_string().as_bytes());
+    // Build plaintext with metadata (version + expiry + lengths + fields).
+    let expires_at = unix_now_secs()?.saturating_add(PAIRING_TTL_SECS);
+    let mut plaintext = encode_plaintext(dht_key, keypair, expires_at)?;
 
     // Encrypt
     let nonce = crypto.random_nonce();
@@ -54,7 +159,12 @@ pub async fn generate_pairing_payload(
 pub async fn decrypt_pairing_payload(
     base64_payload: &str,
     pin: &str,
+    password: &str,
 ) -> Result<(RecordKey, KeyPair)> {
+    if !validate_pairing_pin(pin) {
+        bail!("pairing PIN must be exactly 6 digits");
+    }
+
     let data = URL_SAFE_NO_PAD
         .decode(base64_payload)
         .context("invalid base64url payload")?;
@@ -69,18 +179,15 @@ pub async fn decrypt_pairing_payload(
     crypto_system!(crypto);
 
     let pepper = crate::helpers::encryption::app_pepper()?;
-    let pin_secret = crypto.derive_shared_secret(pin.as_bytes(), pepper)?;
+    let pin_secret = crypto.derive_shared_secret(&pairing_key_material(password, pin), pepper)?;
     crypto
         .decrypt_in_place_aead(&mut ciphertext, &nonce, &pin_secret, None)
-        .map_err(|_| anyhow::anyhow!("incorrect pairing PIN"))?;
+        .map_err(|_| anyhow::anyhow!("incorrect pairing PIN or account password"))?;
 
-    let plaintext = std::str::from_utf8(&ciphertext).context("invalid UTF-8 in payload")?;
-    let mut parts = plaintext.splitn(2, '\n');
-    let dht_key_str = parts.next().context("missing DHT key")?;
-    let keypair_str = parts.next().context("missing keypair")?;
-
-    let dht_key = RecordKey::from_str(dht_key_str)?;
-    let keypair = KeyPair::from_str(keypair_str)?;
+    let (dht_key, keypair, expires_at) = decode_plaintext(&ciphertext)?;
+    if unix_now_secs()? > expires_at {
+        bail!("pairing code expired");
+    }
 
     Ok((dht_key, keypair))
 }
@@ -90,5 +197,3 @@ pub fn parse_pairing_url(url: &str) -> Option<&str> {
     url.strip_prefix("oo://pair?data=")
         .or_else(|| url.strip_prefix("oo://pair/?data="))
 }
-
-use std::str::FromStr;

@@ -16,8 +16,14 @@ use crate::{
     veilid::veilid_core::get_veilid_api,
 };
 use anyhow::{Context, Result, bail};
-use std::{mem, str, str::FromStr};
-use veilid_core::{KeyPair, Nonce, VALID_CRYPTO_KINDS};
+use std::{
+    collections::HashMap,
+    mem,
+    str,
+    str::FromStr,
+    sync::{OnceLock, RwLock},
+};
+use veilid_core::{KeyPair, Nonce, SharedSecret, VALID_CRYPTO_KINDS};
 
 /// Obtains the default async crypto system from Veilid.
 /// Binds the `Crypto` owner so the returned guard lives long enough.
@@ -117,6 +123,42 @@ mod store {
     }
 }
 
+/// In-memory crypto context for the active user session.
+#[derive(Clone)]
+struct SessionCrypto {
+    keypair: KeyPair,
+    dht_secret: SharedSecret,
+}
+
+static SESSION_CRYPTO: OnceLock<RwLock<HashMap<String, SessionCrypto>>> = OnceLock::new();
+
+fn session_crypto_map() -> &'static RwLock<HashMap<String, SessionCrypto>> {
+    SESSION_CRYPTO.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSecret) {
+    if let Ok(mut map) = session_crypto_map().write() {
+        map.insert(
+            username.to_string(),
+            SessionCrypto {
+                keypair,
+                dht_secret,
+            },
+        );
+    }
+}
+
+fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
+    let map = session_crypto_map().read().ok()?;
+    map.get(username).cloned()
+}
+
+fn clear_session_crypto(username: &str) {
+    if let Ok(mut map) = session_crypto_map().write() {
+        map.remove(username);
+    }
+}
+
 /// Local user profile, stored as packed Cap'n Proto in Veilid's table store.
 ///
 /// The `keypair` field is only populated after a successful login (decryption).
@@ -127,7 +169,7 @@ pub struct User {
     nonce: Vec<u8>,
     dht_key: String,
     dob: i32,
-    pin: String,
+    pin_hash: String,
     terms_accepted: bool,
     biometrics_enabled: bool,
     /// Decrypted Veilid keypair; `None` until the user logs in.
@@ -152,8 +194,12 @@ impl User {
         self.dob
     }
     #[must_use]
-    pub fn pin(&self) -> &str {
-        &self.pin
+    pub fn pin_hash(&self) -> &str {
+        &self.pin_hash
+    }
+    #[must_use]
+    pub const fn has_pin(&self) -> bool {
+        !self.pin_hash.is_empty()
     }
     #[must_use]
     pub const fn biometrics_enabled(&self) -> bool {
@@ -170,19 +216,16 @@ impl User {
     pub const fn set_dob(&mut self, dob_yyyymmdd: i32) {
         self.dob = dob_yyyymmdd;
     }
-    pub fn set_pin(&mut self, pin: &str) {
-        self.pin = pin.to_string();
+    pub fn set_pin_hash(&mut self, pin_hash: &str) {
+        self.pin_hash = pin_hash.to_string();
     }
     pub const fn set_biometrics_enabled(&mut self, enabled: bool) {
         self.biometrics_enabled = enabled;
     }
-    pub fn set_dht_key(&mut self, key: &str) {
-        self.dht_key = key.to_string();
-    }
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
-        let security_satisfied = self.biometrics_enabled || !self.pin.is_empty();
+        let security_satisfied = self.biometrics_enabled || !self.pin_hash.is_empty();
         !self.terms_accepted || !security_satisfied || self.dob == 0
     }
 
@@ -194,7 +237,7 @@ impl User {
             key_pair.nonce().set_slice(&self.nonce);
             root.dht_key().set_str(&self.dht_key);
             root.dob().set(self.dob);
-            root.pin().set_str(&self.pin);
+            root.pin_hash().set_str(&self.pin_hash);
             root.terms_accepted().set(self.terms_accepted);
             root.biometrics_enabled().set(self.biometrics_enabled);
         })
@@ -209,7 +252,7 @@ impl User {
                 nonce: key_pair.nonce().get().as_slice().to_vec(),
                 dht_key: root.dht_key().get().as_str()?.to_string(),
                 dob: root.dob(),
-                pin: root.pin().get().as_str()?.to_string(),
+                pin_hash: root.pin_hash().get().as_str()?.to_string(),
                 terms_accepted: root.terms_accepted(),
                 biometrics_enabled: root.biometrics_enabled(),
                 keypair: None,
@@ -240,8 +283,33 @@ async fn store_user(user: &User) -> Result<()> {
     store::store_user_bytes(user.username(), &user.to_packed_capnp()?).await
 }
 
+async fn hash_pin(pin: &str) -> Result<String> {
+    crypto!(crypto);
+    let salt = crypto.random_nonce().await;
+    Ok(crypto.hash_password(pin.as_bytes(), salt.bytes()).await?)
+}
+
+/// Verifies a plaintext PIN against a stored Argon2 PHC hash.
+pub async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
+    if pin_hash.is_empty() {
+        return Ok(false);
+    }
+    crypto!(crypto);
+    Ok(crypto.verify_password(pin.as_bytes(), pin_hash).await?)
+}
+
+/// Verifies a PIN against the locally stored user hash.
+pub async fn verify_pin(username: &str, pin: &str) -> Result<bool> {
+    store::ensure_initialized().await?;
+    let Some(user) = load_user_opt(username).await? else {
+        return Ok(false);
+    };
+    verify_pin_hash(pin, user.pin_hash()).await
+}
+
 /// Clears the remembered session for the given user (password hash + last-active).
 pub async fn logout(username: &str) {
+    clear_session_crypto(username);
     let _ = store::delete_password_hash(username).await;
     let _ = store::clear_last_active().await;
 }
@@ -278,11 +346,11 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     let keypair = crypto.generate_keypair().await;
     let mut keypair_encrypted = keypair.to_string().into_bytes();
     let nonce = crypto.random_nonce().await;
-    let shared_secret = crypto
+    let dht_secret = crypto
         .derive_shared_secret(password_hash.as_bytes(), pepper)
         .await?;
     crypto
-        .encrypt_in_place_aead(&mut keypair_encrypted, &nonce, &shared_secret, None)
+        .encrypt_in_place_aead(&mut keypair_encrypted, &nonce, &dht_secret, None)
         .await?;
     let user = User {
         username: username.to_string(),
@@ -290,12 +358,13 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         nonce: nonce.bytes().to_vec(),
         dht_key: String::new(),
         dob: 0,
-        pin: String::new(),
+        pin_hash: String::new(),
         terms_accepted: false,
         biometrics_enabled: false,
-        keypair: Some(keypair),
+        keypair: Some(keypair.clone()),
     };
     store_user(&user).await?;
+    set_session_crypto(username, keypair, dht_secret);
     if remember_me {
         store::store_password_hash(username, password_hash.as_bytes()).await?;
     }
@@ -312,10 +381,22 @@ pub async fn check_credentials(
     crypto!(crypto);
     let pepper = app_pepper()?;
     let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
-    match try_login(username, password_hash.as_bytes(), remember_me).await {
+    match try_login(username, password_hash.as_bytes(), Some(remember_me)).await {
         Ok(user) => Ok((CredentialCheck::Success, Some(user))),
         Err(LoginResult::NotFound) => Ok((CredentialCheck::NotFound, None)),
         Err(LoginResult::Incorrect) => Ok((CredentialCheck::Incorrect, None)),
+        Err(LoginResult::Other(err)) => Err(err),
+    }
+}
+
+/// Verifies a password against the local user without mutating remember-me/session state.
+pub async fn verify_password(username: &str, password: &str) -> Result<bool> {
+    crypto!(crypto);
+    let pepper = app_pepper()?;
+    let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
+    match try_login(username, password_hash.as_bytes(), None).await {
+        Ok(_) => Ok(true),
+        Err(LoginResult::NotFound | LoginResult::Incorrect) => Ok(false),
         Err(LoginResult::Other(err)) => Err(err),
     }
 }
@@ -329,22 +410,24 @@ pub async fn update_onboarding(
     terms_accepted: bool,
     biometrics_enabled: bool,
 ) -> Result<User> {
-    if !validate_pin(pin) {
+    if !pin.is_empty() && !validate_pin(pin) {
         bail!("Invalid PIN");
     }
     store::ensure_initialized().await?;
     let mut user = load_user_opt(username).await?.context("user not found")?;
+    if !pin.is_empty() {
+        user.pin_hash = hash_pin(pin).await?;
+    } else if user.pin_hash.is_empty() {
+        bail!("Invalid PIN");
+    }
     user.dob = dob_yyyymmdd;
-    user.pin = pin.to_string();
     user.terms_accepted = terms_accepted;
     user.biometrics_enabled = biometrics_enabled;
 
     // Create DHT identity record on first onboarding completion
     let default_app_state = crate::models::app_state::AppState::default();
     if user.dht_key.is_empty()
-        && user.keypair.is_some()
-        && let Ok(Some(hash)) = store::load_password_hash_opt(username).await
-        && let Ok(secret) = dht_sync::derive_dht_secret(&hash).await
+        && let Some(secret) = dht_secret_for_username(username).await
         && let Ok(key) =
             dht_sync::create_identity_record(&user, &default_app_state, &secret).await
     {
@@ -354,9 +437,15 @@ pub async fn update_onboarding(
 
     store_user(&user).await?;
     let Some(password_hash) = store::load_password_hash_opt(username).await? else {
+        if user.keypair.is_none() {
+            user.keypair = get_session_crypto(username).map(|session| session.keypair);
+        }
         return Ok(user);
     };
     if password_hash.is_empty() {
+        if user.keypair.is_none() {
+            user.keypair = get_session_crypto(username).map(|session| session.keypair);
+        }
         return Ok(user);
     }
     login_with_password_hash(username, &password_hash, true).await
@@ -368,17 +457,24 @@ pub async fn update_security(
     username: &str,
     pin: &str,
     biometrics_enabled: bool,
-) -> Result<()> {
-    if !validate_pin(pin) {
+) -> Result<User> {
+    if !pin.is_empty() && !validate_pin(pin) {
         bail!("Invalid PIN");
     }
     store::ensure_initialized().await?;
     let mut user = load_user_opt(username).await?.context("user not found")?;
-    user.pin = pin.to_string();
+    if !pin.is_empty() {
+        user.pin_hash = hash_pin(pin).await?;
+    }
     user.biometrics_enabled = biometrics_enabled;
     store_user(&user).await?;
     background_sync_security(&user).await;
-    Ok(())
+    Ok(user)
+}
+
+/// Updates only the user's biometrics preference without changing PIN hash.
+pub async fn update_biometrics(username: &str, biometrics_enabled: bool) -> Result<User> {
+    update_security(username, "", biometrics_enabled).await
 }
 
 /// Updates the user's date of birth.
@@ -417,6 +513,8 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
         .decrypt_in_place_aead(&mut data, &old_nonce, &old_secret, None)
         .await
         .map_err(|_| anyhow::anyhow!("Incorrect password"))?;
+    let keypair = KeyPair::from_str(str::from_utf8(&data).context("Invalid keypair data")?)
+        .context("Invalid keypair")?;
 
     // Re-encrypt with new password
     let new_hash = crypto.hash_password(new_password.as_bytes(), pepper).await?;
@@ -438,6 +536,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     {
         store::store_password_hash(username, new_hash.as_bytes()).await?;
     }
+    set_session_crypto(username, keypair, new_secret);
     Ok(())
 }
 
@@ -446,7 +545,7 @@ async fn login_with_password_hash(
     password_hash: &[u8],
     remember_me: bool,
 ) -> Result<User> {
-    try_login(username, password_hash, remember_me)
+    try_login(username, password_hash, Some(remember_me))
         .await
         .map_err(|err| match err {
             LoginResult::Incorrect | LoginResult::NotFound => {
@@ -482,7 +581,7 @@ impl From<veilid_core::VeilidAPIError> for LoginResult {
 async fn try_login(
     username: &str,
     password_hash: &[u8],
-    remember_me: bool,
+    remember_me: Option<bool>,
 ) -> std::result::Result<User, LoginResult> {
     let Some(mut user) = load_user_opt(username).await? else {
         return Err(LoginResult::NotFound);
@@ -512,21 +611,27 @@ async fn try_login(
     {
         return Err(LoginResult::Incorrect);
     }
-    if remember_me {
-        store::store_password_hash(username, password_hash).await?;
-    } else {
-        store::delete_password_hash(username).await?;
+    set_session_crypto(username, keypair.clone(), shared_secret.clone());
+    if let Some(remember_me) = remember_me {
+        if remember_me {
+            store::store_password_hash(username, password_hash).await?;
+        } else {
+            store::delete_password_hash(username).await?;
+        }
+        store::store_last_active(username).await?;
     }
-    store::store_last_active(username).await?;
     user.keypair = Some(keypair);
     Ok(user)
 }
 
 // ── Background DHT sync helpers ──────────────────────────────────────
 
-/// Derives a DHT secret for the user from the stored password hash.
-async fn dht_secret_for_user(user: &User) -> Option<veilid_core::SharedSecret> {
-    let hash = store::load_password_hash_opt(user.username()).await.ok()??;
+/// Derives a DHT secret for a username from session memory or persisted hash.
+async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
+    if let Some(session) = get_session_crypto(username) {
+        return Some(session.dht_secret);
+    }
+    let hash = store::load_password_hash_opt(username).await.ok()??;
     dht_sync::derive_dht_secret(&hash).await.ok()
 }
 
@@ -539,20 +644,34 @@ fn parse_dht_key(user: &User) -> Option<veilid_core::RecordKey> {
 }
 
 async fn background_sync_profile(user: &User) {
-    let Some((key, secret)) = dht_context(user).await else { return };
-    let _ = dht_sync::sync_profile(key, user, &secret).await;
+    let Some((key, keypair, secret)) = dht_context(user).await else { return };
+    let mut sync_user = user.clone();
+    sync_user.keypair = Some(keypair);
+    let _ = dht_sync::sync_profile(key, &sync_user, &secret).await;
 }
 
 async fn background_sync_security(user: &User) {
-    let Some((key, secret)) = dht_context(user).await else { return };
-    let _ = dht_sync::sync_security(key, user, &secret).await;
+    let Some((key, keypair, secret)) = dht_context(user).await else { return };
+    let mut sync_user = user.clone();
+    sync_user.keypair = Some(keypair);
+    let _ = dht_sync::sync_security(key, &sync_user, &secret).await;
 }
 
-/// Returns the DHT key and derived secret for a user, or `None` if unavailable.
-async fn dht_context(user: &User) -> Option<(veilid_core::RecordKey, veilid_core::SharedSecret)> {
+/// Returns the DHT key, writer keypair, and secret for a user.
+async fn dht_context(user: &User) -> Option<(veilid_core::RecordKey, KeyPair, SharedSecret)> {
     let key = parse_dht_key(user)?;
-    let secret = dht_secret_for_user(user).await?;
-    Some((key, secret))
+    let username = user.username();
+    let session = get_session_crypto(username);
+    let keypair = session
+        .as_ref()
+        .map(|ctx| ctx.keypair.clone())
+        .or_else(|| user.keypair.clone())?;
+    let secret = if let Some(ctx) = session {
+        ctx.dht_secret
+    } else {
+        dht_secret_for_username(username).await?
+    };
+    Some((key, keypair, secret))
 }
 
 // ── New-device login (pairing) ───────────────────────────────────────
@@ -597,13 +716,14 @@ pub async fn new_device_login(
         nonce: nonce.bytes().to_vec(),
         dht_key: dht_key.to_string(),
         dob: profile.dob,
-        pin: String::from_utf8(security.pin_hash).unwrap_or_default(),
+        pin_hash: String::from_utf8(security.pin_hash).context("invalid PIN hash in DHT")?,
         terms_accepted: profile.terms_accepted,
         biometrics_enabled: security.biometrics_enabled,
-        keypair: Some(keypair),
+        keypair: Some(keypair.clone()),
     };
     store::ensure_initialized().await?;
     store_user(&user).await?;
+    set_session_crypto(&user.username, keypair, dht_secret);
     if remember_me {
         store::store_password_hash(&user.username, password_hash.as_bytes()).await?;
     }
