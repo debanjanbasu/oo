@@ -52,10 +52,12 @@ pub async fn create_identity_record(
     let schema = DHTSchema::dflt(4)?;
     let (key, _owner) = dht_store::create_record(schema).await?;
 
-    write_profile(key.clone(), user, password_secret).await?;
-    write_security(key.clone(), user, password_secret).await?;
-    write_app_state(key.clone(), app_state, password_secret).await?;
-    write_keypair_blob(key.clone(), user).await?;
+    tokio::try_join!(
+        write_profile(key.clone(), user, password_secret),
+        write_security(key.clone(), user, password_secret),
+        write_app_state(key.clone(), app_state, password_secret),
+        write_keypair_blob(key.clone(), user),
+    )?;
 
     dht_store::close_record(key.clone()).await?;
     Ok(key)

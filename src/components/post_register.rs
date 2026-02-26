@@ -82,12 +82,12 @@ pub fn PostRegister() -> Element {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-sm",
-                div { class: "prose text-center mb-6",
-                    h1 { "Finish Setup" }
-                    p {
+            div { class: "w-full max-w-sm text-xs",
+                div { class: "text-center",
+                    h1 { class: "text-base font-bold tracking-tight mb-4", "Finish Setup" }
+                    p { class: "text-base-content/60",
                         "Welcome, "
-                        strong { "{username}" }
+                        strong { class: "text-base-content font-bold", "{username}" }
                     }
                 }
 
@@ -97,7 +97,7 @@ pub fn PostRegister() -> Element {
                         step: Step::Terms,
                         active_step,
                         completed: draft.read().terms,
-                        div { class: "space-y-3 mb-4",
+                        div { class: "space-y-3",
                             p {
                                 "By proceeding with registration, you acknowledge and agree to our Terms of Service and Privacy Policy."
                             }
@@ -133,21 +133,19 @@ pub fn PostRegister() -> Element {
                         step: Step::Dob,
                         active_step,
                         completed: draft.read().dob_confirmed,
-                        div {
-                            label { class: "input input-sm validator w-full",
-                                input {
-                                    r#type: "date",
-                                    required: true,
-                                    value: draft.read().dob.clone(),
-                                    onchange: move |ev| {
-                                        let mut d = draft.write();
-                                        d.dob = ev.value();
-                                        d.dob_confirmed = false;
-                                    },
-                                }
+                        label { class: "input input-sm validator w-full",
+                            input {
+                                r#type: "date",
+                                required: true,
+                                value: draft.read().dob.clone(),
+                                onchange: move |ev| {
+                                    let mut d = draft.write();
+                                    d.dob = ev.value();
+                                    d.dob_confirmed = false;
+                                },
                             }
-                            p { class: "validator-hint", "Required" }
                         }
+                        p { class: "validator-hint", "Required" }
                         div {
                             label { class: "label cursor-pointer gap-4 mt-3 validator",
                                 input {
@@ -174,29 +172,27 @@ pub fn PostRegister() -> Element {
                         step: Step::Pin,
                         active_step,
                         completed: is_pin_valid,
-                        div { class: "space-y-4",
+                        div { class: "space-y-2",
                             p {
                                 "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics."
                             }
-                            div {
-                                label { class: "input input-sm validator w-full",
-                                    input {
-                                        r#type: "password",
-                                        inputmode: "numeric",
-                                        placeholder: "PIN",
-                                        required: true,
-                                        pattern: "[0-9]{{6,}}",
-                                        value: draft.read().pin.clone(),
-                                        oninput: move |ev| {
-                                            draft.write().pin = ev.value();
-                                            if validate_pin(&ev.value()) && bio_ready {
-                                                active_step.set(Step::Biometrics);
-                                            }
-                                        },
-                                    }
+                            label { class: "input input-sm validator w-full",
+                                input {
+                                    r#type: "password",
+                                    inputmode: "numeric",
+                                    placeholder: "PIN",
+                                    required: true,
+                                    pattern: "[0-9]{{6,}}",
+                                    value: draft.read().pin.clone(),
+                                    oninput: move |ev| {
+                                        draft.write().pin = ev.value();
+                                        if validate_pin(&ev.value()) && bio_ready {
+                                            active_step.set(Step::Biometrics);
+                                        }
+                                    },
                                 }
-                                p { class: "validator-hint", "6 or more digits" }
                             }
+                            p { class: "validator-hint", "6 or more digits" }
                         }
                     }
 
@@ -284,14 +280,14 @@ fn StepCollapse(
                 checked: active_step() == step,
                 onchange: move |_| active_step.set(step),
             }
-            div { class: "collapse-title font-semibold",
+            div { class: "collapse-title text-sm font-semibold",
                 if completed {
                     "✓ {title}"
                 } else {
                     "{title}"
                 }
             }
-            div { class: "collapse-content space-y-4", {children} }
+            div { class: "collapse-content space-y-2", {children} }
         }
     }
 }

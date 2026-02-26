@@ -37,7 +37,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
 recapnc = { git = "https://github.com/cloudflare/recapn" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
 zstd = { version = "0.13", features = ["fat-lto", "zstdmt"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -55,7 +55,7 @@ rqrr = "0.10"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 zstd = { version = "0.13", features = ["fat-lto", "bindgen"] }
 zstd-sys = { version = "2", features = ["no_asm"] }
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["rt", "sync", "macros"] }
 getrandom_03 = { package = "getrandom", version = "0.3", features = [
     "wasm_js",
 ] }

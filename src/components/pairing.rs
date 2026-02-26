@@ -25,7 +25,6 @@ use veilid_core::RecordKey;
 #[component]
 pub fn Pairing() -> Element {
     let mut error = use_signal(|| None::<String>);
-    let mut loading = use_signal(|| false);
     let mut scanning = use_signal(|| false);
 
     // Share mode: (svg, pin) once generated
@@ -53,7 +52,6 @@ pub fn Pairing() -> Element {
     });
 
     let on_generate = move |_| {
-        loading.set(true);
         error.set(None);
         let password = share_password();
         async move {
@@ -83,7 +81,6 @@ pub fn Pairing() -> Element {
                 Ok(data) => share_data.set(Some(data)),
                 Err(e) => error.set(Some(e.to_string())),
             }
-            loading.set(false);
         }
     };
 
@@ -110,29 +107,45 @@ pub fn Pairing() -> Element {
         scanning.set(false);
     };
 
-    let on_pair = move |_| {
-        loading.set(true);
-        error.set(None);
-        let payload = payload_input();
-        let pin = pin_input();
-        let password = password_input();
-        async move {
-            let data = parse_pairing_url(&payload)
-                .map(String::from)
-                .unwrap_or(payload);
-            let result: anyhow::Result<()> = async {
-                let (dht_key, keypair) = decrypt_pairing_payload(&data, &pin, &password).await?;
-                let user = user::new_device_login(dht_key, keypair, &password, true).await?;
-                admit_user(user).await;
-                Ok(())
-            }
-            .await;
-            if let Err(e) = result {
-                error.set(Some(e.to_string()));
-            }
-            loading.set(false);
+    let pair_valid = use_memo(move || {
+        !payload_input.read().is_empty()
+            && pin_input.read().len() == 6
+            && password_input.read().len() >= 8
+    });
+
+    // Auto-pair logic: triggers once everything is valid.
+    use_effect(move || {
+        if pair_valid() && error.read().is_none() {
+            let payload = payload_input();
+            let pin = pin_input();
+            let password = password_input();
+            spawn(async move {
+                let data = parse_pairing_url(&payload)
+                    .map(String::from)
+                    .unwrap_or(payload);
+                let result: anyhow::Result<()> = async {
+                    let (dht_key, keypair) = decrypt_pairing_payload(&data, &pin, &password).await?;
+                    let user = user::new_device_login(dht_key, keypair, &password, true).await?;
+                    admit_user(user).await;
+                    Ok(())
+                }
+                .await;
+                if let Err(e) = result {
+                    error.set(Some(e.to_string()));
+                }
+            });
         }
-    };
+    });
+
+    // Clear error when inputs change
+    use_effect(move || {
+        payload_input();
+        pin_input();
+        password_input();
+        if error.peek().is_some() {
+            error.set(None);
+        }
+    });
 
     let on_upload = move |_| {
         error.set(None);
@@ -151,12 +164,6 @@ pub fn Pairing() -> Element {
             );
         }
     };
-
-    let pair_valid = use_memo(move || {
-        !payload_input.read().is_empty()
-            && pin_input.read().len() == 6
-            && password_input.read().len() >= 8
-    });
 
     let is_logged_in = USER.read().is_some();
 
@@ -210,13 +217,9 @@ pub fn Pairing() -> Element {
                         }
                         button {
                             class: "btn btn-sm btn-primary w-full",
-                            disabled: loading() || share_password.read().len() < 8,
+                            disabled: share_password.read().len() < 8,
                             onclick: on_generate,
-                            if loading() {
-                                "Generating…"
-                            } else {
-                                "Generate Pairing Code"
-                            }
+                            "Generate Pairing Code"
                         }
                     }
                 } else {
@@ -293,16 +296,6 @@ pub fn Pairing() -> Element {
                             oninput: move |ev| password_input.set(ev.value()),
                         }
                         p { class: "validator-hint", "Your existing account password" }
-                    }
-                    button {
-                        class: "btn btn-sm btn-primary w-full",
-                        disabled: !pair_valid() || loading(),
-                        onclick: on_pair,
-                        if loading() {
-                            "Pairing…"
-                        } else {
-                            "Pair & Login"
-                        }
                     }
                 }
                 div { class: "text-center", "aria-live": "polite",
