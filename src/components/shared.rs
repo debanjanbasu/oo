@@ -20,7 +20,7 @@ pub fn CenteredPage(children: Element) -> Element {
 #[component]
 pub fn OrDividerLink(href: String, label: String, #[props(default)] icon_class: String) -> Element {
     rsx! {
-        div { class: "divider", "OR" }
+        div { class: "divider opacity-60", "OR" }
         Link {
             class: "btn btn-ghost btn-sm w-full",
             to: href,
