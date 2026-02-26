@@ -80,7 +80,7 @@ pub fn LoginSignup() -> Element {
                 div {
                     input {
                         r#type: "text",
-                        class: "input validator w-full",
+                        class: "input input-sm validator w-full",
                         value: username,
                         name: "username",
                         autocomplete: "username",
@@ -96,7 +96,7 @@ pub fn LoginSignup() -> Element {
                     div { class: "join-item grow relative",
                         input {
                             r#type: "password",
-                            class: "input validator join-item w-full",
+                            class: "input input-sm validator join-item w-full",
                             value: password,
                             name: "password",
                             autocomplete: "current-password",
@@ -113,7 +113,7 @@ pub fn LoginSignup() -> Element {
                     }
                     if show_create() {
                         button {
-                            class: "btn btn-secondary btn-square join-item",
+                            class: "btn btn-secondary btn-sm btn-square join-item",
                             "aria-label": "Create local user",
                             onclick: move |_| {
                                 let u = username();
@@ -136,7 +136,7 @@ pub fn LoginSignup() -> Element {
                     label { class: "label cursor-pointer gap-4 justify-center my-4",
                         input {
                             r#type: "checkbox",
-                            class: "checkbox checkbox-primary",
+                            class: "checkbox checkbox-sm checkbox-primary",
                             checked: remember_me,
                             "aria-label": "Remember on this device",
                             oninput: move |ev| remember_me.set(ev.checked()),

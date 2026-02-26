@@ -112,7 +112,7 @@ pub fn PostRegister() -> Element {
                             label { class: "label cursor-pointer gap-4 mt-3 validator",
                                 input {
                                     r#type: "checkbox",
-                                    class: "checkbox checkbox-primary",
+                                    class: "checkbox checkbox-sm checkbox-primary",
                                     required: true,
                                     checked: draft.read().terms,
                                     oninput: move |ev| {
@@ -134,7 +134,7 @@ pub fn PostRegister() -> Element {
                         active_step,
                         completed: draft.read().dob_confirmed,
                         div {
-                            label { class: "input validator w-full",
+                            label { class: "input input-sm validator w-full",
                                 input {
                                     r#type: "date",
                                     required: true,
@@ -152,7 +152,7 @@ pub fn PostRegister() -> Element {
                             label { class: "label cursor-pointer gap-4 mt-3 validator",
                                 input {
                                     r#type: "checkbox",
-                                    class: "checkbox checkbox-primary",
+                                    class: "checkbox checkbox-sm checkbox-primary",
                                     required: true,
                                     checked: draft.read().dob_confirmed,
                                     disabled: input_to_yyyymmdd(&draft.read().dob).is_none(),
@@ -179,7 +179,7 @@ pub fn PostRegister() -> Element {
                                 "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics."
                             }
                             div {
-                                label { class: "input validator w-full",
+                                label { class: "input input-sm validator w-full",
                                     input {
                                         r#type: "password",
                                         inputmode: "numeric",
@@ -218,7 +218,7 @@ pub fn PostRegister() -> Element {
                                     }
                                 }
                                 button {
-                                    class: "btn btn-circle btn-primary",
+                                    class: "btn btn-sm btn-circle btn-primary",
                                     disabled: draft.read().biometric_verified,
                                     onclick: move |_| async move {
                                         if biometric::authenticate_async("Verify Identity").await {
@@ -233,7 +233,7 @@ pub fn PostRegister() -> Element {
                 }
 
                 button {
-                    class: "btn btn-secondary w-full mt-6",
+                    class: "btn btn-secondary btn-sm w-full mt-6",
                     disabled: !can_continue,
                     onclick: move |_| {
                         let name = username.clone();

@@ -21,7 +21,7 @@ pub(super) fn PasswordChange(username: String) -> Element {
             li { class: "list-row",
                 fieldset { class: "fieldset list-col-grow gap-2",
                     div { class: "w-full",
-                        label { class: "input validator w-full",
+                        label { class: "input input-sm validator w-full",
                             input {
                                 r#type: "password",
                                 placeholder: "Current Password",
@@ -37,7 +37,7 @@ pub(super) fn PasswordChange(username: String) -> Element {
                         p { class: "validator-hint", "Required" }
                     }
                     div { class: "w-full",
-                        label { class: "input validator w-full",
+                        label { class: "input input-sm validator w-full",
                             input {
                                 r#type: "password",
                                 placeholder: "New Password",
@@ -56,7 +56,7 @@ pub(super) fn PasswordChange(username: String) -> Element {
                         rsx! {
                             div { class: "w-full",
                                 label {
-                                    class: "input validator w-full",
+                                    class: "input input-sm validator w-full",
                                     class: if pw_mismatch { "validator-error" },
                                     input {
                                         r#type: "password",

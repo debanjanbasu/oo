@@ -26,7 +26,7 @@ pub(super) fn PinChange(username: String, bio_enabled: Signal<bool>) -> Element 
                         rsx! {
                             div { class: "w-full",
                                 label {
-                                    class: "input validator w-full",
+                                    class: "input input-sm validator w-full",
                                     class: if d.cur_invalid { "validator-error" },
                                     input {
                                         r#type: "password",
@@ -54,7 +54,7 @@ pub(super) fn PinChange(username: String, bio_enabled: Signal<bool>) -> Element 
                         }
                     }
                     div { class: "w-full",
-                        label { class: "input validator w-full",
+                        label { class: "input input-sm validator w-full",
                             input {
                                 r#type: "password",
                                 inputmode: "numeric",
@@ -77,7 +77,7 @@ pub(super) fn PinChange(username: String, bio_enabled: Signal<bool>) -> Element 
                         rsx! {
                             div { class: "w-full",
                                 label {
-                                    class: "input validator w-full",
+                                    class: "input input-sm validator w-full",
                                     class: if mismatch { "validator-error" },
                                     input {
                                         r#type: "password",

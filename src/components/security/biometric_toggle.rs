@@ -14,7 +14,7 @@ pub(super) fn BiometricToggle(username: String, mut bio_enabled: Signal<bool>) -
                 }
                 input {
                     r#type: "checkbox",
-                    class: "toggle toggle-primary",
+                    class: "toggle toggle-sm toggle-primary",
                     checked: bio_enabled(),
                     oninput: {
                         move |ev| {

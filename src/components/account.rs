@@ -91,7 +91,7 @@ pub fn Account() -> Element {
             }
 
             // ── Logout ──
-            button { class: "btn btn-error btn-block", onclick: move |_| log_out(),
+            button { class: "btn btn-error btn-sm btn-block", onclick: move |_| log_out(),
                 span { class: "icon-[line-md--log-out]", "aria-hidden": "true" }
                 "Log out"
             }

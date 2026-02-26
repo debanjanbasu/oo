@@ -50,7 +50,7 @@ pub fn Profile() -> Element {
                     fieldset { class: "fieldset list-col-grow",
                         legend { class: "fieldset-legend", "Date of Birth" }
                         div { class: "w-full",
-                            label { class: "input validator w-full",
+                            label { class: "input input-sm validator w-full",
                                 input {
                                     r#type: "date",
                                     required: true,
@@ -68,7 +68,7 @@ pub fn Profile() -> Element {
                             label { class: "label cursor-pointer gap-4 mt-3 validator",
                                 input {
                                     r#type: "checkbox",
-                                    class: "checkbox checkbox-primary",
+                                    class: "checkbox checkbox-sm checkbox-primary",
                                     required: true,
                                     checked: confirmed,
                                     disabled: !dob_valid(),

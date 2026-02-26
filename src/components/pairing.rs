@@ -171,7 +171,7 @@ pub fn Pairing() -> Element {
                 }
                 p { class: "text-white/70 mt-4", "Point your camera at the QR code" }
                 button {
-                    class: "btn btn-ghost text-white mt-4",
+                    class: "btn btn-ghost btn-sm text-white mt-4",
                     onclick: on_cancel_scan,
                     "Cancel"
                 }
@@ -195,7 +195,7 @@ pub fn Pairing() -> Element {
                         div {
                             input {
                                 r#type: "password",
-                                class: "input validator w-full",
+                                class: "input input-sm validator w-full",
                                 placeholder: "Account password",
                                 autocomplete: "current-password",
                                 required: true,
@@ -209,7 +209,7 @@ pub fn Pairing() -> Element {
                             }
                         }
                         button {
-                            class: "btn btn-primary w-full",
+                            class: "btn btn-sm btn-primary w-full",
                             disabled: loading() || share_password.read().len() < 8,
                             onclick: on_generate,
                             if loading() {
@@ -223,7 +223,7 @@ pub fn Pairing() -> Element {
                     div { class: "join w-full",
                         input {
                             r#type: "text",
-                            class: "input validator join-item w-full",
+                            class: "input input-sm validator join-item w-full",
                             placeholder: "Pairing data or oo:// link",
                             required: true,
                             value: payload_input,
@@ -231,7 +231,7 @@ pub fn Pairing() -> Element {
                         }
                         if can_scan {
                             button {
-                                class: "btn btn-secondary btn-square join-item",
+                                class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Scan QR from camera",
                                 onclick: on_scan,
                                 span {
@@ -242,7 +242,7 @@ pub fn Pairing() -> Element {
                         }
                         if can_upload {
                             button {
-                                class: "btn btn-secondary btn-square join-item",
+                                class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Upload QR image",
                                 onclick: on_upload,
                                 span {
@@ -266,7 +266,7 @@ pub fn Pairing() -> Element {
                     div {
                         input {
                             r#type: "text",
-                            class: "input validator w-full",
+                            class: "input input-sm validator w-full",
                             placeholder: "Dynamic Pairing PIN (6 digits)",
                             required: true,
                             maxlength: 6,
@@ -283,7 +283,7 @@ pub fn Pairing() -> Element {
                     div {
                         input {
                             r#type: "password",
-                            class: "input validator w-full",
+                            class: "input input-sm validator w-full",
                             placeholder: "Account password",
                             autocomplete: "current-password",
                             required: true,
@@ -295,7 +295,7 @@ pub fn Pairing() -> Element {
                         p { class: "validator-hint", "Your existing account password" }
                     }
                     button {
-                        class: "btn btn-primary w-full",
+                        class: "btn btn-sm btn-primary w-full",
                         disabled: !pair_valid() || loading(),
                         onclick: on_pair,
                         if loading() {

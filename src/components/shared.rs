@@ -22,7 +22,7 @@ pub fn OrDividerLink(href: String, label: String, #[props(default)] icon_class: 
     rsx! {
         div { class: "divider", "OR" }
         Link {
-            class: "btn btn-ghost w-full",
+            class: "btn btn-ghost btn-sm w-full",
             to: href,
             if !icon_class.is_empty() {
                 span {

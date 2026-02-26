@@ -63,7 +63,7 @@ pub fn PinGate() -> Element {
                 p { class: "text-center font-semibold mb-2", "{username}" }
                 div {
                     label {
-                        class: "input validator w-full",
+                        class: "input input-sm validator w-full",
                         class: if error() { "validator-error" },
                         span {
                             class: "icon-[line-md--hash-small]",
@@ -90,7 +90,7 @@ pub fn PinGate() -> Element {
                     }
                 }
                 button {
-                    class: "btn btn-ghost btn-block",
+                    class: "btn btn-ghost btn-sm btn-block",
                     onclick: move |_| {
                         PENDING_USER.with_mut(|p| *p = None);
                     },
