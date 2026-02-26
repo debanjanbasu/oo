@@ -4,16 +4,13 @@ use crate::{helpers::biometric, models::user, USER};
 use dioxus::prelude::*;
 
 #[component]
-pub(super) fn BiometricToggle(
-    username: String,
-    mut bio_enabled: Signal<bool>,
-) -> Element {
+pub(super) fn BiometricToggle(username: String, mut bio_enabled: Signal<bool>) -> Element {
     rsx! {
         ul { class: "list bg-base-100 rounded-box shadow-md",
             li { class: "list-row",
                 div { class: "list-col-grow",
                     div { "Biometric Authentication" }
-                    div { class: "text-xs opacity-60", "Use biometrics for quick access" }
+                    div { "Use biometrics for quick access" }
                 }
                 input {
                     r#type: "checkbox",

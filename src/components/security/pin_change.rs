@@ -13,15 +13,12 @@ struct PinDraft {
 }
 
 #[component]
-pub(super) fn PinChange(
-    username: String,
-    bio_enabled: Signal<bool>,
-) -> Element {
+pub(super) fn PinChange(username: String, bio_enabled: Signal<bool>) -> Element {
     let mut draft = use_signal(PinDraft::default);
 
     rsx! {
         ul { class: "list bg-base-100 rounded-box shadow-md",
-            li { class: "p-4 pb-0 text-xs opacity-60 tracking-wide", "Device PIN" }
+            li { class: "p-4 pb-0 tracking-wide", "Device PIN" }
             li { class: "list-row",
                 fieldset { class: "fieldset list-col-grow gap-2",
                     {
@@ -139,7 +136,7 @@ pub(super) fn PinChange(
                 }
             }
             if draft.read().saved {
-                li { class: "p-4 text-success text-xs text-center", "PIN updated ✓" }
+                li { class: "p-4 text-success text-center", "PIN updated ✓" }
             }
         }
     }

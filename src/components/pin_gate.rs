@@ -59,10 +59,8 @@ pub fn PinGate() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-xs gap-2",
-                div { class: "text-center mb-2",
-                    p { class: "font-semibold", "{username}" }
-                }
+            fieldset { class: "fieldset w-full max-w-sm gap-2",
+                p { class: "text-center font-semibold mb-2", "{username}" }
                 div {
                     label {
                         class: "input validator w-full",

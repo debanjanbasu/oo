@@ -17,7 +17,7 @@ pub(super) fn PasswordChange(username: String) -> Element {
 
     rsx! {
         ul { class: "list bg-base-100 rounded-box shadow-md",
-            li { class: "p-4 pb-0 text-xs opacity-60 tracking-wide", "Account Password" }
+            li { class: "p-4 pb-0 tracking-wide", "Account Password" }
             li { class: "list-row",
                 fieldset { class: "fieldset list-col-grow gap-2",
                     div { class: "w-full",
@@ -100,7 +100,7 @@ pub(super) fn PasswordChange(username: String) -> Element {
                 }
             }
             if draft.read().saved {
-                li { class: "p-4 text-success text-xs text-center", "Password updated ✓" }
+                li { class: "p-4 text-success text-center", "Password updated ✓" }
             }
         }
     }

@@ -169,7 +169,7 @@ pub fn Pairing() -> Element {
                     "playsinline": "true",
                     class: "w-full max-w-sm rounded-box",
                 }
-                p { class: "text-white/70 text-sm mt-4", "Point your camera at the QR code" }
+                p { class: "text-white/70 mt-4", "Point your camera at the QR code" }
                 button {
                     class: "btn btn-ghost text-white mt-4",
                     onclick: on_cancel_scan,
@@ -178,17 +178,17 @@ pub fn Pairing() -> Element {
             }
         }
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-xs gap-2",
+            fieldset { class: "fieldset w-full max-w-sm gap-2",
                 if is_logged_in {
                     if let Some((svg, pin)) = &*share_data.read() {
                         div {
                             class: "flex justify-center",
                             dangerous_inner_html: "{svg}",
                         }
-                        p { class: "font-mono text-3xl tracking-widest font-bold text-center",
+                        p { class: "tracking-widest font-bold text-center",
                             "{pin}"
                         }
-                        p { class: "text-xs opacity-50 text-center",
+                        p { class: "text-center",
                             "Share this PIN with your new device"
                         }
                     } else {

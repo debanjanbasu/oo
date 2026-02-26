@@ -98,7 +98,7 @@ fn App() -> Element {
                         CenteredPage {
                             div { class: "alert alert-error max-w-md shadow-lg",
                                 span {
-                                    class: "icon-[line-md--alert-circle-twotone-loop] text-2xl",
+                                    class: "icon-[line-md--alert-circle-twotone-loop]",
                                     "aria-hidden": "true",
                                 }
                                 span { "{msg}" }

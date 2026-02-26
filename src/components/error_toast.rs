@@ -12,10 +12,10 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
             role: "alert",
             "aria-live": "assertive",
             div { class: "alert alert-error alert-horizontal shadow-lg",
-                span { class: "icon-[line-md--alert-circle-twotone-loop] text-2xl", "aria-hidden": "true" }
+                span { class: "icon-[line-md--alert-circle-twotone-loop]", "aria-hidden": "true" }
                 div {
-                    h3 { class: "font-bold text-sm", "Application Error" }
-                    div { class: "text-xs wrap-break-word",
+                    h3 { class: "font-bold", "Application Error" }
+                    div { class: "wrap-break-word",
                         if let Some(err) = error.error() {
                             "{err}"
                         }
@@ -25,7 +25,7 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
                     class: "btn btn-ghost btn-xs btn-circle",
                     "aria-label": "Dismiss error",
                     onclick: move |_| error.clear_errors(),
-                    span { class: "icon-[line-md--close-square-twotone] text-sm", "aria-hidden": "true" }
+                    span { class: "icon-[line-md--close-square-twotone]", "aria-hidden": "true" }
                 }
             }
         }

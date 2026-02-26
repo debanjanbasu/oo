@@ -3,10 +3,14 @@
 use dioxus::prelude::*;
 
 /// Full-screen centered container used by login, pairing, PIN gate, etc.
+///
+/// Uses a fixed-height scroll container (`h-dvh overflow-y-auto`) so content
+/// that exceeds the viewport (e.g. expanded ToS) scrolls instead of being
+/// clipped. Safe-area insets keep content clear of the Dynamic Island / notch.
 #[component]
 pub fn CenteredPage(children: Element) -> Element {
     rsx! {
-        div { class: "grid min-h-dvh place-items-center p-4",
+        div { class: "h-dvh overflow-y-auto overscroll-none grid place-items-center px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]",
             {children}
         }
     }
@@ -16,7 +20,7 @@ pub fn CenteredPage(children: Element) -> Element {
 #[component]
 pub fn OrDividerLink(href: String, label: String, #[props(default)] icon_class: String) -> Element {
     rsx! {
-        div { class: "divider text-xs opacity-50", "OR" }
+        div { class: "divider", "OR" }
         Link {
             class: "btn btn-ghost w-full",
             to: href,

@@ -1,6 +1,10 @@
 //! Account page — profile overview, settings sections, and logout.
 
-use crate::{helpers::{auth::log_out, biometric}, router::Route, USER};
+use crate::{
+    helpers::{auth::log_out, biometric},
+    router::Route,
+    USER,
+};
 use dioxus::prelude::*;
 
 /// Account & settings page.
@@ -14,7 +18,7 @@ pub fn Account() -> Element {
     let dht_key = user.dht_key();
 
     rsx! {
-        div { class: "mx-auto max-w-lg p-4 pb-20 space-y-6",
+        div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
             // ── Profile header ──
             ul { class: "list bg-base-100 rounded-box shadow-md",
                 li { class: "list-row items-center",
@@ -25,7 +29,7 @@ pub fn Account() -> Element {
                     }
                     div {
                         div { "{username}" }
-                        div { class: "text-xs font-mono opacity-60 truncate max-w-56",
+                        div { class: "truncate max-w-56",
                             "{dht_key}"
                         }
                     }
@@ -41,7 +45,7 @@ pub fn Account() -> Element {
                     }
                     div {
                         div { "Profile" }
-                        div { class: "text-xs opacity-60", "Date of Birth" }
+                        div { "Date of Birth" }
                     }
                 }
                 Link { to: Route::Security, class: "list-row",
@@ -51,7 +55,7 @@ pub fn Account() -> Element {
                     }
                     div {
                         div { "Security" }
-                        div { class: "text-xs opacity-60",
+                        div {
                             if biometric::can_check() {
                                 "PIN · Password · Biometrics"
                             } else {
@@ -67,7 +71,7 @@ pub fn Account() -> Element {
                     }
                     div {
                         div { "Appearance" }
-                        div { class: "text-xs opacity-60", "Theme" }
+                        div { "Theme" }
                     }
                 }
                 li { class: "list-row",

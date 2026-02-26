@@ -49,34 +49,40 @@ pub fn PostRegister() -> Element {
                 pin: String::new(),
                 terms: current.terms_accepted(),
                 biometric_verified: current.biometrics_enabled(),
-            }
+            },
         )
     };
 
     let mut draft = use_signal(|| initial_draft);
-    
+
     // Derived state
     let bio_ready = is_bio_available;
     let is_pin_valid = has_existing_pin || validate_pin(&draft.read().pin);
-    let is_security_satisfied = if bio_ready { 
-        draft.read().biometric_verified 
-    } else { 
-        is_pin_valid 
+    let is_security_satisfied = if bio_ready {
+        draft.read().biometric_verified
+    } else {
+        is_pin_valid
     };
     let can_continue = draft.read().terms && draft.read().dob_confirmed && is_security_satisfied;
 
     let mut active_step = use_signal(|| {
         let d = draft.read();
-        if !d.terms { Step::Terms }
-        else if !d.dob_confirmed { Step::Dob }
-        else if !is_pin_valid { Step::Pin }
-        else if bio_ready && !d.biometric_verified { Step::Biometrics }
-        else { Step::Terms }
+        if !d.terms {
+            Step::Terms
+        } else if !d.dob_confirmed {
+            Step::Dob
+        } else if !is_pin_valid {
+            Step::Pin
+        } else if bio_ready && !d.biometric_verified {
+            Step::Biometrics
+        } else {
+            Step::Terms
+        }
     });
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md",
+            div { class: "w-full max-w-sm",
                 div { class: "prose text-center mb-6",
                     h1 { "Finish Setup" }
                     p {
@@ -219,7 +225,7 @@ pub fn PostRegister() -> Element {
                                             draft.write().biometric_verified = true;
                                         }
                                     },
-                                    span { class: "icon-[line-md--emoji-smile-twotone] text-2xl" }
+                                    span { class: "icon-[line-md--emoji-smile-twotone]" }
                                 }
                             }
                         }
