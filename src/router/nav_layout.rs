@@ -1,7 +1,9 @@
 //! Main app navigation layout with a bottom dock, drag-and-drop reorder,
 //! and a hidden-checkbox popup for overflow items.
 
-use crate::{APP_STATE, USER, components::ErrorToast, router::Route, router::nav_item::NavItemData};
+use crate::{
+    components::ErrorToast, router::nav_item::NavItemData, router::Route, APP_STATE, USER,
+};
 use dioxus::prelude::*;
 
 /// Maximum number of items shown directly in the dock; extras go into a "More" popup.
@@ -34,7 +36,11 @@ fn displace_item(from_label: &str, to_label: &str) {
         return;
     }
     let mut state = APP_STATE.write();
-    let Some(from) = state.nav_bar_items.iter().position(|i| i.label == from_label) else {
+    let Some(from) = state
+        .nav_bar_items
+        .iter()
+        .position(|i| i.label == from_label)
+    else {
         return;
     };
     let Some(to) = state.nav_bar_items.iter().position(|i| i.label == to_label) else {
@@ -177,9 +183,9 @@ pub fn NavLayout() -> Element {
             return;
         }
         state.last_active_route = path;
+        drop(state);
         if let Some(username) = username {
-            let state = state.clone();
-            state.enqueue_persist(username);
+            APP_STATE.read().clone().enqueue_persist(username);
         }
     });
 
@@ -189,7 +195,7 @@ pub fn NavLayout() -> Element {
 
     rsx! {
         div {
-            class: "flex flex-col h-screen landscape:flex-row",
+            class: "flex flex-col h-dvh overflow-hidden landscape:flex-row",
             class: if is_dragging() { "nav-reordering" },
             // Hidden checkbox for the "More" popup. A <label for="show-more-toggle">
             // toggles it; `peer-checked:` classes on siblings control visibility
@@ -224,7 +230,7 @@ pub fn NavLayout() -> Element {
             })}
             // Primary dock: portrait=bottom, landscape=left sidebar.
             nav {
-                class: "dock z-3 order-last landscape:order-first landscape:absolute landscape:top-0 landscape:left-0 landscape:h-full landscape:w-16 landscape:flex landscape:flex-col",
+                class: "dock z-3 landscape:order-first landscape:absolute landscape:top-0 landscape:left-0 landscape:h-full landscape:w-16 landscape:flex landscape:flex-col",
                 "aria-label": "Main navigation",
                 onmounted: move |e: MountedEvent| {
                     let data = e.data();
@@ -260,7 +266,7 @@ pub fn NavLayout() -> Element {
                     })}
                 div { class: "hidden landscape:block landscape:flex-1" }
             }
-            div { class: "flex-1 overflow-y-auto landscape:pl-16",
+            div { class: "flex-1 overflow-y-auto landscape:pl-16 pt-[env(safe-area-inset-top)]",
                 main {
                     ErrorBoundary {
                         handle_error: move |error: ErrorContext| rsx! {

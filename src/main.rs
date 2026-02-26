@@ -29,19 +29,6 @@ static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 
 fn main() {
     let _ = logger::init(Level::INFO);
-    #[cfg(any(feature = "desktop", feature = "mobile"))]
-    {
-        #[cfg(feature = "desktop")]
-        use dioxus::desktop::Config;
-        #[cfg(all(feature = "mobile", not(feature = "desktop")))]
-        use dioxus::mobile::Config;
-        dioxus::LaunchBuilder::new()
-            .with_cfg(
-                Config::new().with_custom_head(r#"<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"><style>html{padding-top:env(safe-area-inset-top)}</style>"#.into()),
-            )
-            .launch(App);
-    }
-    #[cfg(not(any(feature = "desktop", feature = "mobile")))]
     dioxus::launch(App);
 }
 
@@ -110,7 +97,10 @@ fn App() -> Element {
                     rsx! {
                         CenteredPage {
                             div { class: "alert alert-error max-w-md shadow-lg",
-                                span { class: "icon-[line-md--alert-circle-twotone-loop] text-2xl", "aria-hidden": "true" }
+                                span {
+                                    class: "icon-[line-md--alert-circle-twotone-loop] text-2xl",
+                                    "aria-hidden": "true",
+                                }
                                 span { "{msg}" }
                             }
                         }
@@ -118,15 +108,23 @@ fn App() -> Element {
                 }
                 Some(Ok(())) => {
                     if PENDING_USER.read().is_some() {
-                        rsx! { PinGate {} }
+                        rsx! {
+                            PinGate {}
+                        }
                     } else if let Some(ref user) = *USER.read() {
                         if user.needs_onboarding() {
-                            rsx! { Router::<OnboardingRoute> {} }
+                            rsx! {
+                                Router::<OnboardingRoute> {}
+                            }
                         } else {
-                            rsx! { Router::<Route> {} }
+                            rsx! {
+                                Router::<Route> {}
+                            }
                         }
                     } else {
-                        rsx! { Router::<AuthRoute> {} }
+                        rsx! {
+                            Router::<AuthRoute> {}
+                        }
                     }
                 }
             }

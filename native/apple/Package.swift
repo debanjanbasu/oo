@@ -40,7 +40,6 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Foundation"),
                 .linkedFramework("Metal"),
-                .linkedFramework("MetalFX"),
                 .linkedFramework("MetalKit"),
                 .linkedFramework("Vision"),
             ]

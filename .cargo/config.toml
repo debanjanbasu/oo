@@ -1,8 +1,10 @@
+[env]
+IPHONEOS_DEPLOYMENT_TARGET = "26.0"
+
 [build]
 rustflags = [
     "--cfg", "tokio_unstable",
     "-Zthreads=32",
-    "-Zvirtual-function-elimination",
     "-Zlocation-detail=none",
     "-Zfmt-debug=none",
     "-Zunstable-options", "-Cpanic=immediate-abort",
@@ -17,6 +19,7 @@ rustflags = [
 # ──────────────────────────────────────────────────────────────────
 [unstable]
 build-std = ["std", "panic_abort", "core", "alloc"]
+profile-rustflags = true
 
 # Per-target WASM features.
 # Cannot use +atomics: veilid doesn't support them yet (requires COEP).

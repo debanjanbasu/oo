@@ -20,8 +20,8 @@ use dioxus::document::eval;
 extern "Swift" {
     pub type QRScannerPlugin;
     pub fn canScan(this: &QRScannerPlugin) -> String;
-    pub fn scan(this: &QRScannerPlugin) -> String;
-    pub fn scanImage(this: &QRScannerPlugin) -> String;
+    pub async fn scan(this: &QRScannerPlugin) -> String;
+    pub async fn scanImage(this: &QRScannerPlugin) -> String;
 }
 
 // ---------------------------------------------------------------------------
@@ -43,11 +43,8 @@ mod windows_impl {
     use crate::helpers::async_utils::block_on_winrt;
     use windows::{
         Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
-        Media::{
-            Capture::{
-                MediaCapture, MediaCaptureInitializationSettings, StreamingCaptureMode,
-            },
-            VideoFrame,
+        Media::Capture::{
+            MediaCapture, MediaCaptureInitializationSettings, StreamingCaptureMode,
         },
         Storage::Streams::{Buffer, DataReader},
     };
@@ -339,10 +336,10 @@ pub async fn decode_image_file() -> String {
 #[cfg(target_os = "macos")]
 pub async fn decode_image_file() -> String {
     spawn_blocking(|| {
-        let Ok(plugin) = QRScannerPlugin::new() else {
-            return String::new();
-        };
-        scanImage(&plugin).ok().unwrap_or_default()
+        QRScannerPlugin::new()
+            .ok()
+            .and_then(|p| scanImage(&p).ok())
+            .unwrap_or_default()
     })
     .await
     .unwrap_or_default()

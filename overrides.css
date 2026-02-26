@@ -1,3 +1,13 @@
+/* Lock viewport – prevent full-page scroll / iOS rubber-band bounce */
+html, body, #main {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+html {
+    height: 100dvh;
+}
+
 /* Theme & Browser Fixes */
 :root, [data-theme] { --color-success: var(--color-secondary) !important; }
 input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !important; }
