@@ -2,15 +2,24 @@
 //!
 //! On iOS/macOS and Android, uses native camera FFI via `#[manganis::ffi]`.
 //! On Windows, uses `MediaCapture` + `rqrr` for software QR decoding.
+//! On WASM, uses `<input capture>` + canvas RGBA extraction + `rqrr` (no
+//! secure-context requirement).
 //! On other platforms, returns empty (no camera access).
 
 #![allow(non_snake_case)]
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::helpers::async_utils::is_true;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::task::spawn_blocking;
 #[cfg(target_arch = "wasm32")]
-use dioxus::document::eval;
+use {
+    js_sys::Promise,
+    rqrr::PreparedImage,
+    wasm_bindgen::{prelude::*, JsCast},
+    wasm_bindgen_futures::JsFuture,
+    web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlInputElement, ImageBitmap},
+};
 
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
@@ -183,6 +192,109 @@ use windows_impl::*;
 use fallback::*;
 
 // ---------------------------------------------------------------------------
+// WASM: file-input → canvas RGBA → Rust grayscale → rqrr decode
+// ---------------------------------------------------------------------------
+
+/// Opens a file picker (with optional camera capture via `capture="environment"`),
+/// draws the selected image onto an off-screen canvas, extracts RGBA pixels
+/// directly via web-sys, then decodes QR codes in Rust with `rqrr`.
+#[cfg(target_arch = "wasm32")]
+async fn pick_and_decode_qr(capture: bool) -> String {
+    pick_file_and_decode(capture).await.unwrap_or_default()
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn pick_file_and_decode(capture: bool) -> Option<String> {
+    let window = web_sys::window()?;
+    let document = window.document()?;
+
+    let input: HtmlInputElement = document.create_element("input").ok()?.dyn_into().ok()?;
+    input.set_type("file");
+    input.set_accept("image/*");
+    if capture {
+        input.set_attribute("capture", "environment").ok()?;
+    }
+
+    // Resolve with the selected File on change, or null on cancel.
+    let input_for_closure = input.clone();
+    let promise = Promise::new(&mut move |resolve, _| {
+        let input_for_change = input_for_closure.clone();
+        let resolve_for_cancel = resolve.clone();
+
+        let on_change = Closure::once(move || {
+            let val = input_for_change
+                .files()
+                .and_then(|fl| fl.get(0))
+                .map_or(JsValue::NULL, Into::into);
+            let _ = resolve.call1(&JsValue::NULL, &val);
+        });
+        input_for_closure.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+        on_change.forget();
+
+        let on_cancel = Closure::once(move || {
+            let _ = resolve_for_cancel.call1(&JsValue::NULL, &JsValue::NULL);
+        });
+        let _ = input_for_closure
+            .add_event_listener_with_callback("cancel", on_cancel.as_ref().unchecked_ref());
+        on_cancel.forget();
+    });
+    input.click();
+
+    let file = JsFuture::from(promise).await.ok()?;
+    if file.is_null() || file.is_undefined() {
+        return None;
+    }
+
+    // createImageBitmap(file) → scale to max 640 px per side
+    let bitmap: ImageBitmap =
+        JsFuture::from(window.create_image_bitmap_with_blob(file.unchecked_ref()).ok()?)
+            .await
+            .ok()?
+            .dyn_into()
+            .ok()?;
+
+    let (bw, bh) = (f64::from(bitmap.width()), f64::from(bitmap.height()));
+    let scale = (640.0 / bw).min(640.0 / bh).min(1.0);
+    let w = (bw * scale).round() as u32;
+    let h = (bh * scale).round() as u32;
+
+    // Draw onto off-screen canvas and extract RGBA pixels
+    let canvas: HtmlCanvasElement = document.create_element("canvas").ok()?.dyn_into().ok()?;
+    canvas.set_width(w);
+    canvas.set_height(h);
+    let ctx: CanvasRenderingContext2d = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+    ctx.draw_image_with_image_bitmap_and_dw_and_dh(
+        &bitmap,
+        0.0,
+        0.0,
+        f64::from(w),
+        f64::from(h),
+    )
+    .ok()?;
+
+    let rgba = ctx
+        .get_image_data(0.0, 0.0, f64::from(w), f64::from(h))
+        .ok()?
+        .data()
+        .to_vec();
+    decode_rgba(&rgba, w as usize, h as usize)
+}
+
+/// Convert RGBA pixels to greyscale and decode QR codes with `rqrr`.
+#[cfg(target_arch = "wasm32")]
+fn decode_rgba(rgba: &[u8], w: usize, h: usize) -> Option<String> {
+    let mut img = PreparedImage::prepare_from_greyscale(w, h, |x, y| {
+        let off = (y * w + x) * 4;
+        rgba.get(off..off + 3).map_or(0, |px| {
+            (u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) as u8
+        })
+    });
+    img.detect_grids()
+        .into_iter()
+        .find_map(|g| g.decode().ok().map(|(_, content)| content))
+}
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -190,7 +302,7 @@ use fallback::*;
 pub fn can_scan() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
-        true // Browser camera is checked at scan time via getUserMedia
+        true // File input with capture="environment" is always available
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -225,7 +337,8 @@ fn scan_sync() -> String {
 }
 
 /// Async QR scan. On native platforms, runs the blocking FFI call via
-/// `spawn_blocking`; on WASM, uses browser `getUserMedia` + `BarcodeDetector`.
+/// `spawn_blocking`; on WASM, opens a file picker (with camera capture on
+/// mobile) and decodes the resulting image with `rqrr`.
 pub async fn scan_async() -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -233,68 +346,7 @@ pub async fn scan_async() -> String {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let mut js = eval(r#"
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: "environment" }
-                });
-                const video = document.getElementById("qr-preview");
-                if (video) {
-                    video.srcObject = stream;
-                    await video.play();
-                }
-
-                const canvas = document.createElement("canvas");
-                const ctx = canvas.getContext("2d");
-                const detector = new BarcodeDetector({ formats: ["qr_code"] });
-
-                // Store cleanup handle on window so stop_scan can cancel
-                const result = await new Promise((resolve) => {
-                    let attempts = 0;
-                    const interval = setInterval(async () => {
-                        attempts++;
-                        if (attempts > 240) {
-                            clearInterval(interval);
-                            resolve("");
-                            return;
-                        }
-                        if (!video || video.readyState < video.HAVE_ENOUGH_DATA) return;
-                        canvas.width = video.videoWidth;
-                        canvas.height = video.videoHeight;
-                        ctx.drawImage(video, 0, 0);
-                        try {
-                            const codes = await detector.detect(canvas);
-                            if (codes.length > 0) {
-                                clearInterval(interval);
-                                resolve(codes[0].rawValue);
-                            }
-                        } catch (_) {}
-                    }, 250);
-                    window.__oo_scan_cancel = () => {
-                        clearInterval(interval);
-                        resolve("");
-                    };
-                });
-
-                stream.getTracks().forEach(t => t.stop());
-                if (video) video.srcObject = null;
-                canvas.remove();
-                delete window.__oo_scan_cancel;
-                dioxus.send(result);
-            } catch (e) {
-                dioxus.send("");
-            }
-        "#);
-        js.recv::<String>().await.unwrap_or_default()
-    }
-}
-
-/// Cancel an in-progress scan. No-op on native platforms.
-#[allow(clippy::missing_const_for_fn)]
-pub fn stop_scan() {
-    #[cfg(target_arch = "wasm32")]
-    {
-        eval("if (window.__oo_scan_cancel) window.__oo_scan_cancel();");
+        pick_and_decode_qr(true).await
     }
 }
 
@@ -312,25 +364,7 @@ pub const fn can_decode_image_file() -> bool {
 /// Returns the decoded string, or empty on failure/cancel.
 #[cfg(target_arch = "wasm32")]
 pub async fn decode_image_file() -> String {
-    let mut js = eval(r#"
-        try {
-            const input = document.createElement("input");
-            input.type = "file";
-            input.accept = "image/*";
-            const file = await new Promise((resolve) => {
-                input.onchange = () => resolve(input.files[0] || null);
-                input.click();
-            });
-            if (!file) { dioxus.send(""); return; }
-            const bitmap = await createImageBitmap(file);
-            const detector = new BarcodeDetector({ formats: ["qr_code"] });
-            const codes = await detector.detect(bitmap);
-            dioxus.send(codes.length > 0 ? codes[0].rawValue : "");
-        } catch (_) {
-            dioxus.send("");
-        }
-    "#);
-    js.recv::<String>().await.unwrap_or_default()
+    pick_and_decode_qr(false).await
 }
 
 #[cfg(target_os = "macos")]

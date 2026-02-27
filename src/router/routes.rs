@@ -41,6 +41,8 @@ pub enum OnboardingRoute {
 pub enum Route {
     #[layout(NavLayout)]
         #[redirect("/", ||Route::Totp)]
+        #[redirect("/pair", || Route::Pairing)]
+        #[redirect("/login", || Route::Totp)]
         #[route("/totp")]
         #[default]
         Totp,

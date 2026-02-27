@@ -8,14 +8,14 @@
 use crate::helpers::encryption::crypto_system;
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use std::{
-    str,
-    str::FromStr,
-    time::{SystemTime, UNIX_EPOCH},
+use std::str::{self, FromStr};
+use veilid_core::{
+    BareKeyPair, BareOpaqueRecordKey, BarePublicKey, BareRecordKey, BareSecretKey, CryptoKind,
+    KeyPair, Nonce, RecordKey,
 };
-use veilid_core::{KeyPair, Nonce, RecordKey};
 
-const PAIRING_VERSION: u8 = 1;
+const PAIRING_VERSION: u8 = 2;
+const PAIRING_V1: u8 = 1;
 const PAIRING_PIN_LEN: usize = 6;
 const PAIRING_TTL_SECS: u64 = 300;
 
@@ -32,10 +32,18 @@ fn validate_pairing_pin(pin: &str) -> bool {
 }
 
 fn unix_now_secs() -> Result<u64> {
-    Ok(SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .context("system clock before unix epoch")?
-        .as_secs())
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok((js_sys::Date::now() / 1000.0) as u64)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        Ok(SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .context("system clock before unix epoch")?
+            .as_secs())
+    }
 }
 
 fn read_u32_le(bytes: &[u8], cursor: &mut usize, what: &str) -> Result<u32> {
@@ -64,30 +72,47 @@ fn read_u64_le(bytes: &[u8], cursor: &mut usize, what: &str) -> Result<u64> {
     Ok(u64::from_le_bytes(chunk))
 }
 
+/// V2 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
+/// Zstd-compressed before encryption.
 fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Result<Vec<u8>> {
-    let dht_bytes = dht_key.to_string().into_bytes();
-    let keypair_bytes = keypair.to_string().into_bytes();
-    let dht_len = u32::try_from(dht_bytes.len()).context("DHT key too large")?;
-    let keypair_len = u32::try_from(keypair_bytes.len()).context("keypair too large")?;
-
-    let mut out = Vec::with_capacity(1 + 8 + 4 + 4 + dht_bytes.len() + keypair_bytes.len());
-    out.push(PAIRING_VERSION);
-    out.extend_from_slice(&expires_at.to_le_bytes());
-    out.extend_from_slice(&dht_len.to_le_bytes());
-    out.extend_from_slice(&keypair_len.to_le_bytes());
-    out.extend_from_slice(&dht_bytes);
-    out.extend_from_slice(&keypair_bytes);
-    Ok(out)
+    let mut raw = Vec::with_capacity(109);
+    raw.push(PAIRING_VERSION);
+    raw.extend_from_slice(&expires_at.to_le_bytes());
+    raw.extend_from_slice(dht_key.kind().bytes());
+    raw.extend_from_slice(dht_key.ref_value().key().bytes());
+    raw.extend_from_slice(keypair.ref_value().key().bytes());
+    raw.extend_from_slice(keypair.ref_value().secret().bytes());
+    Ok(zstd::encode_all(raw.as_slice(), 22)?)
 }
 
 fn decode_plaintext(bytes: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
     let Some(&version) = bytes.first() else {
         bail!("pairing payload missing version");
     };
-    if version != PAIRING_VERSION {
-        bail!("unsupported pairing payload version");
+    match version {
+        PAIRING_V1 => decode_plaintext_v1(bytes),
+        PAIRING_VERSION => decode_plaintext_v2(bytes),
+        _ => bail!("unsupported pairing payload version {version}"),
     }
+}
 
+fn decode_plaintext_v2(compressed: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
+    let bytes = zstd::decode_all(compressed)?;
+    if bytes.len() != 109 {
+        bail!("pairing v2 payload malformed (expected 109 bytes, got {})", bytes.len());
+    }
+    let expires_at = u64::from_le_bytes(bytes[1..9].try_into()?);
+    let kind = CryptoKind::new(bytes[9..13].try_into()?);
+    let dht_bare = BareRecordKey::new(BareOpaqueRecordKey::new(&bytes[13..45]), None);
+    let bare_kp = BareKeyPair::new(
+        BarePublicKey::new(&bytes[45..77]),
+        BareSecretKey::new(&bytes[77..109]),
+    );
+    Ok((RecordKey::new(kind, dht_bare), KeyPair::new(kind, bare_kp), expires_at))
+}
+
+/// Legacy v1 decoder: string-based encoding.
+fn decode_plaintext_v1(bytes: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
     let mut cursor = 1;
     let expires_at = read_u64_le(bytes, &mut cursor, "expiry")?;
     let dht_len = usize::try_from(read_u32_le(bytes, &mut cursor, "DHT key length")?)

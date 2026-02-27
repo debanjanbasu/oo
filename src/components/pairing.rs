@@ -6,11 +6,13 @@
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     helpers::{
+        async_utils::sleep_ms,
         auth::admit_user,
         deep_link,
         pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url},
-        qr::render_svg,
+        qr::{render_png, render_svg},
         qr_scanner,
+        share,
     },
     models::user,
     USER,
@@ -20,16 +22,18 @@ use dioxus::prelude::*;
 use std::str::FromStr;
 use veilid_core::RecordKey;
 
+const PAIRING_TTL_SECS: u64 = 300;
+
 /// Pairing page shown in the auth flow for new-device login,
 /// or from the account page on an existing device.
 #[component]
 pub fn Pairing() -> Element {
-    let mut error = use_signal(|| None::<String>);
-    let mut scanning = use_signal(|| false);
-
-    // Share mode: (svg, pin) once generated
-    let mut share_data = use_signal(|| None::<(String, String)>);
+    // Share mode: (svg, pin, deep_link, png) once generated
+    let mut share_data = use_signal(|| None::<(String, String, String, Vec<u8>)>);
     let mut share_password = use_signal(String::new);
+    let mut share_pw_error = use_signal(|| false);
+    let mut remaining_secs = use_signal(|| 0u64);
+    let mut generation = use_signal(|| 0u32);
 
     // Pair mode form inputs
     let mut payload_input = use_signal(String::new);
@@ -37,7 +41,6 @@ pub fn Pairing() -> Element {
     let mut password_input = use_signal(String::new);
     let can_scan = qr_scanner::can_scan();
     let can_upload = qr_scanner::can_decode_image_file();
-    let show_web_scan_overlay = cfg!(target_arch = "wasm32");
 
     use_resource(move || async move {
         let pending = deep_link::pending_url();
@@ -51,61 +54,60 @@ pub fn Pairing() -> Element {
         );
     });
 
-    let on_generate = move |_| {
-        error.set(None);
-        let password = share_password();
-        async move {
-            let result: anyhow::Result<(String, String)> = async {
-                let user_ref = USER.read();
-                let current_user = user_ref.as_ref().context("Not logged in")?;
-                let dht_key_str = current_user.dht_key();
-                anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
-                let dht_key = RecordKey::from_str(dht_key_str)
-                    .map_err(|_| anyhow::anyhow!("Invalid DHT key"))?;
-                let keypair = current_user
-                    .keypair
-                    .clone()
-                    .context("Keypair not decrypted")?;
-                let username = current_user.username().to_string();
-                drop(user_ref);
-                anyhow::ensure!(
-                    user::verify_password(&username, &password).await?,
-                    "Invalid account password"
-                );
-                let (payload, pin) = generate_pairing_payload(&dht_key, &keypair, &password).await?;
-                let svg = render_svg(&payload)?;
-                Ok((svg, pin))
-            }
-            .await;
-            match result {
-                Ok(data) => share_data.set(Some(data)),
-                Err(e) => error.set(Some(e.to_string())),
-            }
+    // Auto-generate pairing code when share password is valid.
+    use_effect(move || {
+        let pw = share_password();
+        if USER.read().is_some() && pw.len() >= 8 && share_data.read().is_none() {
+            spawn(async move {
+                if let Err(e) = async {
+                    let user_ref = USER.read();
+                    let current_user = user_ref.as_ref().context("Not logged in")?;
+                    let dht_key_str = current_user.dht_key();
+                    anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
+                    let dht_key = RecordKey::from_str(dht_key_str)
+                        .map_err(|_| anyhow::anyhow!("Invalid DHT key"))?;
+                    let keypair = current_user
+                        .keypair
+                        .clone()
+                        .context("Keypair not decrypted")?;
+                    let username = current_user.username().to_string();
+                    drop(user_ref);
+                    if !user::verify_password(&username, &pw).await? {
+                        share_pw_error.set(true);
+                        return Ok::<(), anyhow::Error>(());
+                    }
+                    share_pw_error.set(false);
+                    let (payload, pin) = generate_pairing_payload(&dht_key, &keypair, &pw).await?;
+                    let svg = render_svg(&payload)?;
+                    let png = render_png(&payload, 8)?;
+                    let link = format!("oo://pair?data={payload}");
+                    share_data.set(Some((svg, pin, link, png)));
+                    remaining_secs.set(PAIRING_TTL_SECS);
+                    let g = *generation.peek();
+                    generation.set(g.wrapping_add(1));
+                    Ok::<(), anyhow::Error>(())
+                }
+                .await
+                {
+                    dioxus::core::throw_error(e);
+                }
+            });
         }
-    };
+    });
 
-    let on_scan = move |_| {
-        error.set(None);
-        scanning.set(true);
-        async move {
-            let result = qr_scanner::scan_async().await;
-            scanning.set(false);
-            if result.is_empty() {
-                error.set(Some("No QR code detected from camera".to_string()));
-                return;
-            }
-            payload_input.set(
-                parse_pairing_url(&result)
-                    .map(String::from)
-                    .unwrap_or(result),
-            );
+    // Countdown timer — ticks every second while QR is active, clears on expiry.
+    use_effect(move || {
+        if remaining_secs() > 0 {
+            spawn(async move {
+                sleep_ms(1000).await;
+                let secs = remaining_secs().saturating_sub(1);
+                remaining_secs.set(secs);
+                if secs == 0 {
+                    share_data.set(None);
+                }
+            });
         }
-    };
-
-    let on_cancel_scan = move |_| {
-        qr_scanner::stop_scan();
-        scanning.set(false);
-    };
+    });
 
     let pair_valid = use_memo(move || {
         !payload_input.read().is_empty()
@@ -115,88 +117,89 @@ pub fn Pairing() -> Element {
 
     // Auto-pair logic: triggers once everything is valid.
     use_effect(move || {
-        if pair_valid() && error.read().is_none() {
+        if pair_valid() {
             let payload = payload_input();
             let pin = pin_input();
             let password = password_input();
             spawn(async move {
-                let data = parse_pairing_url(&payload)
-                    .map(String::from)
-                    .unwrap_or(payload);
-                let result: anyhow::Result<()> = async {
+                if let Err(e) = async {
+                    let data = parse_pairing_url(&payload)
+                        .map(String::from)
+                        .unwrap_or(payload);
                     let (dht_key, keypair) = decrypt_pairing_payload(&data, &pin, &password).await?;
                     let user = user::new_device_login(dht_key, keypair, &password, true).await?;
                     admit_user(user).await;
-                    Ok(())
+                    Ok::<(), anyhow::Error>(())
                 }
-                .await;
-                if let Err(e) = result {
-                    error.set(Some(e.to_string()));
+                .await
+                {
+                    dioxus::core::throw_error(e);
                 }
             });
         }
     });
 
-    // Clear error when inputs change
-    use_effect(move || {
-        payload_input();
-        pin_input();
-        password_input();
-        if error.peek().is_some() {
-            error.set(None);
-        }
-    });
-
-    let on_upload = move |_| {
-        error.set(None);
-        async move {
-            let result = qr_scanner::decode_image_file().await;
-            if result.is_empty() {
-                error.set(Some(
-                    "No QR code found in the selected image (or no file selected)".to_string(),
-                ));
-                return;
-            }
-            payload_input.set(
-                parse_pairing_url(&result)
-                    .map(String::from)
-                    .unwrap_or(result),
-            );
-        }
-    };
-
     let is_logged_in = USER.read().is_some();
 
     rsx! {
-        if scanning() && show_web_scan_overlay {
-            div { class: "fixed inset-0 z-50 bg-black flex flex-col items-center justify-center",
-                video {
-                    id: "qr-preview",
-                    autoplay: true,
-                    "playsinline": "true",
-                    class: "w-full max-w-sm rounded-box",
-                }
-                p { class: "text-white/70 mt-4", "Point your camera at the QR code" }
-                button {
-                    class: "btn btn-ghost btn-sm text-white mt-4",
-                    onclick: on_cancel_scan,
-                    "Cancel"
-                }
-            }
-        }
         CenteredPage {
             fieldset { class: "fieldset w-full max-w-sm gap-2",
                 if is_logged_in {
-                    if let Some((svg, pin)) = &*share_data.read() {
+                    if let Some((svg, pin, link, png)) = &*share_data.read() {
                         div {
-                            class: "flex justify-center",
-                            dangerous_inner_html: "{svg}",
-                        }
-                        p { class: "tracking-widest font-bold text-center",
-                            "{pin}"
-                        }
-                        p { class: "text-center",
-                            "Share this PIN with your new device"
+                            key: "{generation}",
+                            class: "flex flex-col items-center gap-2 motion-preset-fade-md",
+                            div {
+                                class: "w-full max-w-48 cursor-pointer",
+                                "aria-label": "Download QR image",
+                                onclick: {
+                                    let png = png.clone();
+                                    move |_| share::download_bytes(&png, "oo-pairing.png", "image/png")
+                                },
+                                div {
+                                    class: "[&>svg]:w-full [&>svg]:h-auto",
+                                    dangerous_inner_html: "{svg}",
+                                }
+                            }
+                            div { class: "flex items-center justify-center gap-3",
+                                div {
+                                    class: "radial-progress text-xs",
+                                    style: "--value:{remaining_secs() * 100 / PAIRING_TTL_SECS}; --size:2.5rem; --thickness:4px;",
+                                    role: "progressbar",
+                                    "{remaining_secs() / 60}:{remaining_secs() % 60:02}"
+                                }
+                                p { class: "tracking-widest font-bold",
+                                    "{pin}"
+                                }
+                            }
+                            div { class: "flex justify-center gap-2",
+                                button {
+                                    class: "btn btn-sm btn-ghost",
+                                    "aria-label": "Share QR image",
+                                    onclick: {
+                                        let svg = svg.clone();
+                                        move |_| {
+                                            let svg = svg.clone();
+                                            async move { share::share_image_svg(&svg, "oo-pairing.svg").await; }
+                                        }
+                                    },
+                                    span { class: "icon-[heroicons--photo] size-4" }
+                                    "Image"
+                                }
+                                button {
+                                    class: "btn btn-sm btn-ghost",
+                                    "aria-label": "Share pairing link",
+                                    onclick: {
+                                        let link = link.clone();
+                                        move |_| {
+                                            let link = link.clone();
+                                            async move { share::share_text(&link).await; }
+                                        }
+                                    },
+                                    span { class: "icon-[heroicons--link] size-4" }
+                                    "Link"
+                                }
+                            }
                         }
                     } else {
                         div {
@@ -212,14 +215,12 @@ pub fn Pairing() -> Element {
                                 oninput: move |ev| share_password.set(ev.value()),
                             }
                             p { class: "validator-hint",
-                                "Required to encrypt pairing payload"
+                                if share_pw_error() {
+                                    span { class: "text-error", "Incorrect password" }
+                                } else {
+                                    "Required to encrypt pairing payload"
+                                }
                             }
-                        }
-                        button {
-                            class: "btn btn-sm btn-primary w-full",
-                            disabled: share_password.read().len() < 8,
-                            onclick: on_generate,
-                            "Generate Pairing Code"
                         }
                     }
                 } else {
@@ -236,7 +237,18 @@ pub fn Pairing() -> Element {
                             button {
                                 class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Scan QR from camera",
-                                onclick: on_scan,
+                                onclick: move |_| async move {
+                                    let result = qr_scanner::scan_async().await;
+                                    if result.is_empty() {
+                                        Err(anyhow::anyhow!("No QR code detected"))?;
+                                    }
+                                    payload_input.set(
+                                        parse_pairing_url(&result)
+                                            .map(String::from)
+                                            .unwrap_or(result),
+                                    );
+                                    Ok(())
+                                },
                                 span {
                                     class: "icon-[heroicons--qr-code] size-5",
                                     "aria-hidden": "true",
@@ -247,7 +259,18 @@ pub fn Pairing() -> Element {
                             button {
                                 class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Upload QR image",
-                                onclick: on_upload,
+                                onclick: move |_| async move {
+                                    let result = qr_scanner::decode_image_file().await;
+                                    if result.is_empty() {
+                                        Err(anyhow::anyhow!("No QR code found in the selected image"))?;
+                                    }
+                                    payload_input.set(
+                                        parse_pairing_url(&result)
+                                            .map(String::from)
+                                            .unwrap_or(result),
+                                    );
+                                    Ok(())
+                                },
                                 span {
                                     class: "icon-[line-md--image-twotone] size-5",
                                     "aria-hidden": "true",
@@ -298,12 +321,11 @@ pub fn Pairing() -> Element {
                         p { class: "validator-hint", "Your existing account password" }
                     }
                 }
-                div { class: "text-center", "aria-live": "polite",
-                    if let Some(err) = &*error.read() {
-                        span { class: "text-error", "{err}" }
-                    }
+                if is_logged_in {
+                    OrDividerLink { href: "/account", label: "Back to account" }
+                } else {
+                    OrDividerLink { href: "/login", label: "Back to login" }
                 }
-                OrDividerLink { href: "/login", label: "Back to login" }
             }
         }
     }

@@ -11,3 +11,4 @@ pub mod pairing;
 pub mod post_register;
 pub mod qr;
 pub mod qr_scanner;
+pub mod share;

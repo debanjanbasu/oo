@@ -64,6 +64,16 @@ pub fn Account() -> Element {
                         }
                     }
                 }
+                Link { to: Route::Pairing, class: "list-row",
+                    span {
+                        class: "icon-[line-md--laptop-twotone]",
+                        "aria-hidden": "true",
+                    }
+                    div {
+                        div { "Pair New Device" }
+                        div { "Link another device to this identity" }
+                    }
+                }
                 li { class: "list-row",
                     span {
                         class: "icon-[line-md--paint-drop-twotone]",
