@@ -14,18 +14,18 @@ This is a local-first, decentralized, peer-to-peer, distributed, agentic, reacti
 
 # Veilid Integration
 
-This project uses [Veilid](https://veilid.com) as its decentralized networking and storage foundation. Veilid provides a peer-to-peer overlay network with secure, distributed storage capabilities.
+This project uses [Veilid](https://veilid.com) as its decentralized networking and storage foundation with automatic zstd compression at level 22.
 
-## Core Concepts
+## Core Architecture
 
-* **Distributed Hash Table (DHT)**: Secure key-value storage replicated across the network with automatic zstd compression
-* **Record System**: Structured data storage with cryptographic access control and compression
-* **Table Store**: Local key-value storage with automatic zstd compression
-* **Crypto System**: Cryptographic primitives for encryption, hashing, and key derivation
+* **DHT Storage**: DFLT(4) records with 4 subkeys for profile, security, app state, and encrypted keypair
+* **Local Storage**: Veilid TableDB with automatic zstd compression
+* **Conflict Resolution**: Automerge CRDTs via autosurgeon for cross-device syncing
+* **Security**: End-to-end AEAD encryption with Argon2 password hashing
 
 ## Storage Architecture
 
-The application uses a hybrid storage approach combining local and distributed storage with automatic zstd compression at level 22:
+The application uses a hybrid storage approach combining local and distributed storage:
 
 ### Local Storage (Table Store)
 * **User Profiles**: Encrypted user data stored locally in Veilid's TableDB with automatic zstd compression
@@ -47,26 +47,13 @@ Each user identity is stored in a DFLT(4) record with the following subkeys:
 
 All data is automatically compressed with zstd at level 22 before encryption and storage.
 
-## Compression Strategy
+## Key Components
 
-* **Zstandard Level 22**: All data (both local and DHT) is compressed with maximum zstd compression before storage
-* **Transparent Handling**: Compression/decompression is handled automatically by the storage layers
-* **Performance vs Size**: Level 22 provides optimal compression ratio for identity data
-
-## Security Model
-
-* **End-to-End Encryption**: All DHT data is encrypted with AEAD before storage
-* **Key Derivation**: Password-based key derivation using Argon2 and app-level pepper
-* **Zero-Knowledge**: Serverless architecture with no central authority
-* **Forward Secrecy**: Automatic key rotation and secure key exchange
-
-## Conflict Resolution
-
-The application uses [automerge](https://automerge.org/) and [autosurgeon](https://github.com/alexjg/autosurgeon) for conflict-free merging of data across devices:
-
-* **CRDT-based Merging**: Automatic conflict resolution for concurrent updates
-* **Semantic Data Types**: Specialized data types for collaborative editing
-* **Background Sync**: Asynchronous synchronization with automatic conflict detection
+* `veilid_core.rs` - Veilid initialization and lifecycle management
+* `dht_store.rs` - Generic DHT CRUD (compress + encrypt internally)
+* `dht_sync.rs` - Identity-specific layer with automerge
+* `table_store.rs` - Local key-value storage with compression
+* `sync.rs` - Models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging
 
 # Development Environment
 
@@ -105,246 +92,6 @@ mobile = ["dioxus/mobile", "veilid-core/default-tokio"]
 
 This project is client-side only. Do not introduce SSR/fullstack/server-function patterns unless explicitly requested.
 
-# Launching your application
-
-You need to create a main function that sets up the Dioxus runtime and mounts your root component.
-
-```rust
-use dioxus::prelude::*;
-
-fn main() {
-	dioxus::launch(App);
-}
-
-#[component]
-fn App() -> Element {
-	rsx! { "Hello, Dioxus!" }
-}
-```
-
-Then serve with `dx serve`:
-
-```sh
-curl -sSL http://dioxus.dev/install.sh | sh
-dx serve
-```
-
-# UI with RSX
-
-```rust
-rsx! {
-	div {
-		class: "container", // Attribute
-		color: "red", // Inline styles
-		width: if condition { "100%" }, // Conditional attributes
-		"Hello, Dioxus!"
-	}
-	// Prefer loops over iterators
-	for i in 0..5 {
-		div { "{i}" } // use elements or components directly in loops
-	}
-	if condition {
-		div { "Condition is true!" } // use elements or components directly in conditionals
-	}
-
-	{children} // Expressions are wrapped in brace
-	{(0..5).map(|i| rsx! { span { "Item {i}" } })} // Iterators must be wrapped in braces
-}
-```
-
-# Assets
-
-The asset macro can be used to link to local files to use in your project. All links start with `/` and are relative to the root of your project.
-
-```rust
-rsx! {
-	img {
-		src: asset!("/assets/image.png"),
-		alt: "An image",
-	}
-}
-```
-
-## Styles
-
-The `document::Stylesheet` component will inject the stylesheet into the `<head>` of the document
-
-```rust
-rsx! {
-	document::Stylesheet {
-		href: asset!("/assets/styles.css"),
-	}
-}
-```
-
-## Scoped CSS
-
-Current Dioxus supports scoped CSS and CSS modules. You can use the `#[css_module]` macro to scope CSS to a component.
-
-```rust
-use dioxus::prelude::*;
-fn App() -> Element {
-    #[css_module("/assets/styles.css")]
-    struct Styles;
-
-    rsx! {
-        div { class: Styles::container,
-            button { class: Styles::button, "Click me" }
-        }
-    }
-}
-```
-
-# Components
-
-Components are the building blocks of apps
-
-* Component are functions annotated with the `#[component]` macro.
-* The function name must start with a capital letter or contain an underscore.
-* A component re-renders only under two conditions:
-	1.  Its props change (as determined by `PartialEq`).
-	2.  An internal reactive state it depends on is updated.
-
-```rust
-#[component]
-fn Input(mut value: Signal<String>) -> Element {
-	rsx! {
-		input {
-            value,
-			oninput: move |e| {
-				*value.write() = e.value();
-			},
-			onkeydown: move |e| {
-				if e.key() == Key::Enter {
-					value.write().clear();
-				}
-			},
-			}
-	}
-}
-```
-
-Each component accepts function arguments (props)
-
-* Props must be owned values, not references. Use `String` and `Vec<T>` instead of `&str` or `&[T]`.
-* Props must implement `PartialEq` and `Clone`.
-* To make props reactive and copy, you can wrap the type in `ReadSignal`. Any reactive state like memos and resources that read `ReadSignal` props will automatically re-run when the prop changes.
-
-# State
-
-A signal is a wrapper around a value that automatically tracks where it's read and written. Changing a signal's value causes code that relies on the signal to rerun.
-
-## Local State
-
-The `use_signal` hook creates state that is local to a single component.
-
-* **Read (Reference):** Use `.read()` to obtain a reference to the inner value. This is highly recommended for non-`Copy` types like `String` or `Vec<T>` to avoid unnecessary clones (e.g., `signup(&username.read(), ...)`). You can also use symbols like `&*my_signal` if a reference is sufficient and concise.
-* **Read (Clone):** Call the signal like a function (`my_signal()`). This is a convenient shorthand that clones the value, which is fine for `Copy` types or when an owned value is required.
-* **Write:** Use `.write()` to obtain a mutable reference for in-place mutation or replacement (e.g., `*my_signal.write() = ...`). Alternatively, use `.set(...)` for simple value replacement.
-
-Use `use_memo` to create a memoized value that recalculates when its dependencies change. Memos are useful for expensive calculations that you don't want to repeat unnecessarily.
-
-```rust
-#[component]
-fn Counter() -> Element {
-	let mut count = use_signal(|| 0);
-	let mut doubled = use_memo(move || count() * 2); // doubled will re-run when count changes because it reads the signal
-
-	rsx! {
-		h1 { "Count: {count}" } // Counter will re-render when count changes because it reads the signal
-		h2 { "Doubled: {doubled}" }
-		button {
-			onclick: move |_| *count.write() += 1, // Writing to the signal rerenders Counter
-			"Increment"
-		}
-		button {
-			onclick: move |_| count.with_mut(|count| *count += 1), // use with_mut to mutate the signal
-			"Increment with with_mut"
-		}
-	}
-}
-```
-
-## Context API
-
-The Context API allows you to share state down the component tree. A parent provides the state using `use_context_provider`, and any child can access it with `use_context`
-
-```rust
-#[component]
-fn App() -> Element {
-	let mut theme = use_signal(|| "light".to_string());
-	use_context_provider(|| theme); // Provide a type to children
-	rsx! { Child {} }
-}
-
-#[component]
-fn Child() -> Element {
-	let theme = use_context::<Signal<String>>(); // Consume the same type
-	rsx! {
-		div {
-			"Current theme: {theme}"
-		}
-	}
-}
-```
-
-# Async
-
-For state that depends on an asynchronous operation (like a network request), Dioxus provides a hook called `use_resource`. This hook manages the lifecycle of the async task and provides the result to your component.
-
-* The `use_resource` hook takes an `async` closure. It re-runs this closure whenever any signals it depends on (reads) are updated
-* The `Resource` object returned can be in several states when read:
-1. `None` if the resource is still loading
-2. `Some(value)` if the resource has successfully loaded
-
-```rust
-let mut dog = use_resource(move || async move {
-	// api request
-});
-
-match dog() {
-	Some(dog_info) => rsx! { Dog { dog_info } },
-	None => rsx! { "Loading..." },
-}
-```
-
-# Routing
-
-All possible routes are defined in a single Rust `enum` that derives `Routable`. Each variant represents a route and is annotated with `#[route("/path")]`. Dynamic Segments can capture parts of the URL path as parameters by using `:name` in the route string. These become fields in the enum variant.
-
-The `Router<Route> {}` component is the entry point that manages rendering the correct component for the current URL.
-
-You can use the `#[layout(NavBar)]` to create a layout shared between pages and place an `Outlet<Route> {}` inside your layout component. The child routes will be rendered in the outlet.
-
-```rust
-#[derive(Routable, Clone, PartialEq)]
-enum Route {
-	#[layout(NavBar)] // This will use NavBar as the layout for all routes
-		#[route("/")]
-		Home {},
-		#[route("/blog/:id")] // Dynamic segment
-		BlogPost { id: i32 },
-}
-
-#[component]
-fn NavBar() -> Element {
-	rsx! {
-		a { href: "/", "Home" }
-		Outlet<Route> {} // Renders Home or BlogPost
-	}
-}
-
-#[component]
-fn App() -> Element {
-	rsx! { Router::<Route> {} }
-}
-```
-
-```toml
-dioxus = { version = "<current>", features = ["router"] }
-# dioxus = { git = "https://github.com/DioxusLabs/dioxus", features = ["router"] }
-```
-
 # Dioxus Practices
 
 Follow current Dioxus patterns used in docs and repo examples:
@@ -354,8 +101,6 @@ Follow current Dioxus patterns used in docs and repo examples:
 * Use `asset!` and `document::Stylesheet` for styles and static assets.
 * Do not use removed APIs like `cx`, `Scope`, or `use_state`.
 * For async data in this client-only app, prefer `use_resource` and browser/client APIs.
-
----
 
 ---
 
@@ -496,6 +241,18 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
 * Use `@iconify/tailwind4` for icon integration with classes like `icon-[line-md--alert-circle-twotone-loop]`.
 * Apply `tailwindcss-motion` for advanced animations and transitions.
 
+## Dioxus RSX Example
+
+```rust
+rsx! {
+        div {
+                class: "grid grid-cols-1 md:grid-cols-2 gap-4 p-6",
+                div { class: "rounded-(--radius-card) bg-brand-500 text-white p-4", "Card" }
+                div { class: "rounded-(--radius-card) bg-base-200 p-4", "Card" }
+        }
+}
+```
+
 ---
 
 # DaisyUI (Current Best Practices)
@@ -611,5 +368,3 @@ This project leverages several additional crates to provide enhanced functionali
 * **Web APIs**: Extensive `web-sys` bindings for web platform integration
 * **Timing**: `gloo-timers` for web-based timing operations
 * **Serialization**: Enhanced `recapn` (Cap'n Proto) implementation for efficient data serialization
-
-
