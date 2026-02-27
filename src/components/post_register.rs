@@ -287,7 +287,7 @@ fn StepCollapse(
                     "{title}"
                 }
             }
-            div { class: "collapse-content space-y-2", {children} }
+            div { class: "collapse-content space-y-2 pb-2", {children} }
         }
     }
 }
