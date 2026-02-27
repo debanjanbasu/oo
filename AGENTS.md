@@ -2,11 +2,80 @@ You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer the l
 
 Provide concise code examples with detailed descriptions
 
+# Project Overview
+
+This is a local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI platform built with Dioxus. The application features:
+
+* User authentication with password/PIN/biometric verification
+* Decentralized identity management via Veilid DHT
+* Cross-device synchronization using Cap'n Proto serialization
+* Multi-platform support (Web, Desktop, Mobile)
+* Advanced UI with Tailwind CSS, DaisyUI, and custom plugins
+
+# Veilid Integration
+
+This project uses [Veilid](https://veilid.com) as its decentralized networking and storage foundation. Veilid provides a peer-to-peer overlay network with secure, distributed storage capabilities.
+
+## Core Concepts
+
+* **Distributed Hash Table (DHT)**: Secure key-value storage replicated across the network with automatic zstd compression
+* **Record System**: Structured data storage with cryptographic access control and compression
+* **Table Store**: Local key-value storage with automatic zstd compression
+* **Crypto System**: Cryptographic primitives for encryption, hashing, and key derivation
+
+## Storage Architecture
+
+The application uses a hybrid storage approach combining local and distributed storage with automatic zstd compression at level 22:
+
+### Local Storage (Table Store)
+* **User Profiles**: Encrypted user data stored locally in Veilid's TableDB with automatic zstd compression
+* **Session Data**: Active user sessions and temporary data with automatic zstd compression
+* **Configuration**: App settings and preferences with automatic zstd compression
+
+### Distributed Storage (DHT)
+* **Identity Records**: DFLT(4) records containing user profile, security settings, and app state with automatic zstd compression
+* **Keypair Storage**: AES-encrypted keypairs stored in compressed format with zstd
+* **Directory Service**: Mapping of usernames to identity record keys with automatic zstd compression
+
+## DHT Record Structure
+
+Each user identity is stored in a DFLT(4) record with the following subkeys:
+* **Subkey 0**: Profile data (username, date of birth, terms acceptance) - automerge CRDT
+* **Subkey 1**: Security settings (PIN hash, biometrics flag) - automerge CRDT
+* **Subkey 2**: App state (navigation order) - automerge CRDT
+* **Subkey 3**: Encrypted keypair blob (already password-encrypted, stored compressed)
+
+All data is automatically compressed with zstd at level 22 before encryption and storage.
+
+## Compression Strategy
+
+* **Zstandard Level 22**: All data (both local and DHT) is compressed with maximum zstd compression before storage
+* **Transparent Handling**: Compression/decompression is handled automatically by the storage layers
+* **Performance vs Size**: Level 22 provides optimal compression ratio for identity data
+
+## Security Model
+
+* **End-to-End Encryption**: All DHT data is encrypted with AEAD before storage
+* **Key Derivation**: Password-based key derivation using Argon2 and app-level pepper
+* **Zero-Knowledge**: Serverless architecture with no central authority
+* **Forward Secrecy**: Automatic key rotation and secure key exchange
+
+## Conflict Resolution
+
+The application uses [automerge](https://automerge.org/) and [autosurgeon](https://github.com/alexjg/autosurgeon) for conflict-free merging of data across devices:
+
+* **CRDT-based Merging**: Automatic conflict resolution for concurrent updates
+* **Semantic Data Types**: Specialized data types for collaborative editing
+* **Background Sync**: Asynchronous synchronization with automatic conflict detection
+
 # Development Environment
 
 * `dx serve` is always running in the background. **Never** run `dx serve`, `dx build`, or any Dioxus CLI serve/build commands.
 * Use `cargo check` / `cargo clippy` for build verification.
 * Use `swift build` in `native/apple/` to verify Swift changes.
+* Run `cargo build --features desktop` for desktop development
+* Run `cargo build --features web` for web development
+* Run `cargo build --features mobile` for mobile development
 
 # Rust Coding Standards
 
@@ -18,18 +87,20 @@ Provide concise code examples with detailed descriptions
 
 # Dioxus Dependency
 
-You can add Dioxus to your `Cargo.toml` like this:
+Your project uses Dioxus from the git repository with specific features:
 
 ```toml
 [dependencies]
-## Use your project policy for latest tracking (registry or git)
-dioxus = { version = "<current>" }
-# dioxus = { git = "https://github.com/DioxusLabs/dioxus" }
+dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
+    "router",
+] }
+manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
 
 [features]
-default = ["web", "webview"]
-web = ["dioxus/web"]
-webview = ["dioxus/desktop"]
+default = ["mobile"]
+web = ["dioxus/web", "veilid-core/default-wasm"]
+desktop = ["dioxus/desktop", "veilid-core/default-tokio"]
+mobile = ["dioxus/mobile", "veilid-core/default-tokio"]
 ```
 
 This project is client-side only. Do not introduce SSR/fullstack/server-function patterns unless explicitly requested.
@@ -286,6 +357,8 @@ Follow current Dioxus patterns used in docs and repo examples:
 
 ---
 
+---
+
 # Serialization with recapn (Cap'n Proto)
 
 Reference: [recapn crate](https://crates.io/crates/recapn)
@@ -306,51 +379,64 @@ struct User {
     username @0 :Text;
     keyPair @1 :EncryptedBlob;
     dhtKey  @2 :Text;
-    dob     @3 :Int64;
+    dob     @3 :Int32;           # YYYYMMDD integer
+    pinHash @4 :Text;            # Argon2 PHC string
+    termsAccepted @5 :Bool;
+    biometricsEnabled @6 :Bool;
 }
 
 struct EncryptedBlob {
     ciphertext @0 :Data;
     nonce      @1 :Data;
 }
+
+struct NavItemData {
+    icon  @0 :Text;
+    label @1 :Text;
+    route @2 :Text;
+}
+
+struct AppState {
+    navBarItems   @0 :List(NavItemData);
+    lastActiveRoute @1 :Text;
+}
 ```
 
 ## Serialization Pattern
 
-Models implement `to_packed_capnp` and `from_packed_capnp` methods using packed encoding for compact storage:
+Models use generic helper functions `pack` and `unpack` from `helpers/capnp.rs` for consistent serialization:
 
 ```rust
-use recapn::{
-    io,
-    io::StreamOptions,
-    message::{Message, Reader as MessageReader, ReaderOptions},
-};
-use std::io::{BufReader, Cursor};
+use crate::helpers::capnp::{pack, unpack};
 
 fn to_packed_capnp(&self) -> Result<Vec<u8>> {
-    let mut message = Message::global();
-    let mut builder = message.builder();
-    let mut root = builder.by_ref().init_struct_root::<my_capnp::MyStruct>();
-
-    root.name().set_str(&self.name);
-    root.value().set(self.value);
-
-    let mut buf = Vec::new();
-    io::write_message_packed(&mut buf, &builder.segments())?;
-    Ok(buf)
+    pack::<user_capnp::User>(|mut root| {
+        root.username().set_str(&self.username);
+        let mut key_pair = root.key_pair().init();
+        key_pair.ciphertext().set_slice(&self.keypair_encrypted);
+        key_pair.nonce().set_slice(&self.nonce);
+        root.dht_key().set_str(&self.dht_key);
+        root.dob().set(self.dob);
+        root.pin_hash().set_str(&self.pin_hash);
+        root.terms_accepted().set(self.terms_accepted);
+        root.biometrics_enabled().set(self.biometrics_enabled);
+    })
 }
 
 fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
-    let message = io::read_from_packed_stream(
-        BufReader::new(Cursor::new(bytes)),
-        StreamOptions::default(),
-    )?;
-    let reader = MessageReader::new(&message, ReaderOptions::default());
-    let root = reader.read_as_struct::<my_capnp::MyStruct>();
-
-    Ok(Self {
-        name: root.name().get().as_str()?.to_string(),
-        value: root.value(),
+    unpack::<user_capnp::User, _>(bytes, |root| {
+        let key_pair = root.key_pair().get();
+        Ok(Self {
+            username: root.username().get().as_str()?.to_string(),
+            keypair_encrypted: key_pair.ciphertext().get().as_slice().to_vec(),
+            nonce: key_pair.nonce().get().as_slice().to_vec(),
+            dht_key: root.dht_key().get().as_str()?.to_string(),
+            dob: root.dob(),
+            pin_hash: root.pin_hash().get().as_str()?.to_string(),
+            terms_accepted: root.terms_accepted(),
+            biometrics_enabled: root.biometrics_enabled(),
+            keypair: None,
+        })
     })
 }
 ```
@@ -363,6 +449,7 @@ fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
 * Set text fields with `.set_str()` and data fields with `.set_slice()`.
 * For lists, use `.init(len)` to allocate and `.at(idx).get()` to access builders.
 * Keep serialization methods (`to_packed_capnp` / `from_packed_capnp`) as inherent methods on the model struct.
+* Use the generic `pack`/`unpack` helpers in `helpers/capnp.rs` for consistency.
 
 ---
 
@@ -376,14 +463,25 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
 
 ```css
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
+@plugin "daisyui" {
+    themes:
+        bumblebee --default,
+        bumblebee --prefersdark;
+}
+@plugin "@iconify/tailwind4" {
+    prefixes: "line-md";
+    scale: 1.2;
+}
+@plugin "tailwindcss-motion";
+@source "./src/**/*.{rs,html,css}";
 
-/* Add extra scan paths only when needed (e.g., monorepo/shared UI package) */
-@source "../shared-ui";
-
-/* Prefer design tokens in @theme */
 @theme {
-	--color-brand-500: oklch(0.62 0.2 262);
-        --radius-card: 1rem;
+    --font-base: "IBM3270", ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --font-display: var(--font-base);
+    --font-mono: var(--font-base);
+    --font-sans: var(--font-base);
+    --font-serif: var(--font-base);
 }
 ```
 
@@ -394,18 +492,9 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
 * Use `@source`/`@source inline()` when classes come from external folders or generated strings.
 * Prefer token-driven styling (`@theme`) over scattered arbitrary values when values are reused.
 * Use the current important suffix syntax (e.g., `class="font-bold!"`) when important is needed.
-
-## Dioxus RSX Example
-
-```rust
-rsx! {
-        div {
-                class: "grid grid-cols-1 md:grid-cols-2 gap-4 p-6",
-                div { class: "rounded-(--radius-card) bg-brand-500 text-white p-4", "Card" }
-                div { class: "rounded-(--radius-card) bg-base-200 p-4", "Card" }
-        }
-}
-```
+* Leverage `@tailwindcss/typography` for rich text content with the `prose` class.
+* Use `@iconify/tailwind4` for icon integration with classes like `icon-[line-md--alert-circle-twotone-loop]`.
+* Apply `tailwindcss-motion` for advanced animations and transitions.
 
 ---
 
@@ -498,7 +587,7 @@ Prefer native browser capabilities over Rust-side UI state management. Reserve D
 
 # DHT Sync & Device Pairing
 
-* Identity stored as a DFLT(4) DHT record: subkeys 0–2 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (zstd only).
+* Identity stored as a DFLT(4) DHT record: subkeys 0–2 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (already password-encrypted, stored compressed).
 * `dht_store.rs` — generic DHT CRUD (compress + encrypt internally). `dht_sync.rs` — identity-specific layer with automerge.
 * `sync.rs` models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging.
 * Background sync fires after local mutations (`update_onboarding`, `update_security`, `update_dob`).
@@ -506,3 +595,21 @@ Prefer native browser capabilities over Rust-side UI state management. Reserve D
 * Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
 * Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
 * Error handling: bubble with `?`; use `.context()` only to convert `Option` → `Result`.
+
+---
+
+# Additional Crates & Dependencies
+
+This project leverages several additional crates to provide enhanced functionality:
+
+* **QR Code Generation/Scanning**: `qrcode` for generating pairing QR codes and `rqrr` for scanning them
+* **Encoding/Decoding**: `base64` for data encoding in deep links and data transfer
+* **Compression**: `zstd` for maximum compression (level 22) of all stored data
+* **Random Number Generation**: `rand` with SIMD support for cryptographic operations
+* **Error Handling**: `anyhow` for comprehensive error handling throughout the application
+* **Platform-specific APIs**: `windows` crate for Windows biometric authentication
+* **Web APIs**: Extensive `web-sys` bindings for web platform integration
+* **Timing**: `gloo-timers` for web-based timing operations
+* **Serialization**: Enhanced `recapn` (Cap'n Proto) implementation for efficient data serialization
+
+
