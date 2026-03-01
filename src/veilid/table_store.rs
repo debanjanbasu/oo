@@ -1,16 +1,17 @@
 //! Thin wrappers around Veilid's `TableDB` for key-value persistence.
 //! All values are zstd-compressed transparently on write and decompressed on read.
 
+use crate::veilid::{compression::compress_force, compression::decompress};
 use crate::veilid::veilid_core::get_veilid_api;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use veilid_core::TableDB;
-
-/// Maximum zstd compression level.
-const ZSTD_LEVEL: i32 = 22;
 
 async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
     let api = get_veilid_api().await?;
-    Ok(api.table_store()?.open(table_name, column_count).await?)
+    api.table_store()?
+        .open(table_name, column_count)
+        .await
+        .context("failed to open table")
 }
 
 /// Writes `value` under `key`, zstd-compressed, in the specified table and column.
@@ -21,12 +22,12 @@ pub async fn store(
     key: &[u8],
     value: &[u8],
 ) -> Result<()> {
-    let compressed = zstd::encode_all(value, ZSTD_LEVEL)?;
+    let compressed = compress_force(value)?;
     open_table(table_name, column_count)
         .await?
         .store(column, key, &compressed)
-        .await?;
-    Ok(())
+        .await
+        .context("failed to store value")
 }
 
 /// Loads a value by key, decompressing it. Returns `None` if the key does not exist.
@@ -39,13 +40,12 @@ pub async fn load_opt(
     let Some(compressed) = open_table(table_name, column_count)
         .await?
         .load(column, key)
-        .await?
+        .await
+        .context("failed to load value")?
     else {
         return Ok(None);
     };
-    Ok(Some(
-        zstd::decode_all(compressed.as_slice())?,
-    ))
+    Ok(Some(decompress(&compressed)?))
 }
 
 /// Deletes the value stored under `key` in the specified table and column.
@@ -58,6 +58,7 @@ pub async fn delete(
     open_table(table_name, column_count)
         .await?
         .delete(column, key)
-        .await?;
+        .await
+        .context("failed to delete value")?;
     Ok(())
 }

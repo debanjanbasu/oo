@@ -3,9 +3,12 @@
 use crate::{
     helpers::biometric,
     models::user::{self, User},
+    veilid::sync_queue::get_sync_queue,
+    NETWORK_STATUS,
     PENDING_USER, USER,
 };
 use dioxus::prelude::*;
+use dioxus::prelude::ReadableExt;
 
 /// Attempts biometric verification if enabled and available.
 /// Returns `true` (user verified) or `false` (needs PIN gate).
@@ -25,9 +28,18 @@ async fn try_biometric(user: &User) -> bool {
 }
 
 /// Routes a credential-verified user through second-factor (biometric or PIN gate).
+/// Also triggers processing of any pending sync operations.
 pub async fn admit_user(user: User) {
     if try_biometric(&user).await {
         USER.with_mut(|state| *state = Some(user));
+        
+        let status = NETWORK_STATUS.read();
+        if status.is_attached && status.public_internet_ready {
+            spawn(async {
+                let queue = get_sync_queue().await;
+                queue.process_queue().await;
+            });
+        }
     } else {
         PENDING_USER.with_mut(|p| *p = Some(user));
     }

@@ -120,13 +120,13 @@ impl AppState {
         Ok(())
     }
 
-    /// Enqueues this state for serialized background persistence.
-    pub fn enqueue_persist(self, username: String) {
-        let _ = persist_queue().send(PersistRequest {
-            username,
-            state: self,
-        });
-    }
+/// Enqueues this state for serialized background persistence.
+pub fn enqueue_persist(&self, username: String) {
+    let _ = persist_queue().send(PersistRequest {
+        username,
+        state: self.clone(),
+    });
+}
 
     fn to_capnp(&self) -> Result<Vec<u8>> {
         pack::<app_state_capnp::AppState>(|mut root| {

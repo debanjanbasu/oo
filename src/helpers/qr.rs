@@ -1,7 +1,7 @@
 //! QR code rendering: generates an inline SVG string and PNG bytes from arbitrary data.
 
 use anyhow::Result;
-use qrcode::{Color, QrCode, render::svg};
+use qrcode::{render::svg, Color, QrCode};
 
 /// Renders `data` as a QR code and returns a complete inline SVG string.
 pub fn render_svg(data: &str) -> Result<String> {
@@ -36,13 +36,12 @@ pub fn render_png(data: &str, scale: u32) -> Result<Vec<u8>> {
         }
     }
 
-    // Encode as minimal PNG (uncompressed DEFLATE)
-    encode_grayscale_png(img_width, img_height, &pixels)
+    Ok(encode_grayscale_png(img_width, img_height, &pixels))
 }
 
 /// Minimal PNG encoder for 8-bit grayscale. Uses uncompressed DEFLATE (store blocks).
-#[allow(clippy::cast_possible_truncation, clippy::unnecessary_wraps)]
-fn encode_grayscale_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>> {
+#[allow(clippy::cast_possible_truncation)]
+fn encode_grayscale_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
     let mut buf = Vec::new();
 
     // PNG signature
@@ -73,7 +72,7 @@ fn encode_grayscale_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8
     // IEND chunk
     write_png_chunk(&mut buf, b"IEND", &[]);
 
-    Ok(buf)
+    buf
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::trivially_copy_pass_by_ref)]

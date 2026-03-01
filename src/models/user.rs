@@ -16,6 +16,7 @@ use crate::{
     veilid::veilid_core::get_veilid_api,
 };
 use anyhow::{Context, Result, bail};
+use dioxus::logger::tracing::warn;
 use std::{
     collections::HashMap,
     mem,
@@ -37,7 +38,8 @@ macro_rules! crypto {
 }
 
 /// Internal helpers for reading/writing user rows in Veilid's table store.
-mod store {
+/// Internal helpers for reading/writing user rows in Veilid's table store.
+pub mod store {
     use super::{get_veilid_api, table_store};
     use anyhow::Result;
 
@@ -125,10 +127,14 @@ mod store {
 
 /// In-memory crypto context for the active user session.
 #[derive(Clone)]
-struct SessionCrypto {
-    keypair: KeyPair,
-    dht_secret: SharedSecret,
+pub struct SessionCrypto {
+    pub keypair: KeyPair,
+    pub dht_secret: SharedSecret,
+    created_at: std::time::Instant,
 }
+
+/// Session expiry duration (24 hours)
+const SESSION_TTL: std::time::Duration = std::time::Duration::from_hours(24);
 
 static SESSION_CRYPTO: OnceLock<RwLock<HashMap<String, SessionCrypto>>> = OnceLock::new();
 
@@ -143,14 +149,25 @@ fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSecret
             SessionCrypto {
                 keypair,
                 dht_secret,
+                created_at: std::time::Instant::now(),
             },
         );
     }
 }
 
-fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
+/// Get session crypto for a username.
+pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
     let map = session_crypto_map().read().ok()?;
-    map.get(username).cloned()
+    let session = map.get(username)?;
+
+    // Check if session has expired
+    if session.created_at.elapsed() > SESSION_TTL {
+        drop(map);
+        clear_session_crypto(username);
+        return None;
+    }
+
+    Some(session.clone())
 }
 
 fn clear_session_crypto(username: &str) {
@@ -222,6 +239,9 @@ impl User {
     pub const fn set_biometrics_enabled(&mut self, enabled: bool) {
         self.biometrics_enabled = enabled;
     }
+    pub const fn set_terms_accepted(&mut self, accepted: bool) {
+        self.terms_accepted = accepted;
+    }
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
@@ -229,7 +249,7 @@ impl User {
         !self.terms_accepted || !security_satisfied || self.dob == 0
     }
 
-    fn to_packed_capnp(&self) -> Result<Vec<u8>> {
+    pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {
         pack::<user_capnp::User>(|mut root| {
             root.username().set_str(&self.username);
             let mut key_pair = root.key_pair().init();
@@ -270,6 +290,11 @@ pub enum CredentialCheck {
     Incorrect,
     /// No user record for the given username.
     NotFound,
+}
+
+/// Loads a user from local storage by username.
+pub async fn load_user(username: &str) -> Result<Option<User>> {
+    load_user_opt(username).await
 }
 
 async fn load_user_opt(username: &str) -> Result<Option<User>> {
@@ -468,7 +493,7 @@ pub async fn update_security(
     }
     user.biometrics_enabled = biometrics_enabled;
     store_user(&user).await?;
-    background_sync_security(&user).await;
+    queue_or_sync_security(&user).await;
     Ok(user)
 }
 
@@ -478,13 +503,13 @@ pub async fn update_biometrics(username: &str, biometrics_enabled: bool) -> Resu
 }
 
 /// Updates the user's date of birth.
-/// Syncs profile subkey to DHT in the background.
+/// Syncs profile subkey to DHT in the background or queues if offline.
 pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
     store::ensure_initialized().await?;
     let mut user = load_user_opt(username).await?.context("user not found")?;
     user.dob = dob_yyyymmdd;
     store_user(&user).await?;
-    background_sync_profile(&user).await;
+    queue_or_sync_profile(&user).await;
     Ok(())
 }
 
@@ -627,7 +652,7 @@ async fn try_login(
 // ── Background DHT sync helpers ──────────────────────────────────────
 
 /// Derives a DHT secret for a username from session memory or persisted hash.
-async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
+pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
     if let Some(session) = get_session_crypto(username) {
         return Some(session.dht_secret);
     }
@@ -643,18 +668,95 @@ fn parse_dht_key(user: &User) -> Option<veilid_core::RecordKey> {
     veilid_core::RecordKey::from_str(user.dht_key()).ok()
 }
 
-async fn background_sync_profile(user: &User) {
-    let Some((key, keypair, secret)) = dht_context(user).await else { return };
-    let mut sync_user = user.clone();
-    sync_user.keypair = Some(keypair);
-    let _ = dht_sync::sync_profile(key, &sync_user, &secret).await;
+async fn queue_or_sync_profile(user: &User) {
+    use crate::NETWORK_STATUS;
+    use dioxus::prelude::ReadableExt;
+
+    if user.dht_key().is_empty() {
+        return;
+    }
+
+    let status = NETWORK_STATUS.read();
+    if status.is_attached && status.public_internet_ready {
+        if let Err(e) = do_sync_profile(user).await {
+            warn!("Direct sync failed, enqueueing: {}", e);
+            enqueue_profile_op(user).await;
+        }
+    } else {
+        enqueue_profile_op(user).await;
+    }
 }
 
-async fn background_sync_security(user: &User) {
-    let Some((key, keypair, secret)) = dht_context(user).await else { return };
+async fn queue_or_sync_security(user: &User) {
+    use crate::NETWORK_STATUS;
+    use dioxus::prelude::ReadableExt;
+
+    if user.dht_key().is_empty() {
+        return;
+    }
+
+    let status = NETWORK_STATUS.read();
+    if status.is_attached && status.public_internet_ready {
+        if let Err(e) = do_sync_security(user).await {
+            warn!("Direct sync failed, enqueueing: {}", e);
+            enqueue_security_op(user).await;
+        }
+    } else {
+        enqueue_security_op(user).await;
+    }
+}
+
+async fn do_sync_profile(user: &User) -> anyhow::Result<()> {
+    let Some((key, keypair, secret)) = dht_context(user).await else {
+        return Err(anyhow::anyhow!("No DHT context"));
+    };
     let mut sync_user = user.clone();
     sync_user.keypair = Some(keypair);
-    let _ = dht_sync::sync_security(key, &sync_user, &secret).await;
+    dht_sync::sync_profile(key, &sync_user, &secret).await
+}
+
+async fn do_sync_security(user: &User) -> anyhow::Result<()> {
+    let Some((key, keypair, secret)) = dht_context(user).await else {
+        return Err(anyhow::anyhow!("No DHT context"));
+    };
+    let mut sync_user = user.clone();
+    sync_user.keypair = Some(keypair);
+    dht_sync::sync_security(key, &sync_user, &secret).await
+}
+
+async fn enqueue_profile_op(user: &User) {
+    use crate::{
+        helpers::automerge::reconcile_to_automerge,
+        models::{pending_operation::{OpType, PendingOperation}, sync::SyncProfile},
+        veilid::pending_ops,
+    };
+
+    let profile = SyncProfile {
+        username: user.username().to_string(),
+        dob: user.dob_yyyymmdd(),
+        terms_accepted: user.terms_accepted(),
+    };
+    if let Ok(payload) = reconcile_to_automerge(None, &profile) {
+        let op = PendingOperation::new(user.username(), OpType::Profile, payload);
+        let _ = pending_ops::enqueue(op).await;
+    }
+}
+
+async fn enqueue_security_op(user: &User) {
+    use crate::{
+        helpers::automerge::reconcile_to_automerge,
+        models::{pending_operation::{OpType, PendingOperation}, sync::SyncSecurity},
+        veilid::pending_ops,
+    };
+
+    let security = SyncSecurity {
+        pin_hash: user.pin_hash().as_bytes().to_vec(),
+        biometrics_enabled: user.biometrics_enabled(),
+    };
+    if let Ok(payload) = reconcile_to_automerge(None, &security) {
+        let op = PendingOperation::new(user.username(), OpType::Security, payload);
+        let _ = pending_ops::enqueue(op).await;
+    }
 }
 
 /// Returns the DHT key, writer keypair, and secret for a user.

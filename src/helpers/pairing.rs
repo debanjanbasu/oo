@@ -8,14 +8,12 @@
 use crate::helpers::encryption::crypto_system;
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use std::str::{self, FromStr};
 use veilid_core::{
     BareKeyPair, BareOpaqueRecordKey, BarePublicKey, BareRecordKey, BareSecretKey, CryptoKind,
     KeyPair, Nonce, RecordKey,
 };
 
 const PAIRING_VERSION: u8 = 2;
-const PAIRING_V1: u8 = 1;
 const PAIRING_PIN_LEN: usize = 6;
 const PAIRING_TTL_SECS: u64 = 300;
 
@@ -46,32 +44,6 @@ fn unix_now_secs() -> Result<u64> {
     }
 }
 
-fn read_u32_le(bytes: &[u8], cursor: &mut usize, what: &str) -> Result<u32> {
-    let end = cursor
-        .checked_add(4)
-        .context("pairing payload cursor overflow")?;
-    let chunk: [u8; 4] = bytes
-        .get(*cursor..end)
-        .with_context(|| format!("pairing payload missing {what}"))?
-        .try_into()
-        .with_context(|| format!("invalid {what} length"))?;
-    *cursor = end;
-    Ok(u32::from_le_bytes(chunk))
-}
-
-fn read_u64_le(bytes: &[u8], cursor: &mut usize, what: &str) -> Result<u64> {
-    let end = cursor
-        .checked_add(8)
-        .context("pairing payload cursor overflow")?;
-    let chunk: [u8; 8] = bytes
-        .get(*cursor..end)
-        .with_context(|| format!("pairing payload missing {what}"))?
-        .try_into()
-        .with_context(|| format!("invalid {what} length"))?;
-    *cursor = end;
-    Ok(u64::from_le_bytes(chunk))
-}
-
 /// V2 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
 /// Zstd-compressed before encryption.
 fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Result<Vec<u8>> {
@@ -85,21 +57,14 @@ fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> 
     Ok(zstd::encode_all(raw.as_slice(), 22)?)
 }
 
-fn decode_plaintext(bytes: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
-    let Some(&version) = bytes.first() else {
-        bail!("pairing payload missing version");
-    };
-    match version {
-        PAIRING_V1 => decode_plaintext_v1(bytes),
-        PAIRING_VERSION => decode_plaintext_v2(bytes),
-        _ => bail!("unsupported pairing payload version {version}"),
-    }
-}
-
-fn decode_plaintext_v2(compressed: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
+fn decode_plaintext(compressed: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
     let bytes = zstd::decode_all(compressed)?;
     if bytes.len() != 109 {
-        bail!("pairing v2 payload malformed (expected 109 bytes, got {})", bytes.len());
+        bail!("pairing payload malformed (expected 109 bytes, got {})", bytes.len());
+    }
+    let version = bytes[0];
+    if version != PAIRING_VERSION {
+        bail!("unsupported pairing payload version {version}");
     }
     let expires_at = u64::from_le_bytes(bytes[1..9].try_into()?);
     let kind = CryptoKind::new(bytes[9..13].try_into()?);
@@ -109,35 +74,6 @@ fn decode_plaintext_v2(compressed: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
         BareSecretKey::new(&bytes[77..109]),
     );
     Ok((RecordKey::new(kind, dht_bare), KeyPair::new(kind, bare_kp), expires_at))
-}
-
-/// Legacy v1 decoder: string-based encoding.
-fn decode_plaintext_v1(bytes: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
-    let mut cursor = 1;
-    let expires_at = read_u64_le(bytes, &mut cursor, "expiry")?;
-    let dht_len = usize::try_from(read_u32_le(bytes, &mut cursor, "DHT key length")?)
-        .context("DHT key length overflow")?;
-    let keypair_len = usize::try_from(read_u32_le(bytes, &mut cursor, "keypair length")?)
-        .context("keypair length overflow")?;
-    let total = cursor
-        .checked_add(dht_len)
-        .and_then(|n| n.checked_add(keypair_len))
-        .context("pairing payload length overflow")?;
-    if bytes.len() != total {
-        bail!("pairing payload malformed");
-    }
-
-    let dht_slice = bytes
-        .get(cursor..cursor + dht_len)
-        .context("pairing payload missing DHT key")?;
-    cursor += dht_len;
-    let keypair_slice = bytes
-        .get(cursor..cursor + keypair_len)
-        .context("pairing payload missing keypair")?;
-
-    let dht_key = RecordKey::from_str(str::from_utf8(dht_slice).context("invalid DHT key")?)?;
-    let keypair = KeyPair::from_str(str::from_utf8(keypair_slice).context("invalid keypair")?)?;
-    Ok((dht_key, keypair, expires_at))
 }
 
 /// Generates an encrypted pairing payload from the user's identity.
@@ -154,7 +90,12 @@ pub async fn generate_pairing_payload(
     // Generate a random 6-digit pairing PIN
     let pin: u32 = {
         let bytes = crypto.random_nonce();
-        let n = u32::from_le_bytes([bytes.bytes()[0], bytes.bytes()[1], bytes.bytes()[2], bytes.bytes()[3]]);
+        let n = u32::from_le_bytes([
+            bytes.bytes()[0],
+            bytes.bytes()[1],
+            bytes.bytes()[2],
+            bytes.bytes()[3],
+        ]);
         n % 900_000 + 100_000
     };
     let pin_str = format!("{pin:0>6}");
@@ -196,7 +137,7 @@ pub async fn decrypt_pairing_payload(
 
     let nonce_len = Nonce::default().bytes().len();
     if data.len() < nonce_len {
-        anyhow::bail!("payload too short");
+        bail!("payload too short");
     }
     let nonce = Nonce::new(&data[..nonce_len]);
     let mut ciphertext = data[nonce_len..].to_vec();

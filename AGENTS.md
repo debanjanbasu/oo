@@ -368,3 +368,43 @@ This project leverages several additional crates to provide enhanced functionali
 * **Web APIs**: Extensive `web-sys` bindings for web platform integration
 * **Timing**: `gloo-timers` for web-based timing operations
 * **Serialization**: Enhanced `recapn` (Cap'n Proto) implementation for efficient data serialization
+
+---
+
+# Logging
+
+This project uses Dioxus's built-in logger which integrates with the `tracing` crate. The logger is automatically initialized by `dioxus::launch` and works across all platforms (Web, Desktop, Mobile).
+
+## Usage
+
+Import the logging macros from `dioxus::logger::tracing`:
+
+```rust
+use dioxus::logger::tracing::{info, warn, error};
+
+// In development mode (debug level):
+// Use debug! for detailed diagnostic information
+dioxus::logger::tracing::debug!("Processing request: {:?}", request);
+
+// In all modes (info level and above):
+info!("User logged in successfully");
+warn!("Retry attempt {} of {}", attempt, max);
+error!("Failed to connect to DHT: {:?}", err);
+```
+
+## Log Levels
+
+- `trace!` - Very detailed diagnostic information
+- `debug!` - Debug information (dev mode only by default)
+- `info!` - General informational messages
+- `warn!` - Warning conditions
+- `error!` - Error conditions
+
+## Guidance
+
+* **Never use `eprintln!` or `println!`** - Use Dioxus's tracing macros instead
+* **Never import `tracing` crate directly** - Use `dioxus::logger::tracing::{info, warn, error}`
+* Log levels are automatically configured: `DEBUG` in development, `INFO` in release
+* On Web, logs go to browser console via `tracing-wasm`
+* On Desktop/Mobile, logs use `tracing-subscriber`'s `FmtSubscriber`
+* Android logs appear in logcat; iOS logs go to oslog

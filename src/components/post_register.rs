@@ -54,16 +54,19 @@ pub fn PostRegister() -> Element {
     };
 
     let mut draft = use_signal(|| initial_draft);
-
-    // Derived state
     let bio_ready = is_bio_available;
-    let is_pin_valid = has_existing_pin || validate_pin(&draft.read().pin);
-    let is_security_satisfied = if bio_ready {
-        draft.read().biometric_verified
-    } else {
-        is_pin_valid
-    };
-    let can_continue = draft.read().terms && draft.read().dob_confirmed && is_security_satisfied;
+
+    let is_pin_valid = use_memo(move || has_existing_pin || validate_pin(&draft.read().pin));
+    let is_security_satisfied = use_memo(move || {
+        if bio_ready {
+            draft.read().biometric_verified
+        } else {
+            is_pin_valid()
+        }
+    });
+    let can_continue = use_memo(move || {
+        draft.read().terms && draft.read().dob_confirmed && is_security_satisfied()
+    });
 
     let mut active_step = use_signal(|| {
         let d = draft.read();
@@ -71,7 +74,7 @@ pub fn PostRegister() -> Element {
             Step::Terms
         } else if !d.dob_confirmed {
             Step::Dob
-        } else if !is_pin_valid {
+        } else if !is_pin_valid() {
             Step::Pin
         } else if bio_ready && !d.biometric_verified {
             Step::Biometrics
@@ -81,187 +84,187 @@ pub fn PostRegister() -> Element {
     });
 
     rsx! {
-        CenteredPage {
-            div { class: "w-full max-w-sm text-xs",
-                div { class: "text-center",
-                    h1 { class: "text-base font-bold tracking-tight mb-4", "Finish Setup" }
-                    p { class: "text-base-content/60",
-                        "Welcome, "
-                        strong { class: "text-base-content font-bold", "{username}" }
-                    }
-                }
-
-                div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
-                    StepCollapse {
-                        title: "Terms of Service & Privacy Policy",
-                        step: Step::Terms,
-                        active_step,
-                        completed: draft.read().terms,
-                        div { class: "space-y-3",
-                            p {
-                                "By proceeding with registration, you acknowledge and agree to our Terms of Service and Privacy Policy."
-                            }
-                            p {
-                                "We emphasize that we do not collect any personally identifiable information (PII) from users. The platform operates through a network of volunteers, and we cannot endorse or control all user contributions or content."
-                            }
-                            p {
-                                "You are solely responsible for your conduct on the network and must interact with all users respectfully. We disclaim all liability for any damages, losses, or harm arising from your use of the platform."
-                            }
+            CenteredPage {
+                div { class: "w-full max-w-sm text-xs",
+                    div { class: "text-center",
+                        h1 { class: "text-base font-bold tracking-tight mb-4", "Finish Setup" }
+                        p { class: "text-base-content/60",
+                            "Welcome, "
+                            strong { class: "text-base-content font-bold", "{username}" }
                         }
-                        div {
-                            label { class: "label cursor-pointer gap-4 mt-3 validator",
-                                input {
-                                    r#type: "checkbox",
-                                    class: "checkbox checkbox-sm checkbox-primary",
-                                    required: true,
-                                    checked: draft.read().terms,
-                                    oninput: move |ev| {
-                                        draft.write().terms = ev.checked();
-                                        if ev.checked() {
-                                            active_step.set(Step::Dob);
-                                        }
-                                    },
+                    }
+
+                    div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
+                        StepCollapse {
+                            title: "Terms of Service & Privacy Policy",
+                            step: Step::Terms,
+                            active_step,
+                            completed: draft.read().terms,
+                            div { class: "space-y-3",
+                                p {
+                                    "By proceeding with registration, you acknowledge and agree to our Terms of Service and Privacy Policy."
                                 }
-                                "I accept the terms and conditions"
-                            }
-                            p { class: "validator-hint", "Please accept terms" }
-                        }
-                    }
-
-                    StepCollapse {
-                        title: "Date of Birth",
-                        step: Step::Dob,
-                        active_step,
-                        completed: draft.read().dob_confirmed,
-                        label { class: "input input-sm validator w-full",
-                            input {
-                                r#type: "date",
-                                required: true,
-                                value: draft.read().dob.clone(),
-                                onchange: move |ev| {
-                                    let mut d = draft.write();
-                                    d.dob = ev.value();
-                                    d.dob_confirmed = false;
-                                },
-                            }
-                        }
-                        p { class: "validator-hint", "Required" }
-                        div {
-                            label { class: "label cursor-pointer gap-4 mt-3 validator",
-                                input {
-                                    r#type: "checkbox",
-                                    class: "checkbox checkbox-sm checkbox-primary",
-                                    required: true,
-                                    checked: draft.read().dob_confirmed,
-                                    disabled: input_to_yyyymmdd(&draft.read().dob).is_none(),
-                                    oninput: move |ev| {
-                                        draft.write().dob_confirmed = ev.checked();
-                                        if ev.checked() {
-                                            active_step.set(Step::Pin);
-                                        }
-                                    },
+                                p {
+                                    "We emphasize that we do not collect any personally identifiable information (PII) from users. The platform operates through a network of volunteers, and we cannot endorse or control all user contributions or content."
                                 }
-                                "I confirm my date of birth"
+                                p {
+                                    "You are solely responsible for your conduct on the network and must interact with all users respectfully. We disclaim all liability for any damages, losses, or harm arising from your use of the platform."
+                                }
                             }
-                            p { class: "validator-hint", "Please confirm" }
+                            div {
+                                label { class: "label cursor-pointer gap-4 mt-3 validator",
+                                    input {
+                                        r#type: "checkbox",
+                                        class: "checkbox checkbox-sm checkbox-primary",
+                                        required: true,
+                                        checked: draft.read().terms,
+                                        oninput: move |ev| {
+                                            draft.write().terms = ev.checked();
+                                            if ev.checked() {
+                                                active_step.set(Step::Dob);
+                                            }
+                                        },
+                                    }
+                                    "I accept the terms and conditions"
+                                }
+                                p { class: "validator-hint", "Please accept terms" }
+                            }
                         }
-                    }
 
-                    StepCollapse {
-                        title: "Security PIN",
-                        step: Step::Pin,
-                        active_step,
-                        completed: is_pin_valid,
-                        div { class: "space-y-2",
-                            p {
-                                "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics."
-                            }
+                        StepCollapse {
+                            title: "Date of Birth",
+                            step: Step::Dob,
+                            active_step,
+                            completed: draft.read().dob_confirmed,
                             label { class: "input input-sm validator w-full",
                                 input {
-                                    r#type: "password",
-                                    inputmode: "numeric",
-                                    placeholder: "PIN",
+                                    r#type: "date",
                                     required: true,
-                                    pattern: "[0-9]{{6,}}",
-                                    value: draft.read().pin.clone(),
-                                    oninput: move |ev| {
-                                        draft.write().pin = ev.value();
-                                        if validate_pin(&ev.value()) && bio_ready {
-                                            active_step.set(Step::Biometrics);
-                                        }
+                                    value: draft.read().dob.clone(),
+                                    onchange: move |ev| {
+                                        let mut d = draft.write();
+                                        d.dob = ev.value();
+                                        d.dob_confirmed = false;
                                     },
                                 }
                             }
-                            p { class: "validator-hint", "6 or more digits" }
+                            p { class: "validator-hint", "Required" }
+                            div {
+                                label { class: "label cursor-pointer gap-4 mt-3 validator",
+                                    input {
+                                        r#type: "checkbox",
+                                        class: "checkbox checkbox-sm checkbox-primary",
+                                        required: true,
+                                        checked: draft.read().dob_confirmed,
+                                        disabled: input_to_yyyymmdd(&draft.read().dob).is_none(),
+                                        oninput: move |ev| {
+                                            draft.write().dob_confirmed = ev.checked();
+                                            if ev.checked() {
+                                                active_step.set(Step::Pin);
+                                            }
+                                        },
+                                    }
+                                    "I confirm my date of birth"
+                                }
+                                p { class: "validator-hint", "Please confirm" }
+                            }
+                        }
+
+    StepCollapse {
+    title: "Security PIN",
+    step: Step::Pin,
+    active_step,
+    completed: is_pin_valid(),
+    div { class: "space-y-2",
+                                p {
+                                    "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics."
+                                }
+                                label { class: "input input-sm validator w-full",
+                                    input {
+                                        r#type: "password",
+                                        inputmode: "numeric",
+                                        placeholder: "PIN",
+                                        required: true,
+                                        pattern: "[0-9]{{6,}}",
+                                        value: draft.read().pin.clone(),
+                                        oninput: move |ev| {
+                                            draft.write().pin = ev.value();
+                                            if validate_pin(&ev.value()) && bio_ready {
+                                                active_step.set(Step::Biometrics);
+                                            }
+                                        },
+                                    }
+                                }
+                                p { class: "validator-hint", "6 or more digits" }
+                            }
+                        }
+
+                        if bio_ready {
+                            StepCollapse {
+                                title: "Biometric Identity",
+                                step: Step::Biometrics,
+                                active_step,
+                                completed: draft.read().biometric_verified,
+                                div { class: "flex items-center gap-4",
+                                    div { class: "list-col-grow",
+                                        p {
+                                            "Your device supports secure biometrics. Please verify to enable secure access."
+                                        }
+                                        if draft.read().biometric_verified {
+                                            p { class: "text-success font-semibold mt-1",
+                                                "Identity Verified ✓"
+                                            }
+                                        }
+                                    }
+                                    button {
+                                        class: "btn btn-sm btn-circle btn-primary",
+                                        disabled: draft.read().biometric_verified,
+                                        onclick: move |_| async move {
+                                            if biometric::authenticate_async("Verify Identity").await {
+                                                draft.write().biometric_verified = true;
+                                            }
+                                        },
+                                        span { class: "icon-[line-md--emoji-smile-twotone]" }
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    if bio_ready {
-                        StepCollapse {
-                            title: "Biometric Identity",
-                            step: Step::Biometrics,
-                            active_step,
-                            completed: draft.read().biometric_verified,
-                            div { class: "flex items-center gap-4",
-                                div { class: "list-col-grow",
-                                    p {
-                                        "Your device supports secure biometrics. Please verify to enable secure access."
-                                    }
-                                    if draft.read().biometric_verified {
-                                        p { class: "text-success font-semibold mt-1",
-                                            "Identity Verified ✓"
-                                        }
-                                    }
+                    button {
+                        class: "btn btn-secondary btn-sm w-full mt-6",
+                        disabled: !can_continue(),
+                        onclick: move |_| {
+                            let name = username.clone();
+                            async move {
+                                let d = draft.read();
+                                let dob_val = input_to_yyyymmdd(&d.dob).unwrap_or_default();
+                                let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
+
+                                let mut updated = user::update_onboarding(
+                                        &name,
+                                        dob_val,
+                                        &d.pin,
+                                        d.terms,
+                                        d.biometric_verified,
+                                    )
+                                    .await?;
+                                if updated.keypair.is_none() {
+                                    updated.keypair = existing_keypair;
                                 }
-                                button {
-                                    class: "btn btn-sm btn-circle btn-primary",
-                                    disabled: draft.read().biometric_verified,
-                                    onclick: move |_| async move {
-                                        if biometric::authenticate_async("Verify Identity").await {
-                                            draft.write().biometric_verified = true;
-                                        }
-                                    },
-                                    span { class: "icon-[line-md--emoji-smile-twotone]" }
+                                let needs = updated.needs_onboarding();
+                                USER.with_mut(|state| *state = Some(updated));
+                                if !needs {
+                                    nav.replace(Route::default());
                                 }
+                                Ok(())
                             }
-                        }
+                        },
+                        "Complete Setup"
                     }
-                }
-
-                button {
-                    class: "btn btn-secondary btn-sm w-full mt-6",
-                    disabled: !can_continue,
-                    onclick: move |_| {
-                        let name = username.clone();
-                        async move {
-                            let d = draft.read();
-                            let dob_val = input_to_yyyymmdd(&d.dob).unwrap_or_default();
-                            let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
-
-                            let mut updated = user::update_onboarding(
-                                    &name,
-                                    dob_val,
-                                    &d.pin,
-                                    d.terms,
-                                    d.biometric_verified,
-                                )
-                                .await?;
-                            if updated.keypair.is_none() {
-                                updated.keypair = existing_keypair;
-                            }
-                            let needs = updated.needs_onboarding();
-                            USER.with_mut(|state| *state = Some(updated));
-                            if !needs {
-                                nav.replace(Route::default());
-                            }
-                            Ok(())
-                        }
-                    },
-                    "Complete Setup"
                 }
             }
         }
-    }
 }
 
 #[component]

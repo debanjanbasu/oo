@@ -26,6 +26,8 @@ static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 static APP_STATE: GlobalSignal<AppState> = Signal::global(AppState::default);
 /// User authenticated by credentials but awaiting PIN verification.
 static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
+/// Network connectivity status for offline-first behavior.
+static NETWORK_STATUS: GlobalSignal<crate::helpers::network::NetworkStatus> = Signal::global(crate::helpers::network::NetworkStatus::default);
 
 fn main() {
     let _ = logger::init(Level::INFO);

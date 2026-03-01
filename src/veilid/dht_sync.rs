@@ -1,55 +1,43 @@
-//! Identity-specific DHT sync layer built on top of `dht_store`.
+//! Identity-specific DHT sync operations.
 //!
 //! Manages automerge documents for CRDT-based conflict-free merging across
 //! devices. Each identity record has 4 subkeys:
-//!   0 – Profile (username, DOB, terms)
-//!   1 – Security (PIN hash, biometrics flag)
-//!   2 – App state (nav order)
-//!   3 – Encrypted keypair blob (already password-encrypted, stored raw)
+//! 0 – Profile (username, DOB, terms)
+//! 1 – Security (PIN hash, biometrics flag)
+//! 2 – App state (nav order)
+//! 3 – Encrypted keypair blob (already password-encrypted, stored raw)
 
 use crate::{
-    helpers::encryption::crypto_system,
+    helpers::{
+        automerge::{from_automerge, reconcile_to_automerge},
+        encryption::{app_pepper, crypto_system},
+    },
     models::{
         app_state::AppState,
         sync::{SyncAppState, SyncProfile, SyncSecurity},
         user::User,
     },
-    veilid::dht_store,
+    veilid::{dht_store, sync_manager},
 };
 use anyhow::{Context, Result};
-use automerge::AutoCommit;
-use autosurgeon::{Hydrate, Reconcile};
-use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
+use veilid_core::{DHTSchema, RecordKey, SharedSecret};
+
+use autosurgeon::Hydrate;
 
 const SUBKEY_PROFILE: u32 = 0;
 const SUBKEY_SECURITY: u32 = 1;
 const SUBKEY_APP_STATE: u32 = 2;
 const SUBKEY_KEYPAIR: u32 = 3;
 
-/// Opens a DHT record, runs `f`, then always closes it — even on error.
-async fn with_record<F, Fut, T>(
-    key: RecordKey,
-    keypair: Option<KeyPair>,
-    f: F,
-) -> Result<T>
-where
-    F: FnOnce(RecordKey) -> Fut,
-    Fut: std::future::Future<Output = Result<T>>,
-{
-    let _ = dht_store::open_record(key.clone(), keypair).await?;
-    let result = f(key.clone()).await;
-    dht_store::close_record(key).await?;
-    result
-}
+const IDENTITY_SUBKEY_COUNT: u16 = 4;
 
 /// Creates a new DFLT(4) identity DHT record and writes initial data.
-/// Returns the `RecordKey` to be persisted on the `User`.
 pub async fn create_identity_record(
     user: &User,
     app_state: &AppState,
     password_secret: &SharedSecret,
 ) -> Result<RecordKey> {
-    let schema = DHTSchema::dflt(4)?;
+    let schema = DHTSchema::dflt(IDENTITY_SUBKEY_COUNT)?;
     let (key, _owner) = dht_store::create_record(schema).await?;
 
     tokio::try_join!(
@@ -64,85 +52,60 @@ pub async fn create_identity_record(
 }
 
 /// Pulls identity from DHT and returns merged sync data.
-/// Used during new-device pairing after obtaining the keypair.
 pub async fn sync_from_dht(
     dht_key: RecordKey,
     password_secret: &SharedSecret,
 ) -> Result<(SyncProfile, SyncSecurity, SyncAppState)> {
-    with_record(dht_key, None, |key| async move {
-        let profile =
-            read_subkey::<SyncProfile>(key.clone(), SUBKEY_PROFILE, password_secret).await?;
-        let security =
-            read_subkey::<SyncSecurity>(key.clone(), SUBKEY_SECURITY, password_secret).await?;
-        let app_state =
-            read_subkey::<SyncAppState>(key, SUBKEY_APP_STATE, password_secret).await?;
+    sync_manager::with_record(dht_key, None, |key| async move {
+        let (profile, security, app_state) = tokio::try_join!(
+            read_sync_data::<SyncProfile>(key.clone(), SUBKEY_PROFILE, password_secret),
+            read_sync_data::<SyncSecurity>(key.clone(), SUBKEY_SECURITY, password_secret),
+            read_sync_data::<SyncAppState>(key, SUBKEY_APP_STATE, password_secret),
+        )?;
         Ok((profile, security, app_state))
     })
     .await
 }
 
-/// Syncs a single subkey to DHT using the user's keypair.
-async fn sync_single_subkey<F, Fut>(
-    dht_key: RecordKey,
-    user: &User,
-    f: F,
-) -> Result<()>
-where
-    F: FnOnce(RecordKey) -> Fut,
-    Fut: std::future::Future<Output = Result<()>>,
-{
-    let keypair = user.keypair.clone().context("keypair not decrypted")?;
-    with_record(dht_key, Some(keypair), f).await
-}
-
-/// Syncs only the profile subkey to DHT.
+/// Syncs only the profile subkey to DHT with proper record management.
 pub async fn sync_profile(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    sync_single_subkey(dht_key, user, |key| async move {
+    let keypair = user.keypair.clone();
+    sync_manager::with_record(dht_key, keypair, |key| async move {
         write_profile(key, user, password_secret).await
     })
     .await
 }
 
-/// Syncs only the security subkey to DHT.
+/// Syncs only the security subkey to DHT with proper record management.
 pub async fn sync_security(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    sync_single_subkey(dht_key, user, |key| async move {
+    let keypair = user.keypair.clone();
+    sync_manager::with_record(dht_key, keypair, |key| async move {
         write_security(key, user, password_secret).await
     })
     .await
 }
 
-// ── Internal helpers ─────────────────────────────────────────────────
-
-/// Serializes a `Reconcile` value into an automerge document and returns packed bytes.
-fn to_automerge<T: Reconcile>(value: &T) -> Result<Vec<u8>> {
-    let mut doc = AutoCommit::new();
-    autosurgeon::reconcile(&mut doc, value)?;
-    Ok(doc.save())
+/// Derives a `SharedSecret` from a password hash for DHT encryption.
+pub async fn derive_dht_secret(password_hash: &[u8]) -> Result<SharedSecret> {
+    crypto_system!(crypto);
+    let pepper = app_pepper()?;
+    Ok(crypto.derive_shared_secret(password_hash, pepper)?)
 }
 
-/// Deserializes packed automerge bytes into a `Hydrate` value.
-fn from_automerge<T: Hydrate>(bytes: &[u8]) -> Result<T> {
-    let doc = AutoCommit::load(bytes)?;
-    Ok(autosurgeon::hydrate(&doc)?)
-}
-
-/// Reads a subkey, decrypts, and deserializes from automerge.
-async fn read_subkey<T: Hydrate>(
+async fn read_sync_data<T: Hydrate>(
     key: RecordKey,
     subkey: u32,
     secret: &SharedSecret,
 ) -> Result<T> {
-    let bytes = dht_store::load_opt(key, subkey, secret, true)
-        .await?
-        .context("subkey not found on DHT")?;
+    let bytes = sync_manager::read_subkey(key, subkey, secret).await?;
     from_automerge(&bytes)
 }
 
@@ -152,7 +115,12 @@ async fn write_profile(key: RecordKey, user: &User, secret: &SharedSecret) -> Re
         dob: user.dob_yyyymmdd(),
         terms_accepted: user.terms_accepted(),
     };
-    let bytes = to_automerge(&profile)?;
+
+    let existing = dht_store::load_opt(key.clone(), SUBKEY_PROFILE, secret, false)
+        .await?
+        .map(|v| v);
+
+    let bytes = reconcile_to_automerge(existing.as_deref(), &profile)?;
     dht_store::store(key, SUBKEY_PROFILE, &bytes, secret).await
 }
 
@@ -161,15 +129,16 @@ async fn write_security(key: RecordKey, user: &User, secret: &SharedSecret) -> R
         pin_hash: user.pin_hash().as_bytes().to_vec(),
         biometrics_enabled: user.biometrics_enabled(),
     };
-    let bytes = to_automerge(&security)?;
+
+    let existing = dht_store::load_opt(key.clone(), SUBKEY_SECURITY, secret, false)
+        .await?
+        .map(|v| v);
+
+    let bytes = reconcile_to_automerge(existing.as_deref(), &security)?;
     dht_store::store(key, SUBKEY_SECURITY, &bytes, secret).await
 }
 
-async fn write_app_state(
-    key: RecordKey,
-    app_state: &AppState,
-    secret: &SharedSecret,
-) -> Result<()> {
+async fn write_app_state(key: RecordKey, app_state: &AppState, secret: &SharedSecret) -> Result<()> {
     let sync_state = SyncAppState {
         nav_order: app_state
             .nav_bar_items
@@ -177,15 +146,18 @@ async fn write_app_state(
             .map(|item| item.label.to_string())
             .collect(),
     };
-    let bytes = to_automerge(&sync_state)?;
+
+    let existing = dht_store::load_opt(key.clone(), SUBKEY_APP_STATE, secret, false)
+        .await?
+        .map(|v| v);
+
+    let bytes = reconcile_to_automerge(existing.as_deref(), &sync_state)?;
     dht_store::store(key, SUBKEY_APP_STATE, &bytes, secret).await
 }
 
-/// Writes the encrypted keypair blob (already AEAD-encrypted by signup).
-/// Only compressed, not re-encrypted — it's already password-protected.
 async fn write_keypair_blob(key: RecordKey, user: &User) -> Result<()> {
-    // Build the blob: nonce_len(u32) + nonce + ciphertext
-    let nonce_len = u32::try_from(user.nonce().len()).unwrap_or(0);
+    let nonce_len = u32::try_from(user.nonce().len())
+        .context("nonce length overflow")?;
     let mut blob = Vec::with_capacity(4 + user.nonce().len() + user.keypair_encrypted().len());
     blob.extend_from_slice(&nonce_len.to_le_bytes());
     blob.extend_from_slice(user.nonce());
@@ -193,17 +165,12 @@ async fn write_keypair_blob(key: RecordKey, user: &User) -> Result<()> {
     dht_store::store_unencrypted(key, SUBKEY_KEYPAIR, &blob).await
 }
 
-/// Derives a `SharedSecret` from a password hash for DHT encryption.
-pub async fn derive_dht_secret(password_hash: &[u8]) -> Result<SharedSecret> {
-    crypto_system!(crypto);
-    let pepper = crate::helpers::encryption::app_pepper()?;
-    Ok(crypto.derive_shared_secret(password_hash, pepper)?)
-}
-
 // ── Username directory ───────────────────────────────────────────────
 
+const DIR_TABLE: &str = "oo_directory";
+const DIR_TABLE_COLS: u32 = 1;
+
 /// Creates a DFLT(1) directory record mapping username to the identity DHT key.
-/// The directory key is deterministic: `hash(username + pepper)`.
 pub async fn create_directory_entry(username: &str, identity_key: &RecordKey) -> Result<()> {
     let schema = DHTSchema::dflt(1)?;
     let (dir_key, _owner) = dht_store::create_record(schema).await?;
@@ -222,6 +189,3 @@ pub async fn create_directory_entry(username: &str, identity_key: &RecordKey) ->
     .await?;
     Ok(())
 }
-
-const DIR_TABLE: &str = "oo_directory";
-const DIR_TABLE_COLS: u32 = 1;

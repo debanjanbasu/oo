@@ -144,16 +144,16 @@ pub fn LoginSignup() -> Element {
                         "Remember on this device"
                     }
                 }
-                div { class: "text-center", "aria-live": "polite",
-                    match &*status.read() {
-                        None => rsx! {},
-                        Some(AuthStatus::NotFound) => rsx! { "No local user found. You should create one." },
-                        Some(AuthStatus::Incorrect) => rsx! { "Credentials don't match." },
-                        Some(AuthStatus::Error(err)) => rsx! {
-                            span { class: "text-error", "{err}" }
-                        },
-                    }
+            div { class: "text-center", "aria-live": "polite",
+                match &*status.read() {
+                    None => rsx! {},
+                    Some(AuthStatus::NotFound) => "No local user found. You should create one.",
+                    Some(AuthStatus::Incorrect) => "Credentials don't match.",
+                    Some(AuthStatus::Error(err)) => rsx! {
+                        span { class: "text-error", "{err}" }
+                    },
                 }
+            }
                 OrDividerLink {
                     href: "/pair",
                     label: "Pair from another device",

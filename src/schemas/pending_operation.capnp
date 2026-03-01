@@ -1,0 +1,19 @@
+@0xdf8a2b851534aaa0;
+
+enum OpType {
+	profile @0;
+	security @1;
+	appState @2;
+	directory @3;
+	totp @4;
+}
+
+struct PendingOperation {
+	id @0 :UInt64;
+	username @1 :Text;
+	opType @2 :OpType;
+	payload @3 :Data;
+	createdAt @4 :Int64;
+	retryCount @5 :UInt8;
+	lastError @6 :Text;
+}

@@ -3,24 +3,12 @@
 //! encryption are handled transparently.
 
 use crate::helpers::encryption::crypto_system;
+use crate::veilid::compression::{compress_force, decompress};
 use crate::veilid::veilid_core::get_veilid_api;
 use anyhow::{Context, Result};
 use veilid_core::{
     DHTRecordDescriptor, DHTSchema, KeyPair, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS,
 };
-
-/// Maximum zstd compression level.
-const ZSTD_LEVEL: i32 = 22;
-
-// ── Compression helpers ──────────────────────────────────────────────
-
-fn compress(data: &[u8]) -> Result<Vec<u8>> {
-    Ok(zstd::encode_all(data, ZSTD_LEVEL)?)
-}
-
-fn decompress(data: &[u8]) -> Result<Vec<u8>> {
-    Ok(zstd::decode_all(data)?)
-}
 
 // ── Encryption helpers ───────────────────────────────────────────────
 
@@ -28,7 +16,9 @@ async fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     crypto_system!(crypto);
     let nonce = crypto.random_nonce();
     let mut buf = data.to_vec();
-    crypto.encrypt_in_place_aead(&mut buf, &nonce, secret, None)?;
+    crypto
+        .encrypt_in_place_aead(&mut buf, &nonce, secret, None)
+        .context("AEAD encryption failed")?;
     let mut out = Vec::with_capacity(nonce.bytes().len() + buf.len());
     out.extend_from_slice(nonce.bytes());
     out.extend_from_slice(&buf);
@@ -45,14 +35,17 @@ async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     crypto_system!(crypto);
     crypto
         .decrypt_in_place_aead(&mut buf, &nonce, secret, None)
-        .map_err(|_| anyhow::anyhow!("AEAD decrypt failed"))?;
+        .context("AEAD decryption failed")?;
     Ok(buf)
 }
 
 // ── Routing context helper ───────────────────────────────────────────
 
 async fn routing_context() -> Result<veilid_core::RoutingContext> {
-    Ok(get_veilid_api().await?.routing_context()?)
+    get_veilid_api()
+        .await?
+        .routing_context()
+        .context("failed to get routing context")
 }
 
 // ── Public API ───────────────────────────────────────────────────────
@@ -63,7 +56,8 @@ pub async fn create_record(schema: DHTSchema) -> Result<(RecordKey, KeyPair)> {
     let rc = routing_context().await?;
     let descriptor = rc
         .create_dht_record(VALID_CRYPTO_KINDS[0], schema, None)
-        .await?;
+        .await
+        .context("failed to create DHT record")?;
     let key = descriptor.key();
     let owner = descriptor
         .owner_keypair()
@@ -77,14 +71,17 @@ pub async fn open_record(
     writer: Option<KeyPair>,
 ) -> Result<DHTRecordDescriptor> {
     let rc = routing_context().await?;
-    Ok(rc.open_dht_record(key, writer).await?)
+    rc.open_dht_record(key, writer)
+        .await
+        .context("failed to open DHT record")
 }
 
 /// Closes a previously opened DHT record.
 pub async fn close_record(key: RecordKey) -> Result<()> {
     let rc = routing_context().await?;
-    rc.close_dht_record(key).await?;
-    Ok(())
+    rc.close_dht_record(key)
+        .await
+        .context("failed to close DHT record")
 }
 
 /// Writes `data` to the given subkey after compressing with zstd and
@@ -95,10 +92,12 @@ pub async fn store(
     data: &[u8],
     secret: &SharedSecret,
 ) -> Result<()> {
-    let compressed = compress(data)?;
+    let compressed = compress_force(data)?;
     let encrypted = encrypt(&compressed, secret).await?;
     let rc = routing_context().await?;
-    rc.set_dht_value(key, subkey, encrypted, None).await?;
+    rc.set_dht_value(key, subkey, encrypted, None)
+        .await
+        .context("failed to write DHT subkey")?;
     Ok(())
 }
 
@@ -111,7 +110,11 @@ pub async fn load_opt(
     force_refresh: bool,
 ) -> Result<Option<Vec<u8>>> {
     let rc = routing_context().await?;
-    let Some(value) = rc.get_dht_value(key, subkey, force_refresh).await? else {
+    let Some(value) = rc
+        .get_dht_value(key, subkey, force_refresh)
+        .await
+        .context("failed to read DHT subkey")?
+    else {
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
@@ -122,8 +125,10 @@ pub async fn load_opt(
 /// Writes raw bytes to a subkey **without** encryption (only zstd compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
 pub async fn store_unencrypted(key: RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
-    let compressed = compress(data)?;
+    let compressed = compress_force(data)?;
     let rc = routing_context().await?;
-    rc.set_dht_value(key, subkey, compressed, None).await?;
+    rc.set_dht_value(key, subkey, compressed, None)
+        .await
+        .context("failed to write unencrypted DHT subkey")?;
     Ok(())
 }

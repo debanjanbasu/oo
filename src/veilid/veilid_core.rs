@@ -9,45 +9,31 @@ use std::{
 };
 use tokio::sync::mpsc;
 use veilid_core::{
-    VeilidAPI,
-    VeilidAPIError::NotInitialized,
-    VeilidAPIResult, VeilidConfig, VeilidConfigBlockStore, VeilidConfigProtectedStore,
-    VeilidConfigTableStore,
-    VeilidUpdate::{self},
-    api_startup,
+    VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig, VeilidConfigBlockStore,
+    VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate, api_startup,
 };
 
-/// Lazily-initialised singleton Veilid API handle.
+use crate::NETWORK_STATUS;
+
 static VEILID_API: tokio::sync::OnceCell<VeilidAPI> = tokio::sync::OnceCell::const_new();
-/// Channel sender for Veilid update callbacks.
 static UPDATE_SENDER: OnceLock<mpsc::Sender<VeilidUpdate>> = OnceLock::new();
 
-/// Builds platform-specific Veilid config with appropriate storage directories.
-///
-/// - **WASM**: uses a relative `.veilid` path (browser storage).
-/// - **iOS/Android**: `$HOME/Documents/.veilid`.
-/// - **Desktop**: platform-conventional app-data path (e.g. `~/Library/Application Support/`).
 fn create_config() -> VeilidConfig {
-    // WASM: all paths are relative; Veilid's WASM layer handles them.
     #[cfg(target_arch = "wasm32")]
     let base_dir = ".veilid".to_string();
-    // Native: resolve a platform-appropriate base directory.
     #[cfg(not(target_arch = "wasm32"))]
     let base_dir = {
-        // Mobile: store under Documents for sandbox compatibility.
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             env::var("HOME")
                 .map(|h| format!("{}/Documents/.veilid", h))
                 .unwrap_or_else(|_| "./.veilid".to_string())
         }
-        // Desktop: prefer APPDATA (Windows) → XDG_DATA_HOME (Linux) → HOME/Library (macOS) → fallback.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             let project_name = "com.oo";
             env::var("APPDATA").map_or_else(
                 |_| {
-                    // Linux: use XDG_DATA_HOME or ~/.local/share
                     env::var("XDG_DATA_HOME").map_or_else(
                         |_| {
                             env::var("HOME").map_or_else(
@@ -55,9 +41,7 @@ fn create_config() -> VeilidConfig {
                                 |home| {
                                     #[cfg(target_os = "macos")]
                                     {
-                                        format!(
-                                            "{home}/Library/Application Support/{project_name}/.veilid",
-                                        )
+                                        format!("{home}/Library/Application Support/{project_name}/.veilid")
                                     }
                                     #[cfg(not(target_os = "macos"))]
                                     {
@@ -94,14 +78,12 @@ fn create_config() -> VeilidConfig {
     }
 }
 
-/// Forwards Veilid updates to the processing task via the mpsc channel.
 fn update_callback(update: VeilidUpdate) {
     if let Some(sender) = UPDATE_SENDER.get() {
         let _ = sender.try_send(update);
     }
 }
 
-/// Drains the update channel, processing DHT value changes and logging in debug.
 async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
     while let Some(update) = receiver.recv().await {
         match update {
@@ -116,30 +98,47 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
                     msg.bps_down
                 );
             }
-            VeilidUpdate::ValueChange(change) => {
-                // DHT value changed on a watched record — trigger re-sync
+            VeilidUpdate::Attachment(attachment) => {
+                *NETWORK_STATUS.write() = crate::helpers::network::NetworkStatus::from_attachment(&attachment);
+
+                if attachment.state.is_attached() && attachment.public_internet_ready {
+                    dioxus::prelude::spawn(async {
+                        let queue = crate::veilid::sync_queue::get_sync_queue().await;
+                        queue.process_queue().await;
+                    });
+                }
+
                 #[cfg(debug_assertions)]
-                info!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
-                let _ = change; // consumed by sync layer when wired
+                info!(
+                    "Veilid attachment: state={:?}, public_ready={}, local_ready={}",
+                    attachment.state, attachment.public_internet_ready, attachment.local_network_ready
+                );
             }
+        VeilidUpdate::ValueChange(change) => {
+            #[cfg(debug_assertions)]
+            info!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
+
+            let change = (*change).clone();
+            dioxus::prelude::spawn(async {
+                Box::pin(crate::veilid::dht_watcher::handle_dht_change(change)).await;
+            });
+        }
             _ => {}
         }
     }
 }
 
-/// Returns the lazily-initialized Veilid API, starting the node on first call.
-///
-/// On native targets the startup runs in a `tokio::spawn` to avoid blocking
-/// the Dioxus event loop; on WASM it runs inline via `dioxus::prelude::spawn`.
 pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
     VEILID_API
         .get_or_try_init(|| async {
             let (sender, receiver) = mpsc::channel(100);
             UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
+            
             #[cfg(target_arch = "wasm32")]
             dioxus::prelude::spawn(process_updates(receiver));
             #[cfg(not(target_arch = "wasm32"))]
             tokio::spawn(process_updates(receiver));
+            
             #[cfg(not(target_arch = "wasm32"))]
             let api = tokio::task::spawn(async move {
                 let api = api_startup(Arc::new(update_callback), create_config()).await?;
@@ -159,7 +158,6 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
         .await
 }
 
-/// Gracefully shuts down the Veilid node if it was started.
 pub async fn veilid_shutdown() -> VeilidAPIResult<()> {
     if let Some(api) = VEILID_API.get() {
         api.clone().shutdown().await;

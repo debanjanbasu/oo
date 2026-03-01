@@ -12,7 +12,7 @@ use dioxus::prelude::*;
 pub fn Account() -> Element {
     let user = USER.read();
     let Some(user) = user.as_ref() else {
-        return rsx! {};
+        return None;
     };
     let username = user.username();
     let dht_key = user.dht_key();
