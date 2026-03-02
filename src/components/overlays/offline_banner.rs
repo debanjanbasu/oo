@@ -5,11 +5,7 @@
 use crate::{helpers::sync_status::SYNC_STATUS, NETWORK_STATUS};
 use dioxus::prelude::*;
 
-static SHOW_SYNC_MODAL: GlobalSignal<bool> = Signal::global(|| false);
-
-pub fn show_sync_modal() {
-    *SHOW_SYNC_MODAL.write() = true;
-}
+use super::show_sync_modal;
 
 #[component]
 pub fn OfflineBanner() -> Element {
@@ -80,5 +76,5 @@ pub fn OfflineBanner() -> Element {
         };
     }
 
-    rsx! {}
+    rsx! { div {} }
 }

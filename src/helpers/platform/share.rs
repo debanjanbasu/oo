@@ -3,7 +3,7 @@
 #[cfg(target_arch = "wasm32")]
 use {
     js_sys::{Array, Reflect, Uint8Array},
-    wasm_bindgen::JsCast,
+    wasm_bindgen::{JsCast, UnwrapThrowExt},
     wasm_bindgen_futures::JsFuture,
     web_sys::{Blob, BlobPropertyBag, FilePropertyBag, ShareData, Url},
 };
@@ -98,10 +98,17 @@ fn download_blob(blob: &Blob, filename: &str, window: &web_sys::Window) {
         let _ = anchor.set_attribute("href", &url);
         let _ = anchor.set_attribute("download", filename);
         anchor.click();
-        gloo_timers::callback::Timeout::new(100, move || {
-            let _ = Url::revoke_object_url(&url);
-        })
-        .forget();
+        let url_clone = url.clone();
+        let closure = wasm_bindgen::closure::Closure::once(move || {
+            let _ = Url::revoke_object_url(&url_clone);
+        });
+        let _ = web_sys::window()
+            .expect_throw("no global window")
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                closure.as_ref().unchecked_ref(),
+                100,
+            );
+        closure.forget();
     } else {
         let _ = Url::revoke_object_url(&url);
     }

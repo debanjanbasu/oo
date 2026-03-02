@@ -63,7 +63,6 @@ getrandom_03 = { package = "getrandom", version = "0.3", features = [
     "wasm_js",
 ] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
-gloo-timers = { version = "0.3", features = ["futures"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
@@ -100,6 +99,10 @@ expect_used = "deny"
 panic = "deny"
 string_slice = "deny"
 volatile_composites = "allow"
+# Client-only Dioxus app: futures run on single-threaded runtime, Send not required
+future_not_send = "allow"
+# Veilid's internal types produce large futures (36+ KB); Box::pin everywhere is impractical
+large_futures = "allow"
 
 [features]
 default = ["mobile"]

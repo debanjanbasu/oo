@@ -8,9 +8,10 @@ use veilid_core::RecordKey;
 use crate::{
     components::shared::CenteredPage,
     helpers::{
-        async_utils::sleep_ms,
+        async_utils::{now_epoch_millis, sleep_ms},
         automerge::reconcile_to_automerge,
         qr_scanner,
+        sync_status::queue_or_sync,
         timing::get_timer,
         totp::{parse_totp_uri, TotpToken},
     },
@@ -30,44 +31,50 @@ pub fn Totp() -> Element {
     let mut error_message = use_signal(|| None::<String>);
     let mut tokens = use_signal(Vec::new);
 
-    // Load tokens when component mount
+    // Only re-fetch tokens when identity-relevant fields change.
+    let totp_identity = use_memo(move || {
+        USER.read()
+            .as_ref()
+            .map(|u| (u.username().to_string(), u.keypair.clone(), u.dht_key().to_string()))
+    });
+
+    // Load tokens when component mounts or identity changes.
     use_resource(move || async move {
-        if let Some(user) = USER.read().as_ref() {
-            let username = user.username().to_string();
+        let Some((username, keypair, dht_key_str)) = totp_identity() else {
+            return;
+        };
 
-            match TotpTokenList::load(&username).await {
-                Ok(mut token_list) => {
-                    // Try to sync from DHT
-                    if user.keypair.is_some()
-                        && !user.dht_key().is_empty()
-                        && let Ok(dht_key) = RecordKey::from_str(user.dht_key())
-                        && let Some(secret) = user::dht_secret_for_username(&username).await
-                        && let Ok(remote_tokens) = TotpTokenList::load_from_dht(dht_key, &secret).await
-                    {
-                        token_list.merge(&remote_tokens);
-                    }
-
-                    let token_data = token_list
-                        .tokens
-                        .into_iter()
-                        .map(|token| {
-                            let code = generate_code(&token).unwrap_or_else(|_| "ERROR".to_string());
-                            let seconds_remaining = get_seconds_remaining(&token).unwrap_or(30);
-                            (token, code, seconds_remaining)
-                        });
-
-                    tokens.set(token_data.collect());
+        match TotpTokenList::load(&username).await {
+            Ok(mut token_list) => {
+                // Try to sync from DHT
+                if keypair.is_some()
+                    && !dht_key_str.is_empty()
+                    && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
+                    && let Some(secret) = user::dht_secret_for_username(&username).await
+                    && let Ok(remote_tokens) = TotpTokenList::load_from_dht(dht_key, &secret).await
+                {
+                    token_list.merge(&remote_tokens);
                 }
-                Err(e) => {
-                    error_message.set(Some(format!("Failed to load tokens: {e}")));
-                }
+
+                let token_data = token_list
+                    .tokens
+                    .into_iter()
+                    .map(|token| {
+                        let (code, seconds_remaining) = generate_code_and_remaining(&token);
+                        (token, code, seconds_remaining)
+                    });
+
+                tokens.set(token_data.collect());
+            }
+            Err(e) => {
+                error_message.set(Some(format!("Failed to load tokens: {e}")));
             }
         }
     });
 
 // Update codes using adaptive timing system
 use_future(move || async move {
-    let timer = get_timer("totp", std::time::Duration::from_secs(30)).await;
+    let timer = get_timer("totp", 30_000).await;
     
     loop {
         if tokens.read().is_empty() {
@@ -77,34 +84,25 @@ use_future(move || async move {
             continue;
         }
 
-        let current_tokens = tokens.read().clone();
-        let mut updated_tokens = Vec::with_capacity(current_tokens.len());
-        let mut needs_update = false;
+        let mut t = tokens.write();
         let mut min_seconds_remaining = u64::MAX;
 
-        for (token, code, seconds_remaining) in current_tokens {
-            let new_seconds_remaining = get_seconds_remaining(&token).unwrap_or(30);
-            
+        for (token, code, seconds_remaining) in t.iter_mut() {
+            let new_seconds_remaining = get_seconds_remaining(token);
+
             // Track the minimum time until any token expires
             min_seconds_remaining = min_seconds_remaining.min(new_seconds_remaining);
 
-            let new_code = if new_seconds_remaining > seconds_remaining || code == "ERROR" {
-                needs_update = true;
-                generate_code(&token).unwrap_or_else(|_| "ERROR".to_string())
-            } else {
-                code
-            };
-
-            updated_tokens.push((token, new_code, new_seconds_remaining));
+            if new_seconds_remaining > *seconds_remaining || code == "ERROR" {
+                *code = generate_code(token).unwrap_or_else(|_| "ERROR".to_string());
+            }
+            *seconds_remaining = new_seconds_remaining;
         }
-
-        if needs_update {
-            tokens.set(updated_tokens);
-        }
+        drop(t);
 
         // Register the next update time with the adaptive timer
         if min_seconds_remaining != u64::MAX {
-            let next_update = std::time::Instant::now() + std::time::Duration::from_secs(min_seconds_remaining);
+            let next_update = now_epoch_millis() + min_seconds_remaining * 1000;
             timer.register_event(next_update).await;
         }
         
@@ -279,8 +277,7 @@ async fn add_token(uri: &str) -> Result<(), String> {
         parsed.algorithm,
         parsed.digits.try_into().unwrap_or(6),
         parsed.period.try_into().unwrap_or(30),
-    )
-    .map_err(|e| format!("Failed to create token: {e}"))?;
+    );
 
     let user = USER
         .read()
@@ -309,7 +306,7 @@ async fn add_token(uri: &str) -> Result<(), String> {
 async fn queue_or_sync_totp(username: &str, token_list: &TotpTokenList) {
     let username = username.to_string();
     let token_list = token_list.clone();
-    crate::helpers::sync_status::queue_or_sync(
+    queue_or_sync(
         || do_sync_totp(&username, &token_list),
         || enqueue_totp_op(&username, &token_list),
     )
@@ -374,10 +371,16 @@ fn to_totp_token(token: &TotpTokenData) -> TotpToken {
     }
 }
 
+fn generate_code_and_remaining(token: &TotpTokenData) -> (String, u64) {
+    to_totp_token(token)
+        .generate_code_and_remaining()
+        .unwrap_or_else(|_| ("ERROR".to_string(), 30))
+}
+
 fn generate_code(token: &TotpTokenData) -> anyhow::Result<String> {
     to_totp_token(token).generate_current()
 }
 
-fn get_seconds_remaining(token: &TotpTokenData) -> anyhow::Result<u64> {
+fn get_seconds_remaining(token: &TotpTokenData) -> u64 {
     to_totp_token(token).seconds_remaining()
 }

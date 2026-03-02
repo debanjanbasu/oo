@@ -48,7 +48,7 @@ where
     match result {
         Ok(Ok(t)) => Ok(t),
         Ok(Err(e)) => Err(e),
-        Err(e) => Err(anyhow::anyhow!("{}", e)),
+        Err(e) => Err(anyhow::anyhow!("{e}")),
     }
 }
 

@@ -5054,7 +5054,6 @@ dependencies = [
  "dioxus",
  "getrandom 0.3.4",
  "getrandom 0.4.1",
- "gloo-timers 0.3.0",
  "js-sys",
  "manganis",
  "qrcode",

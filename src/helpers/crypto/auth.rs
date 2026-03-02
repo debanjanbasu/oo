@@ -36,8 +36,7 @@ pub async fn admit_user(user: User) {
         let status = NETWORK_STATUS.read();
         if status.is_attached && status.public_internet_ready {
             spawn(async {
-                let queue = get_sync_queue().await;
-                queue.process_queue().await;
+                get_sync_queue().await.notify_enqueue();
             });
         }
     } else {

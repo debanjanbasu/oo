@@ -3,9 +3,10 @@
 
 use crate::{
     components::{ErrorToast, OfflineBanner, SyncStatusModal, SyncToast},
+    models::app_state::AppState,
     router::nav_item::NavItemData,
     router::Route,
-    APP_STATE, USER,
+    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, USER,
 };
 use dioxus::prelude::*;
 
@@ -38,26 +39,25 @@ fn displace_item(from_label: &str, to_label: &str) {
     if from_label == to_label {
         return;
     }
-    let mut state = APP_STATE.write();
-    let Some(from) = state
-        .nav_bar_items
-        .iter()
-        .position(|i| i.label == from_label)
-    else {
+    let mut items = NAV_BAR_ITEMS.write();
+    let Some(from) = items.iter().position(|i| i.label == from_label) else {
         return;
     };
-    let Some(to) = state.nav_bar_items.iter().position(|i| i.label == to_label) else {
+    let Some(to) = items.iter().position(|i| i.label == to_label) else {
         return;
     };
-    let item = state.nav_bar_items.remove(from);
-    state.nav_bar_items.insert(to, item);
+    let item = items.remove(from);
+    items.insert(to, item);
 }
 
 /// Persists current nav order to storage.
 fn persist_nav_order() {
-    let username = USER.read().as_ref().map(|u| u.username().to_string());
+    let username = USER.peek().as_ref().map(|u| u.username().to_string());
     if let Some(username) = username {
-        let state = APP_STATE.read().clone();
+        let state = AppState {
+            nav_bar_items: NAV_BAR_ITEMS.peek().clone(),
+            last_active_route: LAST_ACTIVE_ROUTE.peek().clone(),
+        };
         state.enqueue_persist(username);
     }
 }
@@ -72,6 +72,8 @@ fn NavItem(
 ) -> Element {
     // Track touch origin for drag-threshold detection (preserves tap-to-navigate).
     let mut touch_start = use_signal(|| None::<(f64, f64)>);
+    // Cached dock dimensions set at touch-start to avoid reading NAV_BAR_ITEMS at ~60 fps.
+    let mut cached_dock_info = use_signal(|| (0usize, 0usize));
 
     rsx! {
         div {
@@ -108,6 +110,9 @@ fn NavItem(
                         touch_start.set(Some((t.client_coordinates().x, t.client_coordinates().y)));
                     }
                     dragging.set(data);
+                    let items_len = NAV_BAR_ITEMS.peek().len();
+                    let dock_len = items_len.min(DOCK_ITEMS_COUNT);
+                    cached_dock_info.set((dock_len, dock_len + usize::from(items_len > DOCK_ITEMS_COUNT)));
                 }
             },
             ontouchmove: move |e: TouchEvent| {
@@ -124,9 +129,7 @@ fn NavItem(
 
                 // Slot-based hit-testing against cached dock rect
                 let Some(rect) = *dock_rect.read() else { return };
-                let state = APP_STATE.read();
-                let dock_len = state.nav_bar_items.len().min(DOCK_ITEMS_COUNT);
-                let total = dock_len + usize::from(state.nav_bar_items.len() > DOCK_ITEMS_COUNT);
+                let (dock_len, total) = *cached_dock_info.peek();
                 let (coord, size) = if rect.w > rect.h {
                     (x - rect.x, rect.w)
                 } else {
@@ -135,8 +138,7 @@ fn NavItem(
                 if coord < 0.0 || coord > size { return; }
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
                 let slot = (coord / (size / total as f64)) as usize;
-                let target = state.nav_bar_items.get(slot.min(dock_len.saturating_sub(1))).map(|t| t.label);
-                drop(state);
+                let target = NAV_BAR_ITEMS.peek().get(slot.min(dock_len.saturating_sub(1))).map(|t| t.label);
                 if let Some(label) = target {
                     displace_item(dragging.read().label, label);
                 }
@@ -180,19 +182,21 @@ pub fn NavLayout() -> Element {
     let current_route: Route = use_route();
     use_effect(move || {
         let path = current_route.to_string();
-        let username = USER.read().as_ref().map(|u| u.username().to_string());
-        let mut state = APP_STATE.write();
-        if state.last_active_route == path {
+        if *LAST_ACTIVE_ROUTE.peek() == path {
             return;
         }
-        state.last_active_route = path;
-        drop(state);
+        *LAST_ACTIVE_ROUTE.write() = path;
+        let username = USER.peek().as_ref().map(|u| u.username().to_string());
         if let Some(username) = username {
-            APP_STATE.read().clone().enqueue_persist(username);
+            let state = AppState {
+                nav_bar_items: NAV_BAR_ITEMS.peek().clone(),
+                last_active_route: LAST_ACTIVE_ROUTE.peek().clone(),
+            };
+            state.enqueue_persist(username);
         }
     });
 
-    let nav_bar_items = &APP_STATE.read().nav_bar_items;
+    let nav_bar_items = &*NAV_BAR_ITEMS.read();
     let (dock_items, more_items) = split_nav_items(nav_bar_items);
     let has_more = !more_items.is_empty();
 

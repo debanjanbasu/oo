@@ -1,26 +1,23 @@
 //! Sync queue for managing offline-first synchronization operations.
 //!
-//! Processes pending operations from TableDB with retry logic and exponential backoff.
+//! Processes pending operations from `TableDB` with retry logic and exponential backoff.
 //! Failed operations after max retries move to dead-letter queue.
 
 use std::{
     str::FromStr,
     sync::atomic::{AtomicBool, Ordering},
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::anyhow;
 use dioxus::logger::tracing::{info, warn};
-#[cfg(target_arch = "wasm32")]
-use gloo_timers::future::TimeoutFuture;
-use tokio::sync::OnceCell;
-use veilid_core::RecordKey;
+use tokio::sync::{Notify, OnceCell};
+use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
     helpers::{
         automerge::from_automerge,
-        sync_status::{refresh_sync_status, set_last_sync, set_sync_in_progress},
+        sync_status::{refresh_sync_status, set_sync_in_progress},
     },
     models::{
         pending_operation::{OpType, PendingOperation},
@@ -28,24 +25,47 @@ use crate::{
         totp::TotpTokenList,
         user,
     },
-    veilid::{dht_sync, pending_ops::{self, max_retries}, task_orchestrator::{get_task_orchestrator}, sync_task::SyncTask},
+    veilid::{dht_sync, pending_ops},
 };
 
 const BATCH_SIZE: usize = 10;
 
-fn backoff_duration(retry_count: u8) -> Duration {
-    Duration::from_secs(2u64.pow(retry_count as u32).min(300))
+/// Resolves the DHT context needed for sync operations.
+async fn resolve_dht_context(username: &str) -> anyhow::Result<(user::User, RecordKey, SharedSecret, veilid_core::KeyPair)> {
+    let loaded_user = user::load_user(username).await?
+        .ok_or_else(|| anyhow!("User not found: {username}"))?;
+
+    if loaded_user.dht_key().is_empty() {
+        return Err(anyhow!("User has no DHT key"));
+    }
+
+    let key = RecordKey::from_str(loaded_user.dht_key())
+        .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
+
+    let secret = user::dht_secret_for_username(username).await
+        .ok_or_else(|| anyhow!("No DHT secret available"))?;
+
+    let session = user::get_session_crypto(username);
+    let keypair = session
+        .as_ref()
+        .map(|ctx| ctx.keypair.clone())
+        .or_else(|| loaded_user.keypair.clone())
+        .ok_or_else(|| anyhow!("No keypair available"))?;
+
+    Ok((loaded_user, key, secret, keypair))
 }
 
 #[derive(Debug, Clone)]
 pub struct SyncQueue {
     is_processing: Arc<AtomicBool>,
+    notify: Arc<Notify>,
 }
 
 impl SyncQueue {
     pub fn new() -> Self {
         Self {
             is_processing: Arc::new(AtomicBool::new(false)),
+            notify: Arc::new(Notify::new()),
         }
     }
 
@@ -57,35 +77,67 @@ impl SyncQueue {
         set_sync_in_progress(true);
         refresh_sync_status().await;
 
-        // Schedule all pending operations as individual tasks
-        let ops = match pending_ops::peek_batch(BATCH_SIZE).await {
-            Ok(o) => o,
-            Err(e) => {
-                warn!("Failed to peek pending operations: {e}");
-                self.is_processing.store(false, Ordering::SeqCst);
-                set_sync_in_progress(false);
-                refresh_sync_status().await;
-                return;
+        loop {
+            let ops = match pending_ops::peek_batch(BATCH_SIZE).await {
+                Ok(o) if o.is_empty() => break,
+                Ok(o) => o,
+                Err(e) => {
+                    warn!("Failed to peek pending operations: {e}");
+                    break;
+                }
+            };
+
+            let mut any_succeeded = false;
+            for op in ops {
+                match self.execute_operation(&op).await {
+                    Ok(()) => {
+                        any_succeeded = true;
+                        let _ = pending_ops::remove(op.id).await;
+                        info!("Sync operation completed: {:?} for {}", op.op_type, op.username);
+                    }
+                    Err(e) => {
+                        warn!("Sync operation failed: {e}");
+                        let _ = pending_ops::mark_failed(op.id, &e.to_string()).await;
+                    }
+                }
             }
-        };
 
-        if ops.is_empty() {
-            self.is_processing.store(false, Ordering::SeqCst);
-            set_sync_in_progress(false);
-            refresh_sync_status().await;
-            return;
-        }
-
-        let orchestrator = get_task_orchestrator().await;
-        
-        for op in ops {
-            let sync_task = SyncTask::new(op.clone(), self.clone());
-            let _task_id = orchestrator.schedule_task(sync_task).await;
+            if !any_succeeded {
+                break;
+            }
         }
 
         self.is_processing.store(false, Ordering::SeqCst);
         set_sync_in_progress(false);
         refresh_sync_status().await;
+    }
+
+    /// Wake the background processor to drain pending operations.
+    pub fn notify_enqueue(&self) {
+        self.notify.notify_one();
+    }
+
+    /// Spawn a background task that waits for notifications and processes the queue.
+    pub fn start_background_processor(&self) {
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        if STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let queue = self.clone();
+        #[cfg(target_arch = "wasm32")]
+        dioxus::prelude::spawn(async move {
+            loop {
+                queue.notify.notified().await;
+                queue.process_queue().await;
+            }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        tokio::spawn(async move {
+            loop {
+                queue.notify.notified().await;
+                queue.process_queue().await;
+            }
+        });
     }
 
     pub async fn execute_operation(&self, op: &PendingOperation) -> anyhow::Result<()> {
@@ -100,59 +152,17 @@ impl SyncQueue {
 
     async fn sync_profile(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let _profile: SyncProfile = from_automerge(&op.payload)?;
-
-        let user = user::load_user(&op.username).await?
-            .ok_or_else(|| anyhow!("User not found: {}", op.username))?;
-
-        if user.dht_key().is_empty() {
-            return Err(anyhow!("User has no DHT key"));
-        }
-
-        let key = RecordKey::from_str(user.dht_key())
-            .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
-
-        let secret = user::dht_secret_for_username(&op.username).await
-            .ok_or_else(|| anyhow!("No DHT secret available"))?;
-
-        let session = user::get_session_crypto(&op.username);
-        let keypair = session
-            .as_ref()
-            .map(|ctx| ctx.keypair.clone())
-            .or_else(|| user.keypair.clone())
-            .ok_or_else(|| anyhow!("No keypair available"))?;
-
+        let (user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
         let mut sync_user = user.clone();
         sync_user.keypair = Some(keypair);
-
         dht_sync::sync_profile(key, &sync_user, &secret).await
     }
 
     async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let _security: SyncSecurity = from_automerge(&op.payload)?;
-
-        let user = user::load_user(&op.username).await?
-            .ok_or_else(|| anyhow!("User not found: {}", op.username))?;
-
-        if user.dht_key().is_empty() {
-            return Err(anyhow!("User has no DHT key"));
-        }
-
-        let key = RecordKey::from_str(user.dht_key())
-            .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
-
-        let secret = user::dht_secret_for_username(&op.username).await
-            .ok_or_else(|| anyhow!("No DHT secret available"))?;
-
-        let session = user::get_session_crypto(&op.username);
-        let keypair = session
-            .as_ref()
-            .map(|ctx| ctx.keypair.clone())
-            .or_else(|| user.keypair.clone())
-            .ok_or_else(|| anyhow!("No keypair available"))?;
-
+        let (user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
         let mut sync_user = user.clone();
         sync_user.keypair = Some(keypair);
-
         dht_sync::sync_security(key, &sync_user, &secret).await
     }
 
@@ -177,27 +187,7 @@ impl SyncQueue {
 
     async fn sync_totp(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let _tokens: TotpTokenList = from_automerge(&op.payload)?;
-
-        let user = user::load_user(&op.username).await?
-            .ok_or_else(|| anyhow!("User not found: {}", op.username))?;
-
-        if user.dht_key().is_empty() {
-            return Err(anyhow!("User has no DHT key"));
-        }
-
-        let key = RecordKey::from_str(user.dht_key())
-            .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
-
-        let secret = user::dht_secret_for_username(&op.username).await
-            .ok_or_else(|| anyhow!("No DHT secret available"))?;
-
-        let session = user::get_session_crypto(&op.username);
-        let keypair = session
-            .as_ref()
-            .map(|ctx| ctx.keypair.clone())
-            .or_else(|| user.keypair.clone())
-            .ok_or_else(|| anyhow!("No keypair available"))?;
-
+        let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
         let token_list = TotpTokenList::load(&op.username).await?;
         token_list.sync_to_dht(key, keypair, &secret).await
     }

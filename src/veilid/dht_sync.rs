@@ -17,7 +17,7 @@ use crate::{
         sync::{SyncAppState, SyncProfile, SyncSecurity},
         user::User,
     },
-    veilid::{dht_store, sync_manager},
+    veilid::{dht_store, sync_manager, table_store},
 };
 use anyhow::{Context, Result};
 use veilid_core::{DHTSchema, RecordKey, SharedSecret};
@@ -29,7 +29,7 @@ const SUBKEY_SECURITY: u32 = 1;
 const SUBKEY_APP_STATE: u32 = 2;
 const SUBKEY_KEYPAIR: u32 = 3;
 
-const IDENTITY_SUBKEY_COUNT: u16 = 4;
+const IDENTITY_SUBKEY_COUNT: u16 = 5;
 
 /// Creates a new DFLT(4) identity DHT record and writes initial data.
 pub async fn create_identity_record(
@@ -117,8 +117,7 @@ async fn write_profile(key: RecordKey, user: &User, secret: &SharedSecret) -> Re
     };
 
     let existing = dht_store::load_opt(key.clone(), SUBKEY_PROFILE, secret, false)
-        .await?
-        .map(|v| v);
+        .await?;
 
     let bytes = reconcile_to_automerge(existing.as_deref(), &profile)?;
     dht_store::store(key, SUBKEY_PROFILE, &bytes, secret).await
@@ -131,8 +130,7 @@ async fn write_security(key: RecordKey, user: &User, secret: &SharedSecret) -> R
     };
 
     let existing = dht_store::load_opt(key.clone(), SUBKEY_SECURITY, secret, false)
-        .await?
-        .map(|v| v);
+        .await?;
 
     let bytes = reconcile_to_automerge(existing.as_deref(), &security)?;
     dht_store::store(key, SUBKEY_SECURITY, &bytes, secret).await
@@ -148,8 +146,7 @@ async fn write_app_state(key: RecordKey, app_state: &AppState, secret: &SharedSe
     };
 
     let existing = dht_store::load_opt(key.clone(), SUBKEY_APP_STATE, secret, false)
-        .await?
-        .map(|v| v);
+        .await?;
 
     let bytes = reconcile_to_automerge(existing.as_deref(), &sync_state)?;
     dht_store::store(key, SUBKEY_APP_STATE, &bytes, secret).await
@@ -179,7 +176,7 @@ pub async fn create_directory_entry(username: &str, identity_key: &RecordKey) ->
     dht_store::store_unencrypted(dir_key.clone(), 0, &value).await?;
     dht_store::close_record(dir_key.clone()).await?;
 
-    crate::veilid::table_store::store(
+    table_store::store(
         DIR_TABLE,
         DIR_TABLE_COLS,
         0,

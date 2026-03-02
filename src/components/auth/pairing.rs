@@ -39,6 +39,7 @@ pub fn Pairing() -> Element {
     let mut payload_input = use_signal(String::new);
     let mut pin_input = use_signal(String::new);
     let mut password_input = use_signal(String::new);
+    let mut scan_error = use_signal(|| None::<String>);
     let can_scan = qr_scanner::can_scan();
     let can_upload = qr_scanner::can_decode_image_file();
 
@@ -95,17 +96,20 @@ pub fn Pairing() -> Element {
         }
     });
 
-    // Countdown timer — ticks every second while QR is active, clears on expiry.
-    use_effect(move || {
-        if remaining_secs() > 0 {
-            spawn(async move {
-                sleep_ms(1000).await;
-                let secs = remaining_secs().saturating_sub(1);
-                remaining_secs.set(secs);
-                if secs == 0 {
-                    share_data.set(None);
-                }
-            });
+    // Countdown timer — restarts when generation changes, exits when done.
+    use_future(move || async move {
+        let _gen = generation();
+        if remaining_secs() == 0 {
+            return;
+        }
+        loop {
+            sleep_ms(1000).await;
+            let secs = remaining_secs().saturating_sub(1);
+            remaining_secs.set(secs);
+            if secs == 0 {
+                share_data.set(None);
+                return;
+            }
         }
     });
 
@@ -231,30 +235,35 @@ pub fn Pairing() -> Element {
                         }
                     }
                 } else {
-                    div { class: "join w-full",
+                    div {
+                        class: if scan_error.read().is_some() { "join w-full validator-error" } else { "join w-full" },
                         input {
                             r#type: "text",
                             class: "input input-sm validator join-item w-full",
                             placeholder: "Pairing data or oo:// link",
                             required: true,
                             value: payload_input,
-                            oninput: move |ev| payload_input.set(ev.value()),
+                            oninput: move |ev| {
+                                scan_error.set(None);
+                                payload_input.set(ev.value());
+                            },
                         }
                         if can_scan {
                             button {
                                 class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Scan QR from camera",
                                 onclick: move |_| async move {
+                                    scan_error.set(None);
                                     let result = qr_scanner::scan_async().await;
                                     if result.is_empty() {
-                                        Err(anyhow::anyhow!("No QR code detected"))?;
+                                        scan_error.set(Some("No QR code detected".to_string()));
+                                        return;
                                     }
                                     payload_input.set(
                                         parse_pairing_url(&result)
                                             .map(String::from)
                                             .unwrap_or(result),
                                     );
-                                    Ok(())
                                 },
                                 span {
                                     class: "icon-[heroicons--qr-code] size-5",
@@ -267,16 +276,17 @@ pub fn Pairing() -> Element {
                                 class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Upload QR image",
                                 onclick: move |_| async move {
+                                    scan_error.set(None);
                                     let result = qr_scanner::decode_image_file().await;
                                     if result.is_empty() {
-                                        Err(anyhow::anyhow!("No QR code found in the selected image"))?;
+                                        scan_error.set(Some("No QR code found in the selected image".to_string()));
+                                        return;
                                     }
                                     payload_input.set(
                                         parse_pairing_url(&result)
                                             .map(String::from)
                                             .unwrap_or(result),
                                     );
-                                    Ok(())
                                 },
                                 span {
                                     class: "icon-[line-md--image-twotone] size-5",
@@ -285,15 +295,19 @@ pub fn Pairing() -> Element {
                             }
                         }
                     }
-                    p { class: "validator-hint",
-                        if can_scan && can_upload {
-                            "Paste a link, scan from camera, or upload a QR image"
-                        } else if can_scan {
-                            "Paste a link or scan from camera"
-                        } else if can_upload {
-                            "Paste a link or upload a QR image"
-                        } else {
-                            "Paste a pairing link from your other device"
+                    if let Some(err) = scan_error() {
+                        div { class: "text-error text-xs", "aria-live": "polite", "{err}" }
+                    } else {
+                        p { class: "validator-hint",
+                            if can_scan && can_upload {
+                                "Paste a link, scan from camera, or upload a QR image"
+                            } else if can_scan {
+                                "Paste a link or scan from camera"
+                            } else if can_upload {
+                                "Paste a link or upload a QR image"
+                            } else {
+                                "Paste a pairing link from your other device"
+                            }
                         }
                     }
                     div {

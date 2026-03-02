@@ -1,17 +1,35 @@
 //! Thin wrappers around Veilid's `TableDB` for key-value persistence.
 //! All values are zstd-compressed transparently on write and decompressed on read.
 
+use std::collections::HashMap;
 use crate::veilid::{compression::compress_force, compression::decompress};
 use crate::veilid::veilid_core::get_veilid_api;
 use anyhow::{Context, Result};
+use tokio::sync::RwLock;
 use veilid_core::TableDB;
 
+static TABLE_CACHE: tokio::sync::OnceCell<RwLock<HashMap<String, TableDB>>> =
+    tokio::sync::OnceCell::const_new();
+
+async fn table_cache() -> &'static RwLock<HashMap<String, TableDB>> {
+    TABLE_CACHE
+        .get_or_init(|| async { RwLock::new(HashMap::new()) })
+        .await
+}
+
 async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
+    let cache = table_cache().await;
+    if let Some(db) = cache.read().await.get(table_name) {
+        return Ok(db.clone());
+    }
     let api = get_veilid_api().await?;
-    api.table_store()?
+    let db = api
+        .table_store()?
         .open(table_name, column_count)
         .await
-        .context("failed to open table")
+        .context("failed to open table")?;
+    cache.write().await.insert(table_name.to_string(), db.clone());
+    Ok(db)
 }
 
 /// Writes `value` under `key`, zstd-compressed, in the specified table and column.

@@ -13,7 +13,15 @@ use veilid_core::{
     VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate, api_startup,
 };
 
-use crate::NETWORK_STATUS;
+use crate::{
+    helpers::network::NetworkStatus as AppNetworkStatus,
+    veilid::{
+        dht_watcher,
+        sync_queue,
+        task_orchestrator::{self, NetworkStatus as OrchestratorNetworkStatus},
+    },
+    NETWORK_STATUS,
+};
 
 static VEILID_API: tokio::sync::OnceCell<VeilidAPI> = tokio::sync::OnceCell::const_new();
 static UPDATE_SENDER: OnceLock<mpsc::Sender<VeilidUpdate>> = OnceLock::new();
@@ -99,13 +107,25 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
                 );
             }
             VeilidUpdate::Attachment(attachment) => {
-                *NETWORK_STATUS.write() = crate::helpers::network::NetworkStatus::from_attachment(&attachment);
+                *NETWORK_STATUS.write() = AppNetworkStatus::from_attachment(&attachment);
+
+                // Update task orchestrator system state
+                {
+                    let net_status = if attachment.state.is_attached() && attachment.public_internet_ready {
+                        OrchestratorNetworkStatus::Excellent
+                    } else if attachment.state.is_attached() {
+                        OrchestratorNetworkStatus::Poor
+                    } else {
+                        OrchestratorNetworkStatus::Offline
+                    };
+                    let orchestrator = task_orchestrator::get_task_orchestrator().await;
+                    let mut state = orchestrator.get_system_state();
+                    state.network_status = net_status;
+                    orchestrator.update_system_state(state);
+                }
 
                 if attachment.state.is_attached() && attachment.public_internet_ready {
-                    dioxus::prelude::spawn(async {
-                        let queue = crate::veilid::sync_queue::get_sync_queue().await;
-                        queue.process_queue().await;
-                    });
+                    sync_queue::get_sync_queue().await.notify_enqueue();
                 }
 
                 #[cfg(debug_assertions)]
@@ -120,7 +140,7 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
 
             let change = (*change).clone();
             dioxus::prelude::spawn(async {
-                Box::pin(crate::veilid::dht_watcher::handle_dht_change(change)).await;
+                Box::pin(dht_watcher::handle_dht_change(change)).await;
             });
         }
             _ => {}
@@ -153,6 +173,8 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
                 api.attach().await?;
                 api
             };
+            sync_queue::get_sync_queue().await.start_background_processor();
+
             Ok(api)
         })
         .await

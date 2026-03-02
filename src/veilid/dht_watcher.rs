@@ -1,4 +1,4 @@
-//! DHT ValueChange watcher for real-time pull synchronization.
+//! DHT `ValueChange` watcher for real-time pull synchronization.
 //!
 //! Listens for Veilid DHT value changes and pulls updated data from remote devices.
 
@@ -46,13 +46,10 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     #[cfg(debug_assertions)]
     info!("DHT value changed for user, pulling changes");
 
-    let secret = match user::dht_secret_for_username(&username).await {
-        Some(s) => s,
-        None => {
-            #[cfg(debug_assertions)]
-            info!("No DHT secret available for pull");
-            return;
-        }
+    let Some(secret) = user::dht_secret_for_username(&username).await else {
+        #[cfg(debug_assertions)]
+        info!("No DHT secret available for pull");
+        return;
     };
 
     let result = dht_sync::sync_from_dht(user_key.clone(), &secret).await;
@@ -76,29 +73,24 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
 }
 
 async fn pull_totp(username: &str, dht_key: RecordKey, secret: &SharedSecret) -> bool {
-    let remote_tokens = match TotpTokenList::load_from_dht(dht_key, secret).await {
-        Ok(t) => t,
-        Err(_) => return false,
+    let Ok(remote_tokens) = TotpTokenList::load_from_dht(dht_key, secret).await else {
+        return false;
     };
 
-    let mut local_tokens = match TotpTokenList::load(username).await {
-        Ok(t) => t,
-        Err(_) => return false,
+    let Ok(mut local_tokens) = TotpTokenList::load(username).await else {
+        return false;
     };
 
-    let original_len = local_tokens.tokens.len();
-    local_tokens.merge(&remote_tokens);
-
-    if local_tokens.tokens.len() != original_len {
-        if let Err(e) = local_tokens.save(username).await {
-            #[cfg(debug_assertions)]
-            info!("Failed to save merged TOTP tokens: {e}");
-            return false;
-        }
-        return true;
+    if !local_tokens.merge(&remote_tokens) {
+        return false;
     }
 
-    false
+    if let Err(e) = local_tokens.save(username).await {
+        #[cfg(debug_assertions)]
+        info!("Failed to save merged TOTP tokens: {e}");
+        return false;
+    }
+    true
 }
 
 async fn merge_and_notify(
@@ -112,16 +104,10 @@ async fn merge_and_notify(
         return false;
     };
 
-    let mut changed = false;
-
-    if user.dob_yyyymmdd() != profile.dob || user.terms_accepted() != profile.terms_accepted {
-        changed = true;
-    }
-
-    let pin_hash_str = String::from_utf8_lossy(&security.pin_hash).to_string();
-    if user.pin_hash() != pin_hash_str || user.biometrics_enabled() != security.biometrics_enabled {
-        changed = true;
-    }
+    let changed = user.dob_yyyymmdd() != profile.dob
+        || user.terms_accepted() != profile.terms_accepted
+        || user.pin_hash() != String::from_utf8_lossy(&security.pin_hash).as_ref()
+        || user.biometrics_enabled() != security.biometrics_enabled;
 
     drop(user_guard);
 

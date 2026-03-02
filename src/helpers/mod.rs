@@ -1,20 +1,19 @@
 //! Shared helper utilities: async primitives, crypto, validation, and serialization.
 
+// Top-level modules
 pub mod async_utils;
-pub mod auth;
-pub mod automerge;
-pub mod biometric;
 pub mod capnp;
-pub mod deep_link;
-pub mod encryption;
-pub mod execution_context;
-pub mod login_signup;
 pub mod network;
-pub mod pairing;
-pub mod post_register;
-pub mod qr;
-pub mod qr_scanner;
-pub mod share;
-pub mod sync_status;
-pub mod timing;
 pub mod totp;
+
+// Grouped modules
+mod crypto;
+mod platform;
+mod sync;
+mod validation;
+
+// Re-exports to preserve existing import paths
+pub use crypto::{auth, biometric, encryption, pairing};
+pub use platform::{deep_link, qr, qr_scanner, share};
+pub use sync::{automerge, sync_status, timing};
+pub use validation::{login_signup, post_register};

@@ -2,16 +2,16 @@
 
 use crate::{
     helpers::{
+        async_utils::now_epoch_secs,
         automerge::{from_automerge, reconcile_to_automerge},
         capnp::{pack, unpack},
     },
     models::generated::totp_capnp,
-    veilid::sync_manager,
+    veilid::{sync_manager, table_store},
 };
 use anyhow::{Context, Result};
 use autosurgeon::{Hydrate, Reconcile};
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 use totp_rs::Algorithm;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
@@ -40,13 +40,8 @@ impl TotpTokenData {
         algorithm: Algorithm,
         digits: u32,
         period: u32,
-    ) -> Result<Self> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .context("System time before Unix epoch")?
-            .as_secs();
-
-        Ok(Self {
+    ) -> Self {
+        Self {
             issuer,
             account_name,
             secret,
@@ -58,8 +53,8 @@ impl TotpTokenData {
             .to_string(),
             digits,
             period,
-            created_at: now,
-        })
+            created_at: now_epoch_secs(),
+        }
     }
 
     /// Converts stored algorithm string to totp-rs enum.
@@ -99,7 +94,7 @@ const TOTP_COL: u32 = 0;
 
 impl TotpTokenList {
     pub async fn load(username: &str) -> Result<Self> {
-        let Some(bytes) = crate::veilid::table_store::load_opt(
+        let Some(bytes) = table_store::load_opt(
             TOTP_TABLE,
             TOTP_TABLE_COLS,
             TOTP_COL,
@@ -135,11 +130,13 @@ impl TotpTokenList {
 
     pub async fn save(&self, username: &str) -> Result<()> {
         let buf = pack::<totp_capnp::TotpTokenList>(|mut root| {
-            let len: u32 = self.tokens.len().try_into().expect("token list overflow");
+            #[allow(clippy::cast_possible_truncation)]
+            let len = self.tokens.len() as u32;
             let mut list = root.tokens().init(len);
 
             for (i, token) in self.tokens.iter().enumerate() {
-                let idx: u32 = i.try_into().expect("token index overflow");
+                #[allow(clippy::cast_possible_truncation)]
+                let idx = i as u32;
                 let mut entry = list.at(idx).get();
                 entry.issuer().set_str(&token.issuer);
                 entry.account_name().set_str(&token.account_name);
@@ -151,7 +148,7 @@ impl TotpTokenList {
             }
         })?;
 
-        crate::veilid::table_store::store(
+        table_store::store(
             TOTP_TABLE,
             TOTP_TABLE_COLS,
             TOTP_COL,
@@ -189,7 +186,8 @@ impl TotpTokenList {
     }
 
     /// Merges remote tokens into local, preferring newer tokens on conflict.
-    pub fn merge(&mut self, remote: &Self) {
+    /// Returns `true` if any tokens changed.
+    pub fn merge(&mut self, remote: &Self) -> bool {
         let mut token_map: HashMap<(String, String), TotpTokenData> = HashMap::new();
 
         for token in &self.tokens {
@@ -207,6 +205,14 @@ impl TotpTokenList {
             }
         }
 
-        self.tokens = token_map.into_values().collect();
+        let mut new_tokens: Vec<TotpTokenData> = token_map.into_values().collect();
+        new_tokens.sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
+
+        let mut old_sorted = self.tokens.clone();
+        old_sorted.sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
+
+        let changed = old_sorted != new_tokens;
+        self.tokens = new_tokens;
+        changed
     }
 }

@@ -1,26 +1,20 @@
 //! Sync status modal for viewing dead-letter queue and retrying/dismissing failed operations.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::{
+    helpers::async_utils::now_epoch_millis,
     models::pending_operation::OpType,
     veilid::pending_ops,
 };
 use dioxus::prelude::*;
 
-static SHOW_SYNC_MODAL: GlobalSignal<bool> = Signal::global(|| false);
-
-pub fn show_sync_modal() {
-    *SHOW_SYNC_MODAL.write() = true;
-}
-
-pub fn hide_sync_modal() {
-    *SHOW_SYNC_MODAL.write() = false;
-}
+use super::{hide_sync_modal, SHOW_SYNC_MODAL};
 
 #[component]
 pub fn SyncStatusModal() -> Element {
-    let dead_letter = use_resource(|| async {
+    let dead_letter = use_resource(move || async move {
+        if !*SHOW_SYNC_MODAL.read() {
+            return vec![];
+        }
         pending_ops::list_dead_letter().await.unwrap_or_default()
     });
 
@@ -113,11 +107,8 @@ const fn op_type_name(op_type: OpType) -> &'static str {
 }
 
 fn format_time(timestamp: i64) -> String {
-    #[allow(clippy::cast_possible_truncation)]
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    let now = now_epoch_millis() as i64;
     let diff_ms = now - timestamp;
     let diff_secs = diff_ms / 1000;
     let diff_mins = diff_secs / 60;

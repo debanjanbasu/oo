@@ -10,9 +10,9 @@ mod router;
 mod veilid;
 use crate::{
     components::{CenteredPage, ErrorToast, PinGate},
-    helpers::auth::admit_user,
+    helpers::{auth::admit_user, network::NetworkStatus},
     models::{app_state::AppState, user, user::User},
-    router::nav_item::NAV_ITEMS,
+    router::nav_item::{NavItemData, NAV_ITEMS},
     router::{AuthRoute, OnboardingRoute, Route},
     veilid::veilid_core::{get_veilid_api, veilid_shutdown},
 };
@@ -24,12 +24,14 @@ const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 
 /// The currently authenticated user, or `None` if no session is active.
 static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
-/// Persisted UI state (nav bar order, last active route) for the logged-in user.
-static APP_STATE: GlobalSignal<AppState> = Signal::global(AppState::default);
+/// User-reordered navigation bar items.
+static NAV_BAR_ITEMS: GlobalSignal<Vec<NavItemData>> = Signal::global(Vec::new);
+/// Route the user was last viewing, restored on next session.
+static LAST_ACTIVE_ROUTE: GlobalSignal<String> = Signal::global(String::new);
 /// User authenticated by credentials but awaiting PIN verification.
 static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 /// Network connectivity status for offline-first behavior.
-static NETWORK_STATUS: GlobalSignal<crate::helpers::network::NetworkStatus> = Signal::global(crate::helpers::network::NetworkStatus::default);
+static NETWORK_STATUS: GlobalSignal<NetworkStatus> = Signal::global(NetworkStatus::default);
 
 fn main() {
     let _ = logger::init(Level::INFO);
@@ -48,13 +50,14 @@ fn App() -> Element {
         anyhow::Ok(())
     });
 
-    // Reactive: hydrate APP_STATE whenever USER changes (covers auto-login,
+    // Reactive: hydrate nav signals whenever USER changes (covers auto-login,
     // manual login, and post-registration paths).
     use_resource(move || async move {
         if let Some(ref user) = *USER.read() {
             let username = user.username().to_string();
             let state = AppState::hydrate(&username, &NAV_ITEMS).await?;
-            *APP_STATE.write() = state;
+            *NAV_BAR_ITEMS.write() = state.nav_bar_items;
+            *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
         }
         anyhow::Ok(())
     });

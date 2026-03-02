@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::Result;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OpType {
     Profile,
     Security,
@@ -31,15 +31,14 @@ pub struct PendingOperation {
 
 impl PendingOperation {
     pub fn new(username: &str, op_type: OpType, payload: Vec<u8>) -> Self {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
+        let millis = crate::helpers::async_utils::now_epoch_millis();
         Self {
-            id: now.as_millis() as u64,
+            id: millis,
             username: username.to_string(),
             op_type,
             payload,
-            created_at: now.as_millis() as i64,
+            #[allow(clippy::cast_possible_wrap)]
+            created_at: millis as i64,
             retry_count: 0,
             last_error: None,
         }

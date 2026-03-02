@@ -5,7 +5,7 @@
 //! with a one-time pairing PIN plus the account password. The payload is
 //! transported via QR code or deep link URL (`oo://pair?data=<base64url>`).
 
-use crate::helpers::encryption::crypto_system;
+use crate::helpers::encryption::{app_pepper, crypto_system};
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use veilid_core::{
@@ -47,7 +47,7 @@ fn unix_now_secs() -> Result<u64> {
 
 /// V3 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
 /// Raw bytes (no compression, as keys are random and incompressible).
-fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Result<Vec<u8>> {
+fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Vec<u8> {
     let mut raw = Vec::with_capacity(109);
     raw.push(PAIRING_VERSION);
     raw.extend_from_slice(&expires_at.to_le_bytes());
@@ -55,7 +55,7 @@ fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> 
     raw.extend_from_slice(dht_key.ref_value().key().bytes());
     raw.extend_from_slice(keypair.ref_value().key().bytes());
     raw.extend_from_slice(keypair.ref_value().secret().bytes());
-    Ok(raw)
+    raw
 }
 
 fn decode_plaintext(compressed_or_raw: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
@@ -106,12 +106,12 @@ pub async fn generate_pairing_payload(
     let pin_str = format!("{pin:0>6}");
 
     // Derive encryption key from account password + pairing PIN.
-    let pepper = crate::helpers::encryption::app_pepper()?;
+    let pepper = app_pepper()?;
     let pin_secret = crypto.derive_shared_secret(&pairing_key_material(password, &pin_str), pepper)?;
 
     // Build plaintext with metadata (version + expiry + lengths + fields).
     let expires_at = unix_now_secs()?.saturating_add(PAIRING_TTL_SECS);
-    let mut plaintext = encode_plaintext(dht_key, keypair, expires_at)?;
+    let mut plaintext = encode_plaintext(dht_key, keypair, expires_at);
 
     // Encrypt
     let nonce = crypto.random_nonce();
@@ -149,7 +149,7 @@ pub async fn decrypt_pairing_payload(
 
     crypto_system!(crypto);
 
-    let pepper = crate::helpers::encryption::app_pepper()?;
+    let pepper = app_pepper()?;
     let pin_secret = crypto.derive_shared_secret(&pairing_key_material(password, pin), pepper)?;
     crypto
         .decrypt_in_place_aead(&mut ciphertext, &nonce, &pin_secret, None)

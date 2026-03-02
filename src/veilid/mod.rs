@@ -7,7 +7,6 @@ pub mod dht_watcher;
 pub mod pending_ops;
 pub mod sync_manager;
 pub mod sync_queue;
-pub mod sync_task;
 pub mod table_store;
 pub mod task_orchestrator;
 pub mod veilid_core;
