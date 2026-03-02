@@ -80,14 +80,16 @@ fn write_png_chunk(buf: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     buf.extend_from_slice(&(data.len() as u32).to_be_bytes());
     buf.extend_from_slice(chunk_type);
     buf.extend_from_slice(data);
-    let mut crc_input = Vec::with_capacity(4 + data.len());
-    crc_input.extend_from_slice(chunk_type);
-    crc_input.extend_from_slice(data);
-    buf.extend_from_slice(&png_crc32(&crc_input).to_be_bytes());
+
+    let mut crc = 0xFFFF_FFFFu32;
+    crc = update_crc32(crc, chunk_type);
+    crc = update_crc32(crc, data);
+    crc ^= 0xFFFF_FFFF;
+
+    buf.extend_from_slice(&crc.to_be_bytes());
 }
 
-fn png_crc32(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
+fn update_crc32(mut crc: u32, data: &[u8]) -> u32 {
     for &byte in data {
         crc ^= u32::from(byte);
         for _ in 0..8 {
@@ -98,7 +100,7 @@ fn png_crc32(data: &[u8]) -> u32 {
             };
         }
     }
-    crc ^ 0xFFFF_FFFF
+    crc
 }
 
 /// Wraps raw bytes in a zlib container using DEFLATE store (no compression) blocks.
@@ -110,9 +112,10 @@ fn zlib_store(data: &[u8]) -> Vec<u8> {
 
     // Split into DEFLATE store blocks (max 65535 bytes each)
     let max_block = 65535;
-    let chunks: Vec<&[u8]> = data.chunks(max_block).collect();
-    for (i, chunk) in chunks.iter().enumerate() {
-        out.push(u8::from(i == chunks.len() - 1)); // BFINAL
+    let mut chunks = data.chunks(max_block).peekable();
+    while let Some(chunk) = chunks.next() {
+        let is_last = chunks.peek().is_none();
+        out.push(u8::from(is_last)); // BFINAL
         let len = chunk.len() as u16;
         out.extend_from_slice(&len.to_le_bytes());
         out.extend_from_slice(&(!len).to_le_bytes()); // NLEN

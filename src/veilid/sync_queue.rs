@@ -37,7 +37,7 @@ fn backoff_duration(retry_count: u8) -> Duration {
     Duration::from_secs(2u64.pow(retry_count as u32).min(300))
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct SyncQueue {
     is_processing: Arc<AtomicBool>,
 }

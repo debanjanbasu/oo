@@ -103,8 +103,13 @@ fn download_blob(blob: &web_sys::Blob, filename: &str, window: &web_sys::Window)
         let _ = anchor.set_attribute("href", &url);
         let _ = anchor.set_attribute("download", filename);
         anchor.click();
+        gloo_timers::callback::Timeout::new(100, move || {
+            let _ = Url::revoke_object_url(&url);
+        })
+        .forget();
+    } else {
+        let _ = Url::revoke_object_url(&url);
     }
-    let _ = Url::revoke_object_url(&url);
 }
 
 /// Downloads raw bytes as a file directly (no share dialog).

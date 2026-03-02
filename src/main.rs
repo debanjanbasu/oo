@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! Application entry point. Boots the Dioxus runtime, hydrates user state from
 //! Veilid's table store, and selects the appropriate router (auth / onboarding / main).
 

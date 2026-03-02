@@ -286,7 +286,7 @@ fn decode_rgba(rgba: &[u8], w: usize, h: usize) -> Option<String> {
     let mut img = PreparedImage::prepare_from_greyscale(w, h, |x, y| {
         let off = (y * w + x) * 4;
         rgba.get(off..off + 3).map_or(0, |px| {
-            (u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) as u8
+            ((u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) >> 8) as u8
         })
     });
     img.detect_grids()

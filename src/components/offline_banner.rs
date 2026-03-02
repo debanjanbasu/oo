@@ -80,5 +80,5 @@ pub fn OfflineBanner() -> Element {
         };
     }
 
-    None
+    rsx! {}
 }

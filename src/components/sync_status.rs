@@ -25,7 +25,7 @@ pub fn SyncStatusModal() -> Element {
     });
 
     if !*SHOW_SYNC_MODAL.read() {
-        return None;
+        return rsx! {};
     }
 
     let dl_items = dead_letter.read().as_ref().map_or_else(Vec::new, Clone::clone);

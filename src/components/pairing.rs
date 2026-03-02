@@ -115,28 +115,35 @@ pub fn Pairing() -> Element {
             && password_input.read().len() >= 8
     });
 
+    let mut pair_error = use_signal(|| None::<String>);
+
     // Auto-pair logic: triggers once everything is valid.
     use_effect(move || {
-        if pair_valid() {
-            let payload = payload_input();
-            let pin = pin_input();
-            let password = password_input();
-            spawn(async move {
-                if let Err(e) = async {
-                    let data = parse_pairing_url(&payload)
-                        .map(String::from)
-                        .unwrap_or(payload);
-                    let (dht_key, keypair) = decrypt_pairing_payload(&data, &pin, &password).await?;
-                    let user = user::new_device_login(dht_key, keypair, &password, true).await?;
-                    admit_user(user).await;
-                    Ok::<(), anyhow::Error>(())
-                }
-                .await
-                {
-                    dioxus::core::throw_error(e);
-                }
-            });
+        if !pair_valid() {
+            pair_error.set(None);
+            return;
         }
+        let payload = payload_input();
+        let pin = pin_input();
+        let password = password_input();
+        spawn(async move {
+            if payload != *payload_input.peek() || pin != *pin_input.peek() || password != *password_input.peek() {
+                return;
+            }
+            if let Err(e) = async {
+                let data = parse_pairing_url(&payload)
+                    .map(String::from)
+                    .unwrap_or(payload);
+                let (dht_key, keypair) = decrypt_pairing_payload(&data, &pin, &password).await?;
+                let user = user::new_device_login(dht_key, keypair, &password, true).await?;
+                admit_user(user).await;
+                Ok::<(), anyhow::Error>(())
+            }
+            .await
+            {
+                pair_error.set(Some(e.to_string()));
+            }
+        });
     });
 
     let is_logged_in = USER.read().is_some();
@@ -319,6 +326,9 @@ pub fn Pairing() -> Element {
                             oninput: move |ev| password_input.set(ev.value()),
                         }
                         p { class: "validator-hint", "Your existing account password" }
+                    }
+                    if let Some(err) = pair_error() {
+                        div { class: "text-center text-error", "{err}" }
                     }
                 }
                 if is_logged_in {

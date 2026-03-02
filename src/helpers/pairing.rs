@@ -13,7 +13,7 @@ use veilid_core::{
     KeyPair, Nonce, RecordKey,
 };
 
-const PAIRING_VERSION: u8 = 2;
+const PAIRING_VERSION: u8 = 3;
 const PAIRING_PIN_LEN: usize = 6;
 const PAIRING_TTL_SECS: u64 = 300;
 
@@ -44,8 +44,8 @@ fn unix_now_secs() -> Result<u64> {
     }
 }
 
-/// V2 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
-/// Zstd-compressed before encryption.
+/// V3 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
+/// Raw bytes (no compression, as keys are random and incompressible).
 fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Result<Vec<u8>> {
     let mut raw = Vec::with_capacity(109);
     raw.push(PAIRING_VERSION);
@@ -54,16 +54,20 @@ fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> 
     raw.extend_from_slice(dht_key.ref_value().key().bytes());
     raw.extend_from_slice(keypair.ref_value().key().bytes());
     raw.extend_from_slice(keypair.ref_value().secret().bytes());
-    Ok(zstd::encode_all(raw.as_slice(), 22)?)
+    Ok(raw)
 }
 
-fn decode_plaintext(compressed: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
-    let bytes = zstd::decode_all(compressed)?;
+fn decode_plaintext(compressed_or_raw: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
+    let bytes = if compressed_or_raw.first() == Some(&2) {
+        zstd::decode_all(compressed_or_raw)?
+    } else {
+        compressed_or_raw.to_vec()
+    };
     if bytes.len() != 109 {
         bail!("pairing payload malformed (expected 109 bytes, got {})", bytes.len());
     }
     let version = bytes[0];
-    if version != PAIRING_VERSION {
+    if version != 2 && version != PAIRING_VERSION {
         bail!("unsupported pairing payload version {version}");
     }
     let expires_at = u64::from_le_bytes(bytes[1..9].try_into()?);

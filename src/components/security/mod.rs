@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 pub fn Security() -> Element {
     let user_guard = USER.read();
     let Some(user) = user_guard.as_ref() else {
-        return None;
+        return rsx! {};
     };
 
     let username = user.username().to_string();

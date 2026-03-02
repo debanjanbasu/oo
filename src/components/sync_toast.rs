@@ -19,7 +19,7 @@ pub fn SyncToast() -> Element {
     let toast = SYNC_TOAST.read();
 
     let Some(message) = toast.as_ref() else {
-        return None;
+        return rsx! {};
     };
 
     rsx! {

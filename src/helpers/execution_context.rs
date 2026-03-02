@@ -4,7 +4,7 @@
 //! available resources and system conditions.
 
 use crate::{NETWORK_STATUS, USER};
-use dioxus::prelude::Readable;
+use dioxus::prelude::ReadableExt;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -66,12 +66,13 @@ impl SystemState {
     pub fn update_network_status(&mut self) {
         let status = NETWORK_STATUS.read();
         self.network_status = if status.is_attached && status.public_internet_ready {
-            if status.peers_count > 10 {
-                NetworkStatus::Excellent
-            } else if status.peers_count > 0 {
-                NetworkStatus::Good
-            } else {
-                NetworkStatus::Poor
+            use crate::helpers::network::AttachmentQuality;
+            match status.attachment_quality {
+                AttachmentQuality::OverAttached | AttachmentQuality::FullyAttached | AttachmentQuality::Strong => {
+                    NetworkStatus::Excellent
+                }
+                AttachmentQuality::Good => NetworkStatus::Good,
+                _ => NetworkStatus::Poor,
             }
         } else {
             NetworkStatus::Offline
