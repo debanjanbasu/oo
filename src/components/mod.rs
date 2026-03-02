@@ -1,35 +1,32 @@
 //! UI component modules. Each sub-module is a Dioxus page or reusable widget.
 
-mod account;
-mod ai;
-mod calendar;
-mod calls;
-mod chat;
-mod error_toast;
-mod glitch_text;
-mod login_signup;
-mod offline_banner;
-mod page_not_found;
-mod pairing;
-mod pin_gate;
-mod placeholder;
-mod post_register;
-mod profile;
-mod security;
+mod auth;
+mod features;
+mod overlays;
+mod settings;
 pub mod shared;
-mod sync_status;
-pub mod sync_toast;
-mod totp;
 
 pub use {
-    account::Account, ai::Ai, calendar::Calendar, calls::Calls, chat::Chat,
-    error_toast::ErrorToast, glitch_text::GlitchText, login_signup::LoginSignup,
-    login_signup::LoginSignupCatchAll, offline_banner::OfflineBanner, page_not_found::PageNotFound, pairing::Pairing,
-    pin_gate::PinGate,
-    post_register::PostRegister, post_register::PostRegisterCatchAll, profile::Profile,
-    security::Security,
+    auth::login_signup::{LoginSignup, LoginSignupCatchAll},
+    auth::pairing::Pairing,
+    auth::pin_gate::PinGate,
+    features::ai::Ai,
+    features::calendar::Calendar,
+    features::calls::Calls,
+    features::chat::Chat,
+    features::totp::Totp,
+    overlays::error_toast::ErrorToast,
+    overlays::offline_banner::OfflineBanner,
+    overlays::post_register::{PostRegister, PostRegisterCatchAll},
+    overlays::sync_status::SyncStatusModal,
+    overlays::sync_toast::SyncToast,
+    settings::account::Account,
+    settings::profile::Profile,
+    settings::security::Security,
+    shared::glitch_text::GlitchText,
+    shared::page_not_found::PageNotFound,
     shared::CenteredPage,
-    sync_status::SyncStatusModal,
-    sync_toast::SyncToast,
-    totp::Totp,
 };
+
+// Re-export sync_toast module publicly for external access (e.g. dht_watcher).
+pub use overlays::sync_toast;

@@ -1,6 +1,6 @@
 //! Voice/video calls page.
 
-use super::placeholder::Placeholder;
+use crate::components::shared::placeholder::Placeholder;
 use dioxus::prelude::*;
 
 /// Calls page.

@@ -1,6 +1,6 @@
 //! Calendar page.
 
-use super::placeholder::Placeholder;
+use crate::components::shared::placeholder::Placeholder;
 use dioxus::prelude::*;
 
 /// Calendar page.

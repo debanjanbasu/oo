@@ -1,6 +1,6 @@
 //! Chat messaging page.
 
-use super::placeholder::Placeholder;
+use crate::components::shared::placeholder::Placeholder;
 use dioxus::prelude::*;
 
 /// Chat messaging page.

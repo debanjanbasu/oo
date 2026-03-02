@@ -2,7 +2,6 @@
 
 use std::str::FromStr;
 
-use dioxus::logger::tracing::warn;
 use dioxus::prelude::*;
 use veilid_core::RecordKey;
 
@@ -11,7 +10,6 @@ use crate::{
     helpers::{
         async_utils::sleep_ms,
         automerge::reconcile_to_automerge,
-        execution_context::Priority,
         qr_scanner,
         timing::get_timer,
         totp::{parse_totp_uri, TotpToken},
@@ -22,7 +20,7 @@ use crate::{
         user,
     },
     veilid::pending_ops,
-    NETWORK_STATUS, USER,
+    USER,
 };
 
 /// TOTP management page.
@@ -309,27 +307,30 @@ async fn add_token(uri: &str) -> Result<(), String> {
 }
 
 async fn queue_or_sync_totp(username: &str, token_list: &TotpTokenList) {
-    let status = NETWORK_STATUS.read();
+    let username = username.to_string();
+    let token_list = token_list.clone();
+    crate::helpers::sync_status::queue_or_sync(
+        || do_sync_totp(&username, &token_list),
+        || enqueue_totp_op(&username, &token_list),
+    )
+    .await;
+}
 
-    if status.is_attached && status.public_internet_ready {
-        let user = match USER.read().as_ref() {
-            Some(u) => u.clone(),
-            None => return,
-        };
-
-        if let Some(keypair) = user.keypair.as_ref()
-            && !user.dht_key().is_empty()
-            && let Ok(dht_key) = RecordKey::from_str(user.dht_key())
-            && let Some(secret) = user::dht_secret_for_username(username).await
-        {
-            if let Err(e) = token_list.sync_to_dht(dht_key, keypair.clone(), &secret).await {
-                warn!("Direct TOTP sync failed, enqueueing: {e}");
-                enqueue_totp_op(username, token_list).await;
-            }
-        }
-    } else {
-        enqueue_totp_op(username, token_list).await;
+async fn do_sync_totp(username: &str, token_list: &TotpTokenList) -> anyhow::Result<()> {
+    let user = match USER.read().as_ref() {
+        Some(u) => u.clone(),
+        None => return Ok(()),
+    };
+    if let Some(keypair) = user.keypair.as_ref()
+        && !user.dht_key().is_empty()
+        && let Ok(dht_key) = RecordKey::from_str(user.dht_key())
+        && let Some(secret) = user::dht_secret_for_username(username).await
+    {
+        token_list
+            .sync_to_dht(dht_key, keypair.clone(), &secret)
+            .await?;
     }
+    Ok(())
 }
 
 async fn enqueue_totp_op(username: &str, token_list: &TotpTokenList) {
@@ -362,7 +363,7 @@ async fn remove_token(issuer: &str, account_name: &str) {
     queue_or_sync_totp(&username, &token_list).await;
 }
 
-fn generate_code(token: &TotpTokenData) -> anyhow::Result<String> {
+fn to_totp_token(token: &TotpTokenData) -> TotpToken {
     TotpToken {
         issuer: token.issuer.clone(),
         account_name: token.account_name.clone(),
@@ -371,17 +372,12 @@ fn generate_code(token: &TotpTokenData) -> anyhow::Result<String> {
         digits: token.digits as usize,
         period: token.period.into(),
     }
-    .generate_current()
+}
+
+fn generate_code(token: &TotpTokenData) -> anyhow::Result<String> {
+    to_totp_token(token).generate_current()
 }
 
 fn get_seconds_remaining(token: &TotpTokenData) -> anyhow::Result<u64> {
-    TotpToken {
-        issuer: token.issuer.clone(),
-        account_name: token.account_name.clone(),
-        secret: token.secret.clone(),
-        algorithm: token.to_algorithm(),
-        digits: token.digits as usize,
-        period: token.period.into(),
-    }
-    .seconds_remaining()
+    to_totp_token(token).seconds_remaining()
 }
