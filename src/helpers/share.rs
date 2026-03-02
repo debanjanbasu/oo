@@ -1,12 +1,17 @@
 //! Platform-aware sharing utilities (Web Share API, clipboard, download).
 
+#[cfg(target_arch = "wasm32")]
+use {
+    js_sys::{Array, Reflect, Uint8Array},
+    wasm_bindgen::JsCast,
+    wasm_bindgen_futures::JsFuture,
+    web_sys::{Blob, BlobPropertyBag, FilePropertyBag, ShareData, Url},
+};
+
 /// Attempts `navigator.share()` with the given text, falling back to clipboard copy.
 /// Returns `true` if the native share dialog was used, `false` if it fell back to clipboard.
 #[cfg(target_arch = "wasm32")]
 pub async fn share_text(text: &str) -> bool {
-    use wasm_bindgen_futures::JsFuture;
-    use web_sys::ShareData;
-
     let Some(window) = web_sys::window() else {
         return false;
     };
@@ -29,11 +34,6 @@ pub async fn share_text(text: &str) -> bool {
 /// Returns `true` if the native share dialog was used, `false` if it fell back to download.
 #[cfg(target_arch = "wasm32")]
 pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
-    use js_sys::{Array, Reflect, Uint8Array};
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-    use web_sys::{Blob, BlobPropertyBag, FilePropertyBag, Url};
-
     let Some(window) = web_sys::window() else {
         return false;
     };
@@ -59,7 +59,7 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
         &file_opts,
     ) {
         let files = Array::of1(&file);
-        let data = web_sys::ShareData::new();
+        let data = ShareData::new();
         let _ = Reflect::set(&data, &"files".into(), &files);
         if navigator.can_share_with_data(&data) {
             let promise = navigator.share_with_data(&data);
@@ -76,8 +76,6 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
 /// Copies text to clipboard via the async Clipboard API.
 #[cfg(target_arch = "wasm32")]
 pub async fn copy_to_clipboard(text: &str) {
-    use wasm_bindgen_futures::JsFuture;
-
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -87,10 +85,7 @@ pub async fn copy_to_clipboard(text: &str) {
 
 /// Downloads a blob as a file by creating a temporary object URL and clicking a link.
 #[cfg(target_arch = "wasm32")]
-fn download_blob(blob: &web_sys::Blob, filename: &str, window: &web_sys::Window) {
-    use wasm_bindgen::JsCast;
-    use web_sys::Url;
-
+fn download_blob(blob: &Blob, filename: &str, window: &web_sys::Window) {
     let Ok(url) = Url::create_object_url_with_blob(blob) else {
         return;
     };
@@ -115,9 +110,6 @@ fn download_blob(blob: &web_sys::Blob, filename: &str, window: &web_sys::Window)
 /// Downloads raw bytes as a file directly (no share dialog).
 #[cfg(target_arch = "wasm32")]
 pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) {
-    use js_sys::{Array, Uint8Array};
-    use web_sys::{Blob, BlobPropertyBag};
-
     let Some(window) = web_sys::window() else {
         return;
     };

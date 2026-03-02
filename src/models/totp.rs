@@ -10,6 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use autosurgeon::{Hydrate, Reconcile};
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use totp_rs::Algorithm;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
@@ -189,8 +190,6 @@ impl TotpTokenList {
 
     /// Merges remote tokens into local, preferring newer tokens on conflict.
     pub fn merge(&mut self, remote: &Self) {
-        use std::collections::HashMap;
-
         let mut token_map: HashMap<(String, String), TotpTokenData> = HashMap::new();
 
         for token in &self.tokens {

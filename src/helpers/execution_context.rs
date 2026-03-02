@@ -3,7 +3,7 @@
 //! Tracks system state and determines if tasks should execute based on
 //! available resources and system conditions.
 
-use crate::{NETWORK_STATUS, USER};
+use crate::{helpers::network::AttachmentQuality, NETWORK_STATUS, USER};
 use dioxus::prelude::ReadableExt;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -66,7 +66,6 @@ impl SystemState {
     pub fn update_network_status(&mut self) {
         let status = NETWORK_STATUS.read();
         self.network_status = if status.is_attached && status.public_internet_ready {
-            use crate::helpers::network::AttachmentQuality;
             match status.attachment_quality {
                 AttachmentQuality::OverAttached | AttachmentQuality::FullyAttached | AttachmentQuality::Strong => {
                     NetworkStatus::Excellent

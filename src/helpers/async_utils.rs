@@ -3,10 +3,15 @@
 use std::time::Duration;
 
 #[cfg(target_arch = "wasm32")]
-use std::future::Future;
+use {
+    std::future::Future,
+    gloo_timers::future::TimeoutFuture,
+    std::pin::Pin,
+    std::task::{Context, Poll},
+};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn timeout<F: Future<Output = T>, T>(
+pub async fn timeout<F: std::future::Future<Output = T>, T>(
     duration: Duration,
     future: F,
 ) -> Result<T, std::io::Error> {
@@ -17,10 +22,6 @@ pub async fn timeout<F: Future<Output = T>, T>(
 
 #[cfg(target_arch = "wasm32")]
 pub async fn timeout<F: Future<Output = T>, T>(duration: Duration, future: F) -> Result<T, std::io::Error> {
-    use gloo_timers::future::TimeoutFuture;
-    use std::pin::Pin;
-    use std::task::{Context, Poll};
-
     struct TimeoutWrapper<F> {
         future: F,
         delay: TimeoutFuture,
@@ -54,7 +55,7 @@ pub async fn timeout<F: Future<Output = T>, T>(duration: Duration, future: F) ->
 /// Platform-agnostic async sleep function.
 pub async fn sleep_ms(ms: u64) {
     #[cfg(target_arch = "wasm32")]
-    gloo_timers::future::TimeoutFuture::new(ms.try_into().unwrap_or(u32::MAX)).await;
+    TimeoutFuture::new(ms.try_into().unwrap_or(u32::MAX)).await;
 
     #[cfg(not(target_arch = "wasm32"))]
     tokio::time::sleep(Duration::from_millis(ms)).await;

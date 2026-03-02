@@ -16,6 +16,8 @@
 // FFI function names (canCheck, authenticate) use camelCase per their native language conventions.
 #![allow(non_snake_case)]
 
+use crate::helpers::async_utils::is_true;
+
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
 // ---------------------------------------------------------------------------
@@ -108,8 +110,6 @@ use fallback::*;
 // ---------------------------------------------------------------------------
 // Public API — parses string booleans at the FFI boundary
 // ---------------------------------------------------------------------------
-
-use crate::helpers::async_utils::is_true;
 
 /// Synchronous availability check — safe to call in component render functions.
 pub fn can_check() -> bool {

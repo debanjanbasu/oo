@@ -12,6 +12,8 @@ use veilid_core::{
     BareKeyPair, BareOpaqueRecordKey, BarePublicKey, BareRecordKey, BareSecretKey, CryptoKind,
     KeyPair, Nonce, RecordKey,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const PAIRING_VERSION: u8 = 3;
 const PAIRING_PIN_LEN: usize = 6;
@@ -36,7 +38,6 @@ fn unix_now_secs() -> Result<u64> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use std::time::{SystemTime, UNIX_EPOCH};
         Ok(SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .context("system clock before unix epoch")?

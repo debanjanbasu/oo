@@ -6,17 +6,24 @@
 
 use crate::{
     helpers::{
+        automerge::reconcile_to_automerge,
         capnp::{pack, unpack},
         encryption::app_pepper,
         login_signup::{validate_password, validate_username},
         post_register::validate_pin,
     },
     models::generated::user_capnp,
-    veilid::{dht_sync, table_store},
+    models::{
+        pending_operation::{OpType, PendingOperation},
+        sync::{SyncProfile, SyncSecurity},
+    },
+    veilid::{dht_sync, pending_ops, table_store},
     veilid::veilid_core::get_veilid_api,
+    NETWORK_STATUS,
 };
 use anyhow::{Context, Result, bail};
 use dioxus::logger::tracing::warn;
+use dioxus::prelude::ReadableExt;
 use std::{
     collections::HashMap,
     mem,
@@ -40,7 +47,7 @@ macro_rules! crypto {
 /// Internal helpers for reading/writing user rows in Veilid's table store.
 /// Internal helpers for reading/writing user rows in Veilid's table store.
 pub mod store {
-    use super::{get_veilid_api, table_store};
+    use crate::veilid::{table_store, veilid_core::get_veilid_api};
     use anyhow::Result;
 
     const USER_TABLE: &str = "oo_users";
@@ -669,9 +676,6 @@ fn parse_dht_key(user: &User) -> Option<veilid_core::RecordKey> {
 }
 
 async fn queue_or_sync_profile(user: &User) {
-    use crate::NETWORK_STATUS;
-    use dioxus::prelude::ReadableExt;
-
     if user.dht_key().is_empty() {
         return;
     }
@@ -688,9 +692,6 @@ async fn queue_or_sync_profile(user: &User) {
 }
 
 async fn queue_or_sync_security(user: &User) {
-    use crate::NETWORK_STATUS;
-    use dioxus::prelude::ReadableExt;
-
     if user.dht_key().is_empty() {
         return;
     }
@@ -725,12 +726,6 @@ async fn do_sync_security(user: &User) -> anyhow::Result<()> {
 }
 
 async fn enqueue_profile_op(user: &User) {
-    use crate::{
-        helpers::automerge::reconcile_to_automerge,
-        models::{pending_operation::{OpType, PendingOperation}, sync::SyncProfile},
-        veilid::pending_ops,
-    };
-
     let profile = SyncProfile {
         username: user.username().to_string(),
         dob: user.dob_yyyymmdd(),
@@ -743,12 +738,6 @@ async fn enqueue_profile_op(user: &User) {
 }
 
 async fn enqueue_security_op(user: &User) {
-    use crate::{
-        helpers::automerge::reconcile_to_automerge,
-        models::{pending_operation::{OpType, PendingOperation}, sync::SyncSecurity},
-        veilid::pending_ops,
-    };
-
     let security = SyncSecurity {
         pin_hash: user.pin_hash().as_bytes().to_vec(),
         biometrics_enabled: user.biometrics_enabled(),
