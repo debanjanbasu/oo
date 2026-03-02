@@ -8,7 +8,7 @@ use veilid_core::RecordKey;
 use crate::{
     components::shared::CenteredPage,
     helpers::{
-        async_utils::{now_epoch_millis, sleep_ms},
+        async_utils::sleep_ms,
         automerge::reconcile_to_automerge,
         qr_scanner,
         sync_status::queue_or_sync,
@@ -102,8 +102,7 @@ use_future(move || async move {
 
         // Register the next update time with the adaptive timer
         if min_seconds_remaining != u64::MAX {
-            let next_update = now_epoch_millis() + min_seconds_remaining * 1000;
-            timer.register_event(next_update).await;
+            timer.register_event(min_seconds_remaining * 1000).await;
         }
         
         timer.sleep_until_needed().await;

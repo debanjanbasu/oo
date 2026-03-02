@@ -18,7 +18,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 
 ## Core Architecture
 
-* **DHT Storage**: DFLT(4) records with 4 subkeys for profile, security, app state, and encrypted keypair
+* **DHT Storage**: DFLT(5) records with 5 subkeys for profile, security, app state, encrypted keypair, and TOTP tokens
 * **Local Storage**: Veilid TableDB with automatic zstd compression
 * **Conflict Resolution**: Automerge CRDTs via autosurgeon for cross-device syncing
 * **Security**: End-to-end AEAD encryption with Argon2 password hashing
@@ -33,27 +33,33 @@ The application uses a hybrid storage approach combining local and distributed s
 * **Configuration**: App settings and preferences with automatic zstd compression
 
 ### Distributed Storage (DHT)
-* **Identity Records**: DFLT(4) records containing user profile, security settings, and app state with automatic zstd compression
+* **Identity Records**: DFLT(5) records containing user profile, security settings, app state, and TOTP tokens with automatic zstd compression
 * **Keypair Storage**: AES-encrypted keypairs stored in compressed format with zstd
 * **Directory Service**: Mapping of usernames to identity record keys with automatic zstd compression
 
 ## DHT Record Structure
 
-Each user identity is stored in a DFLT(4) record with the following subkeys:
+Each user identity is stored in a DFLT(5) record with the following subkeys:
 * **Subkey 0**: Profile data (username, date of birth, terms acceptance) - automerge CRDT
 * **Subkey 1**: Security settings (PIN hash, biometrics flag) - automerge CRDT
 * **Subkey 2**: App state (navigation order) - automerge CRDT
 * **Subkey 3**: Encrypted keypair blob (already password-encrypted, stored compressed)
+* **Subkey 4**: TOTP tokens (issuer, secret, algorithm, digits, period) - automerge CRDT
 
 All data is automatically compressed with zstd at level 22 before encryption and storage.
 
 ## Key Components
 
-* `veilid_core.rs` - Veilid initialization and lifecycle management
-* `dht_store.rs` - Generic DHT CRUD (compress + encrypt internally)
-* `dht_sync.rs` - Identity-specific layer with automerge
-* `table_store.rs` - Local key-value storage with compression
-* `sync.rs` - Models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging
+* `veilid/veilid_core.rs` - Veilid initialization and lifecycle management
+* `veilid/dht_store.rs` - Generic DHT CRUD (compress + encrypt internally)
+* `veilid/dht_sync.rs` - Identity-specific layer with automerge
+* `veilid/dht_watcher.rs` - DHT ValueChange watcher for remote updates
+* `veilid/table_store.rs` - Local key-value storage with compression and handle caching
+* `veilid/sync_manager.rs` - Background sync orchestrator with watch channel
+* `veilid/sync_queue.rs` - Drain-loop sync queue with tokio::sync::Notify wake
+* `veilid/pending_ops.rs` - Pending operations queue with BTreeSet indexes and dedup-on-enqueue
+* `veilid/task_orchestrator.rs` - System state machine via watch channel
+* `models/sync.rs` - Models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging
 
 # Development Environment
 
@@ -64,6 +70,34 @@ All data is automatically compressed with zstd at level 22 before encryption and
 * Run `cargo build --features web` for web development
 * Run `cargo build --features mobile` for mobile development
 
+# Project Structure
+
+```
+src/
+├── main.rs                    # App entry, global signals (USER, NAV_BAR_ITEMS, LAST_ACTIVE_ROUTE)
+├── components/
+│   ├── auth/                  # Login/signup, pairing
+│   ├── settings/              # Account, security, onboarding
+│   ├── features/              # TOTP, drag-reorder
+│   ├── shared/                # Reusable widgets (CenteredPage, OrDividerLink)
+│   └── overlays/              # Modals (sync status, post-register)
+├── helpers/
+│   ├── crypto/                # Encryption, pairing payload
+│   ├── platform/              # QR scanner, share, biometrics (platform-specific)
+│   ├── sync/                  # Adaptive timing, sync status helpers
+│   ├── validation/            # Login/signup validation
+│   ├── async_utils.rs         # Cross-platform sleep, timeout, time helpers
+│   ├── automerge.rs           # CRDT serialization helpers
+│   └── capnp.rs               # Generic pack/unpack for Cap'n Proto
+├── models/
+│   ├── user/                  # User model submodules (store, auth, sync, pairing, etc.)
+│   ├── pending_operation.rs   # DHT sync operation model
+│   ├── totp.rs                # TOTP token model and storage
+│   └── sync.rs                # Autosurgeon CRDT types
+├── veilid/                    # All Veilid integration (see Key Components above)
+└── schemas/                   # Cap'n Proto .capnp schema files
+```
+
 # Rust Coding Standards
 
 * Hoist all `use` statements to the top of the file. No nested full paths (e.g., `std::mem::replace` or `crate::foo::bar()`) allowed inside functions or components.
@@ -71,6 +105,30 @@ All data is automatically compressed with zstd at level 22 before encryption and
 * Minimize variable declarations. Avoid declaring additional variables unless absolutely necessary.
 * Prefer concise, idiomatic Rust.
 * Leverage modern Dioxus error handling: Use `?` with `Ok(())` in closures (event handlers, async tasks) and `?` in component bodies to bubble errors to the nearest `ErrorBoundary`. Prefer a global `ErrorBoundary` for generic error handling to keep child components clean.
+* **Inline error signals for user-facing validation**: For predictable failures (wrong password, no QR found, invalid input), use a local `use_signal` with inline `text-error` display — do not bubble these to `ErrorBoundary`. Reserve `ErrorBoundary` / `throw_error` for unexpected or unrecoverable errors only.
+
+## Clippy Strictness
+
+This project enforces very strict clippy lints. All new code must comply:
+
+* `nursery` and `pedantic` = **deny** (priority -1)
+* `unwrap_used`, `expect_used`, `panic`, `string_slice` = **deny**
+* `unsafe_code` = **deny** (Rust-level)
+* Allowed exceptions (with rationale):
+  * `future_not_send` — client-only Dioxus app, futures run on single-threaded runtime
+  * `large_futures` — Veilid internal types produce 36+ KB futures, unavoidable
+  * `volatile_composites` — false positive with Veilid's crypto types
+
+## Cross-Platform Time
+
+`std::time::Instant` and `std::time::SystemTime::now()` **panic on WASM** (`wasm32-unknown-unknown`). Use these helpers from `helpers/async_utils.rs` instead:
+
+* `now_epoch_millis()` → `u64` milliseconds since Unix epoch (uses `js_sys::Date::now()` on WASM, `SystemTime` on native)
+* `now_epoch_secs()` → `u64` seconds since Unix epoch
+
+For scheduling/timing, use the adaptive timer in `helpers/sync/timing.rs` which uses `Instant` on native (monotonic, no clock-skew) and epoch-millis on WASM automatically.
+
+Only use `Instant` or `SystemTime::now()` inside `#[cfg(not(target_arch = "wasm32"))]` blocks.
 
 # Dioxus Dependency
 
@@ -344,7 +402,7 @@ Prefer native browser capabilities over Rust-side UI state management. Reserve D
 
 # DHT Sync & Device Pairing
 
-* Identity stored as a DFLT(4) DHT record: subkeys 0–2 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (already password-encrypted, stored compressed).
+* Identity stored as a DFLT(5) DHT record: subkeys 0–2 and 4 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (already password-encrypted, stored compressed).
 * `dht_store.rs` — generic DHT CRUD (compress + encrypt internally). `dht_sync.rs` — identity-specific layer with automerge.
 * `sync.rs` models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging.
 * Background sync fires after local mutations (`update_onboarding`, `update_security`, `update_dob`).
@@ -360,13 +418,14 @@ Prefer native browser capabilities over Rust-side UI state management. Reserve D
 This project leverages several additional crates to provide enhanced functionality:
 
 * **QR Code Generation/Scanning**: `qrcode` for generating pairing QR codes and `rqrr` for scanning them
+* **TOTP**: `totp-rs` for time-based one-time password generation and validation
 * **Encoding/Decoding**: `base64` for data encoding in deep links and data transfer
+* **URL Parsing**: `url` for parsing TOTP URIs and deep links
 * **Compression**: `zstd` for maximum compression (level 22) of all stored data
 * **Random Number Generation**: `rand` with SIMD support for cryptographic operations
 * **Error Handling**: `anyhow` for comprehensive error handling throughout the application
 * **Platform-specific APIs**: `windows` crate for Windows biometric authentication
-* **Web APIs**: Extensive `web-sys` bindings for web platform integration
-* **Timing**: `gloo-timers` for web-based timing operations
+* **Web APIs**: `web-sys`, `js-sys`, `wasm-bindgen`, `wasm-bindgen-futures` for web platform integration (timers, file pickers, DOM)
 * **Serialization**: Enhanced `recapn` (Cap'n Proto) implementation for efficient data serialization
 
 ---

@@ -1,9 +1,9 @@
 //! Adaptive timing engine for efficient background operations.
 //!
 //! Provides smart scheduling based on actual needs rather than fixed intervals.
-//! Uses epoch milliseconds instead of `std::time::Instant` for WASM compatibility.
+//! Uses `Instant` on native (monotonic, no clock-skew) and epoch-millis on WASM.
 
-use crate::helpers::async_utils::{now_epoch_millis, sleep_ms};
+use crate::helpers::async_utils::sleep_ms;
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap},
@@ -14,7 +14,45 @@ use std::{
 };
 use tokio::sync::RwLock;
 
-/// Unique identifier for timing events
+// ---------------------------------------------------------------------------
+// Cross-platform Timestamp
+// ---------------------------------------------------------------------------
+
+#[cfg(not(target_arch = "wasm32"))]
+type Timestamp = std::time::Instant;
+
+#[cfg(target_arch = "wasm32")]
+type Timestamp = u64; // epoch millis
+
+fn now() -> Timestamp {
+    #[cfg(not(target_arch = "wasm32"))]
+    { std::time::Instant::now() }
+    #[cfg(target_arch = "wasm32")]
+    { crate::helpers::async_utils::now_epoch_millis() }
+}
+
+/// Compute a timestamp `ms` milliseconds from now.
+fn from_now(ms: u64) -> Timestamp {
+    #[cfg(not(target_arch = "wasm32"))]
+    { std::time::Instant::now() + std::time::Duration::from_millis(ms) }
+    #[cfg(target_arch = "wasm32")]
+    { crate::helpers::async_utils::now_epoch_millis() + ms }
+}
+
+/// Milliseconds remaining until `target`, clamped to 0 if in the past.
+#[allow(clippy::cast_possible_truncation)]
+fn ms_until(target: Timestamp) -> u64 {
+    let n = now();
+    #[cfg(not(target_arch = "wasm32"))]
+    { target.saturating_duration_since(n).as_millis() as u64 }
+    #[cfg(target_arch = "wasm32")]
+    { target.saturating_sub(n) }
+}
+
+// ---------------------------------------------------------------------------
+// Adaptive Timer
+// ---------------------------------------------------------------------------
+
 static NEXT_EVENT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -26,13 +64,11 @@ impl TimingEventId {
     }
 }
 
-/// Epoch-millis min-heap: smallest timestamp at the top.
-type TimingHeap = BinaryHeap<Reverse<(u64, TimingEventId)>>;
+type TimingHeap = BinaryHeap<Reverse<(Timestamp, TimingEventId)>>;
 
-/// Adaptive timer that calculates optimal sleep durations.
-/// Uses a `BinaryHeap` for O(1) next-event lookup instead of O(n) scan.
+/// Adaptive timer with O(1) next-event lookup via `BinaryHeap`.
 pub struct AdaptiveTimer {
-    events: Arc<RwLock<HashMap<TimingEventId, u64>>>,
+    events: Arc<RwLock<HashMap<TimingEventId, Timestamp>>>,
     heap: Arc<RwLock<TimingHeap>>,
     default_interval_ms: u64,
 }
@@ -46,18 +82,20 @@ impl AdaptiveTimer {
         }
     }
 
-    /// Register an event that needs to happen at a specific epoch-millis time.
-    pub async fn register_event(&self, when_ms: u64) -> TimingEventId {
+    /// Register an event `ms_from_now` milliseconds in the future.
+    pub async fn register_event(&self, ms_from_now: u64) -> TimingEventId {
         let id = TimingEventId::new();
-        self.events.write().await.insert(id, when_ms);
-        self.heap.write().await.push(Reverse((when_ms, id)));
+        let when = from_now(ms_from_now);
+        self.events.write().await.insert(id, when);
+        self.heap.write().await.push(Reverse((when, id)));
         id
     }
 
     /// Update the time for an existing event.
-    pub async fn update_event(&self, id: TimingEventId, when_ms: u64) -> bool {
-        let existed = self.events.write().await.insert(id, when_ms).is_some();
-        self.heap.write().await.push(Reverse((when_ms, id)));
+    pub async fn update_event(&self, id: TimingEventId, ms_from_now: u64) -> bool {
+        let when = from_now(ms_from_now);
+        let existed = self.events.write().await.insert(id, when).is_some();
+        self.heap.write().await.push(Reverse((when, id)));
         existed
     }
 
@@ -68,7 +106,6 @@ impl AdaptiveTimer {
 
     /// Calculate the optimal sleep duration (ms) based on all registered events.
     pub async fn calculate_sleep_ms(&self) -> u64 {
-        let now = now_epoch_millis();
         let events = self.events.read().await;
 
         if events.is_empty() {
@@ -87,10 +124,10 @@ impl AdaptiveTimer {
         }
 
         match heap.peek() {
-            Some(&Reverse((time, _))) if time > now => {
-                (time - now).min(self.default_interval_ms)
+            Some(&Reverse((time, _))) => {
+                let remaining = ms_until(time);
+                if remaining == 0 { 100 } else { remaining.min(self.default_interval_ms) }
             }
-            Some(_) => 100, // event in the past
             None => self.default_interval_ms,
         }
     }
@@ -149,7 +186,6 @@ impl TimingCoordinator {
     }
 }
 
-// Static instance of the timing coordinator
 static TIMING_COORDINATOR: tokio::sync::OnceCell<Arc<TimingCoordinator>> = tokio::sync::OnceCell::const_new();
 
 /// Get the global timing coordinator instance.
