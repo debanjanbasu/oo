@@ -69,3 +69,12 @@ Create a local env file from the example before running commands:
 ```bash
 cp .env.example .env
 ```
+
+# Development Environment
+
+* `dx serve` is always running in the background. **Never** run `dx serve`, `dx build`, or any Dioxus CLI serve/build commands directly.
+* Use `cargo check` / `cargo clippy` for build verification.
+* Use `swift build` in `native/apple/` to verify Swift changes.
+* Run `cargo build --features desktop` for desktop development
+* Run `cargo build --features web` for web development
+* Run `cargo build --features mobile` for mobile development

@@ -1,8 +1,8 @@
 {
   "devDependencies": {
     "@iconify-json/heroicons": "^1.2.3",
-    "@iconify-json/line-md": "^1.2.14",
-    "@iconify/tailwind4": "^1.2.1",
+    "@iconify-json/line-md": "^1.2.16",
+    "@iconify/tailwind4": "^1.2.3",
     "@tailwindcss/typography": "^0.5.19",
     "daisyui": "^5.5.19",
     "tailwindcss-motion": "^1.1.1"

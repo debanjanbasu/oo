@@ -1,3 +1,5 @@
+When installing any tool or dependency, ALWAYS search the internet for the latest version first. Do not rely on stale snippets or outdated documentation.
+
 You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer the latest official docs and repository examples over stale snippets. Avoid removed legacy APIs like `cx`, `Scope`, and `use_state`.
 
 Provide concise code examples with detailed descriptions
@@ -61,41 +63,136 @@ All data is automatically compressed with zstd at level 22 before encryption and
 * `veilid/task_orchestrator.rs` - System state machine via watch channel
 * `models/sync.rs` - Models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging
 
-# Development Environment
+# Security Architecture
 
-* `dx serve` is always running in the background. **Never** run `dx serve`, `dx build`, or any Dioxus CLI serve/build commands.
-* Use `cargo check` / `cargo clippy` for build verification.
-* Use `swift build` in `native/apple/` to verify Swift changes.
-* Run `cargo build --features desktop` for desktop development
-* Run `cargo build --features web` for web development
-* Run `cargo build --features mobile` for mobile development
+## Peppers & Password Hashing
+
+The application uses `OO_APP_PEPPER` — a secret value injected at build time via `option_env!("OO_APP_PEPPER")` — as a pepper for Argon2 password hashing.
+
+* **Pepper**: Stored in `.env` file (not in source control)
+* **Injection**: Compiled into binary via `dotenvx run -- cargo build`
+* **Usage**: Combined with user's PIN for Argon2 PHC string hashing in `src/helpers/crypto/encryption.rs`
+
+## Encryption & Compression
+
+All data stored in Veilid undergoes:
+
+1. **ZSTD Compression** (level 22) — `src/veilid/compression.rs`
+2. **AEAD Encryption** — end-to-end encrypted with Veilid's crypto system
+3. **Automerge CRDT** — for conflict-free sync across devices
+
+## DHT Security Model
+
+Identity records use DFLT(5) with subkey isolation:
+- **Subkeys 0-2, 4**: Automerge CRDTs (profile, security, app state, TOTP)
+- **Subkey 3**: Already password-encrypted keypair blob
+- Each subkey is independently encrypted and compressed
 
 # Project Structure
 
 ```
 src/
 ├── main.rs                    # App entry, global signals (USER, NAV_BAR_ITEMS, LAST_ACTIVE_ROUTE)
+├── router/                    # Routing, navigation layout, routes
+│   ├── mod.rs
+│   ├── routes.rs              # AuthRoute, OnboardingRoute, Route
+│   ├── nav_item.rs            # Navigation item definitions
+│   ├── nav_layout.rs          # Navigation layout component
+│   └── account_layout.rs      # Account page layout
 ├── components/
 │   ├── auth/                  # Login/signup, pairing
+│   │   ├── login_signup.rs
+│   │   ├── pairing.rs
+│   │   ├── pin_gate.rs
+│   │   └── mod.rs
 │   ├── settings/              # Account, security, onboarding
-│   ├── features/              # TOTP, drag-reorder
-│   ├── shared/                # Reusable widgets (CenteredPage, OrDividerLink)
+│   │   ├── account.rs
+│   │   ├── profile.rs
+│   │   ├── security/
+│   │   │   ├── biometric_toggle.rs
+│   │   │   ├── password_change.rs
+│   │   │   ├── pin_change.rs
+│   │   │   └── mod.rs
+│   │   └── mod.rs
+│   ├── features/              # TOTP, AI, calendar, calls, chat
+│   │   ├── totp.rs
+│   │   ├── ai.rs
+│   │   ├── calendar.rs
+│   │   ├── calls.rs
+│   │   ├── chat.rs
+│   │   └── mod.rs
+│   ├── shared/                # Reusable widgets
+│   │   ├── shared_widgets.rs (CenteredPage, OrDividerLink)
+│   │   ├── page_not_found.rs
+│   │   ├── placeholder.rs
+│   │   ├── glitch_text.rs
+│   │   └── mod.rs
 │   └── overlays/              # Modals (sync status, post-register)
+│       ├── error_toast.rs
+│       ├── offline_banner.rs
+│       ├── post_register.rs
+│       ├── sync_status.rs
+│       ├── sync_toast.rs
+│       └── mod.rs
 ├── helpers/
-│   ├── crypto/                # Encryption, pairing payload
+│   ├── crypto/                # Encryption, pairing, auth
+│   │   ├── encryption.rs      # Pepper-based password hashing
+│   │   ├── pairing.rs
+│   │   ├── auth.rs
+│   │   ├── biometric.rs
+│   │   └── mod.rs
 │   ├── platform/              # QR scanner, share, biometrics (platform-specific)
+│   │   ├── qr.rs
+│   │   ├── qr_scanner.rs
+│   │   ├── share.rs
+│   │   ├── deep_link.rs
+│   │   └── mod.rs
 │   ├── sync/                  # Adaptive timing, sync status helpers
+│   │   ├── timing.rs
+│   │   ├── sync_status.rs
+│   │   ├── automerge.rs
+│   │   └── mod.rs
 │   ├── validation/            # Login/signup validation
+│   │   ├── login_signup.rs
+│   │   ├── post_register.rs
+│   │   └── mod.rs
 │   ├── async_utils.rs         # Cross-platform sleep, timeout, time helpers
-│   ├── automerge.rs           # CRDT serialization helpers
-│   └── capnp.rs               # Generic pack/unpack for Cap'n Proto
+│   ├── capnp.rs               # Generic pack/unpack for Cap'n Proto
+│   ├── network.rs             # Network status helpers
+│   ├── totp.rs                # TOTP helper utilities
+│   └── mod.rs
 ├── models/
-│   ├── user/                  # User model submodules (store, auth, sync, pairing, etc.)
+│   ├── user/                  # User model submodules
+│   │   ├── auth.rs
+│   │   ├── store.rs
+│   │   ├── sync.rs
+│   │   ├── pairing.rs
+│   │   ├── password.rs
+│   │   ├── session_crypto.rs
+│   │   ├── onboarding.rs
+│   │   └── mod.rs
+│   ├── app_state.rs           # App navigation state
 │   ├── pending_operation.rs   # DHT sync operation model
 │   ├── totp.rs                # TOTP token model and storage
-│   └── sync.rs                # Autosurgeon CRDT types
-├── veilid/                    # All Veilid integration (see Key Components above)
+│   ├── sync.rs                # Autosurgeon CRDT types
+│   └── mod.rs
+├── veilid/                    # Veilid integration
+│   ├── veilid_core.rs         # Initialization and lifecycle
+│   ├── compression.rs         # ZSTD compression utilities
+│   ├── dht_store.rs           # Generic DHT CRUD
+│   ├── dht_sync.rs            # Identity-specific DHT sync with automerge
+│   ├── dht_watcher.rs         # DHT ValueChange watcher
+│   ├── table_store.rs         # Local key-value storage
+│   ├── sync_manager.rs        # Background sync orchestrator
+│   ├── sync_queue.rs          # Sync queue with tokio::sync::Notify
+│   ├── pending_ops.rs         # Pending operations queue
+│   ├── task_orchestrator.rs   # System state machine
+│   └── mod.rs
 └── schemas/                   # Cap'n Proto .capnp schema files
+    ├── user.capnp
+    ├── totp.capnp
+    ├── pending_operation.capnp
+    └── app_state.capnp
 ```
 
 # Rust Coding Standards
@@ -410,25 +507,6 @@ Prefer native browser capabilities over Rust-side UI state management. Reserve D
 * Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
 * Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
 * Error handling: bubble with `?`; use `.context()` only to convert `Option` → `Result`.
-
----
-
-# Additional Crates & Dependencies
-
-This project leverages several additional crates to provide enhanced functionality:
-
-* **QR Code Generation/Scanning**: `qrcode` for generating pairing QR codes and `rqrr` for scanning them
-* **TOTP**: `totp-rs` for time-based one-time password generation and validation
-* **Encoding/Decoding**: `base64` for data encoding in deep links and data transfer
-* **URL Parsing**: `url` for parsing TOTP URIs and deep links
-* **Compression**: `zstd` for maximum compression (level 22) of all stored data
-* **Random Number Generation**: `rand` with SIMD support for cryptographic operations
-* **Error Handling**: `anyhow` for comprehensive error handling throughout the application
-* **Platform-specific APIs**: `windows` crate for Windows biometric authentication
-* **Web APIs**: `web-sys`, `js-sys`, `wasm-bindgen`, `wasm-bindgen-futures` for web platform integration (timers, file pickers, DOM)
-* **Serialization**: Enhanced `recapn` (Cap'n Proto) implementation for efficient data serialization
-
----
 
 # Logging
 
