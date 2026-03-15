@@ -98,18 +98,22 @@ pub fn Pairing() -> Element {
 
     // Countdown timer — restarts when generation changes, exits when done.
     use_future(move || async move {
-        let _gen = generation();
+        let generation_id = *generation();
         if remaining_secs() == 0 {
             return;
         }
         loop {
             sleep_ms(1000).await;
-            let secs = remaining_secs().saturating_sub(1);
-            remaining_secs.set(secs);
+            let current_gen = *generation.peek();
+            if current_gen != generation_id {
+                return;
+            }
+            let secs = remaining_secs.peek().saturating_sub(1);
             if secs == 0 {
                 share_data.set(None);
                 return;
             }
+            remaining_secs.set(secs);
         }
     });
 
@@ -154,7 +158,7 @@ pub fn Pairing() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-sm gap-2",
+            fieldset { class: "fieldset w-full max-w-md gap-2",
                 if is_logged_in {
                     if let Some((svg, pin, link, png)) = &*share_data.read() {
                         div {

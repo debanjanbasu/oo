@@ -1,29 +1,33 @@
 //! Application-level pepper for password hashing, injected at compile time via
 //! the `OO_APP_PEPPER` environment variable.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, Context};
+use base64::Engine;
 use std::sync::OnceLock;
 use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidComponentGuard};
 
 use crate::veilid::veilid_core::get_veilid_api;
 
 /// Lazily initialized compile-time pepper for Veilid's `hash_password`.
-static APP_PEPPER: OnceLock<Option<&'static [u8]>> = OnceLock::new();
+/// The pepper is stored base64-encoded in the environment and decoded at runtime.
+static APP_PEPPER: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 
 /// Cached Crypto component guard (Arc internally, lives for the process).
 static CRYPTO: tokio::sync::OnceCell<VeilidComponentGuard<'static, Crypto>> =
     tokio::sync::OnceCell::const_new();
 
 /// Returns the application pepper bytes, or an error if `OO_APP_PEPPER` was not set at build time.
+/// The pepper is expected to be base64-encoded in the environment variable.
 pub fn app_pepper() -> Result<&'static [u8]> {
     let pepper = APP_PEPPER.get_or_init(|| {
         option_env!("OO_APP_PEPPER")
             .filter(|s| !s.is_empty())
-            .map(str::as_bytes)
+            .map(str::trim) // Trim whitespace/newlines that might be in the env var
+            .and_then(|s| base64::decode(s).ok())
     });
     match pepper {
         Some(p) => Ok(p),
-        None => bail!("OO_APP_PEPPER must be set at build time and not be empty"),
+        None => bail!("OO_APP_PEPPER must be set at build time, be a valid base64 string, and not be empty"),
     }
 }
 

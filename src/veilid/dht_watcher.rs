@@ -5,7 +5,7 @@
 use std::str::FromStr;
 
 use anyhow::anyhow;
-use dioxus::logger::tracing::info;
+use dioxus::logger::tracing::{info, warn};
 use dioxus::prelude::ReadableExt;
 use veilid_core::{RecordKey, SharedSecret, VeilidValueChange};
 
@@ -104,9 +104,11 @@ async fn merge_and_notify(
         return false;
     };
 
+    let dht_pin_hash = String::from_utf8(security.pin_hash.clone())
+        .unwrap_or_else(|_| user.pin_hash().to_string());
     let changed = user.dob_yyyymmdd() != profile.dob
         || user.terms_accepted() != profile.terms_accepted
-        || user.pin_hash() != String::from_utf8_lossy(&security.pin_hash).as_ref()
+        || user.pin_hash() != dht_pin_hash
         || user.biometrics_enabled() != security.biometrics_enabled;
 
     drop(user_guard);
@@ -135,7 +137,16 @@ async fn update_local_user(
 
     user.set_dob(profile.dob);
     user.set_terms_accepted(profile.terms_accepted);
-    user.set_pin_hash(&String::from_utf8_lossy(&security.pin_hash));
+    
+    // Handle corrupted PIN hash from DHT gracefully - keep existing if DHT hash is invalid
+    match String::from_utf8(security.pin_hash) {
+        Ok(pin_hash) => user.set_pin_hash(&pin_hash),
+        Err(_) => {
+            #[cfg(debug_assertions)]
+            warn!("Corrupted PIN hash in DHT, keeping local version");
+        }
+    }
+    
     user.set_biometrics_enabled(security.biometrics_enabled);
 
     user::store::store_user_bytes(username, &user.to_packed_capnp()?).await?;

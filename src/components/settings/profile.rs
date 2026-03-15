@@ -26,7 +26,7 @@ pub fn Profile() -> Element {
     let dob_valid = use_memo(move || input_to_yyyymmdd(&dob.read()).is_some());
 
     rsx! {
-        div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
+        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6",
             ul { class: "list bg-base-100 rounded-box shadow-md",
                 li { class: "list-row",
                     span { class: "icon-[line-md--account]", "aria-hidden": "true" }
