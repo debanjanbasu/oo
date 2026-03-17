@@ -9,8 +9,12 @@ use tokio::sync::watch;
 #[derive(Debug, Clone)]
 pub struct SystemState {
     pub network_status: NetworkStatus,
+    #[allow(dead_code)]
     pub battery_level: BatteryLevel,
+    #[allow(dead_code)]
     pub system_load: SystemLoad,
+    /// App visibility state - used on mobile platforms for lifecycle management
+    #[allow(dead_code)]
     pub app_visibility: AppVisibility,
 }
 
@@ -24,20 +28,28 @@ pub enum NetworkStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatteryLevel {
+    #[allow(dead_code)]
     Charging,
-    High,     // > 50%
-    Medium,   // 20-50%
-    Low,      // < 20%
+    High, // > 50%
+    #[allow(dead_code)]
+    Medium, // 20-50%
+    #[allow(dead_code)]
+    Low, // < 20%
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemLoad {
-    Low,    // System is idle
+    Low, // System is idle
+    #[allow(dead_code)]
     Medium, // Normal usage
-    High,   // System is busy
+    #[allow(dead_code)]
+    High, // System is busy
 }
 
+/// App visibility state for lifecycle management (iOS, Android, macOS, Windows).
+/// Background/Suspended variants used when app enters background or is minimized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum AppVisibility {
     Foreground,
     Background,
@@ -71,7 +83,9 @@ impl TaskOrchestrator {
         let _ = self.state_tx.send(state);
     }
 
-    /// Subscribe to system state changes
+    /// Subscribe to system state changes.
+    /// Used by components that need to react to lifecycle/visibility changes.
+    #[allow(dead_code)]
     pub fn subscribe(&self) -> watch::Receiver<SystemState> {
         self.state_rx.clone()
     }

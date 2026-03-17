@@ -27,6 +27,7 @@ const PENDING_OPS_COLS: u32 = 2;
 const COL_PENDING: u32 = 0;
 const COL_DEAD_LETTER: u32 = 1;
 
+#[allow(dead_code)]
 const MAX_RETRIES: u8 = 5;
 
 // ---------------------------------------------------------------------------
@@ -53,6 +54,7 @@ fn indexes() -> &'static RwLock<Indexes> {
 
 /// Rebuild the in-memory indexes by scanning the table store once.
 /// Must be called at startup before any other public function.
+#[allow(dead_code)]
 pub async fn init_indexes() -> Result<()> {
     let table = open_table().await?;
 
@@ -157,6 +159,7 @@ pub async fn peek_batch(n: usize) -> Result<Vec<PendingOperation>> {
     Ok(ops)
 }
 
+#[allow(dead_code)]
 pub async fn peek_all() -> Result<Vec<PendingOperation>> {
     let ids: Vec<u64> = indexes().read().await.pending.iter().copied().collect();
 
@@ -212,6 +215,7 @@ pub async fn mark_failed(id: u64, error: &str) -> Result<()> {
     Ok(())
 }
 
+#[allow(dead_code)]
 pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
     let key = op.id.to_le_bytes();
     let value = op.to_bytes()?;
@@ -291,6 +295,7 @@ pub async fn list_dead_letter() -> Result<Vec<PendingOperation>> {
     Ok(ops)
 }
 
+#[allow(dead_code)]
 pub const fn max_retries() -> u8 {
     MAX_RETRIES
 }

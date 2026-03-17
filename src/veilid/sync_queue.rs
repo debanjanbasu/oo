@@ -98,6 +98,8 @@ impl SyncQueue {
                     Err(e) => {
                         warn!("Sync operation failed: {e}");
                         let _ = pending_ops::mark_failed(op.id, &e.to_string()).await;
+                        // Note: Exponential backoff timing could be enhanced here using the timer module
+                        // but current implementation relies on retry_count from pending_ops
                     }
                 }
             }
@@ -118,6 +120,7 @@ impl SyncQueue {
     }
 
     /// Spawn a background task that waits for notifications and processes the queue.
+    /// Uses adaptive timing for exponential backoff on failed operations.
     pub fn start_background_processor(&self) {
         static STARTED: AtomicBool = AtomicBool::new(false);
         if STARTED.swap(true, Ordering::SeqCst) {

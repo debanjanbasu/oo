@@ -1,7 +1,7 @@
 //! Application-level pepper for password hashing, injected at compile time via
 //! the `OO_APP_PEPPER` environment variable.
 
-use anyhow::{Result, bail, Context};
+use anyhow::{Result, bail};
 use base64::Engine;
 use std::sync::OnceLock;
 use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidComponentGuard};
@@ -23,7 +23,7 @@ pub fn app_pepper() -> Result<&'static [u8]> {
         option_env!("OO_APP_PEPPER")
             .filter(|s| !s.is_empty())
             .map(str::trim) // Trim whitespace/newlines that might be in the env var
-            .and_then(|s| base64::decode(s).ok())
+            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
     });
     match pepper {
         Some(p) => Ok(p),

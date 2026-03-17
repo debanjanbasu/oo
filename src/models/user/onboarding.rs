@@ -42,7 +42,12 @@ pub async fn update_onboarding(
         && let Ok(key) =
             dht_sync::create_identity_record(&user, &default_app_state, &secret).await
     {
-        let _ = dht_sync::create_directory_entry(&user.username, &key).await;
+        // Spawn directory entry creation as background task - not critical for immediate use
+        let username = user.username().to_string();
+        let identity_key = key.clone();
+        dioxus::prelude::spawn(async move {
+            let _ = dht_sync::create_directory_entry(&username, &identity_key).await;
+        });
         user.dht_key = key.to_string();
     }
 

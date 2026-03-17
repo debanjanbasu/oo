@@ -49,14 +49,16 @@ extern "Kotlin" {
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "windows")]
 mod windows_impl {
-    use crate::helpers::async_utils::block_on_winrt;
-    use windows::{
-        Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
-        Media::Capture::{
-            MediaCapture, MediaCaptureInitializationSettings, StreamingCaptureMode,
-        },
-        Storage::Streams::{Buffer, DataReader},
-    };
+use crate::helpers::async_utils::{block_on_winrt, now_epoch_millis, sleep_ms};
+use dioxus::prelude::*;
+use windows::{
+    core::HSTRING,
+    Media::Capture::{
+        MediaCapture, MediaCaptureInitializationSettings, MediaCaptureInitializationSettingsVideoDeviceId,
+        StreamingCaptureMode,
+    },
+    Storage::Streams::{Buffer, DataReader},
+};
 
     pub struct QRScannerPlugin;
     impl QRScannerPlugin {
@@ -109,7 +111,7 @@ mod windows_impl {
                 result = Some(code);
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            sleep_ms(250).await;
         }
 
         let _ = capture.StopPreviewAsync().ok()?.await;

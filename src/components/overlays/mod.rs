@@ -3,6 +3,7 @@
 use dioxus::prelude::*;
 
 pub mod error_toast;
+pub mod network_status_bar;
 pub mod offline_banner;
 pub mod post_register;
 pub mod sync_status;

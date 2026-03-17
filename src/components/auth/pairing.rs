@@ -96,24 +96,22 @@ pub fn Pairing() -> Element {
         }
     });
 
-    // Countdown timer — restarts when generation changes, exits when done.
+    // Countdown timer — runs every second to update remaining_secs signal
     use_future(move || async move {
-        let generation_id = *generation();
-        if remaining_secs() == 0 {
-            return;
-        }
         loop {
+            let secs = remaining_secs();
+            
+            if secs > 0 {
+                let new_secs = secs.saturating_sub(1);
+                if new_secs == 0 {
+                    share_data.set(None);
+                    remaining_secs.set(0);
+                } else {
+                    remaining_secs.set(new_secs);
+                }
+            }
+            
             sleep_ms(1000).await;
-            let current_gen = *generation.peek();
-            if current_gen != generation_id {
-                return;
-            }
-            let secs = remaining_secs.peek().saturating_sub(1);
-            if secs == 0 {
-                share_data.set(None);
-                return;
-            }
-            remaining_secs.set(secs);
         }
     });
 

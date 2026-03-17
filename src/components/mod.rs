@@ -16,7 +16,7 @@ pub use {
     features::chat::Chat,
     features::totp::Totp,
     overlays::error_toast::ErrorToast,
-    overlays::offline_banner::OfflineBanner,
+    overlays::network_status_bar::NetworkStatusBar,
     overlays::post_register::{PostRegister, PostRegisterCatchAll},
     overlays::sync_status::SyncStatusModal,
     overlays::sync_toast::SyncToast,

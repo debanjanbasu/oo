@@ -32,6 +32,7 @@ const SUBKEY_KEYPAIR: u32 = 3;
 const IDENTITY_SUBKEY_COUNT: u16 = 5;
 
 /// Creates a new DFLT(4) identity DHT record and writes initial data.
+/// Optimized for initial creation by skipping unnecessary DHT reads.
 pub async fn create_identity_record(
     user: &User,
     app_state: &AppState,
@@ -40,15 +41,57 @@ pub async fn create_identity_record(
     let schema = DHTSchema::dflt(IDENTITY_SUBKEY_COUNT)?;
     let (key, _owner) = dht_store::create_record(schema).await?;
 
+    // Use optimized writes that skip DHT reads for initial creation
     tokio::try_join!(
-        write_profile(key.clone(), user, password_secret),
-        write_security(key.clone(), user, password_secret),
-        write_app_state(key.clone(), app_state, password_secret),
+        write_profile_initial(key.clone(), user, password_secret),
+        write_security_initial(key.clone(), user, password_secret),
+        write_app_state_initial(key.clone(), app_state, password_secret),
         write_keypair_blob(key.clone(), user),
     )?;
 
     dht_store::close_record(key.clone()).await?;
     Ok(key)
+}
+
+/// Optimized profile write for initial creation (skips DHT read).
+async fn write_profile_initial(key: RecordKey, user: &User, secret: &SharedSecret) -> Result<()> {
+    let profile = SyncProfile {
+        username: user.username().to_string(),
+        dob: user.dob_yyyymmdd(),
+        terms_accepted: user.terms_accepted(),
+    };
+    // Skip loading existing data - we know it doesn't exist for initial creation
+    let bytes = reconcile_to_automerge(None, &profile)?;
+    dht_store::store(key, SUBKEY_PROFILE, &bytes, secret).await
+}
+
+/// Optimized security write for initial creation (skips DHT read).
+async fn write_security_initial(key: RecordKey, user: &User, secret: &SharedSecret) -> Result<()> {
+    let security = SyncSecurity {
+        pin_hash: user.pin_hash().as_bytes().to_vec(),
+        biometrics_enabled: user.biometrics_enabled(),
+    };
+    // Skip loading existing data - we know it doesn't exist for initial creation
+    let bytes = reconcile_to_automerge(None, &security)?;
+    dht_store::store(key, SUBKEY_SECURITY, &bytes, secret).await
+}
+
+/// Optimized app state write for initial creation (skips DHT read).
+async fn write_app_state_initial(
+    key: RecordKey,
+    app_state: &AppState,
+    secret: &SharedSecret,
+) -> Result<()> {
+    let sync_state = SyncAppState {
+        nav_order: app_state
+            .nav_bar_items
+            .iter()
+            .map(|item| item.label.to_string())
+            .collect(),
+    };
+    // Skip loading existing data - we know it doesn't exist for initial creation
+    let bytes = reconcile_to_automerge(None, &sync_state)?;
+    dht_store::store(key, SUBKEY_APP_STATE, &bytes, secret).await
 }
 
 /// Pulls identity from DHT and returns merged sync data.
@@ -134,22 +177,6 @@ async fn write_security(key: RecordKey, user: &User, secret: &SharedSecret) -> R
 
     let bytes = reconcile_to_automerge(existing.as_deref(), &security)?;
     dht_store::store(key, SUBKEY_SECURITY, &bytes, secret).await
-}
-
-async fn write_app_state(key: RecordKey, app_state: &AppState, secret: &SharedSecret) -> Result<()> {
-    let sync_state = SyncAppState {
-        nav_order: app_state
-            .nav_bar_items
-            .iter()
-            .map(|item| item.label.to_string())
-            .collect(),
-    };
-
-    let existing = dht_store::load_opt(key.clone(), SUBKEY_APP_STATE, secret, false)
-        .await?;
-
-    let bytes = reconcile_to_automerge(existing.as_deref(), &sync_state)?;
-    dht_store::store(key, SUBKEY_APP_STATE, &bytes, secret).await
 }
 
 async fn write_keypair_blob(key: RecordKey, user: &User) -> Result<()> {

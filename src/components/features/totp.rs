@@ -12,7 +12,6 @@ use crate::{
         automerge::reconcile_to_automerge,
         qr_scanner,
         sync_status::queue_or_sync,
-        timing::get_timer,
         totp::{parse_totp_uri, TotpToken},
     },
     models::{
@@ -23,6 +22,9 @@ use crate::{
     veilid::pending_ops,
     USER,
 };
+
+/// Countdown updates every second for smooth UI display.
+const COUNTDOWN_UPDATE_INTERVAL_MS: u64 = 1000;
 
 /// TOTP management page.
 #[component]
@@ -72,40 +74,30 @@ pub fn Totp() -> Element {
         }
     });
 
-// Update codes using adaptive timing system
+// Update codes every second to show countdown
 use_future(move || async move {
-    let timer = get_timer("totp", 30_000).await;
-    
     loop {
         if tokens.read().is_empty() {
             drop(tokens.read());
-            // Sleep longer when no tokens exist
-            timer.sleep_until_needed().await;
+            sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
             continue;
         }
 
         let mut t = tokens.write();
-        let mut min_seconds_remaining = u64::MAX;
 
         for (token, code, seconds_remaining) in t.iter_mut() {
             let new_seconds_remaining = get_seconds_remaining(token);
 
-            // Track the minimum time until any token expires
-            min_seconds_remaining = min_seconds_remaining.min(new_seconds_remaining);
-
-            if new_seconds_remaining > *seconds_remaining || code == "ERROR" {
+            // Regenerate code when timer hits 0 or on first render
+            if new_seconds_remaining == 0 || *seconds_remaining == u64::MAX || code == "ERROR" {
                 *code = generate_code(token).unwrap_or_else(|_| "ERROR".to_string());
             }
             *seconds_remaining = new_seconds_remaining;
         }
         drop(t);
 
-        // Register the next update time with the adaptive timer
-        if min_seconds_remaining != u64::MAX {
-            timer.register_event(min_seconds_remaining * 1000).await;
-        }
-        
-        timer.sleep_until_needed().await;
+        // Sleep for countdown update interval using system timers
+        sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
     }
 });
 
@@ -226,7 +218,9 @@ fn TokenCard(
     seconds_remaining: u64,
     on_remove: EventHandler<()>,
 ) -> Element {
-    let percentage = seconds_remaining * 100 / u64::from(token.period);
+    // Handle initial u64::MAX state - show as 0% until first update
+    let display_remaining = if seconds_remaining == u64::MAX { 0 } else { seconds_remaining };
+    let percentage = display_remaining * 100 / u64::from(token.period);
 
     rsx! {
         div { class: "card bg-base-100 shadow",
@@ -256,7 +250,7 @@ fn TokenCard(
                     }
 
                     div { class: "text-xs text-center mt-1 opacity-70",
-                        "{seconds_remaining}s remaining"
+                        "{display_remaining}s remaining"
                     }
                 }
             }

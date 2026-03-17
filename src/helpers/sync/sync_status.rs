@@ -34,10 +34,12 @@ pub fn set_sync_in_progress(in_progress: bool) {
     SYNC_STATUS.write().in_progress = in_progress;
 }
 
+#[allow(dead_code)]
 pub fn set_last_sync(timestamp: i64) {
     SYNC_STATUS.write().last_sync_at = Some(timestamp);
 }
 
+#[allow(dead_code)]
 pub fn set_last_error(error: Option<String>) {
     SYNC_STATUS.write().last_error = error;
 }

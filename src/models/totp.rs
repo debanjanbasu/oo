@@ -9,7 +9,7 @@ use crate::{
     models::generated::totp_capnp,
     veilid::{sync_manager, table_store},
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use std::collections::HashMap;
 use totp_rs::Algorithm;

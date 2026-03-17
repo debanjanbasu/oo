@@ -15,5 +15,5 @@ mod validation;
 // Re-exports to preserve existing import paths
 pub use crypto::{auth, biometric, encryption, pairing};
 pub use platform::{deep_link, qr, qr_scanner, share};
-pub use sync::{automerge, sync_status, timing};
+pub use sync::{automerge, sync_status};
 pub use validation::{login_signup, post_register};
