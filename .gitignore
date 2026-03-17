@@ -21,3 +21,6 @@
 native/apple/.build/
 native/android/build/
 native/android/.gradle/
+
+# Generated assets
+/assets/tailwind.css
