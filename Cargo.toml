@@ -22,11 +22,12 @@ dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
 ] }
 manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
 veilid-core = { git = "https://gitlab.com/veilid/veilid.git", default-features = false }
-rand = { version = "0.10", features = ["simd_support"] }
+rand = "0.10"
 recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.7"
 autosurgeon = "0.10"
-qrcode = { version = "0.14", features = ["svg"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+png = "0.17"
 base64 = "0.22"
 anyhow = "1"
 totp-rs = "5.7"
@@ -53,7 +54,7 @@ windows = { version = "0.62", features = [
 ] }
 
 [target.'cfg(any(target_os = "windows", target_arch = "wasm32"))'.dependencies]
-rqrr = "0.10"
+rqrr = { version = "0.10", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 zstd = { version = "0.13", features = ["fat-lto", "bindgen"] }

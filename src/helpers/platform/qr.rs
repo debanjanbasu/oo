@@ -1,6 +1,9 @@
 //! QR code rendering: generates an inline SVG string and PNG bytes from arbitrary data.
 
+use std::io::Cursor;
+
 use anyhow::Result;
+use png::{BitDepth, ColorType, Encoder};
 use qrcode::{render::svg, Color, QrCode};
 
 /// Renders `data` as a QR code and returns a complete inline SVG string.
@@ -36,102 +39,14 @@ pub fn render_png(data: &str, scale: u32) -> Result<Vec<u8>> {
         }
     }
 
-    Ok(encode_grayscale_png(img_width, img_height, &pixels))
-}
-
-/// Minimal PNG encoder for 8-bit grayscale. Uses uncompressed DEFLATE (store blocks).
-#[allow(clippy::cast_possible_truncation)]
-fn encode_grayscale_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+    // Encode using the png crate (proper DEFLATE compression)
     let mut buf = Vec::new();
-
-    // PNG signature
-    buf.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
-
-    // IHDR chunk
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&width.to_be_bytes());
-    ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.push(8); // bit depth
-    ihdr.push(0); // color type: grayscale
-    ihdr.extend_from_slice(&[0, 0, 0]); // compression, filter, interlace
-    write_png_chunk(&mut buf, b"IHDR", &ihdr);
-
-    // IDAT chunk — raw image data wrapped in zlib (uncompressed)
-    // Each scanline: filter byte (0 = None) + width bytes
-    let scanline_len = 1 + width as usize;
-    let mut raw = Vec::with_capacity(scanline_len * height as usize);
-    for y in 0..height as usize {
-        raw.push(0); // filter: None
-        let start = y * width as usize;
-        raw.extend_from_slice(&pixels[start..start + width as usize]);
+    {
+        let mut encoder = Encoder::new(Cursor::new(&mut buf), img_width, img_height);
+        encoder.set_color(ColorType::Grayscale);
+        encoder.set_depth(BitDepth::Eight);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&pixels)?;
     }
-
-    let idat_data = zlib_store(&raw);
-    write_png_chunk(&mut buf, b"IDAT", &idat_data);
-
-    // IEND chunk
-    write_png_chunk(&mut buf, b"IEND", &[]);
-
-    buf
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::trivially_copy_pass_by_ref)]
-fn write_png_chunk(buf: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
-    buf.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    buf.extend_from_slice(chunk_type);
-    buf.extend_from_slice(data);
-
-    let mut crc = 0xFFFF_FFFFu32;
-    crc = update_crc32(crc, chunk_type);
-    crc = update_crc32(crc, data);
-    crc ^= 0xFFFF_FFFF;
-
-    buf.extend_from_slice(&crc.to_be_bytes());
-}
-
-fn update_crc32(mut crc: u32, data: &[u8]) -> u32 {
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    crc
-}
-
-/// Wraps raw bytes in a zlib container using DEFLATE store (no compression) blocks.
-#[allow(clippy::cast_possible_truncation)]
-fn zlib_store(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + 64);
-    // zlib header: CM=8, CINFO=7, FCHECK so header % 31 == 0
-    out.extend_from_slice(&[0x78, 0x01]);
-
-    // Split into DEFLATE store blocks (max 65535 bytes each)
-    let max_block = 65535;
-    let mut chunks = data.chunks(max_block).peekable();
-    while let Some(chunk) = chunks.next() {
-        let is_last = chunks.peek().is_none();
-        out.push(u8::from(is_last)); // BFINAL
-        let len = chunk.len() as u16;
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&(!len).to_le_bytes()); // NLEN
-        out.extend_from_slice(chunk);
-    }
-
-    // Adler-32 checksum
-    out.extend_from_slice(&adler32(data).to_be_bytes());
-    out
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in data {
-        a = (a + u32::from(byte)) % 65521;
-        b = (b + a) % 65521;
-    }
-    (b << 16) | a
+    Ok(buf)
 }
