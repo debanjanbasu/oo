@@ -5,14 +5,16 @@
 
 use std::{
     str::FromStr,
-    sync::atomic::{AtomicBool, Ordering},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
-use anyhow::anyhow;
+use anyhow::{anyhow, Context};
 use dioxus::logger::tracing::{info, warn};
 use tokio::sync::{Notify, OnceCell};
-use veilid_core::{RecordKey, SharedSecret};
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     helpers::{
@@ -21,7 +23,7 @@ use crate::{
     },
     models::{
         pending_operation::{OpType, PendingOperation},
-        sync::{SyncAppState, SyncProfile, SyncSecurity},
+        sync::SyncPointers,
         totp::TotpTokenList,
         user,
     },
@@ -31,7 +33,7 @@ use crate::{
 const BATCH_SIZE: usize = 10;
 
 /// Resolves the DHT context needed for sync operations.
-async fn resolve_dht_context(username: &str) -> anyhow::Result<(user::User, RecordKey, SharedSecret, veilid_core::KeyPair)> {
+async fn resolve_dht_context(username: &str) -> anyhow::Result<(user::User, RecordKey, SharedSecret, KeyPair)> {
     let loaded_user = user::load_user(username).await?
         .ok_or_else(|| anyhow!("User not found: {username}"))?;
 
@@ -43,14 +45,14 @@ async fn resolve_dht_context(username: &str) -> anyhow::Result<(user::User, Reco
         .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
 
     let secret = user::dht_secret_for_username(username).await
-        .ok_or_else(|| anyhow!("No DHT secret available"))?;
+        .context("No DHT secret available")?;
 
     let session = user::get_session_crypto(username);
     let keypair = session
         .as_ref()
         .map(|ctx| ctx.keypair.clone())
         .or_else(|| loaded_user.keypair.clone())
-        .ok_or_else(|| anyhow!("No keypair available"))?;
+        .context("No keypair available")?;
 
     Ok((loaded_user, key, secret, keypair))
 }
@@ -147,38 +149,34 @@ impl SyncQueue {
             OpType::AppState => self.sync_app_state(op).await,
             OpType::Directory => self.sync_directory(op).await,
             OpType::Totp => self.sync_totp(op).await,
+            OpType::Pointers => self.sync_pointers(op).await,
         }
     }
 
     async fn sync_profile(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let _profile: SyncProfile = from_automerge(&op.payload)?;
-        let (user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
-        let mut sync_user = user.clone();
-        sync_user.keypair = Some(keypair);
-        dht_sync::sync_profile(key, &sync_user, &secret).await
+        let (mut user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
+        user.keypair = Some(keypair);
+        dht_sync::sync_profile(key, &user, &secret).await
     }
 
     async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let _security: SyncSecurity = from_automerge(&op.payload)?;
-        let (user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
-        let mut sync_user = user.clone();
-        sync_user.keypair = Some(keypair);
-        dht_sync::sync_security(key, &sync_user, &secret).await
+        let (mut user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
+        user.keypair = Some(keypair);
+        dht_sync::sync_security(key, &user, &secret).await
     }
 
     #[allow(clippy::unused_async)]
     async fn sync_app_state(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let _app_state: SyncAppState = from_automerge(&op.payload)?;
-
         #[cfg(debug_assertions)]
         info!("App state sync not yet implemented for user {}", op.username);
+        let _ = &op;
 
         Ok(())
     }
 
     async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let dht_key_str = String::from_utf8(op.payload.clone())
-            .map_err(|e| anyhow!("Invalid directory payload: {e}"))?;
+            .context("Invalid directory payload")?;
         let identity_key = RecordKey::from_str(&dht_key_str)
             .map_err(|e| anyhow!("Invalid identity key: {e}"))?;
 
@@ -186,10 +184,16 @@ impl SyncQueue {
     }
 
     async fn sync_totp(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let _tokens: TotpTokenList = from_automerge(&op.payload)?;
         let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
+        let totp_key = dht_sync::resolve_totp_child_key(key, &secret, &keypair).await?;
         let token_list = TotpTokenList::load(&op.username).await?;
-        token_list.sync_to_dht(key, keypair, &secret).await
+        token_list.sync_to_dht(totp_key, keypair, &secret).await
+    }
+
+    async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        let pointers: SyncPointers = from_automerge(&op.payload)?;
+        let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
+        dht_sync::sync_pointers_to_dht(key, &pointers, Some(keypair), &secret).await
     }
 }
 

@@ -2,12 +2,17 @@
 //! compression and AEAD encryption. Callers pass raw bytes; compression and
 //! encryption are handled transparently.
 
-use crate::helpers::encryption::crypto_system;
-use crate::veilid::compression::{compress_force, decompress};
-use crate::veilid::veilid_core::get_veilid_api;
-use anyhow::{Context, Result};
+use crate::{
+    helpers::encryption::crypto_system,
+    veilid::{
+        compression::{compress_force, decompress},
+        veilid_core::get_veilid_api,
+    },
+};
+use anyhow::{Context, Result, bail};
 use veilid_core::{
-    DHTRecordDescriptor, DHTSchema, KeyPair, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS,
+    DHTRecordDescriptor, DHTSchema, KeyPair, Nonce, RecordKey, RoutingContext, SharedSecret,
+    VALID_CRYPTO_KINDS,
 };
 
 // ── Encryption helpers ───────────────────────────────────────────────
@@ -15,33 +20,31 @@ use veilid_core::{
 async fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     crypto_system!(crypto);
     let nonce = crypto.random_nonce();
-    let mut buf = data.to_vec();
-    crypto
-        .encrypt_in_place_aead(&mut buf, &nonce, secret, None)
+    let encrypted = crypto
+        .encrypt_aead(data, &nonce, secret, None)
         .context("AEAD encryption failed")?;
-    let mut out = Vec::with_capacity(nonce.bytes().len() + buf.len());
-    out.extend_from_slice(nonce.bytes());
-    out.extend_from_slice(&buf);
+    let nonce_bytes = nonce.bytes();
+    let mut out = Vec::with_capacity(nonce_bytes.len() + encrypted.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend(encrypted);
     Ok(out)
 }
 
 async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     let nonce_len = Nonce::default().bytes().len();
     if data.len() < nonce_len {
-        anyhow::bail!("ciphertext too short for nonce");
+        bail!("ciphertext too short for nonce");
     }
     let nonce = Nonce::new(&data[..nonce_len]);
-    let mut buf = data[nonce_len..].to_vec();
     crypto_system!(crypto);
     crypto
-        .decrypt_in_place_aead(&mut buf, &nonce, secret, None)
-        .context("AEAD decryption failed")?;
-    Ok(buf)
+        .decrypt_aead(&data[nonce_len..], &nonce, secret, None)
+        .context("AEAD decryption failed")
 }
 
 // ── Routing context helper ───────────────────────────────────────────
 
-async fn routing_context() -> Result<veilid_core::RoutingContext> {
+async fn routing_context() -> Result<RoutingContext> {
     get_veilid_api()
         .await?
         .routing_context()

@@ -14,7 +14,10 @@ use crate::{
     models::{app_state::AppState, user, user::User},
     router::nav_item::{NavItemData, NAV_ITEMS},
     router::{AuthRoute, OnboardingRoute, Route},
-    veilid::veilid_core::{get_veilid_api, veilid_shutdown},
+    veilid::{
+        pending_ops,
+        veilid_core::{get_veilid_api, veilid_shutdown},
+    },
 };
 use dioxus::{core::use_drop, logger, logger::tracing::Level, prelude::*};
 
@@ -43,11 +46,12 @@ fn App() -> Element {
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
-        get_veilid_api().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        get_veilid_api().await?;
+        pending_ops::init_indexes().await?;
         if let Some(user) = user::hydrate_remembered_user().await? {
             admit_user(user).await;
         }
-        anyhow::Ok(())
+        Ok::<(), anyhow::Error>(())
     });
 
     // Reactive: hydrate nav signals whenever USER changes (covers auto-login,

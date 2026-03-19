@@ -8,7 +8,6 @@ use crate::{
     PENDING_USER, USER,
 };
 use dioxus::prelude::*;
-use dioxus::prelude::ReadableExt;
 
 /// Attempts biometric verification if enabled and available.
 /// Returns `true` (user verified) or `false` (needs PIN gate).

@@ -33,8 +33,11 @@ impl TotpToken {
     }
 
     /// Generates the current TOTP code for this token.
+    ///
+    /// Uses [`now_epoch_secs`] instead of `generate_current()` to avoid
+    /// `SystemTime::now()` which panics on WASM.
     pub fn generate_current(&self) -> Result<String> {
-        Ok(self.to_totp()?.generate_current()?)
+        Ok(self.to_totp()?.generate(now_epoch_secs()))
     }
 
     /// Returns the time remaining until the current code expires.
@@ -44,9 +47,12 @@ impl TotpToken {
     }
 
     /// Generates the current code and seconds remaining in a single pass.
+    ///
+    /// Shares a single [`now_epoch_secs`] call for both the code and the
+    /// remaining-seconds calculation.
     pub fn generate_code_and_remaining(&self) -> Result<(String, u64)> {
-        let code = self.to_totp()?.generate_current()?;
         let now = now_epoch_secs();
+        let code = self.to_totp()?.generate(now);
         Ok((code, self.period - (now % self.period)))
     }
 }

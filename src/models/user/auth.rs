@@ -8,7 +8,7 @@ use crate::helpers::{
 };
 use anyhow::{Result, bail};
 use std::{mem, str, str::FromStr};
-use veilid_core::{KeyPair, Nonce};
+use veilid_core::{KeyPair, Nonce, bytes::Bytes};
 
 use super::User;
 
@@ -37,16 +37,23 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     }
     crypto!(crypto);
     let pepper = app_pepper()?;
-    let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
+    let password_hash = crypto
+        .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
+        .await?;
     let keypair = crypto.generate_keypair().await;
-    let mut keypair_encrypted = keypair.to_string().into_bytes();
     let nonce = crypto.random_nonce().await;
     let dht_secret = crypto
-        .derive_shared_secret(password_hash.as_bytes(), pepper)
+        .derive_shared_secret(Bytes::copy_from_slice(password_hash.as_bytes()), pepper.into())
         .await?;
-    crypto
-        .encrypt_in_place_aead(&mut keypair_encrypted, &nonce, &dht_secret, None)
-        .await?;
+    let keypair_encrypted = crypto
+        .encrypt_aead(
+            Bytes::from(keypair.to_string().into_bytes()),
+            &nonce,
+            &dht_secret,
+            None,
+        )
+        .await?
+        .to_vec();
     let user = User {
         username: username.to_string(),
         keypair_encrypted,
@@ -75,7 +82,9 @@ pub async fn check_credentials(
 ) -> Result<(CredentialCheck, Option<User>)> {
     crypto!(crypto);
     let pepper = app_pepper()?;
-    let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
+    let password_hash = crypto
+        .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
+        .await?;
     match try_login(username, password_hash.as_bytes(), Some(remember_me)).await {
         Ok(user) => Ok((CredentialCheck::Success, Some(user))),
         Err(LoginResult::NotFound) => Ok((CredentialCheck::NotFound, None)),
@@ -88,7 +97,9 @@ pub async fn check_credentials(
 pub async fn verify_password(username: &str, password: &str) -> Result<bool> {
     crypto!(crypto);
     let pepper = app_pepper()?;
-    let password_hash = crypto.hash_password(password.as_bytes(), pepper).await?;
+    let password_hash = crypto
+        .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
+        .await?;
     match try_login(username, password_hash.as_bytes(), None).await {
         Ok(_) => Ok(true),
         Err(LoginResult::NotFound | LoginResult::Incorrect) => Ok(false),
@@ -159,20 +170,21 @@ async fn try_login(
     let Some(mut user) = load_user(username).await? else {
         return Err(LoginResult::NotFound);
     };
-    let mut encrypted = mem::take(&mut user.keypair_encrypted);
+    let encrypted = mem::take(&mut user.keypair_encrypted);
     let nonce_bytes = mem::take(&mut user.nonce);
     crypto!(crypto);
     let pepper = app_pepper()?;
-    let shared_secret = crypto.derive_shared_secret(password_hash, pepper).await?;
+    let shared_secret = crypto
+        .derive_shared_secret(Bytes::copy_from_slice(password_hash), pepper.into())
+        .await?;
     let nonce = Nonce::new(nonce_bytes.as_slice());
-    if crypto
-        .decrypt_in_place_aead(&mut encrypted, &nonce, &shared_secret, None)
+    let Ok(decrypted) = crypto
+        .decrypt_aead(Bytes::from(encrypted), &nonce, &shared_secret, None)
         .await
-        .is_err()
-    {
+    else {
         return Err(LoginResult::Incorrect);
-    }
-    let Ok(keypair_str) = str::from_utf8(&encrypted) else {
+    };
+    let Ok(keypair_str) = str::from_utf8(&decrypted) else {
         return Err(LoginResult::Incorrect);
     };
     let Ok(keypair) = KeyPair::from_str(keypair_str) else {
@@ -184,7 +196,7 @@ async fn try_login(
     {
         return Err(LoginResult::Incorrect);
     }
-    set_session_crypto(username, keypair.clone(), shared_secret.clone());
+    set_session_crypto(username, keypair.clone(), shared_secret);
     if let Some(remember_me) = remember_me {
         if remember_me {
             store::store_password_hash(username, password_hash).await?;

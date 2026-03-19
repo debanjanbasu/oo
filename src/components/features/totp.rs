@@ -19,12 +19,15 @@ use crate::{
         totp::{TotpTokenData, TotpTokenList},
         user,
     },
-    veilid::pending_ops,
+    veilid::{dht_sync, pending_ops},
     USER,
 };
 
 /// Countdown updates every second for smooth UI display.
 const COUNTDOWN_UPDATE_INTERVAL_MS: u64 = 1000;
+
+/// Auto-dismiss success toast after this many milliseconds.
+const TOAST_AUTO_DISMISS_MS: u64 = 3000;
 
 /// TOTP management page.
 #[component]
@@ -48,12 +51,13 @@ pub fn Totp() -> Element {
 
         match TotpTokenList::load(&username).await {
             Ok(mut token_list) => {
-                // Try to sync from DHT
-                if keypair.is_some()
+                // Try to sync from DHT via child record
+                if let Some(kp) = keypair.as_ref()
                     && !dht_key_str.is_empty()
                     && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
                     && let Some(secret) = user::dht_secret_for_username(&username).await
-                    && let Ok(remote_tokens) = TotpTokenList::load_from_dht(dht_key, &secret).await
+                    && let Ok(totp_key) = dht_sync::resolve_totp_child_key(dht_key, &secret, kp).await
+                    && let Ok(remote_tokens) = TotpTokenList::load_from_dht(totp_key, &secret).await
                 {
                     token_list.merge(&remote_tokens);
                 }
@@ -105,8 +109,8 @@ use_future(move || async move {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md",
-                h1 { class: "text-xl font-bold text-center mb-6", "Two-Factor Authentication" }
+            div { class: "w-full max-w-md text-xs",
+                h1 { class: "text-base font-bold text-center mb-6", "Two-Factor Authentication" }
 
                 if let Some(error) = error_message() {
                     div { class: "alert alert-error mb-4",
@@ -117,7 +121,7 @@ use_future(move || async move {
 
                 div { class: "card bg-base-100 shadow-md mb-6",
                     div { class: "card-body",
-                        h2 { class: "card-title", "Add New TOTP Token" }
+                        h2 { class: "text-sm font-semibold", "Add New TOTP Token" }
                         p { class: "text-sm opacity-70 mb-4",
                             "Scan a QR code from your authenticator app or enter token details manually."
                         }
@@ -158,7 +162,7 @@ use_future(move || async move {
                                         scanned_uri.set(String::new());
                                         error_message.set(Some("Token added successfully!".to_string()));
                                         spawn(async move {
-                                            sleep_ms(3000).await;
+                                            sleep_ms(TOAST_AUTO_DISMISS_MS).await;
                                             if error_message() == Some("Token added successfully!".to_string()) {
                                                 error_message.set(None);
                                             }
@@ -178,7 +182,7 @@ use_future(move || async move {
                     }
                 } else {
                     div { class: "space-y-4",
-                        h2 { class: "text-lg font-semibold", "Your Tokens" }
+                        h2 { class: "text-sm font-semibold", "Your Tokens" }
                         div { class: "space-y-3",
                             for (token, code, seconds_remaining) in tokens.read().iter() {
                                 {
@@ -238,7 +242,7 @@ fn TokenCard(
                 }
 
                 div { class: "mt-3",
-                    div { class: "text-2xl font-mono font-bold tracking-wider text-center my-2",
+                    div { class: "text-base font-mono font-bold tracking-wider text-center my-2",
                         "{code}"
                     }
 
@@ -272,13 +276,12 @@ async fn add_token(uri: &str) -> Result<(), String> {
         parsed.period.try_into().unwrap_or(30),
     );
 
-    let user = USER
+    let username = USER
         .read()
         .as_ref()
         .ok_or_else(|| "No user logged in".to_string())?
-        .clone();
-
-    let username = user.username().to_string();
+        .username()
+        .to_string();
 
     let mut token_list = TotpTokenList::load(&username)
         .await
@@ -307,17 +310,21 @@ async fn queue_or_sync_totp(username: &str, token_list: &TotpTokenList) {
 }
 
 async fn do_sync_totp(username: &str, token_list: &TotpTokenList) -> anyhow::Result<()> {
-    let user = match USER.read().as_ref() {
-        Some(u) => u.clone(),
-        None => return Ok(()),
+    let (keypair, dht_key_str) = {
+        let guard = USER.read();
+        let Some(u) = guard.as_ref() else {
+            return Ok(());
+        };
+        (u.keypair.clone(), u.dht_key().to_string())
     };
-    if let Some(keypair) = user.keypair.as_ref()
-        && !user.dht_key().is_empty()
-        && let Ok(dht_key) = RecordKey::from_str(user.dht_key())
+    if let Some(keypair) = keypair.as_ref()
+        && !dht_key_str.is_empty()
+        && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
         && let Some(secret) = user::dht_secret_for_username(username).await
     {
+        let totp_key = dht_sync::resolve_totp_child_key(dht_key, &secret, keypair).await?;
         token_list
-            .sync_to_dht(dht_key, keypair.clone(), &secret)
+            .sync_to_dht(totp_key, keypair.clone(), &secret)
             .await?;
     }
     Ok(())
@@ -331,12 +338,9 @@ async fn enqueue_totp_op(username: &str, token_list: &TotpTokenList) {
 }
 
 async fn remove_token(issuer: &str, account_name: &str) {
-    let user = match USER.read().as_ref() {
-        Some(u) => u.clone(),
-        None => return,
+    let Some(username) = USER.read().as_ref().map(|u| u.username().to_string()) else {
+        return;
     };
-
-    let username = user.username().to_string();
 
     let Ok(mut token_list) = TotpTokenList::load(&username).await else {
         return;

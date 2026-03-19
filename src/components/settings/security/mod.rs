@@ -22,7 +22,7 @@ pub fn Security() -> Element {
     let bio_enabled = use_signal(|| bio_initial);
 
     rsx! {
-        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6",
+        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6 text-xs",
             ul { class: "list bg-base-100 rounded-box shadow-md",
                 li { class: "list-row",
                     span { class: "icon-[line-md--security-twotone]", "aria-hidden": "true" }

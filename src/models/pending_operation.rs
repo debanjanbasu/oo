@@ -3,11 +3,15 @@
 //! Operations are persisted to `TableDB` when offline and processed when network
 //! becomes available.
 
+use anyhow::{anyhow, Result};
+
 use crate::{
-    helpers::capnp::{pack, unpack},
+    helpers::{
+        async_utils::now_epoch_millis,
+        capnp::{pack, unpack},
+    },
     models::generated::pending_operation_capnp,
 };
-use anyhow::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OpType {
@@ -16,6 +20,7 @@ pub enum OpType {
     AppState,
     Directory,
     Totp,
+    Pointers,
 }
 
 #[derive(Debug, Clone)]
@@ -31,7 +36,7 @@ pub struct PendingOperation {
 
 impl PendingOperation {
     pub fn new(username: &str, op_type: OpType, payload: Vec<u8>) -> Self {
-        let millis = crate::helpers::async_utils::now_epoch_millis();
+        let millis = now_epoch_millis();
         Self {
             id: millis,
             username: username.to_string(),
@@ -54,6 +59,7 @@ impl PendingOperation {
                 OpType::AppState => pending_operation_capnp::OpType::AppState,
                 OpType::Directory => pending_operation_capnp::OpType::Directory,
                 OpType::Totp => pending_operation_capnp::OpType::Totp,
+                OpType::Pointers => pending_operation_capnp::OpType::Pointers,
             });
             root.payload().set_slice(&self.payload);
             root.created_at().set(self.created_at);
@@ -68,13 +74,14 @@ impl PendingOperation {
         unpack::<pending_operation_capnp::PendingOperation, _>(bytes, |root| {
             let op_type_raw = root
                 .op_type()
-                .map_err(|_| anyhow::anyhow!("Invalid OpType value in schema"))?;
+                .map_err(|_| anyhow!("Invalid OpType value in schema"))?;
             let op_type = match op_type_raw {
                 pending_operation_capnp::OpType::Profile => OpType::Profile,
                 pending_operation_capnp::OpType::Security => OpType::Security,
                 pending_operation_capnp::OpType::AppState => OpType::AppState,
                 pending_operation_capnp::OpType::Directory => OpType::Directory,
                 pending_operation_capnp::OpType::Totp => OpType::Totp,
+                pending_operation_capnp::OpType::Pointers => OpType::Pointers,
             };
             let last_error = root
                 .last_error()

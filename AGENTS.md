@@ -20,7 +20,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 
 ## Core Architecture
 
-* **DHT Storage**: DFLT(5) records with 5 subkeys for profile, security, app state, encrypted keypair, and TOTP tokens
+* **DHT Storage**: DFLT(16) identity records with subkeys for profile, security, app state, encrypted keypair, and pointers to child records; child records (e.g. DFLT(1) for TOTP) hold feature-specific data
 * **Local Storage**: Veilid TableDB with automatic zstd compression
 * **Conflict Resolution**: Automerge CRDTs via autosurgeon for cross-device syncing
 * **Security**: End-to-end AEAD encryption with Argon2 password hashing
@@ -35,18 +35,25 @@ The application uses a hybrid storage approach combining local and distributed s
 * **Configuration**: App settings and preferences with automatic zstd compression
 
 ### Distributed Storage (DHT)
-* **Identity Records**: DFLT(5) records containing user profile, security settings, app state, and TOTP tokens with automatic zstd compression
+* **Identity Records**: DFLT(16) records containing user profile, security settings, app state, encrypted keypair, and pointers to child records with automatic zstd compression
+* **Child Records**: Feature-specific DHT records (e.g. DFLT(1) for TOTP tokens) referenced via pointers in the identity record
 * **Keypair Storage**: AES-encrypted keypairs stored in compressed format with zstd
 * **Directory Service**: Mapping of usernames to identity record keys with automatic zstd compression
 
 ## DHT Record Structure
 
-Each user identity is stored in a DFLT(5) record with the following subkeys:
+Each user identity is stored in a DFLT(16) record with the following subkeys:
 * **Subkey 0**: Profile data (username, date of birth, terms acceptance) - automerge CRDT
 * **Subkey 1**: Security settings (PIN hash, biometrics flag) - automerge CRDT
 * **Subkey 2**: App state (navigation order) - automerge CRDT
 * **Subkey 3**: Encrypted keypair blob (already password-encrypted, stored compressed)
-* **Subkey 4**: TOTP tokens (issuer, secret, algorithm, digits, period) - automerge CRDT
+* **Subkey 4**: Pointers to child DHT records (TOTP, future features) - automerge CRDT
+* **Subkeys 5–15**: Reserved for future inline data
+
+### Child Records
+Feature-specific data lives in separate DHT records referenced by pointers in subkey 4:
+* **TOTP**: DFLT(1) record with subkey 0 holding automerge CRDT of token list
+* Child records are auto-created during signup and resolved via `ensure_child_record()` which handles creation and migration transparently
 
 All data is automatically compressed with zstd at level 22 before encryption and storage.
 
@@ -83,9 +90,10 @@ All data stored in Veilid undergoes:
 
 ## DHT Security Model
 
-Identity records use DFLT(5) with subkey isolation:
-- **Subkeys 0-2, 4**: Automerge CRDTs (profile, security, app state, TOTP)
+Identity records use DFLT(16) with subkey isolation:
+- **Subkeys 0-2, 4**: Automerge CRDTs (profile, security, app state, pointers)
 - **Subkey 3**: Already password-encrypted keypair blob
+- **Subkeys 5-15**: Reserved for future use
 - Each subkey is independently encrypted and compressed
 
 # Project Structure
@@ -497,9 +505,37 @@ Prefer native browser capabilities over Rust-side UI state management. Reserve D
 
 ---
 
+# Page Text Sizing Convention
+
+All full-page content rendered inside `CenteredPage` must follow a consistent text sizing pattern to keep the UI compact and uniform across screens.
+
+## Standard pattern
+
+```rust
+rsx! {
+    CenteredPage {
+        div { class: "w-full max-w-md text-xs",
+            h1 { class: "text-base font-bold text-center mb-4", "Page Title" }
+            // … page content inherits text-xs …
+        }
+    }
+}
+```
+
+## Rules
+
+* **Outer wrapper**: Always include `text-xs` on the `w-full max-w-md` wrapper div. This sets the compact base size for the entire page.
+* **Page heading (`h1`)**: Use `text-base font-bold` — never `text-xl` or larger.
+* **Section headings (`h2`)**: Use `text-sm font-semibold` — never `card-title` (DaisyUI's `card-title` overrides `text-xs` inheritance with its own ~1.25rem size).
+* **Body text**: Let it inherit `text-xs` from the wrapper. Use `text-sm` only when intentional emphasis is needed.
+* **Inputs/buttons**: Use `-sm` size variants (`input-sm`, `btn-sm`) for consistency.
+* **DaisyUI `card-title`**: Avoid inside `text-xs` pages — it injects its own larger font size, breaking the compact layout. Use `text-sm font-semibold` instead.
+
+---
+
 # DHT Sync & Device Pairing
 
-* Identity stored as a DFLT(5) DHT record: subkeys 0–2 and 4 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (already password-encrypted, stored compressed).
+* Identity stored as a DFLT(16) DHT record: subkeys 0–2 and 4 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (already password-encrypted, stored compressed).
 * `dht_store.rs` — generic DHT CRUD (compress + encrypt internally). `dht_sync.rs` — identity-specific layer with automerge.
 * `sync.rs` models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging.
 * Background sync fires after local mutations (`update_onboarding`, `update_security`, `update_dob`).

@@ -5,8 +5,7 @@
 
 use std::future::Future;
 
-use dioxus::logger::tracing::warn;
-use dioxus::prelude::*;
+use dioxus::{logger::tracing::warn, prelude::*};
 
 use crate::{veilid::pending_ops, NETWORK_STATUS};
 

@@ -7,7 +7,7 @@ use std::{
     env,
     sync::{Arc, OnceLock},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OnceCell};
 use veilid_core::{
     VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig, VeilidConfigBlockStore,
     VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate, api_startup,
@@ -23,7 +23,7 @@ use crate::{
     NETWORK_STATUS,
 };
 
-static VEILID_API: tokio::sync::OnceCell<VeilidAPI> = tokio::sync::OnceCell::const_new();
+static VEILID_API: OnceCell<VeilidAPI> = OnceCell::const_new();
 static UPDATE_SENDER: OnceLock<mpsc::Sender<VeilidUpdate>> = OnceLock::new();
 
 fn create_config() -> VeilidConfig {

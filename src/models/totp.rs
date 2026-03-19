@@ -15,8 +15,12 @@ use std::collections::HashMap;
 use totp_rs::Algorithm;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
-/// DHT subkey for TOTP tokens (subkey 4 in identity record).
-pub const SUBKEY_TOTP: u32 = 4;
+/// Subkey index within the TOTP child DHT record.
+const CHILD_SUBKEY: u32 = 0;
+
+/// Expected number of subkeys for the TOTP child record.
+/// Bump this to trigger auto-migration via `ensure_child_record`.
+pub const TOTP_EXPECTED_SUBKEYS: u16 = 1;
 
 /// A TOTP token with full metadata.
 /// Used for both local storage and DHT sync (unified struct).
@@ -164,30 +168,34 @@ impl TotpTokenList {
 // ── DHT Sync (CRDT-based) ───────────────────────────────────────────────
 
 impl TotpTokenList {
-    /// Syncs TOTP tokens to DHT (subkey 4 of identity record).
+    /// Syncs TOTP tokens to the TOTP child DHT record.
     pub async fn sync_to_dht(
         &self,
-        dht_key: RecordKey,
+        totp_record_key: RecordKey,
         keypair: KeyPair,
         secret: &SharedSecret,
     ) -> Result<()> {
-        let existing = sync_manager::read_subkey(dht_key.clone(), SUBKEY_TOTP, secret)
+        let existing = sync_manager::read_subkey(totp_record_key.clone(), CHILD_SUBKEY, secret)
             .await
             .ok();
 
         let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-        sync_manager::write_subkey(dht_key, Some(keypair), SUBKEY_TOTP, &bytes, secret).await
+        sync_manager::write_subkey(totp_record_key, Some(keypair), CHILD_SUBKEY, &bytes, secret).await
     }
 
-    /// Loads TOTP tokens from DHT (subkey 4 of identity record).
-    pub async fn load_from_dht(dht_key: RecordKey, secret: &SharedSecret) -> Result<Self> {
-        let bytes = sync_manager::read_subkey(dht_key, SUBKEY_TOTP, secret).await?;
+    /// Loads TOTP tokens from the TOTP child DHT record.
+    pub async fn load_from_dht(totp_record_key: RecordKey, secret: &SharedSecret) -> Result<Self> {
+        let bytes = sync_manager::read_subkey(totp_record_key, CHILD_SUBKEY, secret).await?;
         from_automerge(&bytes)
     }
 
     /// Merges remote tokens into local, preferring newer tokens on conflict.
     /// Returns `true` if any tokens changed.
     pub fn merge(&mut self, remote: &Self) -> bool {
+        if remote.tokens.is_empty() {
+            return false;
+        }
+
         let mut token_map: HashMap<(String, String), TotpTokenData> = HashMap::new();
 
         for token in &self.tokens {

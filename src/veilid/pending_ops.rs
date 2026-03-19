@@ -54,7 +54,6 @@ fn indexes() -> &'static RwLock<Indexes> {
 
 /// Rebuild the in-memory indexes by scanning the table store once.
 /// Must be called at startup before any other public function.
-#[allow(dead_code)]
 pub async fn init_indexes() -> Result<()> {
     let table = open_table().await?;
 
@@ -75,7 +74,7 @@ pub async fn init_indexes() -> Result<()> {
                 set.insert(id);
                 // Build dedup map for pending ops
                 if col == COL_PENDING
-                    && let Some(bytes) = table.load(col, &k).await?
+                    && let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, col, &k).await?
                     && let Ok(op) = PendingOperation::from_bytes(&bytes)
                 {
                     dedup.insert((op.username.clone(), op.op_type), id);
@@ -146,11 +145,10 @@ pub async fn peek_batch(n: usize) -> Result<Vec<PendingOperation>> {
         .copied()
         .collect();
 
-    let table = open_table().await?;
     let mut ops = Vec::with_capacity(ids.len());
     for id in ids {
         let key = id.to_le_bytes();
-        if let Some(bytes) = table.load(COL_PENDING, &key).await?
+        if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?
             && let Ok(op) = PendingOperation::from_bytes(&bytes)
         {
             ops.push(op);
@@ -163,11 +161,10 @@ pub async fn peek_batch(n: usize) -> Result<Vec<PendingOperation>> {
 pub async fn peek_all() -> Result<Vec<PendingOperation>> {
     let ids: Vec<u64> = indexes().read().await.pending.iter().copied().collect();
 
-    let table = open_table().await?;
     let mut ops = Vec::with_capacity(ids.len());
     for id in ids {
         let key = id.to_le_bytes();
-        if let Some(bytes) = table.load(COL_PENDING, &key).await?
+        if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?
             && let Ok(op) = PendingOperation::from_bytes(&bytes)
         {
             ops.push(op);
@@ -179,8 +176,7 @@ pub async fn peek_all() -> Result<Vec<PendingOperation>> {
 pub async fn remove(id: u64) -> Result<()> {
     let key = id.to_le_bytes();
     // Load the op to clean the dedup index before deleting
-    let table = open_table().await?;
-    if let Some(bytes) = table.load(COL_PENDING, &key).await? {
+    if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await? {
         if let Ok(op) = PendingOperation::from_bytes(&bytes) {
             let mut idx = indexes().write().await;
             idx.pending.remove(&id);
@@ -200,15 +196,14 @@ pub async fn remove(id: u64) -> Result<()> {
 
 pub async fn mark_failed(id: u64, error: &str) -> Result<()> {
     let key = id.to_le_bytes();
-    let table = open_table().await?;
 
-    if let Some(bytes) = table.load(COL_PENDING, &key).await? {
+    if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await? {
         let mut op = PendingOperation::from_bytes(&bytes)?;
         op.retry_count += 1;
         op.last_error = Some(error.to_string());
 
         let updated = op.to_bytes()?;
-        table.store(COL_PENDING, &key, &updated).await?;
+        table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &updated).await?;
     }
 
     refresh_sync_status().await;
@@ -239,16 +234,15 @@ pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
 
 pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
     let key = id.to_le_bytes();
-    let table = open_table().await?;
 
-    if let Some(bytes) = table.load(COL_DEAD_LETTER, &key).await? {
+    if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key).await? {
         let mut op = PendingOperation::from_bytes(&bytes)?;
         op.retry_count = 0;
         op.last_error = None;
 
         let updated = op.to_bytes()?;
-        table.store(COL_PENDING, &key, &updated).await?;
-        table.delete(COL_DEAD_LETTER, &key).await?;
+        table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &updated).await?;
+        table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key).await?;
 
         let mut idx = indexes().write().await;
         idx.dead_letter.remove(&id);
@@ -282,11 +276,10 @@ pub async fn count_dead_letter() -> Result<u32> {
 pub async fn list_dead_letter() -> Result<Vec<PendingOperation>> {
     let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
 
-    let table = open_table().await?;
     let mut ops = Vec::with_capacity(ids.len());
     for id in ids {
         let key = id.to_le_bytes();
-        if let Some(bytes) = table.load(COL_DEAD_LETTER, &key).await?
+        if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key).await?
             && let Ok(op) = PendingOperation::from_bytes(&bytes)
         {
             ops.push(op);

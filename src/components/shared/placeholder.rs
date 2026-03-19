@@ -8,8 +8,8 @@ use dioxus::prelude::*;
 pub fn Placeholder(title: &'static str) -> Element {
     rsx! {
         CenteredPage {
-            div { class: "prose text-center",
-                h2 { "{title}" }
+            div { class: "prose text-center w-full max-w-md text-xs",
+                h2 { class: "text-sm! font-semibold!", "{title}" }
                 p { "Coming soon..." }
             }
         }

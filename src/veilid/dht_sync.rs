@@ -1,11 +1,15 @@
 //! Identity-specific DHT sync operations.
 //!
 //! Manages automerge documents for CRDT-based conflict-free merging across
-//! devices. Each identity record has 4 subkeys:
+//! devices. Each identity record uses DFLT(16) with subkeys:
 //! 0 – Profile (username, DOB, terms)
 //! 1 – Security (PIN hash, biometrics flag)
 //! 2 – App state (nav order)
 //! 3 – Encrypted keypair blob (already password-encrypted, stored raw)
+//! 4 – Pointers to child DHT records (TOTP, future features)
+//! 5–15 – Reserved for future inline data
+
+use std::str::FromStr;
 
 use crate::{
     helpers::{
@@ -14,13 +18,13 @@ use crate::{
     },
     models::{
         app_state::AppState,
-        sync::{SyncAppState, SyncProfile, SyncSecurity},
+        sync::{ChildPointer, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
         user::User,
     },
     veilid::{dht_store, sync_manager, table_store},
 };
 use anyhow::{Context, Result};
-use veilid_core::{DHTSchema, RecordKey, SharedSecret};
+use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 use autosurgeon::Hydrate;
 
@@ -28,11 +32,12 @@ const SUBKEY_PROFILE: u32 = 0;
 const SUBKEY_SECURITY: u32 = 1;
 const SUBKEY_APP_STATE: u32 = 2;
 const SUBKEY_KEYPAIR: u32 = 3;
+const SUBKEY_POINTERS: u32 = 4;
 
-const IDENTITY_SUBKEY_COUNT: u16 = 5;
+const IDENTITY_SUBKEY_COUNT: u16 = 16;
 
-/// Creates a new DFLT(4) identity DHT record and writes initial data.
-/// Optimized for initial creation by skipping unnecessary DHT reads.
+/// Creates a new DFLT(16) identity DHT record, a TOTP child record,
+/// and writes all initial data including the pointers subkey.
 pub async fn create_identity_record(
     user: &User,
     app_state: &AppState,
@@ -41,12 +46,25 @@ pub async fn create_identity_record(
     let schema = DHTSchema::dflt(IDENTITY_SUBKEY_COUNT)?;
     let (key, _owner) = dht_store::create_record(schema).await?;
 
-    // Use optimized writes that skip DHT reads for initial creation
+    // Create the TOTP child record eagerly
+    let totp_schema = DHTSchema::dflt(1)?;
+    let (totp_key, _totp_owner) = dht_store::create_record(totp_schema).await?;
+    dht_store::close_record(totp_key.clone()).await?;
+
+    let pointers = SyncPointers {
+        totp: Some(ChildPointer {
+            key: totp_key.to_string(),
+            subkey_count: 1,
+        }),
+    };
+
+    // Write all subkeys in parallel (including pointers)
     tokio::try_join!(
         write_profile_initial(key.clone(), user, password_secret),
         write_security_initial(key.clone(), user, password_secret),
         write_app_state_initial(key.clone(), app_state, password_secret),
         write_keypair_blob(key.clone(), user),
+        write_pointers_initial(key.clone(), &pointers, password_secret),
     )?;
 
     dht_store::close_record(key.clone()).await?;
@@ -94,18 +112,29 @@ async fn write_app_state_initial(
     dht_store::store(key, SUBKEY_APP_STATE, &bytes, secret).await
 }
 
-/// Pulls identity from DHT and returns merged sync data.
+/// Optimized pointers write for initial creation (skips DHT read).
+async fn write_pointers_initial(
+    key: RecordKey,
+    pointers: &SyncPointers,
+    secret: &SharedSecret,
+) -> Result<()> {
+    let bytes = reconcile_to_automerge(None, pointers)?;
+    dht_store::store(key, SUBKEY_POINTERS, &bytes, secret).await
+}
+
+/// Pulls identity from DHT and returns merged sync data including pointers.
 pub async fn sync_from_dht(
     dht_key: RecordKey,
     password_secret: &SharedSecret,
-) -> Result<(SyncProfile, SyncSecurity, SyncAppState)> {
+) -> Result<(SyncProfile, SyncSecurity, SyncAppState, SyncPointers)> {
     sync_manager::with_record(dht_key, None, |key| async move {
-        let (profile, security, app_state) = tokio::try_join!(
+        let (profile, security, app_state, pointers) = tokio::try_join!(
             read_sync_data::<SyncProfile>(key.clone(), SUBKEY_PROFILE, password_secret),
             read_sync_data::<SyncSecurity>(key.clone(), SUBKEY_SECURITY, password_secret),
-            read_sync_data::<SyncAppState>(key, SUBKEY_APP_STATE, password_secret),
+            read_sync_data::<SyncAppState>(key.clone(), SUBKEY_APP_STATE, password_secret),
+            read_sync_data::<SyncPointers>(key, SUBKEY_POINTERS, password_secret),
         )?;
-        Ok((profile, security, app_state))
+        Ok((profile, security, app_state, pointers))
     })
     .await
 }
@@ -136,12 +165,136 @@ pub async fn sync_security(
     .await
 }
 
+/// Syncs the pointers subkey to DHT with proper record management.
+pub async fn sync_pointers_to_dht(
+    dht_key: RecordKey,
+    pointers: &SyncPointers,
+    keypair: Option<KeyPair>,
+    secret: &SharedSecret,
+) -> Result<()> {
+    sync_manager::with_record(dht_key, keypair, |key| async move {
+        let existing = dht_store::load_opt(key.clone(), SUBKEY_POINTERS, secret, false).await?;
+        let bytes = reconcile_to_automerge(existing.as_deref(), pointers)?;
+        dht_store::store(key, SUBKEY_POINTERS, &bytes, secret).await
+    })
+    .await
+}
+
+/// Reads the pointers subkey from the identity record.
+pub async fn read_pointers(
+    dht_key: RecordKey,
+    secret: &SharedSecret,
+) -> Result<SyncPointers> {
+    sync_manager::read_subkey(dht_key, SUBKEY_POINTERS, secret)
+        .await
+        .and_then(|bytes| from_automerge(&bytes))
+}
+
 /// Derives a `SharedSecret` from a password hash for DHT encryption.
 pub async fn derive_dht_secret(password_hash: &[u8]) -> Result<SharedSecret> {
     crypto_system!(crypto);
     let pepper = app_pepper()?;
     Ok(crypto.derive_shared_secret(password_hash, pepper)?)
 }
+
+// ── Child record management ─────────────────────────────────────────
+
+/// Resolves the TOTP child record key, creating or migrating as needed.
+///
+/// Reads the pointers subkey, ensures the TOTP child record exists with the
+/// expected schema size, and writes back updated pointers if migration occurred.
+/// Returns the resolved child record key.
+pub async fn resolve_totp_child_key(
+    dht_key: RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> Result<RecordKey> {
+    let pointers = read_pointers(dht_key.clone(), secret).await?;
+    let (totp_key, new_cp, migrated) = ensure_child_record(
+        pointers.totp.as_ref(),
+        crate::models::totp::TOTP_EXPECTED_SUBKEYS,
+        secret,
+        keypair,
+    )
+    .await?;
+
+    if migrated {
+        let updated = SyncPointers {
+            totp: Some(new_cp),
+        };
+        sync_pointers_to_dht(dht_key, &updated, Some(keypair.clone()), secret).await?;
+    }
+
+    Ok(totp_key)
+}
+
+/// Creates, or migrates if needed, a child DHT record.
+///
+/// Returns `(record_key, pointer, was_changed)`. If `was_changed` is true,
+/// the caller must write the updated pointer back to the identity record.
+///
+/// Three cases:
+/// 1. `None` → create fresh `DFLT(expected_count)`, return `true`
+/// 2. `Some` with matching count → return `false`
+/// 3. `Some` with smaller count → create new record, copy subkeys, return `true`
+pub async fn ensure_child_record(
+    pointer: Option<&ChildPointer>,
+    expected_count: u16,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> Result<(RecordKey, ChildPointer, bool)> {
+    match pointer {
+        None => {
+            // Case 1: No record yet — create fresh
+            let schema = DHTSchema::dflt(expected_count)?;
+            let (key, _owner) = dht_store::create_record(schema).await?;
+            dht_store::close_record(key.clone()).await?;
+            let cp = ChildPointer {
+                key: key.to_string(),
+                subkey_count: expected_count,
+            };
+            Ok((key, cp, true))
+        }
+        Some(cp) if cp.subkey_count >= expected_count => {
+            // Case 2: Record exists with sufficient subkeys
+            let key = RecordKey::from_str(&cp.key)
+                .map_err(|e| anyhow::anyhow!("invalid child record key: {e}"))?;
+            Ok((key, cp.clone(), false))
+        }
+        Some(cp) => {
+            // Case 3: Record exists but needs more subkeys — migrate
+            let old_key = RecordKey::from_str(&cp.key)
+                .map_err(|e| anyhow::anyhow!("invalid child record key: {e}"))?;
+
+            // Create new record with the expected count
+            let schema = DHTSchema::dflt(expected_count)?;
+            let (new_key, _owner) = dht_store::create_record(schema).await?;
+            let new_key_copy = new_key.clone();
+
+            // Copy all existing subkeys from old → new
+            sync_manager::with_record(old_key, Some(keypair.clone()), |old_k| async move {
+                for subkey in 0..u32::from(cp.subkey_count) {
+                    let data = dht_store::load_opt(old_k.clone(), subkey, secret, true).await?;
+                    if let Some(bytes) = data {
+                        dht_store::store(new_key.clone(), subkey, &bytes, secret).await?;
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+
+            dht_store::close_record(new_key_copy.clone()).await?;
+
+            let new_cp = ChildPointer {
+                key: new_key_copy.to_string(),
+                subkey_count: expected_count,
+            };
+            Ok((new_key_copy, new_cp, true))
+        }
+    }
+}
+
+// ── Internal helpers ─────────────────────────────────────────────────
 
 async fn read_sync_data<T: Hydrate>(
     key: RecordKey,

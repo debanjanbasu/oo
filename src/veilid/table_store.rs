@@ -2,14 +2,17 @@
 //! All values are zstd-compressed transparently on write and decompressed on read.
 
 use std::collections::HashMap;
-use crate::veilid::{compression::compress_force, compression::decompress};
-use crate::veilid::veilid_core::get_veilid_api;
+
 use anyhow::{Context, Result};
-use tokio::sync::RwLock;
+use tokio::sync::{OnceCell, RwLock};
 use veilid_core::TableDB;
 
-static TABLE_CACHE: tokio::sync::OnceCell<RwLock<HashMap<String, TableDB>>> =
-    tokio::sync::OnceCell::const_new();
+use crate::veilid::{
+    compression::{compress_force, decompress},
+    veilid_core::get_veilid_api,
+};
+
+static TABLE_CACHE: OnceCell<RwLock<HashMap<String, TableDB>>> = OnceCell::const_new();
 
 async fn table_cache() -> &'static RwLock<HashMap<String, TableDB>> {
     TABLE_CACHE

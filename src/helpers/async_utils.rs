@@ -1,28 +1,28 @@
 //! Platform-agnostic async utilities (sleep, timers).
 
-use std::time::Duration;
-
-#[cfg(target_arch = "wasm32")]
-use {
-    std::task::Poll,
-    wasm_bindgen::UnwrapThrowExt,
-    wasm_bindgen_futures::JsFuture,
+use std::{
+    future::Future,
+    io::{Error as IoError, ErrorKind},
+    time::Duration,
 };
 
+#[cfg(target_arch = "wasm32")]
+use std::{pin::pin, task::Poll};
+#[cfg(target_arch = "wasm32")]
+use {wasm_bindgen::UnwrapThrowExt, wasm_bindgen_futures::JsFuture};
+
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn timeout<F: std::future::Future<Output = T>, T>(
+pub async fn timeout<F: Future<Output = T>, T>(
     duration: Duration,
     future: F,
-) -> Result<T, std::io::Error> {
+) -> Result<T, IoError> {
     tokio::time::timeout(duration, future)
         .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "operation timed out"))
+        .map_err(|_| IoError::new(ErrorKind::TimedOut, "operation timed out"))
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn timeout<F: Future<Output = T>, T>(duration: Duration, future: F) -> Result<T, std::io::Error> {
-    use std::pin::pin;
-
+pub async fn timeout<F: Future<Output = T>, T>(duration: Duration, future: F) -> Result<T, IoError> {
     let mut future = pin!(future);
     let mut delay = pin!(js_sleep(duration.as_millis().try_into().unwrap_or(u32::MAX)));
 
@@ -31,8 +31,8 @@ pub async fn timeout<F: Future<Output = T>, T>(duration: Duration, future: F) ->
             return Poll::Ready(Ok(result));
         }
         match delay.as_mut().poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
+            Poll::Ready(()) => Poll::Ready(Err(IoError::new(
+                ErrorKind::TimedOut,
                 "operation timed out",
             ))),
             Poll::Pending => Poll::Pending,
@@ -74,8 +74,9 @@ pub fn now_epoch_millis() -> u64 {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64
     }
@@ -89,8 +90,9 @@ pub fn now_epoch_secs() -> u64 {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
     }
@@ -101,7 +103,7 @@ pub const fn is_true(s: &str) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-pub fn block_on_winrt<F: std::future::Future>(f: F) -> Option<F::Output> {
+pub fn block_on_winrt<F: Future>(f: F) -> Option<F::Output> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

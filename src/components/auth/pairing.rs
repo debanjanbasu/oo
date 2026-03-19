@@ -9,7 +9,7 @@ use crate::{
         async_utils::sleep_ms,
         auth::admit_user,
         deep_link,
-        pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url},
+        pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS},
         qr::{render_png, render_svg},
         qr_scanner,
         share,
@@ -17,12 +17,10 @@ use crate::{
     models::user,
     USER,
 };
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use dioxus::prelude::*;
 use std::str::FromStr;
 use veilid_core::RecordKey;
-
-const PAIRING_TTL_SECS: u64 = 300;
 
 /// Pairing page shown in the auth flow for new-device login,
 /// or from the account page on an existing device.
@@ -66,7 +64,7 @@ pub fn Pairing() -> Element {
                     let dht_key_str = current_user.dht_key();
                     anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
                     let dht_key = RecordKey::from_str(dht_key_str)
-                        .map_err(|_| anyhow::anyhow!("Invalid DHT key"))?;
+                        .map_err(|_| anyhow!("Invalid DHT key"))?;
                     let keypair = current_user
                         .keypair
                         .clone()
@@ -156,7 +154,7 @@ pub fn Pairing() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-md gap-2",
+            fieldset { class: "fieldset w-full max-w-md gap-2 text-xs",
                 if is_logged_in {
                     if let Some((svg, pin, link, png)) = &*share_data.read() {
                         div {

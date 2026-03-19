@@ -5,19 +5,24 @@
 //! with a one-time pairing PIN plus the account password. The payload is
 //! transported via QR code or deep link URL (`oo://pair?data=<base64url>`).
 
-use crate::helpers::encryption::{app_pepper, crypto_system};
+use crate::helpers::{
+    async_utils::now_epoch_secs,
+    encryption::{app_pepper, crypto_system},
+};
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use veilid_core::{
     BareKeyPair, BareOpaqueRecordKey, BarePublicKey, BareRecordKey, BareSecretKey, CryptoKind,
     KeyPair, Nonce, RecordKey,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const PAIRING_VERSION: u8 = 3;
 const PAIRING_PIN_LEN: usize = 6;
-const PAIRING_TTL_SECS: u64 = 300;
+/// How long a pairing payload stays valid (5 minutes).
+///
+/// Used both for the cryptographic expiry encoded in the binary payload and
+/// for the UI countdown timer on the sharing device.
+pub const PAIRING_TTL_SECS: u64 = 300;
 
 fn pairing_key_material(password: &str, pin: &str) -> Vec<u8> {
     let mut material = Vec::with_capacity(password.len() + pin.len() + 1);
@@ -31,20 +36,6 @@ fn validate_pairing_pin(pin: &str) -> bool {
     pin.len() == PAIRING_PIN_LEN && pin.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn unix_now_secs() -> Result<u64> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        Ok((js_sys::Date::now() / 1000.0) as u64)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        Ok(SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .context("system clock before unix epoch")?
-            .as_secs())
-    }
-}
-
 /// V3 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
 /// Raw bytes (no compression, as keys are random and incompressible).
 fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Vec<u8> {
@@ -52,9 +43,9 @@ fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> 
     raw.push(PAIRING_VERSION);
     raw.extend_from_slice(&expires_at.to_le_bytes());
     raw.extend_from_slice(dht_key.kind().bytes());
-    raw.extend_from_slice(dht_key.ref_value().key().bytes());
-    raw.extend_from_slice(keypair.ref_value().key().bytes());
-    raw.extend_from_slice(keypair.ref_value().secret().bytes());
+    raw.extend_from_slice(&dht_key.ref_value().key().bytes());
+    raw.extend_from_slice(&keypair.ref_value().key().bytes());
+    raw.extend_from_slice(&keypair.ref_value().secret().bytes());
     raw
 }
 
@@ -94,13 +85,8 @@ pub async fn generate_pairing_payload(
 
     // Generate a random 6-digit pairing PIN
     let pin: u32 = {
-        let bytes = crypto.random_nonce();
-        let n = u32::from_le_bytes([
-            bytes.bytes()[0],
-            bytes.bytes()[1],
-            bytes.bytes()[2],
-            bytes.bytes()[3],
-        ]);
+        let nonce_bytes = crypto.random_nonce().bytes();
+        let n = u32::from_le_bytes([nonce_bytes[0], nonce_bytes[1], nonce_bytes[2], nonce_bytes[3]]);
         n % 900_000 + 100_000
     };
     let pin_str = format!("{pin:0>6}");
@@ -110,17 +96,18 @@ pub async fn generate_pairing_payload(
     let pin_secret = crypto.derive_shared_secret(&pairing_key_material(password, &pin_str), pepper)?;
 
     // Build plaintext with metadata (version + expiry + lengths + fields).
-    let expires_at = unix_now_secs()?.saturating_add(PAIRING_TTL_SECS);
-    let mut plaintext = encode_plaintext(dht_key, keypair, expires_at);
+    let expires_at = now_epoch_secs().saturating_add(PAIRING_TTL_SECS);
+    let plaintext = encode_plaintext(dht_key, keypair, expires_at);
 
     // Encrypt
     let nonce = crypto.random_nonce();
-    crypto.encrypt_in_place_aead(&mut plaintext, &nonce, &pin_secret, None)?;
+    let ciphertext = crypto.encrypt_aead(&plaintext, &nonce, &pin_secret, None)?;
 
     // Encode: nonce + ciphertext → base64url
-    let mut payload = Vec::with_capacity(nonce.bytes().len() + plaintext.len());
-    payload.extend_from_slice(nonce.bytes());
-    payload.extend_from_slice(&plaintext);
+    let nonce_bytes = nonce.bytes();
+    let mut payload = Vec::with_capacity(nonce_bytes.len() + ciphertext.len());
+    payload.extend_from_slice(&nonce_bytes);
+    payload.extend(ciphertext);
 
     Ok((URL_SAFE_NO_PAD.encode(&payload), pin_str))
 }
@@ -145,18 +132,17 @@ pub async fn decrypt_pairing_payload(
         bail!("payload too short");
     }
     let nonce = Nonce::new(&data[..nonce_len]);
-    let mut ciphertext = data[nonce_len..].to_vec();
 
     crypto_system!(crypto);
 
     let pepper = app_pepper()?;
     let pin_secret = crypto.derive_shared_secret(&pairing_key_material(password, pin), pepper)?;
-    crypto
-        .decrypt_in_place_aead(&mut ciphertext, &nonce, &pin_secret, None)
+    let plaintext = crypto
+        .decrypt_aead(&data[nonce_len..], &nonce, &pin_secret, None)
         .map_err(|_| anyhow::anyhow!("incorrect pairing PIN or account password"))?;
 
-    let (dht_key, keypair, expires_at) = decode_plaintext(&ciphertext)?;
-    if unix_now_secs()? > expires_at {
+    let (dht_key, keypair, expires_at) = decode_plaintext(&plaintext)?;
+    if now_epoch_secs() > expires_at {
         bail!("pairing code expired");
     }
 

@@ -1,3 +1,7 @@
+use anyhow::anyhow;
+use std::str::FromStr;
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
+
 use super::{
     session_crypto::get_session_crypto,
     store, User,
@@ -13,8 +17,6 @@ use crate::{
     },
     veilid::{dht_sync, pending_ops},
 };
-use std::str::FromStr;
-use veilid_core::{KeyPair, SharedSecret};
 
 /// Derives a DHT secret for a username from session memory or persisted hash.
 pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
@@ -26,11 +28,11 @@ pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
 }
 
 /// Parses the user's `dht_key` string into a `RecordKey`.
-pub(super) fn parse_dht_key(user: &User) -> Option<veilid_core::RecordKey> {
+pub(super) fn parse_dht_key(user: &User) -> Option<RecordKey> {
     if user.dht_key().is_empty() {
         return None;
     }
-    veilid_core::RecordKey::from_str(user.dht_key()).ok()
+    RecordKey::from_str(user.dht_key()).ok()
 }
 
 pub(super) async fn queue_or_sync_profile(user: &User) {
@@ -59,7 +61,7 @@ pub(super) async fn queue_or_sync_security(user: &User) {
 
 async fn do_sync_profile(user: &User) -> anyhow::Result<()> {
     let Some((key, keypair, secret)) = dht_context(user).await else {
-        return Err(anyhow::anyhow!("No DHT context"));
+        return Err(anyhow!("No DHT context"));
     };
     let mut sync_user = user.clone();
     sync_user.keypair = Some(keypair);
@@ -68,7 +70,7 @@ async fn do_sync_profile(user: &User) -> anyhow::Result<()> {
 
 async fn do_sync_security(user: &User) -> anyhow::Result<()> {
     let Some((key, keypair, secret)) = dht_context(user).await else {
-        return Err(anyhow::anyhow!("No DHT context"));
+        return Err(anyhow!("No DHT context"));
     };
     let mut sync_user = user.clone();
     sync_user.keypair = Some(keypair);
@@ -99,7 +101,7 @@ async fn enqueue_security_op(user: &User) {
 }
 
 /// Returns the DHT key, writer keypair, and secret for a user.
-async fn dht_context(user: &User) -> Option<(veilid_core::RecordKey, KeyPair, SharedSecret)> {
+async fn dht_context(user: &User) -> Option<(RecordKey, KeyPair, SharedSecret)> {
     let key = parse_dht_key(user)?;
     let username = user.username();
     let session = get_session_crypto(username);

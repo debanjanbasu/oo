@@ -6,6 +6,7 @@ enum OpType {
 	appState @2;
 	directory @3;
 	totp @4;
+	pointers @5;
 }
 
 struct PendingOperation {

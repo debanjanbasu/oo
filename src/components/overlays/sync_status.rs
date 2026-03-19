@@ -29,12 +29,18 @@ pub fn SyncStatusModal() -> Element {
 
             div { class: "modal-box", onclick: |e| e.stop_propagation(),
 
-                h3 { class: "font-bold text-lg mb-4", "Failed Sync Operations" }
+                button {
+                    class: "btn btn-sm btn-circle btn-ghost absolute right-2 top-2",
+                    onclick: move |_| hide_sync_modal(),
+                    "\u{2715}"
+                }
+
+                h3 { class: "font-bold text-sm mb-4", "Failed Sync Operations" }
 
                 if dl_items.is_empty() {
-                    div { class: "text-center py-8 text-base-content/60",
-                        span { class: "icon-[line-md--check-circle] text-4xl" }
-                        p { class: "mt-2", "No failed operations" }
+                    div { class: "text-center py-4 text-xs text-base-content/60",
+                        span { class: "icon-[line-md--check-circle] text-base" }
+                        p { class: "mt-1", "No failed operations" }
                     }
                 } else {
                     ul { class: "space-y-4",
@@ -88,9 +94,6 @@ pub fn SyncStatusModal() -> Element {
                     }
                 }
 
-                div { class: "modal-action",
-                    button { class: "btn", onclick: move |_| hide_sync_modal(), "Close" }
-                }
             }
         }
     }
@@ -103,6 +106,7 @@ const fn op_type_name(op_type: OpType) -> &'static str {
         OpType::AppState => "App State",
         OpType::Directory => "Directory",
         OpType::Totp => "TOTP",
+        OpType::Pointers => "Pointers",
     }
 }
 

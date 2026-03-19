@@ -5,9 +5,8 @@
 use std::str::FromStr;
 
 use anyhow::anyhow;
-use dioxus::logger::tracing::{info, warn};
-use dioxus::prelude::ReadableExt;
-use veilid_core::{RecordKey, SharedSecret, VeilidValueChange};
+use dioxus::{logger::tracing::{info, warn}, prelude::ReadableExt};
+use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
     components::sync_toast::show_sync_toast,
@@ -22,7 +21,7 @@ use crate::{
 };
 
 pub async fn handle_dht_change(change: VeilidValueChange) {
-    let (username, user_key) = {
+    let (username, user_key, keypair) = {
         let user_guard = USER.read();
         let Some(user) = user_guard.as_ref() else {
             return;
@@ -40,7 +39,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             return;
         }
 
-        (user.username().to_string(), user_key)
+        (user.username().to_string(), user_key, user.keypair.clone())
     };
 
     #[cfg(debug_assertions)]
@@ -55,10 +54,14 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     let result = dht_sync::sync_from_dht(user_key.clone(), &secret).await;
 
     match result {
-        Ok((profile, security, app_state)) => {
+        Ok((profile, security, app_state, _pointers)) => {
             let user_changed = merge_and_notify(&username, profile, security, app_state).await;
 
-            let totp_changed = pull_totp(&username, user_key, &secret).await;
+            let totp_changed = if let Some(kp) = keypair.as_ref() {
+                pull_totp(&username, user_key, &secret, kp).await
+            } else {
+                false
+            };
 
             if user_changed || totp_changed {
                 refresh_sync_status().await;
@@ -72,8 +75,17 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     }
 }
 
-async fn pull_totp(username: &str, dht_key: RecordKey, secret: &SharedSecret) -> bool {
-    let Ok(remote_tokens) = TotpTokenList::load_from_dht(dht_key, secret).await else {
+async fn pull_totp(
+    username: &str,
+    dht_key: RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> bool {
+    let Ok(totp_key) = dht_sync::resolve_totp_child_key(dht_key, secret, keypair).await else {
+        return false;
+    };
+
+    let Ok(remote_tokens) = TotpTokenList::load_from_dht(totp_key, secret).await else {
         return false;
     };
 

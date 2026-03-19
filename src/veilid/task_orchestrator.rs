@@ -3,7 +3,8 @@
 //! Provides centralized system state tracking used by background operations.
 
 use std::sync::Arc;
-use tokio::sync::watch;
+
+use tokio::sync::{watch, OnceCell};
 
 /// System state that affects task execution
 #[derive(Debug, Clone)]
@@ -98,7 +99,7 @@ impl Default for TaskOrchestrator {
 }
 
 // Static instance of the task orchestrator
-static TASK_ORCHESTRATOR: tokio::sync::OnceCell<Arc<TaskOrchestrator>> = tokio::sync::OnceCell::const_new();
+static TASK_ORCHESTRATOR: OnceCell<Arc<TaskOrchestrator>> = OnceCell::const_new();
 
 /// Get the global task orchestrator instance
 pub async fn get_task_orchestrator() -> Arc<TaskOrchestrator> {

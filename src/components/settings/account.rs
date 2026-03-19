@@ -18,7 +18,7 @@ pub fn Account() -> Element {
     let dht_key = user.dht_key();
 
     rsx! {
-        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6",
+        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6 text-xs",
             // ── Profile header ──
             ul { class: "list bg-base-100 rounded-box shadow-md",
                 li { class: "list-row items-center",
