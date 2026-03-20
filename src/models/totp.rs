@@ -11,7 +11,6 @@ use crate::{
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use std::collections::HashMap;
 use totp_rs::Algorithm;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
@@ -195,32 +194,23 @@ impl TotpTokenList {
         if remote.tokens.is_empty() {
             return false;
         }
-
-        let mut token_map: HashMap<(String, String), TotpTokenData> = HashMap::new();
-
-        for token in &self.tokens {
-            token_map.insert((token.issuer.clone(), token.account_name.clone()), token.clone());
-        }
-
-        for token in &remote.tokens {
-            let key = (token.issuer.clone(), token.account_name.clone());
-            if let Some(existing) = token_map.get(&key) {
-                if token.created_at > existing.created_at {
-                    token_map.insert(key, token.clone());
+        let mut changed = false;
+        for remote_token in &remote.tokens {
+            if let Some(existing) = self.tokens.iter_mut()
+                .find(|t| t.issuer == remote_token.issuer && t.account_name == remote_token.account_name)
+            {
+                if remote_token.created_at > existing.created_at {
+                    *existing = remote_token.clone();
+                    changed = true;
                 }
             } else {
-                token_map.insert(key, token.clone());
+                self.tokens.push(remote_token.clone());
+                changed = true;
             }
         }
-
-        let mut new_tokens: Vec<TotpTokenData> = token_map.into_values().collect();
-        new_tokens.sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
-
-        let mut old_sorted = self.tokens.clone();
-        old_sorted.sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
-
-        let changed = old_sorted != new_tokens;
-        self.tokens = new_tokens;
+        if changed {
+            self.tokens.sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
+        }
         changed
     }
 }

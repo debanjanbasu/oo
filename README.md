@@ -1,80 +1,76 @@
-# Development
+# oo
 
-Your new bare-bones project includes minimal organization with a single `main.rs` file and a few assets.
+A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI platform.
 
-```
-project/
-├─ assets/ # Any assets that are used by the app should be placed here
-├─ src/
-│  ├─ main.rs # main.rs is the entry point to your application and currently contains all components for the app
-├─ Cargo.toml # The Cargo.toml file defines the dependencies and feature flags for your project
-```
+## Quick Start
 
 ### Prerequisites
 
-Install `dotenvx` (required to provide `OO_APP_PEPPER` during build/serve):
+- [Rust](https://rustup.rs) (stable)
+- [dotenvx](https://dotenvx.com) for secure build-time pepper injection
 
 ```bash
 brew install dotenvx/brew/dotenvx
 ```
 
-Install Dioxus CLI (`dx`) from source:
+- Dioxus CLI (`dx`) from source:
 
 ```bash
 cargo install --git https://github.com/DioxusLabs/dioxus dioxus-cli
 ```
 
-If you also have Deno installed, use the Cargo-installed binary explicitly to avoid `dx` name conflicts:
-
-```bash
-~/.cargo/bin/dx --version
-```
-
-Verify both tools are available:
-
-```bash
-~/.cargo/bin/dx --version
-dotenvx --version
-```
-
-### Serving Your App
-
-Run the following command in the root of your project to start developing with the default platform:
-
-```bash
-dotenvx run -- ~/.cargo/bin/dx serve
-```
-
-To run for a different platform, use the `--platform platform` flag. E.g.
-```bash
-dotenvx run -- ~/.cargo/bin/dx serve --platform desktop
-```
-
-### App Pepper (`OO_APP_PEPPER`)
-
-Authentication key derivation uses an app pepper.
-
-- `OO_APP_PEPPER` is required at build time.
-- The pepper is compiled into the binary/web bundle via `option_env!("OO_APP_PEPPER")`.
-- If it is missing or empty, auth operations fail.
-
-Set it when compiling (all targets, including wasm):
-
-```bash
-dotenvx run -- cargo build --release
-```
-
-Create a local env file from the example before running commands:
+Create the `.env` file from the example:
 
 ```bash
 cp .env.example .env
 ```
 
-# Development Environment
+### Development
 
-* `dx serve` is always running in the background. **Never** run `dx serve`, `dx build`, or any Dioxus CLI serve/build commands directly.
-* Use `cargo check` / `cargo clippy` for build verification.
-* Use `swift build` in `native/apple/` to verify Swift changes.
-* Run `cargo build --features desktop` for desktop development
-* Run `cargo build --features web` for web development
-* Run `cargo build --features mobile` for mobile development
+```bash
+dotenvx run -- ~/.cargo/bin/dx serve
+```
+
+For a different platform:
+
+```bash
+dotenvx run -- ~/.cargo/bin/dx serve --platform desktop
+```
+
+### Build Verification
+
+```bash
+cargo check          # quick compilation check
+cargo clippy         # strict lint (nursery + pedantic = deny)
+```
+
+Manual CSS generation (when `assets/tailwind.css` is missing):
+
+```bash
+npx @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css
+```
+
+## App Pepper (`OO_APP_PEPPER`)
+
+Auth key derivation uses an app pepper compiled into the binary via `option_env!("OO_APP_PEPPER")`.
+The pepper is loaded from `.env` by `dotenvx` — never commit it.
+
+```bash
+dotenvx run -- cargo build --release
+```
+
+## Architecture
+
+| Layer | Crate | Role |
+|-------|-------|------|
+| UI | Dioxus (git) | Cross-platform reactive framework with router |
+| Styling | Tailwind CSS v4 + DaisyUI + `@iconify/tailwind4` | Design system with `bumblebee` theme |
+| Network | Veilid | Decentralized P2P networking and DHT |
+| Serialization | recapn (Cap'n Proto) | Binary encoding for TableDB and DHT |
+| Conflict resolution | automerge + autosurgeon | CRDT-based cross-device sync |
+| Encryption | Veilid crypto (AEAD + Argon2) | End-to-end encrypted storage |
+
+## Project Structure
+
+See [AGENTS.md](AGENTS.md) for detailed architecture docs, DHT record structure,
+security model, and coding standards.

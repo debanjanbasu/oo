@@ -52,13 +52,12 @@ fn displace_item(from_label: &str, to_label: &str) {
 
 /// Persists current nav order to storage.
 fn persist_nav_order() {
-    let username = USER.peek().as_ref().map(|u| u.username().to_string());
-    if let Some(username) = username {
-        let state = AppState {
+    if let Some(username) = USER.peek().as_ref().map(|u| u.username().to_string()) {
+        AppState {
             nav_bar_items: NAV_BAR_ITEMS.peek().clone(),
             last_active_route: LAST_ACTIVE_ROUTE.peek().clone(),
-        };
-        state.enqueue_persist(username);
+        }
+        .enqueue_persist(username);
     }
 }
 
@@ -182,17 +181,9 @@ pub fn NavLayout() -> Element {
     let current_route: Route = use_route();
     use_effect(move || {
         let path = current_route.to_string();
-        if *LAST_ACTIVE_ROUTE.peek() == path {
-            return;
-        }
-        *LAST_ACTIVE_ROUTE.write() = path;
-        let username = USER.peek().as_ref().map(|u| u.username().to_string());
-        if let Some(username) = username {
-            let state = AppState {
-                nav_bar_items: NAV_BAR_ITEMS.peek().clone(),
-                last_active_route: LAST_ACTIVE_ROUTE.peek().clone(),
-            };
-            state.enqueue_persist(username);
+        if *LAST_ACTIVE_ROUTE.peek() != path {
+            *LAST_ACTIVE_ROUTE.write() = path;
+            persist_nav_order();
         }
     });
 

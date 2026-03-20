@@ -27,7 +27,15 @@ read_only: false
 - `derive_shared_secret(&[u8], &[u8])` — unchanged
 - `encrypt_in_place_aead(&mut dyn CryptoSystemBuffer, ...)` — Vec<u8> implements the trait
 
+## Spawn Conventions
+- Component-scoped (use_effect, onclick): `spawn` from `dioxus::prelude::*`
+- Dioxus signal access (USER, NETWORK_STATUS, etc.): `dioxus::prelude::spawn` — even in helpers/background tasks
+- Pure I/O (directory entry, table-store persist): `tokio::spawn` (hoisted import)
+- CPU-bound FFI (QR, biometric): `tokio::task::spawn_blocking`
+- **Never** use `tokio::spawn` for tasks touching Dioxus signals — panics with "Must be called from inside a Dioxus runtime."
+
 ## Gotchas
 - `tailwind.css` `@source inline()` must be single-line (multiline breaks Tailwind v4 parser)
 - `asset!("/assets/tailwind.css")` fails if CSS not generated — run dx build or manual npx
 - `CryptoKind.bytes()` returns `&[u8; 4]` (unchanged, not `Bytes`)
+- `tokio::spawn` on native runs OUTSIDE the Dioxus runtime — accessing `USER`, `NETWORK_STATUS`, `SYNC_STATUS`, `PENDING_USER`, or any `GlobalSignal` from `tokio::spawn` panics with "Must be called from inside a Dioxus runtime." (crashed on iOS 2026-03-20)

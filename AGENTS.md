@@ -544,6 +544,41 @@ rsx! {
 * Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
 * Error handling: bubble with `?`; use `.context()` only to convert `Option` → `Result`.
 
+# Async Task Conventions
+
+## Spawn Patterns
+
+Three spawn patterns, each suited to a different lifecycle:
+
+| Pattern | Import | When to use |
+|---------|--------|-------------|
+| `dioxus::prelude::spawn` | `use dioxus::prelude::*` | Any task that accesses Dioxus signals — runtime required on all platforms including native |
+| `tokio::spawn` | `use tokio::spawn` | Pure I/O fire-and-forget tasks that never touch Dioxus APIs: directory entry creation, table-store persistence |
+| `tokio::task::spawn_blocking` | `use tokio::task::spawn_blocking` | CPU-bound FFI that would block the async runtime: QR code scanning, biometric authentication |
+
+### Rules
+
+- **`dioxus::prelude::spawn`** — use for ALL tasks that access Dioxus signals. This includes component `onclick`/`use_effect` handlers, auth helpers (`admit_user`, `log_out`), the Veilid update processor (`process_updates`), and the sync queue background loop.
+- **`tokio::spawn`** — use ONLY for tasks that do pure async I/O without any Dioxus API access. **Never** access a `GlobalSignal` from `tokio::spawn`.
+- **`tokio::task::spawn_blocking`** — use for CPU-bound FFI (QR code scanning, biometric auth).
+- **Hoist** `use tokio::spawn` to the file header. Never use `tokio::spawn(...)` inline.
+- On native targets, `tokio::spawn` runs on the tokio thread pool **outside** the Dioxus runtime. Accessing Dioxus signals from `tokio::spawn` panics with "Must be called from inside a Dioxus runtime."
+
+### Global Signals (require Dioxus runtime)
+
+All of these are `GlobalSignal`s that **cannot** be accessed from `tokio::spawn`:
+
+| Signal | File | Description |
+|--------|------|-------------|
+| `USER` | `main.rs` | Current authenticated user |
+| `PENDING_USER` | `main.rs` | User awaiting PIN verification |
+| `NAV_BAR_ITEMS` | `main.rs` | Reordered nav bar items |
+| `LAST_ACTIVE_ROUTE` | `main.rs` | Last viewed route for restore |
+| `NETWORK_STATUS` | `main.rs` | Veilid attachment state |
+| `SYNC_STATUS` | `helpers/sync/sync_status.rs` | Pending sync count, in-progress flag |
+| `SHOW_SYNC_MODAL` | `components/overlays/mod.rs` | Sync modal visibility |
+| `SYNC_TOAST` | `components/overlays/sync_toast.rs` | Sync toast message |
+
 # Logging
 
 This project uses Dioxus's built-in logger which integrates with the `tracing` crate. The logger is automatically initialized by `dioxus::launch` and works across all platforms (Web, Desktop, Mobile).

@@ -12,6 +12,7 @@ use crate::{
     veilid::dht_sync,
 };
 use anyhow::{Context, Result, bail};
+use tokio::spawn;
 
 /// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
 /// Also creates the DHT identity record if not yet set.
@@ -45,25 +46,21 @@ pub async fn update_onboarding(
         // Spawn directory entry creation as background task - not critical for immediate use
         let username = user.username().to_string();
         let identity_key = key.clone();
-        dioxus::prelude::spawn(async move {
+        spawn(async move {
             let _ = dht_sync::create_directory_entry(&username, &identity_key).await;
         });
         user.dht_key = key.to_string();
     }
 
     store_user(&user).await?;
-    let Some(password_hash) = store::load_password_hash_opt(username).await? else {
+    let Some(password_hash) = store::load_password_hash_opt(username).await?
+        .filter(|h| !h.is_empty())
+    else {
         if user.keypair.is_none() {
-            user.keypair = get_session_crypto(username).map(|session| session.keypair);
+            user.keypair = get_session_crypto(username).map(|s| s.keypair);
         }
         return Ok(user);
     };
-    if password_hash.is_empty() {
-        if user.keypair.is_none() {
-            user.keypair = get_session_crypto(username).map(|session| session.keypair);
-        }
-        return Ok(user);
-    }
     login_with_password_hash(username, &password_hash, true).await
 }
 

@@ -40,29 +40,26 @@ fn create_config() -> VeilidConfig {
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             let project_name = "com.oo";
-            env::var("APPDATA").map_or_else(
-                |_| {
-                    env::var("XDG_DATA_HOME").map_or_else(
-                        |_| {
-                            env::var("HOME").map_or_else(
-                                |_| "./.veilid".to_string(),
-                                |home| {
-                                    #[cfg(target_os = "macos")]
-                                    {
-                                        format!("{home}/Library/Application Support/{project_name}/.veilid")
-                                    }
-                                    #[cfg(not(target_os = "macos"))]
-                                    {
-                                        format!("{home}/.local/share/{project_name}/.veilid")
-                                    }
-                                },
-                            )
-                        },
-                        |xdg| format!("{xdg}/{project_name}/.veilid"),
+            #[cfg(target_os = "macos")]
+            {
+                env::var("APPDATA")
+                    .or_else(|_| env::var("XDG_DATA_HOME"))
+                    .or_else(|_| env::var("HOME"))
+                    .map_or_else(
+                        |_| "./.veilid".to_string(),
+                        |p| format!("{p}/Library/Application Support/{project_name}/.veilid"),
                     )
-                },
-                |appdata| format!("{appdata}/{project_name}/.veilid"),
-            )
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                env::var("APPDATA")
+                    .or_else(|_| env::var("XDG_DATA_HOME"))
+                    .or_else(|_| env::var("HOME"))
+                    .map_or_else(
+                        |_| "./.veilid".to_string(),
+                        |p| format!("{p}/.local/share/{project_name}/.veilid"),
+                    )
+            }
         }
     };
     VeilidConfig {
@@ -139,9 +136,7 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
             info!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
 
             let change = (*change).clone();
-            dioxus::prelude::spawn(async {
-                Box::pin(dht_watcher::handle_dht_change(change)).await;
-            });
+            dioxus::prelude::spawn(dht_watcher::handle_dht_change(change));
         }
             _ => {}
         }
@@ -154,19 +149,14 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
             let (sender, receiver) = mpsc::channel(100);
             UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
             
-            #[cfg(target_arch = "wasm32")]
             dioxus::prelude::spawn(process_updates(receiver));
-            #[cfg(not(target_arch = "wasm32"))]
-            tokio::spawn(process_updates(receiver));
             
             #[cfg(not(target_arch = "wasm32"))]
-            let api = tokio::task::spawn(async move {
+            let api = {
                 let api = api_startup(Arc::new(update_callback), create_config()).await?;
                 api.attach().await?;
-                Ok::<VeilidAPI, veilid_core::VeilidAPIError>(api)
-            })
-            .await
-            .map_err(|_| NotInitialized)??;
+                api
+            };
             #[cfg(target_arch = "wasm32")]
             let api = {
                 let api = api_startup(Arc::new(update_callback), create_config()).await?;

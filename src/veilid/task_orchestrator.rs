@@ -1,6 +1,7 @@
 //! Unified task orchestrator for managing system state.
 //!
-//! Provides centralized system state tracking used by background operations.
+//! Provides centralized network-status tracking that background operations
+//! (sync queue, DHT watcher) subscribe to via a `watch` channel.
 
 use std::sync::Arc;
 
@@ -10,13 +11,6 @@ use tokio::sync::{watch, OnceCell};
 #[derive(Debug, Clone)]
 pub struct SystemState {
     pub network_status: NetworkStatus,
-    #[allow(dead_code)]
-    pub battery_level: BatteryLevel,
-    #[allow(dead_code)]
-    pub system_load: SystemLoad,
-    /// App visibility state - used on mobile platforms for lifecycle management
-    #[allow(dead_code)]
-    pub app_visibility: AppVisibility,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,36 +19,6 @@ pub enum NetworkStatus {
     Good,
     Poor,
     Offline,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BatteryLevel {
-    #[allow(dead_code)]
-    Charging,
-    High, // > 50%
-    #[allow(dead_code)]
-    Medium, // 20-50%
-    #[allow(dead_code)]
-    Low, // < 20%
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SystemLoad {
-    Low, // System is idle
-    #[allow(dead_code)]
-    Medium, // Normal usage
-    #[allow(dead_code)]
-    High, // System is busy
-}
-
-/// App visibility state for lifecycle management (iOS, Android, macOS, Windows).
-/// Background/Suspended variants used when app enters background or is minimized.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum AppVisibility {
-    Foreground,
-    Background,
-    Suspended,
 }
 
 /// Task orchestrator that manages system state for background operations
@@ -67,9 +31,6 @@ impl TaskOrchestrator {
     pub fn new() -> Self {
         let (state_tx, state_rx) = watch::channel(SystemState {
             network_status: NetworkStatus::Good,
-            battery_level: BatteryLevel::High,
-            system_load: SystemLoad::Low,
-            app_visibility: AppVisibility::Foreground,
         });
         Self { state_tx, state_rx }
     }
@@ -82,13 +43,6 @@ impl TaskOrchestrator {
     /// Update the system state
     pub fn update_system_state(&self, state: SystemState) {
         let _ = self.state_tx.send(state);
-    }
-
-    /// Subscribe to system state changes.
-    /// Used by components that need to react to lifecycle/visibility changes.
-    #[allow(dead_code)]
-    pub fn subscribe(&self) -> watch::Receiver<SystemState> {
-        self.state_rx.clone()
     }
 }
 

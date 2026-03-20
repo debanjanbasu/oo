@@ -73,24 +73,13 @@ pub async fn create_identity_record(
 
 /// Optimized profile write for initial creation (skips DHT read).
 async fn write_profile_initial(key: RecordKey, user: &User, secret: &SharedSecret) -> Result<()> {
-    let profile = SyncProfile {
-        username: user.username().to_string(),
-        dob: user.dob_yyyymmdd(),
-        terms_accepted: user.terms_accepted(),
-    };
-    // Skip loading existing data - we know it doesn't exist for initial creation
-    let bytes = reconcile_to_automerge(None, &profile)?;
+    let bytes = reconcile_to_automerge(None, &SyncProfile::from(user))?;
     dht_store::store(key, SUBKEY_PROFILE, &bytes, secret).await
 }
 
 /// Optimized security write for initial creation (skips DHT read).
 async fn write_security_initial(key: RecordKey, user: &User, secret: &SharedSecret) -> Result<()> {
-    let security = SyncSecurity {
-        pin_hash: user.pin_hash().as_bytes().to_vec(),
-        biometrics_enabled: user.biometrics_enabled(),
-    };
-    // Skip loading existing data - we know it doesn't exist for initial creation
-    let bytes = reconcile_to_automerge(None, &security)?;
+    let bytes = reconcile_to_automerge(None, &SyncSecurity::from(user))?;
     dht_store::store(key, SUBKEY_SECURITY, &bytes, secret).await
 }
 
@@ -306,29 +295,14 @@ async fn read_sync_data<T: Hydrate>(
 }
 
 async fn write_profile(key: RecordKey, user: &User, secret: &SharedSecret) -> Result<()> {
-    let profile = SyncProfile {
-        username: user.username().to_string(),
-        dob: user.dob_yyyymmdd(),
-        terms_accepted: user.terms_accepted(),
-    };
-
-    let existing = dht_store::load_opt(key.clone(), SUBKEY_PROFILE, secret, false)
-        .await?;
-
-    let bytes = reconcile_to_automerge(existing.as_deref(), &profile)?;
+    let existing = dht_store::load_opt(key.clone(), SUBKEY_PROFILE, secret, false).await?;
+    let bytes = reconcile_to_automerge(existing.as_deref(), &SyncProfile::from(user))?;
     dht_store::store(key, SUBKEY_PROFILE, &bytes, secret).await
 }
 
 async fn write_security(key: RecordKey, user: &User, secret: &SharedSecret) -> Result<()> {
-    let security = SyncSecurity {
-        pin_hash: user.pin_hash().as_bytes().to_vec(),
-        biometrics_enabled: user.biometrics_enabled(),
-    };
-
-    let existing = dht_store::load_opt(key.clone(), SUBKEY_SECURITY, secret, false)
-        .await?;
-
-    let bytes = reconcile_to_automerge(existing.as_deref(), &security)?;
+    let existing = dht_store::load_opt(key.clone(), SUBKEY_SECURITY, secret, false).await?;
+    let bytes = reconcile_to_automerge(existing.as_deref(), &SyncSecurity::from(user))?;
     dht_store::store(key, SUBKEY_SECURITY, &bytes, secret).await
 }
 

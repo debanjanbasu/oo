@@ -22,12 +22,23 @@ use dioxus::prelude::*;
 use std::str::FromStr;
 use veilid_core::RecordKey;
 
+/// Generated pairing payload ready to share with the other device.
+///
+/// Contains the QR code in two formats (SVG for display, PNG for download),
+/// the 6-digit pairing PIN, and the deep link URL.
+struct ShareData {
+    svg: String,
+    pin: String,
+    link: String,
+    png: Vec<u8>,
+}
+
 /// Pairing page shown in the auth flow for new-device login,
 /// or from the account page on an existing device.
 #[component]
 pub fn Pairing() -> Element {
-    // Share mode: (svg, pin, deep_link, png) once generated
-    let mut share_data = use_signal(|| None::<(String, String, String, Vec<u8>)>);
+    // Share mode: QR code + pairing PIN once generated
+    let mut share_data = use_signal(|| None::<ShareData>);
     let mut share_password = use_signal(String::new);
     let mut share_pw_error = use_signal(|| false);
     let mut remaining_secs = use_signal(|| 0u64);
@@ -77,10 +88,13 @@ pub fn Pairing() -> Element {
                     }
                     share_pw_error.set(false);
                     let (payload, pin) = generate_pairing_payload(&dht_key, &keypair, &pw).await?;
-                    let svg = render_svg(&payload)?;
-                    let png = render_png(&payload, 8)?;
-                    let link = format!("oo://pair?data={payload}");
-                    share_data.set(Some((svg, pin, link, png)));
+                    let (svg, png) = (render_svg(&payload)?, render_png(&payload, 8)?);
+                    share_data.set(Some(ShareData {
+                        svg,
+                        pin,
+                        link: format!("oo://pair?data={payload}"),
+                        png,
+                    }));
                     remaining_secs.set(PAIRING_TTL_SECS);
                     let g = *generation.peek();
                     generation.set(g.wrapping_add(1));
@@ -98,17 +112,13 @@ pub fn Pairing() -> Element {
     use_future(move || async move {
         loop {
             let secs = remaining_secs();
-            
             if secs > 0 {
                 let new_secs = secs.saturating_sub(1);
+                remaining_secs.set(new_secs);
                 if new_secs == 0 {
                     share_data.set(None);
-                    remaining_secs.set(0);
-                } else {
-                    remaining_secs.set(new_secs);
                 }
             }
-            
             sleep_ms(1000).await;
         }
     });
@@ -156,7 +166,7 @@ pub fn Pairing() -> Element {
         CenteredPage {
             fieldset { class: "fieldset w-full max-w-md gap-2 text-xs",
                 if is_logged_in {
-                    if let Some((svg, pin, link, png)) = &*share_data.read() {
+                    if let Some(ref sd) = *share_data.read() {
                         div {
                             key: "{generation}",
                             class: "flex flex-col items-center gap-2 motion-preset-fade-md",
@@ -164,12 +174,12 @@ pub fn Pairing() -> Element {
                                 class: "w-full max-w-48 cursor-pointer",
                                 "aria-label": "Download QR image",
                                 onclick: {
-                                    let png = png.clone();
+                                    let png = sd.png.clone();
                                     move |_| share::download_bytes(&png, "oo-pairing.png", "image/png")
                                 },
                                 div {
                                     class: "[&>svg]:w-full [&>svg]:h-auto",
-                                    dangerous_inner_html: "{svg}",
+                                    dangerous_inner_html: "{sd.svg}",
                                 }
                             }
                             div { class: "flex items-center justify-center gap-3",
@@ -180,7 +190,7 @@ pub fn Pairing() -> Element {
                                     "{remaining_secs() / 60}:{remaining_secs() % 60:02}"
                                 }
                                 p { class: "tracking-widest font-bold",
-                                    "{pin}"
+                                    "{sd.pin}"
                                 }
                             }
                             div { class: "flex justify-center gap-2",
@@ -188,7 +198,7 @@ pub fn Pairing() -> Element {
                                     class: "btn btn-sm btn-ghost",
                                     "aria-label": "Share QR image",
                                     onclick: {
-                                        let svg = svg.clone();
+                                        let svg = sd.svg.clone();
                                         move |_| {
                                             let svg = svg.clone();
                                             async move { share::share_image_svg(&svg, "oo-pairing.svg").await; }
@@ -201,7 +211,7 @@ pub fn Pairing() -> Element {
                                     class: "btn btn-sm btn-ghost",
                                     "aria-label": "Share pairing link",
                                     onclick: {
-                                        let link = link.clone();
+                                        let link = sd.link.clone();
                                         move |_| {
                                             let link = link.clone();
                                             async move { share::share_text(&link).await; }

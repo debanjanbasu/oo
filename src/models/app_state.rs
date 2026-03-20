@@ -12,7 +12,7 @@ use std::{
     collections::HashSet,
     sync::OnceLock,
 };
-use tokio::sync::mpsc;
+use tokio::{spawn, sync::mpsc};
 
 const APP_STATE_TABLE: &str = "oo_app_state";
 const APP_STATE_COLS: u32 = 1;
@@ -28,14 +28,7 @@ static PERSIST_QUEUE: OnceLock<mpsc::UnboundedSender<PersistRequest>> = OnceLock
 fn persist_queue() -> &'static mpsc::UnboundedSender<PersistRequest> {
     PERSIST_QUEUE.get_or_init(|| {
         let (tx, mut rx) = mpsc::unbounded_channel::<PersistRequest>();
-        #[cfg(target_arch = "wasm32")]
-        dioxus::prelude::spawn(async move {
-            while let Some(req) = rx.recv().await {
-                let _ = req.state.persist(&req.username).await;
-            }
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        tokio::spawn(async move {
+        spawn(async move {
             while let Some(req) = rx.recv().await {
                 let _ = req.state.persist(&req.username).await;
             }

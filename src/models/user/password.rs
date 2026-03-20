@@ -63,12 +63,16 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     Ok(())
 }
 
+/// Hashes a PIN using Argon2 with a random salt.
+///
+/// Used during onboarding and PIN changes to store the PIN as an
+/// Argon2 PHC string in the user profile.
 pub(super) async fn hash_pin(pin: &str) -> Result<String> {
     crypto!(crypto);
-    let salt = crypto.random_nonce().await;
-    Ok(crypto
-        .hash_password(Bytes::copy_from_slice(pin.as_bytes()), salt.bytes())
-        .await?)
+    Ok(crypto.hash_password(
+        Bytes::copy_from_slice(pin.as_bytes()),
+        crypto.random_nonce().await.bytes(),
+    ).await?)
 }
 
 /// Verifies a plaintext PIN against a stored Argon2 PHC hash.
@@ -77,9 +81,7 @@ pub async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
         return Ok(false);
     }
     crypto!(crypto);
-    Ok(crypto
-        .verify_password(Bytes::copy_from_slice(pin.as_bytes()), pin_hash)
-        .await?)
+    Ok(crypto.verify_password(Bytes::copy_from_slice(pin.as_bytes()), pin_hash).await?)
 }
 
 /// Verifies a PIN against the locally stored user hash.

@@ -16,6 +16,5 @@ pub fn reconcile_to_automerge<T: Reconcile>(existing: Option<&[u8]>, value: &T) 
 
 /// Deserialize from automerge document bytes.
 pub fn from_automerge<T: Hydrate>(bytes: &[u8]) -> Result<T> {
-    let doc = AutoCommit::load(bytes)?;
-    Ok(autosurgeon::hydrate(&doc)?)
+    Ok(autosurgeon::hydrate(&AutoCommit::load(bytes)?)?)
 }

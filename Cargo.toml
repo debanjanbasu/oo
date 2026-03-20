@@ -27,7 +27,7 @@ recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.7"
 autosurgeon = "0.10"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-png = "0.17"
+png = "0.18"
 base64 = "0.22"
 anyhow = "1"
 totp-rs = "5.7"
@@ -39,7 +39,12 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
 recapnc = { git = "https://github.com/cloudflare/recapn" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "time",
+    "sync",
+    "macros",
+] }
 zstd = { version = "0.13", features = ["fat-lto", "zstdmt"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -128,4 +133,3 @@ strip = "debuginfo"
 incremental = false
 overflow-checks = false
 rustflags = ["-Zvirtual-function-elimination"]
-

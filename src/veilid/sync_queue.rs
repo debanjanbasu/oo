@@ -1,7 +1,9 @@
-//! Sync queue for managing offline-first synchronization operations.
+//! Sync queue for offline-first synchronization operations.
 //!
-//! Processes pending operations from `TableDB` with retry logic and exponential backoff.
-//! Failed operations after max retries move to dead-letter queue.
+//! Maintains a drain-loop that batches pending operations from `TableDB`,
+//! executes them against the DHT, and handles retry/failed-state transitions.
+//! A background processor wakes on `Notify` to drain the queue whenever
+//! new operations are enqueued or the network comes back online.
 
 use std::{
     str::FromStr,
@@ -79,7 +81,7 @@ impl SyncQueue {
         set_sync_in_progress(true);
         refresh_sync_status().await;
 
-        loop {
+        'batch: loop {
             let ops = match pending_ops::peek_batch(BATCH_SIZE).await {
                 Ok(o) if o.is_empty() => break,
                 Ok(o) => o,
@@ -89,13 +91,12 @@ impl SyncQueue {
                 }
             };
 
-            let mut any_succeeded = false;
             for op in ops {
                 match self.execute_operation(&op).await {
                     Ok(()) => {
-                        any_succeeded = true;
                         let _ = pending_ops::remove(op.id).await;
                         info!("Sync operation completed: {:?} for {}", op.op_type, op.username);
+                        continue 'batch;
                     }
                     Err(e) => {
                         warn!("Sync operation failed: {e}");
@@ -103,10 +104,8 @@ impl SyncQueue {
                     }
                 }
             }
-
-            if !any_succeeded {
-                break;
-            }
+            // Entire batch failed — stop to avoid tight retry loop
+            break;
         }
 
         self.is_processing.store(false, Ordering::SeqCst);
@@ -126,15 +125,7 @@ impl SyncQueue {
             return;
         }
         let queue = self.clone();
-        #[cfg(target_arch = "wasm32")]
         dioxus::prelude::spawn(async move {
-            loop {
-                queue.notify.notified().await;
-                queue.process_queue().await;
-            }
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        tokio::spawn(async move {
             loop {
                 queue.notify.notified().await;
                 queue.process_queue().await;
@@ -169,31 +160,27 @@ impl SyncQueue {
     async fn sync_app_state(&self, op: &PendingOperation) -> anyhow::Result<()> {
         #[cfg(debug_assertions)]
         info!("App state sync not yet implemented for user {}", op.username);
-        let _ = &op;
-
         Ok(())
     }
 
     async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let dht_key_str = String::from_utf8(op.payload.clone())
-            .context("Invalid directory payload")?;
-        let identity_key = RecordKey::from_str(&dht_key_str)
-            .map_err(|e| anyhow!("Invalid identity key: {e}"))?;
-
+        let identity_key = RecordKey::from_str(
+            &String::from_utf8(op.payload.clone()).context("Invalid directory payload")?
+        ).map_err(|e| anyhow!("Invalid identity key: {e}"))?;
         dht_sync::create_directory_entry(&op.username, &identity_key).await
     }
 
     async fn sync_totp(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
         let totp_key = dht_sync::resolve_totp_child_key(key, &secret, &keypair).await?;
-        let token_list = TotpTokenList::load(&op.username).await?;
-        token_list.sync_to_dht(totp_key, keypair, &secret).await
+        TotpTokenList::load(&op.username).await?.sync_to_dht(totp_key, keypair, &secret).await
     }
 
     async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let pointers: SyncPointers = from_automerge(&op.payload)?;
         let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
-        dht_sync::sync_pointers_to_dht(key, &pointers, Some(keypair), &secret).await
+        dht_sync::sync_pointers_to_dht(
+            key, &from_automerge::<SyncPointers>(&op.payload)?, Some(keypair), &secret,
+        ).await
     }
 }
 

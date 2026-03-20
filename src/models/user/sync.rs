@@ -1,3 +1,10 @@
+//! User-level sync orchestration.
+//!
+//! Bridges local user mutations to the DHT sync layer. Each write operation
+//! (`queue_or_sync_profile`, `queue_or_sync_security`) first attempts a
+//! direct DHT write if the network is available, falling back to the
+//! offline pending-operations queue otherwise.
+
 use anyhow::anyhow;
 use std::str::FromStr;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
@@ -7,10 +14,7 @@ use super::{
     store, User,
 };
 use crate::{
-    helpers::{
-        automerge::reconcile_to_automerge,
-        sync_status::queue_or_sync,
-    },
+    helpers::sync_status::queue_or_sync,
     models::{
         pending_operation::{OpType, PendingOperation},
         sync::{SyncProfile, SyncSecurity},
@@ -19,6 +23,9 @@ use crate::{
 };
 
 /// Derives a DHT secret for a username from session memory or persisted hash.
+///
+/// Returns `None` if neither a live session nor a stored password hash is
+/// available for the given username.
 pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
     if let Some(session) = get_session_crypto(username) {
         return Some(session.dht_secret);
@@ -35,6 +42,8 @@ pub(super) fn parse_dht_key(user: &User) -> Option<RecordKey> {
     RecordKey::from_str(user.dht_key()).ok()
 }
 
+/// If the user is offline or direct sync fails, the operation is enqueued
+/// for background processing.
 pub(super) async fn queue_or_sync_profile(user: &User) {
     if user.dht_key().is_empty() {
         return;
@@ -42,11 +51,13 @@ pub(super) async fn queue_or_sync_profile(user: &User) {
     let user = user.clone();
     queue_or_sync(
         || do_sync_profile(&user),
-        || enqueue_profile_op(&user),
+        || enqueue_op(&user, OpType::Profile, SyncProfile::from(&user)),
     )
     .await;
 }
 
+/// If the user is offline or direct sync fails, the operation is enqueued
+/// for background processing.
 pub(super) async fn queue_or_sync_security(user: &User) {
     if user.dht_key().is_empty() {
         return;
@@ -54,49 +65,29 @@ pub(super) async fn queue_or_sync_security(user: &User) {
     let user = user.clone();
     queue_or_sync(
         || do_sync_security(&user),
-        || enqueue_security_op(&user),
+        || enqueue_op(&user, OpType::Security, SyncSecurity::from(&user)),
     )
     .await;
 }
 
 async fn do_sync_profile(user: &User) -> anyhow::Result<()> {
-    let Some((key, keypair, secret)) = dht_context(user).await else {
-        return Err(anyhow!("No DHT context"));
-    };
+    let (key, keypair, secret) = dht_context(user).await.ok_or_else(|| anyhow!("No DHT context"))?;
     let mut sync_user = user.clone();
     sync_user.keypair = Some(keypair);
     dht_sync::sync_profile(key, &sync_user, &secret).await
 }
 
 async fn do_sync_security(user: &User) -> anyhow::Result<()> {
-    let Some((key, keypair, secret)) = dht_context(user).await else {
-        return Err(anyhow!("No DHT context"));
-    };
+    let (key, keypair, secret) = dht_context(user).await.ok_or_else(|| anyhow!("No DHT context"))?;
     let mut sync_user = user.clone();
     sync_user.keypair = Some(keypair);
     dht_sync::sync_security(key, &sync_user, &secret).await
 }
 
-async fn enqueue_profile_op(user: &User) {
-    let profile = SyncProfile {
-        username: user.username().to_string(),
-        dob: user.dob_yyyymmdd(),
-        terms_accepted: user.terms_accepted(),
-    };
-    if let Ok(payload) = reconcile_to_automerge(None, &profile) {
-        let op = PendingOperation::new(user.username(), OpType::Profile, payload);
-        let _ = pending_ops::enqueue(op).await;
-    }
-}
-
-async fn enqueue_security_op(user: &User) {
-    let security = SyncSecurity {
-        pin_hash: user.pin_hash().as_bytes().to_vec(),
-        biometrics_enabled: user.biometrics_enabled(),
-    };
-    if let Ok(payload) = reconcile_to_automerge(None, &security) {
-        let op = PendingOperation::new(user.username(), OpType::Security, payload);
-        let _ = pending_ops::enqueue(op).await;
+/// Writes a CRDT-reconciled operation to the pending queue for offline sync.
+async fn enqueue_op<T: autosurgeon::Reconcile>(user: &User, op_type: OpType, data: T) {
+    if let Ok(payload) = crate::helpers::automerge::reconcile_to_automerge(None, &data) {
+        let _ = pending_ops::enqueue(PendingOperation::new(user.username(), op_type, payload)).await;
     }
 }
 

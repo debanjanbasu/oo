@@ -22,6 +22,7 @@ enum Step {
     Biometrics,
 }
 
+/// Accumulated form state for the four-step onboarding wizard.
 struct OnboardingDraft {
     dob: String,
     dob_confirmed: bool,
@@ -55,11 +56,10 @@ pub fn PostRegister() -> Element {
     };
 
     let mut draft = use_signal(|| initial_draft);
-    let bio_ready = is_bio_available;
 
     let is_pin_valid = use_memo(move || has_existing_pin || validate_pin(&draft.read().pin));
     let is_security_satisfied = use_memo(move || {
-        if bio_ready {
+        if is_bio_available {
             draft.read().biometric_verified
         } else {
             is_pin_valid()
@@ -77,7 +77,7 @@ pub fn PostRegister() -> Element {
             Step::Dob
         } else if !is_pin_valid() {
             Step::Pin
-        } else if bio_ready && !d.biometric_verified {
+        } else if is_bio_available && !d.biometric_verified {
             Step::Biometrics
         } else {
             Step::Terms
@@ -190,7 +190,7 @@ pub fn PostRegister() -> Element {
                                         value: draft.read().pin.clone(),
                                         oninput: move |ev| {
                                             draft.write().pin = ev.value();
-                                            if validate_pin(&ev.value()) && bio_ready {
+                                            if validate_pin(&ev.value()) && is_bio_available {
                                                 active_step.set(Step::Biometrics);
                                             }
                                         },
@@ -200,7 +200,7 @@ pub fn PostRegister() -> Element {
                             }
                         }
 
-                        if bio_ready {
+                        if is_bio_available {
                             StepCollapse {
                                 title: "Biometric Identity",
                                 step: Step::Biometrics,

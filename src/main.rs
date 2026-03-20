@@ -41,6 +41,22 @@ fn main() {
     dioxus::launch(App);
 }
 
+/// Selects the appropriate router based on auth and onboarding state.
+///
+/// Routes to `PinGate` when a PIN-verified login is pending, `OnboardingRoute`
+/// when the user has not completed post-registration, `Route` for authenticated
+/// users, and `AuthRoute` as the default.
+fn active_router() -> Element {
+    if PENDING_USER.read().is_some() {
+        return rsx! { PinGate {} };
+    }
+    match USER.read().as_ref() {
+        Some(user) if user.needs_onboarding() => rsx! { Router::<OnboardingRoute> {} },
+        Some(_) => rsx! { Router::<Route> {} },
+        None => rsx! { Router::<AuthRoute> {} },
+    }
+}
+
 #[component]
 fn App() -> Element {
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
@@ -58,12 +74,11 @@ fn App() -> Element {
     // manual login, and post-registration paths).
     use_resource(move || async move {
         if let Some(ref user) = *USER.read() {
-            let username = user.username().to_string();
-            let state = AppState::hydrate(&username, &NAV_ITEMS).await?;
+            let state = AppState::hydrate(user.username(), &NAV_ITEMS).await?;
             *NAV_BAR_ITEMS.write() = state.nav_bar_items;
             *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
         }
-        anyhow::Ok(())
+        Ok::<(), anyhow::Error>(())
     });
 
     use_drop(|| {
@@ -117,27 +132,7 @@ fn App() -> Element {
                         }
                     }
                 }
-                Some(Ok(())) => {
-                    if PENDING_USER.read().is_some() {
-                        rsx! {
-                            PinGate {}
-                        }
-                    } else if let Some(ref user) = *USER.read() {
-                        if user.needs_onboarding() {
-                            rsx! {
-                                Router::<OnboardingRoute> {}
-                            }
-                        } else {
-                            rsx! {
-                                Router::<Route> {}
-                            }
-                        }
-                    } else {
-                        rsx! {
-                            Router::<AuthRoute> {}
-                        }
-                    }
-                }
+                Some(Ok(())) => active_router(),
             }
         }
     }

@@ -13,6 +13,7 @@ use crate::{
     models::generated::pending_operation_capnp,
 };
 
+/// Type of sync operation to execute against the DHT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OpType {
     Profile,
@@ -53,14 +54,7 @@ impl PendingOperation {
         pack::<pending_operation_capnp::PendingOperation>(|mut root| {
             root.id().set(self.id);
             root.username().set_str(&self.username);
-            root.op_type().set(match self.op_type {
-                OpType::Profile => pending_operation_capnp::OpType::Profile,
-                OpType::Security => pending_operation_capnp::OpType::Security,
-                OpType::AppState => pending_operation_capnp::OpType::AppState,
-                OpType::Directory => pending_operation_capnp::OpType::Directory,
-                OpType::Totp => pending_operation_capnp::OpType::Totp,
-                OpType::Pointers => pending_operation_capnp::OpType::Pointers,
-            });
+            root.op_type().set(self.op_type.into());
             root.payload().set_slice(&self.payload);
             root.created_at().set(self.created_at);
             root.retry_count().set(self.retry_count);
@@ -72,17 +66,10 @@ impl PendingOperation {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         unpack::<pending_operation_capnp::PendingOperation, _>(bytes, |root| {
-            let op_type_raw = root
-                .op_type()
-                .map_err(|_| anyhow!("Invalid OpType value in schema"))?;
-            let op_type = match op_type_raw {
-                pending_operation_capnp::OpType::Profile => OpType::Profile,
-                pending_operation_capnp::OpType::Security => OpType::Security,
-                pending_operation_capnp::OpType::AppState => OpType::AppState,
-                pending_operation_capnp::OpType::Directory => OpType::Directory,
-                pending_operation_capnp::OpType::Totp => OpType::Totp,
-                pending_operation_capnp::OpType::Pointers => OpType::Pointers,
-            };
+            let op_type = OpType::from(
+                root.op_type()
+                    .map_err(|_| anyhow!("Invalid OpType value"))?,
+            );
             let last_error = root
                 .last_error()
                 .get()
@@ -100,5 +87,31 @@ impl PendingOperation {
                 last_error,
             })
         })
+    }
+}
+
+impl From<OpType> for pending_operation_capnp::OpType {
+    fn from(op: OpType) -> Self {
+        match op {
+            OpType::Profile => Self::Profile,
+            OpType::Security => Self::Security,
+            OpType::AppState => Self::AppState,
+            OpType::Directory => Self::Directory,
+            OpType::Totp => Self::Totp,
+            OpType::Pointers => Self::Pointers,
+        }
+    }
+}
+
+impl From<pending_operation_capnp::OpType> for OpType {
+    fn from(op: pending_operation_capnp::OpType) -> Self {
+        match op {
+            pending_operation_capnp::OpType::Profile => Self::Profile,
+            pending_operation_capnp::OpType::Security => Self::Security,
+            pending_operation_capnp::OpType::AppState => Self::AppState,
+            pending_operation_capnp::OpType::Directory => Self::Directory,
+            pending_operation_capnp::OpType::Totp => Self::Totp,
+            pending_operation_capnp::OpType::Pointers => Self::Pointers,
+        }
     }
 }

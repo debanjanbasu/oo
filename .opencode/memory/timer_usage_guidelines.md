@@ -24,10 +24,9 @@ use_future(move || async move {
         let secs = remaining_secs();
         if secs > 0 {
             let new_secs = secs.saturating_sub(1);
+            remaining_secs.set(new_secs);
             if new_secs == 0 {
                 // Timer expired
-            } else {
-                remaining_secs.set(new_secs);
             }
         }
         sleep_ms(1000).await;
@@ -40,3 +39,4 @@ Always use iconify icons (line-md) for consistency:
 - Loading/spinner: `icon-[line-md--loading-twotone-loop]`
 - Account: `icon-[line-md--account-add]`
 - Security: `icon-[line-md--security-twotone]`
+- Alert: `icon-[line-md--alert-circle-twotone-loop]`

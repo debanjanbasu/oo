@@ -2,7 +2,6 @@
 //! and encryption/decryption utilities.
 
 use anyhow::{bail, Context, Result};
-use std::collections::HashMap;
 use totp_rs::{Algorithm, Secret, TOTP};
 use url::Url;
 
@@ -23,12 +22,13 @@ impl TotpToken {
     /// Builds the underlying `TOTP` struct once for reuse.
     fn to_totp(&self) -> Result<TOTP> {
         let secret = Secret::Encoded(self.secret.clone());
+        let bytes = secret.to_bytes()?;
         Ok(TOTP::new(
             self.algorithm,
             self.digits,
             0,
             self.period,
-            secret.to_bytes()?,
+            bytes,
         )?)
     }
 
@@ -65,43 +65,44 @@ pub fn parse_totp_uri(uri: &str) -> Result<TotpToken> {
         bail!("Not an otpauth URI");
     }
 
-    let path_segments: Vec<&str> = url.path().split(':').collect();
-    if path_segments.len() < 2 {
-        bail!("Invalid URI path format");
-    }
+    let path = url.path().trim_start_matches('/');
+    let (issuer, account_name) = path.split_once(':').context("Invalid URI path format")?;
 
-    let issuer = path_segments[0].to_string();
-    let account_name = path_segments[1].to_string();
+    let pairs: Vec<_> = url.query_pairs().collect();
 
-    let mut params = HashMap::new();
-    for (key, value) in url.query_pairs() {
-        params.insert(key.to_string(), value.to_string());
-    }
-
-    let secret = params
-        .get("secret")
+    let secret = pairs
+        .iter()
+        .find(|(k, _)| k == "secret")
         .context("Missing secret parameter")?
-        .clone();
+        .1
+        .clone()
+        .into_owned();
 
-    let algorithm = match params.get("algorithm").map_or("SHA1", String::as_str) {
-        "SHA256" => Algorithm::SHA256,
-        "SHA512" => Algorithm::SHA512,
-        _ => Algorithm::SHA1,
-    };
+    let algorithm =
+        pairs
+            .iter()
+            .find(|(k, _)| k == "algorithm")
+            .map_or(Algorithm::SHA1, |(_, v)| match v.as_ref() {
+                "SHA256" => Algorithm::SHA256,
+                "SHA512" => Algorithm::SHA512,
+                _ => Algorithm::SHA1,
+            });
 
-    let digits = params
-        .get("digits")
-        .and_then(|d| d.parse().ok())
+    let digits = pairs
+        .iter()
+        .find(|(k, _)| k == "digits")
+        .and_then(|(_, v)| v.parse().ok())
         .unwrap_or(6);
 
-    let period = params
-        .get("period")
-        .and_then(|p| p.parse().ok())
+    let period = pairs
+        .iter()
+        .find(|(k, _)| k == "period")
+        .and_then(|(_, v)| v.parse().ok())
         .unwrap_or(30);
 
     Ok(TotpToken {
-        issuer,
-        account_name,
+        issuer: issuer.to_string(),
+        account_name: account_name.to_string(),
         secret,
         algorithm,
         digits,
