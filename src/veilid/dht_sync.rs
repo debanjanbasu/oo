@@ -18,15 +18,26 @@ use crate::{
     },
     models::{
         app_state::AppState,
+        chat::{
+            contact::CONTACTS_EXPECTED_SUBKEYS,
+            conversation::{
+                CONVERSATION_SUBKEY_COUNT, ConversationMeta, GroupMembership,
+                SUBKEY_CONVERSATION_META, SUBKEY_GROUP_MEMBERSHIP,
+            },
+            message::{
+                CONVERSATION_EXPECTED_SUBKEYS, ChatMessageList, SUBKEY_LOCAL_MESSAGES,
+                SUBKEY_REMOTE_POINTER,
+            },
+        },
         sync::{ChildPointer, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
+        totp::TOTP_EXPECTED_SUBKEYS,
         user::User,
     },
     veilid::{dht_store, sync_manager, table_store},
 };
 use anyhow::{Context, Result};
-use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
-
 use autosurgeon::Hydrate;
+use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 const SUBKEY_PROFILE: u32 = 0;
 const SUBKEY_SECURITY: u32 = 1;
@@ -56,6 +67,9 @@ pub async fn create_identity_record(
             key: totp_key.to_string(),
             subkey_count: 1,
         }),
+        contacts: None,
+        conversations: None,
+        dict_version: 1,
     };
 
     // Write all subkeys in parallel (including pointers)
@@ -170,10 +184,7 @@ pub async fn sync_pointers_to_dht(
 }
 
 /// Reads the pointers subkey from the identity record.
-pub async fn read_pointers(
-    dht_key: RecordKey,
-    secret: &SharedSecret,
-) -> Result<SyncPointers> {
+pub async fn read_pointers(dht_key: RecordKey, secret: &SharedSecret) -> Result<SyncPointers> {
     sync_manager::read_subkey(dht_key, SUBKEY_POINTERS, secret)
         .await
         .and_then(|bytes| from_automerge(&bytes))
@@ -201,7 +212,7 @@ pub async fn resolve_totp_child_key(
     let pointers = read_pointers(dht_key.clone(), secret).await?;
     let (totp_key, new_cp, migrated) = ensure_child_record(
         pointers.totp.as_ref(),
-        crate::models::totp::TOTP_EXPECTED_SUBKEYS,
+        TOTP_EXPECTED_SUBKEYS,
         secret,
         keypair,
     )
@@ -210,6 +221,9 @@ pub async fn resolve_totp_child_key(
     if migrated {
         let updated = SyncPointers {
             totp: Some(new_cp),
+            contacts: pointers.contacts,
+            conversations: pointers.conversations,
+            dict_version: pointers.dict_version,
         };
         sync_pointers_to_dht(dht_key, &updated, Some(keypair.clone()), secret).await?;
     }
@@ -307,8 +321,7 @@ async fn write_security(key: RecordKey, user: &User, secret: &SharedSecret) -> R
 }
 
 async fn write_keypair_blob(key: RecordKey, user: &User) -> Result<()> {
-    let nonce_len = u32::try_from(user.nonce().len())
-        .context("nonce length overflow")?;
+    let nonce_len = u32::try_from(user.nonce().len()).context("nonce length overflow")?;
     let mut blob = Vec::with_capacity(4 + user.nonce().len() + user.keypair_encrypted().len());
     blob.extend_from_slice(&nonce_len.to_le_bytes());
     blob.extend_from_slice(user.nonce());
@@ -339,4 +352,239 @@ pub async fn create_directory_entry(username: &str, identity_key: &RecordKey) ->
     )
     .await?;
     Ok(())
+}
+
+// ── Chat child record management ───────────────────────────────────────
+
+/// Resolves the contacts child record key, creating or migrating as needed.
+pub async fn resolve_contacts_child_key(
+    dht_key: RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> Result<RecordKey> {
+    let pointers = read_pointers(dht_key.clone(), secret).await?;
+    let (contacts_key, new_cp, migrated) = ensure_child_record(
+        pointers.contacts.as_ref(),
+        CONTACTS_EXPECTED_SUBKEYS,
+        secret,
+        keypair,
+    )
+    .await?;
+
+    if migrated {
+        let updated = SyncPointers {
+            totp: pointers.totp,
+            contacts: Some(new_cp),
+            conversations: pointers.conversations,
+            dict_version: pointers.dict_version,
+        };
+        sync_pointers_to_dht(dht_key, &updated, Some(keypair.clone()), secret).await?;
+    }
+
+    Ok(contacts_key)
+}
+
+/// Resolves the conversations index child record key, creating or migrating as needed.
+pub async fn resolve_conversations_child_key(
+    dht_key: RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> Result<RecordKey> {
+    let pointers = read_pointers(dht_key.clone(), secret).await?;
+    let (conv_key, new_cp, migrated) = ensure_child_record(
+        pointers.conversations.as_ref(),
+        CONVERSATION_SUBKEY_COUNT,
+        secret,
+        keypair,
+    )
+    .await?;
+
+    if migrated {
+        let updated = SyncPointers {
+            totp: pointers.totp,
+            contacts: pointers.contacts,
+            conversations: Some(new_cp),
+            dict_version: pointers.dict_version,
+        };
+        sync_pointers_to_dht(dht_key, &updated, Some(keypair.clone()), secret).await?;
+    }
+
+    Ok(conv_key)
+}
+
+/// Creates a new DFLT(4) conversation record for a direct chat.
+/// Returns the record key.
+pub async fn create_conversation_record(
+    other_username: &str,
+    _current_username: &str,
+    secret: &SharedSecret,
+) -> Result<(RecordKey, KeyPair)> {
+    let schema = DHTSchema::dflt(CONVERSATION_EXPECTED_SUBKEYS)?;
+    let (key, owner) = dht_store::create_record(schema).await?;
+
+    // Write conversation metadata
+    let meta = ConversationMeta::new_direct(other_username);
+    let meta_bytes = reconcile_to_automerge(None, &meta)?;
+    dht_store::store(key.clone(), SUBKEY_CONVERSATION_META, &meta_bytes, secret).await?;
+
+    // Write empty message list
+    let empty_msgs = ChatMessageList::default();
+    let msg_bytes = reconcile_to_automerge(None, &empty_msgs)?;
+    dht_store::store(key.clone(), SUBKEY_LOCAL_MESSAGES, &msg_bytes, secret).await?;
+
+    dht_store::close_record(key.clone()).await?;
+
+    Ok((key, owner))
+}
+
+/// Creates a new DFLT(4) conversation record for a group chat.
+pub async fn create_group_conversation_record(
+    title: &str,
+    creator: &str,
+    secret: &SharedSecret,
+) -> Result<(RecordKey, KeyPair)> {
+    let schema = DHTSchema::dflt(CONVERSATION_EXPECTED_SUBKEYS)?;
+    let (key, owner) = dht_store::create_record(schema).await?;
+
+    // Write conversation metadata
+    let meta = ConversationMeta::new_group(title, creator);
+    let meta_bytes = reconcile_to_automerge(None, &meta)?;
+    dht_store::store(key.clone(), SUBKEY_CONVERSATION_META, &meta_bytes, secret).await?;
+
+    // Write empty message list
+    let empty_msgs = ChatMessageList::default();
+    let msg_bytes = reconcile_to_automerge(None, &empty_msgs)?;
+    dht_store::store(key.clone(), SUBKEY_LOCAL_MESSAGES, &msg_bytes, secret).await?;
+
+    // Write group membership
+    let membership = GroupMembership::new(title, creator);
+    let mem_bytes = reconcile_to_automerge(None, &membership)?;
+    dht_store::store(key.clone(), SUBKEY_GROUP_MEMBERSHIP, &mem_bytes, secret).await?;
+
+    dht_store::close_record(key.clone()).await?;
+
+    Ok((key, owner))
+}
+
+/// Stores the remote conversation key pointer in subkey 2.
+pub async fn set_remote_conversation_pointer(
+    conversation_key: RecordKey,
+    remote_conversation_key: &str,
+    keypair: Option<KeyPair>,
+    secret: &SharedSecret,
+) -> Result<()> {
+    sync_manager::with_record(conversation_key, keypair, |key| async move {
+        let existing =
+            dht_store::load_opt(key.clone(), SUBKEY_REMOTE_POINTER, secret, false).await?;
+        let pointer_data = RemotePointer {
+            key: remote_conversation_key.to_string(),
+        };
+        let bytes = reconcile_to_automerge(existing.as_deref(), &pointer_data)?;
+        dht_store::store(key, SUBKEY_REMOTE_POINTER, &bytes, secret).await
+    })
+    .await
+}
+
+/// Reads the remote conversation key pointer from subkey 2.
+pub async fn read_remote_conversation_pointer(
+    conversation_key: RecordKey,
+    secret: &SharedSecret,
+) -> Result<Option<String>> {
+    let Ok(bytes) =
+        sync_manager::read_subkey(conversation_key, SUBKEY_REMOTE_POINTER, secret).await
+    else {
+        return Ok(None);
+    };
+    let pointer: RemotePointer = from_automerge(&bytes)?;
+    Ok(Some(pointer.key))
+}
+
+/// Small struct for the remote pointer subkey.
+#[derive(Debug, Clone, Default, PartialEq, Eq, autosurgeon::Reconcile, autosurgeon::Hydrate)]
+struct RemotePointer {
+    pub key: String,
+}
+
+/// Writes the remote conversation key pointer (used when receiving a contact acceptance).
+pub async fn write_remote_pointer(
+    conversation_key: RecordKey,
+    remote_key: &str,
+    secret: &SharedSecret,
+) -> Result<()> {
+    let existing = dht_store::load_opt(
+        conversation_key.clone(),
+        SUBKEY_REMOTE_POINTER,
+        secret,
+        false,
+    )
+    .await?;
+    let pointer_data = RemotePointer {
+        key: remote_key.to_string(),
+    };
+    let bytes = reconcile_to_automerge(existing.as_deref(), &pointer_data)?;
+    dht_store::store(conversation_key, SUBKEY_REMOTE_POINTER, &bytes, secret).await
+}
+
+// ── Typing indicators ───────────────────────────────────────────────────
+
+/// Updates the typing indicator in the conversation meta (subkey 0).
+/// Call this when the local user starts typing.
+pub async fn set_typing_indicator(
+    conversation_key: RecordKey,
+    keypair: KeyPair,
+    secret: &SharedSecret,
+) -> Result<()> {
+    sync_manager::with_record(conversation_key, Some(keypair), |key| async move {
+        let existing =
+            dht_store::load_opt(key.clone(), SUBKEY_CONVERSATION_META, secret, false).await?;
+        let mut meta: ConversationMeta = match &existing {
+            Some(bytes) => from_automerge(bytes)?,
+            None => return Ok(()),
+        };
+        meta.set_typing();
+        let bytes = reconcile_to_automerge(existing.as_deref(), &meta)?;
+        dht_store::store(key, SUBKEY_CONVERSATION_META, &bytes, secret).await
+    })
+    .await
+}
+
+/// Clears the typing indicator when the user stops typing.
+pub async fn clear_typing_indicator(
+    conversation_key: RecordKey,
+    keypair: KeyPair,
+    secret: &SharedSecret,
+) -> Result<()> {
+    sync_manager::with_record(conversation_key, Some(keypair), |key| async move {
+        let existing =
+            dht_store::load_opt(key.clone(), SUBKEY_CONVERSATION_META, secret, false).await?;
+        let mut meta: ConversationMeta = match &existing {
+            Some(bytes) => from_automerge(bytes)?,
+            None => return Ok(()),
+        };
+        meta.clear_typing();
+        let bytes = reconcile_to_automerge(existing.as_deref(), &meta)?;
+        dht_store::store(key, SUBKEY_CONVERSATION_META, &bytes, secret).await
+    })
+    .await
+}
+
+/// Marks messages as read up to a timestamp.
+pub async fn mark_messages_read(
+    conversation_key: RecordKey,
+    keypair: KeyPair,
+    secret: &SharedSecret,
+    read_up_to: u64,
+) -> Result<()> {
+    sync_manager::with_record(conversation_key, Some(keypair), |key| async move {
+        let existing =
+            dht_store::load_opt(key.clone(), SUBKEY_CONVERSATION_META, secret, false).await?;
+        let mut meta: ConversationMeta = match &existing {
+            Some(bytes) => from_automerge(bytes)?,
+            None => return Ok(()),
+        };
+        meta.mark_read(read_up_to);
+        let bytes = reconcile_to_automerge(existing.as_deref(), &meta)?;
+        dht_store::store(key, SUBKEY_CONVERSATION_META, &bytes, secret).await
+    })
+    .await
 }

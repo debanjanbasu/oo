@@ -19,17 +19,18 @@ use tokio::sync::{Notify, OnceCell};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
-    helpers::{
-        automerge::from_automerge,
-        sync_status::{refresh_sync_status, set_sync_in_progress},
-    },
-    models::{
-        pending_operation::{OpType, PendingOperation},
-        sync::SyncPointers,
-        totp::TotpTokenList,
-        user,
-    },
-    veilid::{dht_sync, pending_ops},
+helpers::{
+automerge::from_automerge,
+sync_status::{refresh_sync_status, set_sync_in_progress},
+},
+models::{
+chat::conversation::ConversationIndex,
+pending_operation::{OpType, PendingOperation},
+sync::SyncPointers,
+totp::TotpTokenList,
+user,
+},
+veilid::{dht_sync, pending_ops},
 };
 
 const BATCH_SIZE: usize = 10;
@@ -141,6 +142,7 @@ impl SyncQueue {
             OpType::Directory => self.sync_directory(op).await,
             OpType::Totp => self.sync_totp(op).await,
             OpType::Pointers => self.sync_pointers(op).await,
+            OpType::Chat => self.sync_chat(op).await,
         }
     }
 
@@ -181,6 +183,20 @@ impl SyncQueue {
         dht_sync::sync_pointers_to_dht(
             key, &from_automerge::<SyncPointers>(&op.payload)?, Some(keypair), &secret,
         ).await
+    }
+
+    async fn sync_chat(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
+
+        // Resolve conversation child record key
+        let conv_key = dht_sync::resolve_conversations_child_key(key, &secret, &keypair).await?;
+
+        // Load conversation index from local and sync to DHT
+let conv_index = ConversationIndex::load(&op.username).await?;
+ConversationIndex::default().merge(&conv_index);
+        conv_index
+            .sync_to_dht(conv_key, keypair, &secret)
+            .await
     }
 }
 

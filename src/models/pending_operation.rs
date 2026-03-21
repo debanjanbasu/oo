@@ -22,6 +22,7 @@ pub enum OpType {
     Directory,
     Totp,
     Pointers,
+    Chat,
 }
 
 #[derive(Debug, Clone)]
@@ -99,6 +100,7 @@ impl From<OpType> for pending_operation_capnp::OpType {
             OpType::Directory => Self::Directory,
             OpType::Totp => Self::Totp,
             OpType::Pointers => Self::Pointers,
+            OpType::Chat => Self::Chat,
         }
     }
 }
@@ -112,6 +114,7 @@ impl From<pending_operation_capnp::OpType> for OpType {
             pending_operation_capnp::OpType::Directory => Self::Directory,
             pending_operation_capnp::OpType::Totp => Self::Totp,
             pending_operation_capnp::OpType::Pointers => Self::Pointers,
+            pending_operation_capnp::OpType::Chat => Self::Chat,
         }
     }
 }

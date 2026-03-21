@@ -8,7 +8,8 @@ use tokio::sync::{OnceCell, RwLock};
 use veilid_core::TableDB;
 
 use crate::veilid::{
-    compression::{compress_force, decompress},
+    compression::{self, CompressionDomain},
+    recompression_manager,
     veilid_core::get_veilid_api,
 };
 
@@ -35,7 +36,7 @@ async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
     Ok(db)
 }
 
-/// Writes `value` under `key`, zstd-compressed, in the specified table and column.
+/// Writes `value` under `key`, zstd + dictionary compressed, in the specified table and column.
 pub async fn store(
     table_name: &str,
     column_count: u32,
@@ -43,7 +44,7 @@ pub async fn store(
     key: &[u8],
     value: &[u8],
 ) -> Result<()> {
-    let compressed = compress_force(value)?;
+    let compressed = compression::compress(value, CompressionDomain::Structured)?;
     open_table(table_name, column_count)
         .await?
         .store(column, key, &compressed)
@@ -51,7 +52,7 @@ pub async fn store(
         .context("failed to store value")
 }
 
-/// Loads a value by key, decompressing it. Returns `None` if the key does not exist.
+/// Loads a value by key, decompressing with structured dictionary. Returns `None` if the key does not exist.
 pub async fn load_opt(
     table_name: &str,
     column_count: u32,
@@ -66,7 +67,11 @@ pub async fn load_opt(
     else {
         return Ok(None);
     };
-    Ok(Some(decompress(&compressed)?))
+    recompression_manager::track_version(CompressionDomain::Structured, &compressed);
+    Ok(Some(compression::decompress(
+        &compressed,
+        CompressionDomain::Structured,
+    )?))
 }
 
 /// Deletes the value stored under `key` in the specified table and column.
@@ -82,4 +87,10 @@ pub async fn delete(
         .await
         .context("failed to delete value")?;
     Ok(())
+}
+
+/// Open a table and return the raw `TableDB` handle (for recompression).
+/// Callers handle compression/decompression themselves.
+pub async fn open_raw(table_name: &str, column_count: u32) -> Result<TableDB> {
+    open_table(table_name, column_count).await
 }

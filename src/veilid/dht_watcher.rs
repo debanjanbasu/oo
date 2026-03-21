@@ -12,11 +12,12 @@ use crate::{
     components::sync_toast::show_sync_toast,
     helpers::sync_status::refresh_sync_status,
     models::{
+        chat::conversation::ConversationIndex,
         sync::{SyncAppState, SyncProfile, SyncSecurity},
         totp::TotpTokenList,
     },
     user,
-    veilid::dht_sync,
+    veilid::{dht_sync, dict_sync},
     USER,
 };
 
@@ -58,12 +59,24 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             let user_changed = merge_and_notify(&username, profile, security, app_state).await;
 
             let totp_changed = if let Some(kp) = keypair.as_ref() {
-                pull_totp(&username, user_key, &secret, kp).await
+                pull_totp(&username, user_key.clone(), &secret, kp).await
             } else {
                 false
             };
 
-            if user_changed || totp_changed {
+            let chat_changed = if let Some(kp) = keypair.as_ref() {
+                pull_chat(&username, user_key.clone(), &secret, kp).await
+            } else {
+                false
+            };
+
+            // Check and sync dictionaries from DHT if remote has a newer version
+            if let Err(e) = dict_sync::check_and_sync(user_key.clone(), &secret).await {
+                #[cfg(debug_assertions)]
+                info!("Dictionary sync check failed: {e}");
+            }
+
+            if user_changed || totp_changed || chat_changed {
                 refresh_sync_status().await;
                 show_sync_toast("Updated from another device");
             }
@@ -100,6 +113,37 @@ async fn pull_totp(
     if let Err(e) = local_tokens.save(username).await {
         #[cfg(debug_assertions)]
         info!("Failed to save merged TOTP tokens: {e}");
+        return false;
+    }
+    true
+}
+
+async fn pull_chat(
+    username: &str,
+    dht_key: RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> bool {
+    let Ok(conv_key) = dht_sync::resolve_conversations_child_key(dht_key, secret, keypair).await
+    else {
+        return false;
+    };
+
+    let Ok(remote_index) = ConversationIndex::load_from_dht(conv_key, secret).await else {
+        return false;
+    };
+
+    let Ok(mut local_index) = ConversationIndex::load(username).await else {
+        return false;
+    };
+
+    if !local_index.merge(&remote_index) {
+        return false;
+    }
+
+    if let Err(e) = local_index.save(username).await {
+        #[cfg(debug_assertions)]
+        info!("Failed to save merged conversation index: {e}");
         return false;
     }
     true

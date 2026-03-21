@@ -1,0 +1,94 @@
+@0xc7e8a2b4d1f63905;
+
+enum MessageType {
+    text @0;
+    system @1;
+}
+
+struct ChatMessage {
+    id @0 :Text;
+    senderUsername @1 :Text;
+    content @2 :Text;
+    messageType @3 :MessageType;
+    timestamp @4 :UInt64;
+    delivered @5 :Bool;
+}
+
+struct ChatMessageList {
+    messages @0 :List(ChatMessage);
+    lastUpdated @1 :UInt64;
+}
+
+enum ContactStatus {
+    pending @0;
+    active @1;
+    blocked @2;
+}
+
+struct ChatContact {
+    id @0 :Text;
+    username @1 :Text;
+    dhtKey @2 :Text;
+    displayName @3 :Text;
+    conversationRecordKey @4 :Text;
+    status @5 :ContactStatus;
+    addedAt @6 :UInt64;
+}
+
+struct ChatContactList {
+    contacts @0 :List(ChatContact);
+    lastUpdated @1 :UInt64;
+}
+
+enum ConversationType {
+    direct @0;
+    group @1;
+}
+
+struct ConversationMeta {
+    conversationType @0 :ConversationType;
+    title @1 :Text;
+    participants @2 :List(Text);
+    createdAt @3 :UInt64;
+    lastMessageAt @4 :UInt64;
+}
+
+enum MemberRole {
+    owner @0;
+    admin @1;
+    member @2;
+}
+
+struct GroupMember {
+    username @0 :Text;
+    dhtKey @1 :Text;
+    role @2 :MemberRole;
+}
+
+struct GroupMembership {
+    title @0 :Text;
+    members @1 :List(GroupMember);
+    createdBy @2 :Text;
+    createdAt @3 :UInt64;
+}
+
+struct ConversationIndex {
+    conversations @0 :List(ConversationEntry);
+    lastUpdated @1 :UInt64;
+}
+
+struct ConversationEntry {
+    conversationRecordKey @0 :Text;
+    contactUsername @1 :Text;
+    conversationType @2 :ConversationType;
+    title @3 :Text;
+    lastMessagePreview @4 :Text;
+    lastMessageAt @5 :UInt64;
+    unreadCount @6 :UInt32;
+}
+
+struct ContactShare {
+    username @0 :Text;
+    dhtKey @1 :Text;
+    displayName @2 :Text;
+}

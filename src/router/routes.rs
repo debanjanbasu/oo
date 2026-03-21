@@ -2,8 +2,8 @@
 
 use crate::{
     components::{
-        Account, Ai, Calendar, Calls, Chat, LoginSignup, LoginSignupCatchAll, PageNotFound,
-        Pairing, PostRegister, PostRegisterCatchAll, Profile, Security, Totp,
+        Account, Ai, Calendar, Calls, Chat, ChatConversation, LoginSignup, LoginSignupCatchAll,
+        PageNotFound, Pairing, PostRegister, PostRegisterCatchAll, Profile, Security, Totp,
     },
     router::{account_layout::AccountLayout, nav_layout::NavLayout},
 };
@@ -60,6 +60,8 @@ pub enum Route {
         #[end_nest]
         #[route("/chat")]
         Chat,
+        #[route("/chat/:conversation_key")]
+        ChatConversation { conversation_key: String },
         #[route("/ai")]
         Ai,
         #[route("/calendar")]

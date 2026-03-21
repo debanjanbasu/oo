@@ -1,0 +1,111 @@
+# Structured data training samples for zstd dictionary
+# Format: key-value pairs separated by null bytes, one record per line
+# Lines starting with # are comments
+
+# User profiles
+username\0alice\0dob\019900101\0terms_accepted\0true
+username\0bob\0dob\019850515\0terms_accepted\0true
+username\0charlie\0dob\019920315\0terms_accepted\0false
+username\0diana\0dob\019880820\0terms_accepted\0true
+
+# Security settings
+pin_hash\0argon2id$v=19$m=65536,t=3,p=4$\0biometrics_enabled\0false
+pin_hash\0argon2id$v=19$m=65536,t=3,p=4$\0biometrics_enabled\0true
+security_level\0standard\0two_factor\0enabled
+security_level\0high\0two_factor\0required
+
+# App state / navigation
+nav_order\0TOTP\0AI\0Chat\0Calendar\0Calls\0Account
+nav_order\0Chat\0AI\0TOTP\0Calendar\0Calls\0Account
+nav_order\0AI\0Chat\0TOTP\0Account\0Calendar\0Calls
+last_route\0/chat
+last_route\0/totp
+last_route\0/settings
+
+# DHT pointers (child records)
+totp\0key\0abcdef1234567890\0subkey_count\01
+contacts\0key\0fedcba0987654321\0subkey_count\01
+conversations\0key\01234567890abcdef\0subkey_count\04
+documents\0key\0987654321fedcba\0subkey_count\02
+
+# TOTP tokens
+issuer\0Google\0account_name\0alice@example.com\0secret\0JBSWY3DPEHPK3PXP\0algorithm\0SHA1\0digits\06\0period\030
+issuer\0GitHub\0account_name\0bob@github.com\0secret\0GEZDGNBVGY3TQOJQ\0algorithm\0SHA256\0digits\06\0period\030
+issuer\0Amazon\0account_name\0alice@amazon.com\0secret\0HXDMVJRCJJYRBNDJ\0algorithm\0SHA1\0digits\06\0period\030
+issuer\0Microsoft\0account_name\0bob@outlook.com\0secret\0KVKFKRCPNZQUYMBX\0algorithm\0SHA256\0digits\08\0period\030
+
+# Contacts
+contacts\0id\0alice:dhtkey123\0username\0alice\0display_name\0Alice\0status\0active
+contacts\0id\0bob:dhtkey456\0username\0bob\0display_name\0Bob\0status\0active
+contacts\0id\0charlie:dhtkey789\0username\0charlie\0display_name\0Charlie\0status\0offline
+contacts\0id\0oo:system\0username\0oo\0display_name\0oo (AI)\0status\0always_online
+
+# Conversations (metadata)
+conversation_type\0direct\0title\0bob\0participants\0bob\0created_at\01710000000000
+conversation_type\0direct\0title\0alice\0participants\0alice\0created_at\01710000001000
+conversation_type\0group\0title\0Project Team\0participants\0alice\0bob\0charlie\0created_at\01710000000000
+conversation_type\0ai\0title\0oo Assistant\0participants\0oo\0created_at\01710000002000
+
+# Chat messages
+messages\0id\00123456789abcdef\0sender\0alice\0content\0hello\0type\0text\0ts\01710000000000\0delivered\0true
+messages\0id\00123456789abcdef\0sender\0bob\0content\0world\0type\0text\0ts\01710000001000\0delivered\0true
+messages\0id\00123456789abcdef\0sender\0oo\0content\0How can I help?\0type\0text\0ts\01710000002000\0delivered\0true
+messages\0id\00123456789abcdef\0sender\0system\0content\0User joined\0type\0system\0ts\01710000000000\0delivered\0true
+
+# AI streaming markers
+messages\0id\00123456789abcdef\0sender\0oo\0content\0[STREAMING_START]\0type\0stream_start\0ts\01710000003000
+messages\0id\00123456789abcdef\0sender\0oo\0content\0This is a streaming response\0type\0stream_chunk\0ts\01710000003001
+messages\0id\00123456789abcdef\0sender\0oo\0content\0[STREAMING_END]\0type\0stream_end\0ts\01710000003100
+
+# Group membership
+title\0Team\0members\0alice\0bob\0created_by\0alice\0created_at\01710000000000
+title\0Family\0members\0alice\0charlie\0diana\0created_by\0alice\0created_at\01710000005000
+role\0admin\0permissions\0read\0write\0delete\0invite
+role\0member\0permissions\0read\0write
+
+# Sync state
+sync_status\0pending\0count\03\0last_sync\01710000000000
+sync_status\0in_progress\0count\01\0last_sync\01710000001000
+sync_status\0complete\0count\00\0last_sync\01710000002000
+
+# Common patterns and values
+\0true\0false\00\01\01710000000000\01710000001000\01710000002000
+status\0active\0offline\0busy\0away
+type\0text\0system\0stream_start\0stream_chunk\0stream_end
+
+# Message variations (for compression efficiency)
+id\0000000000000000\0sender\0alice\0content\0test message\0ts\01710000000000
+id\0000000000000001\0sender\0bob\0content\0another message\0ts\01710000001000
+id\0000000000000002\0sender\0oo\0content\0AI response\0ts\01710000002000
+id\0000000000000003\0sender\0system\0content\0notification\0ts\01710000003000
+
+# Timestamp patterns
+created_at\01710000000000
+updated_at\01710000010000
+deleted_at\01710000020000
+expires_at\01710000360000
+last_active\01710000000001
+
+# Key patterns for DHT
+dht_key\0VLD0:abc123:def456:ghi789
+record_key\0VLD0:jkl012:mno345:pqr678
+parent_key\0VLD0:stu901:vwx234:yza567
+child_key\0VLD0:bcd890:efg123:hij456
+
+# Encryption metadata
+nonce\0abcdefghijklmnop
+ciphertext\0zyxwvutsrqponmlk
+algorithm\0AES-256-GCM
+key_derivation\0Argon2id
+
+# Device information
+device_id\0device-abc123
+device_name\0iPhone 15 Pro
+platform\0ios
+version\01.0.0
+
+# Network state
+network\0connected\0peers\015\0latency\042
+network\0disconnected\0peers\00\0latency\00
+attachment\0attached\0routing\0direct
+attachment\0detached\0routing\0none

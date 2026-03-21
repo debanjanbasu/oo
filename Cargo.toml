@@ -37,6 +37,7 @@ url = "2.5"
 anyhow = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
 recapnc = { git = "https://github.com/cloudflare/recapn" }
+zstd = { version = "0.13", features = ["fat-lto", "zstdmt"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = [

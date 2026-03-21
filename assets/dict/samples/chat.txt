@@ -1,0 +1,355 @@
+# Chat training samples for zstd dictionary
+# Format: one message per line, empty lines separate conversations
+# Lines starting with # are comments
+# Sender prefixes: alice, bob, oo (AI assistant)
+
+# Casual greetings
+alice: Hey! 👋
+bob: Hi there! How's it going?
+alice: Pretty good! Just finished lunch 🍕
+bob: Nice! What did you have?
+alice: Homemade pizza, turned out great!
+bob: That sounds amazing 🤤
+alice: You should come over sometime!
+bob: I'd love that! When?
+alice: How about this weekend?
+bob: Works for me! Saturday afternoon?
+alice: Perfect! I'll send you the address 📍
+bob: Great, looking forward to it! 🎉
+
+# Work chat
+alice: Did you see the meeting invite?
+bob: Yeah, 3pm right?
+alice: Yep! Conference room B
+bob: Got it, thanks! 📝
+alice: Also, did you review my PR?
+bob: Not yet, I'll check it after the meeting
+alice: No rush, whenever you get a chance
+bob: Will do! 👍
+
+# Quick check-ins
+alice: You still at the office?
+bob: Yeah, leaving in 10
+alice: Cool, see you tomorrow!
+bob: See ya! 👋
+alice: Don't forget your umbrella, it's raining
+bob: Oh thanks for reminding me! 🌧️
+alice: No problem! Stay dry 😊
+
+# Plans and coordination
+alice: Movie night still on?
+bob: Yes! 7pm at my place
+alice: Should I bring snacks?
+bob: That would be awesome! 🍿
+alice: I'll grab some chips and drinks
+bob: Perfect! See you then 🎬
+
+# Tech talk
+alice: The build is failing again 😅
+bob: What's the error?
+alice: Something about missing dependencies
+bob: Did you run npm install?
+alice: Oh... that might be it 😅
+bob: Classic! Happens to everyone
+alice: Thanks for the help! 🙏
+bob: Anytime! That's what teammates are for
+
+# Weekend plans
+alice: Any fun plans for the weekend?
+bob: Thinking about going hiking 🥾
+alice: Oh nice! Where?
+bob: Probably Blue Ridge trail
+alice: That's beautiful this time of year!
+bob: Yeah! Want to join?
+alice: I wish! Already have plans 😔
+bob: No worries, maybe next time!
+alice: Definitely! Let me know when you're free
+
+# Random chat
+alice: Have you tried that new coffee place?
+bob: The one downtown? Not yet!
+alice: It's really good! Great lattes ☕
+bob: I'll have to check it out
+alice: Let me know what you think!
+bob: Definitely will! 👌
+
+# Emoji reactions
+alice: That's hilarious 😂😂😂
+bob: I know right! 🤣
+alice: Couldn't stop laughing
+bob: Same! My stomach hurts from laughing
+alice: Worth it though 😄
+bob: Absolutely! 😂
+
+# Quick reactions
+alice: 👍
+bob: Sounds good!
+alice: Perfect! 👌
+bob: Thanks!
+alice: You're welcome! 😊
+bob: No worries!
+alice: Awesome! 🎉
+bob: Can't wait!
+alice: See you soon! 👋
+
+# Questions and answers
+alice: What time works for you?
+bob: Around 2pm maybe?
+alice: That works! See you then
+bob: Perfect! 👍
+alice: Should I bring anything?
+bob: Just yourself! Maybe a jacket
+alice: Will do! Thanks for having me
+bob: Of course! Always happy to host 😊
+
+# AI assistant conversations
+oo: Hey! I noticed you have a meeting in 30 minutes. Should I prepare any documents for it? 📄
+alice: Yes please! Can you pull up the Q4 report?
+oo: Already on it! I'll have it ready in a few minutes. Also, should I draft a summary of the key metrics? 📊
+alice: That would be great, thanks!
+oo: No problem! I'll include the revenue breakdown and growth projections. Anything specific you want me to highlight? 🎯
+alice: Focus on the user acquisition numbers, those are looking really good
+oo: Got it! User acquisition it is. I'll have everything ready before your meeting starts 👍
+
+oo: Good morning! ☀️ I've compiled your daily briefing:
+oo: - 3 new emails from the design team
+oo: - Your 10am standup is confirmed
+oo: - There's a package arriving today
+oo: - Weather looks great for your evening run 🏃
+alice: Perfect! Can you draft replies to the design team?
+oo: Sure thing! I'll draft responses for each email. Want me to prioritize the one about the logo iterations? 🎨
+alice: Yes, that's the most urgent
+oo: On it! I'll have drafts ready in your inbox. Let me know if you want me to schedule focus time for the logo review 📅
+
+oo: I noticed you've been working late this week. Everything okay? 🤔
+bob: Yeah, just wrapping up the project deadline
+oo: I can help! Want me to:
+oo: - Review your code for potential optimizations
+oo: - Set up automated tests
+oo: - Block out recovery time for next week
+oo: Let me know what would help most! 💪
+bob: The code review would be amazing
+oo: Great! I'll start with the authentication module and work my way through. I'll flag anything that might cause issues at scale 🔍
+
+oo: Quick update: The deployment succeeded! ✅
+oo: All tests passed, and the new features are live. Want me to monitor for any issues?
+alice: Yes please! Let me know if anything comes up
+oo: Will do! I'm tracking error rates and response times. I'll alert you if anything looks unusual 📈
+alice: Thanks for watching it!
+oo: Always happy to help! I'll send a summary in an hour unless you need updates sooner 🕐
+
+oo: I found some interesting patterns in your calendar 📅
+oo: You have back-to-back meetings every Tuesday afternoon
+oo: Want me to suggest some breaks or buffer times?
+bob: That would be really helpful actually
+oo: I'll draft a few options. Also, I noticed you usually grab lunch at 1pm - should I block that time so it doesn't get booked? 🥗
+bob: Yes please! That's been a problem lately
+oo: Done! Your lunch hour is now protected. I'll also add a 10-minute buffer between your afternoon meetings 🛡️
+
+oo: Your monthly report is ready for review 📊
+oo: Key highlights:
+oo: - Productivity up 15% from last month
+oo: - 23 tasks completed ahead of schedule
+oo: - Response time improved by 2 hours average
+oo: Want me to go into more detail on any of these?
+alice: The productivity increase - what contributed to that?
+oo: Great question! The main factors were:
+oo: 1. Better calendar management (fewer context switches)
+oo: 2. Automated reminders for follow-ups
+oo: 3. Batch processing of similar tasks
+oo: Want me to continue optimizing these areas? 📈
+
+oo: Just a heads up - you have a flight tomorrow at 6pm ✈️
+oo: I can:
+oo: - Check you in when the window opens
+oo: - Send traffic updates 2 hours before
+oo: - Remind you to pack based on the weather at your destination
+alice: All of that would be great!
+oo: Perfect! I've got you covered. Your destination weather looks sunny - pack light! ☀️ I'll send the check-in confirmation as soon as it's done 🎫
+
+oo: I've been analyzing your work patterns 🤓
+oo: Your most productive hours are 9-11am and 3-5pm
+oo: Want me to auto-schedule deep work blocks during those times?
+bob: That's smart, let's try it
+oo: Great! I'll protect those blocks and decline conflicting meetings unless they're marked urgent. I'll also queue up your most important tasks for those windows 🎯
+
+oo: Your GitHub notifications are getting noisy 🔔
+oo: I can:
+oo: - Summarize PRs you need to review
+oo: - Filter out low-priority notifications
+oo: - Auto-respond to common queries
+oo: What would help most?
+alice: The summary approach sounds good
+oo: Perfect! I'll send you a daily digest with:
+oo: - PRs awaiting your review (with TL;DR)
+oo: - Issues assigned to you
+oo: - Mentions that need attention
+oo: You'll still get urgent notifications immediately 🚨
+
+# Streaming AI responses
+oo: Here's what I found about that topic:
+oo: The key concept is [STREAMING_START]
+oo: that this approach emphasizes
+oo: incremental progress over
+oo: waiting for perfection.
+oo: [STREAMING_END]
+oo: Does that help clarify? 🤔
+
+oo: I'm analyzing your code now [STREAMING_START]
+oo: Found a potential issue in the auth flow
+oo: The token refresh logic
+oo: might race under high load.
+oo: [STREAMING_END]
+oo: Want me to suggest a fix? 🔧
+
+oo: Let me explain how that works: [STREAMING_START]
+oo: The system uses a queue-based
+oo: architecture where messages
+oo: are processed asynchronously
+oo: and delivered in order.
+oo: [STREAMING_END]
+oo: Should I draw a diagram? 📐
+
+# Group chat with AI
+alice: Hey everyone! 👋
+bob: Hey Alice! What's up?
+oo: Hi Alice, Bob! How can I help today? 🤖
+alice: We're planning the team outing
+bob: Yeah, trying to decide between hiking or bowling
+oo: I can help! Based on the weather forecast:
+oo: Saturday: Sunny, 72°F ☀️
+oo: Bowling would be weather-independent
+oo: Want me to check availability at local venues? 🎳
+alice: That would be perfect!
+oo: On it! I'll also poll the team for preferences and send a calendar invite once we decide 📅
+
+# AI proactive messages
+oo: 🔔 Just wanted to check in - you've been coding for 3 hours straight. Time for a break? ☕
+alice: Yeah you're right, I'll grab some water
+oo: Great! Also, I noticed you might be stuck on that authentication issue. Want me to search for similar solutions? 🔍
+alice: Actually yes, that would help
+oo: I found 3 relevant Stack Overflow threads and 2 GitHub discussions. Sending the most promising one now 📨
+
+# Mixed conversations
+alice: Have you seen the new feature? 🚀
+bob: Not yet! What does it do?
+oo: I can demo it for you both! The feature allows [STREAMING_START]
+oo: real-time collaboration on documents
+oo: with AI-powered suggestions
+oo: and automatic conflict resolution.
+oo: [STREAMING_END]
+bob: That sounds really useful!
+alice: Can we try it on our project?
+oo: Absolutely! I've already set up a workspace. Want me to walk you through it? 👩‍💻
+
+# Quick exchanges
+alice: brb
+bob: k!
+alice: back
+bob: wb 👋
+oo: While you were away, I organized your inbox. 12 emails categorized, 3 flagged as urgent 📬
+alice: Thanks oo! You're the best 🌟
+oo: Happy to help! That's what I'm here for 😊
+
+# System messages
+oo: [SYSTEM] Daily backup completed successfully ✅
+oo: [SYSTEM] Security scan found no issues 🔒
+oo: [SYSTEM] 2 new updates available for your apps 📱
+alice: Can you handle the updates tonight?
+oo: Sure! I'll install them during your usual downtime. Everything will be ready by morning 🌅
+
+# AI learning from user
+alice: oo, next time someone asks about the project status, summarize it like this: "On track, launching next week"
+oo: Got it! I've updated my response pattern for project status queries. I'll use that format going forward ✨
+bob: Hey oo, what's the project status?
+oo: On track, launching next week 📊
+bob: Perfect, thanks!
+alice: Nice! That was exactly right
+oo: Learning from you every day! 🧠
+
+# Error handling
+alice: Can you generate that report?
+oo: I encountered an issue accessing the data source. Let me try an alternative approach... 🔄
+oo: Actually, it looks like the API is down. Want me to:
+oo: - Retry in 10 minutes
+oo: - Use cached data from yesterday
+oo: - Notify you when it's back up
+alice: Use the cached data for now
+oo: Done! Report generated with yesterday's data. I'll refresh it automatically when the API recovers 📊
+
+# Multi-task coordination
+alice: I need to prepare for the presentation
+oo: I'm on it! Here's what I'll handle:
+oo: 1. Pulling sales data from Q4 📊
+oo: 2. Creating slide templates 📑
+oo: 3. Drafting speaker notes 📝
+oo: 4. Setting up a practice timer ⏱️
+alice: That's perfect, thank you!
+oo: Working on all 4 in parallel. I'll have the first draft ready in 5 minutes 🚀
+
+# Emotional support
+bob: Ugh, this bug is driving me crazy 😫
+oo: I hear you! Debugging can be really frustrating. Want to talk through the problem? Sometimes explaining it helps 👂
+bob: Yeah, let me vent for a sec
+oo: Go ahead! I'm here to listen. And if you want, I can suggest some debugging approaches after 💡
+bob: Thanks oo, I appreciate it
+oo: Always! That's what teammates are for. And remember - every bug you squash makes you a better developer 🐛✨
+
+# Celebration
+alice: We shipped the feature! 🎉
+bob: Finally! Great work everyone!
+oo: Congratulations! 🎊🎊🎊
+oo: This was a big milestone! I've logged the achievement and prepared a retrospective summary if you want to review what went well 📋
+alice: Yes, let's do that tomorrow
+oo: Sounds good! I'll have it ready. For now - celebrate! You've earned it! 🏆
+
+# Scheduling and reminders
+oo: Reminder: Your dentist appointment is in 1 hour 🦷
+alice: Thanks! Can you pull up the address?
+oo: Already on your calendar! Here it is: [address]. Should I check traffic? 🚗
+alice: Yes please
+oo: Light traffic, 15 minutes by car. I'd suggest leaving in 30 minutes. Want me to alert you then? ⏰
+alice: Perfect!
+oo: Got it! I'll ping you at the right time 👍
+
+# Learning and documentation
+bob: Can you explain how the caching works?
+oo: Sure! [STREAMING_START]
+oo: The caching layer sits between
+oo: the API and the database.
+oo: It stores frequently accessed data
+oo: in memory for faster retrieval.
+oo: [STREAMING_END]
+oo: Want me to create a diagram? Or I can show you the relevant code sections 📚
+bob: Show me the code
+oo: Opening the cache module now. I've highlighted the key functions with comments explaining each step 👨‍💻
+
+# Quick confirmations
+alice: Did you send that email?
+oo: Yes! Sent at 2:34pm. The recipient has opened it ✅
+alice: Great!
+oo: Should I follow up if I don't hear back by tomorrow? 📧
+alice: Yes please
+oo: I'll schedule a follow-up for 10am tomorrow if there's no response by then 📅
+
+# Creative collaboration
+alice: I need ideas for the blog post
+oo: Let me brainstorm with you! Based on recent topics, here are some angles:
+oo: 1. Behind the scenes of our development process 🎬
+oo: 2. How we solved [specific challenge] 💡
+oo: 3. A day in the life of our team 📅
+oo: 4. Lessons learned from [recent project] 📚
+alice: I like option 2!
+oo: Great choice! I'll pull together some notes and examples from the codebase. Want me to draft an outline? 📝
+alice: Yes please
+oo: Working on it! I'll have the outline ready in a few minutes. Also capturing relevant quotes from the team chat history 🗣️
+
+# Context switching
+bob: What was I working on yesterday?
+oo: You were in the middle of:
+oo: 1. Refactoring the payment module 💳
+oo: 2. Reviewing Sarah's PR #42 🔍
+oo: 3. Drafting the API documentation 📖
+oo: I have your progress saved for each. Want me to restore your environment to where you left off? 🔄
+bob: Yes, the payment module
+oo: Restoring! I've opened the files you had, pulled the latest changes, and queued up the test suite. You're ready to continue! 🚀

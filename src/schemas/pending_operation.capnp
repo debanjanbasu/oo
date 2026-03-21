@@ -7,6 +7,7 @@ enum OpType {
 	directory @3;
 	totp @4;
 	pointers @5;
+	chat @6;
 }
 
 struct PendingOperation {

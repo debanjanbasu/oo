@@ -14,12 +14,15 @@ use super::{
     store, User,
 };
 use crate::{
-    helpers::sync_status::queue_or_sync,
-    models::{
-        pending_operation::{OpType, PendingOperation},
-        sync::{SyncProfile, SyncSecurity},
-    },
-    veilid::{dht_sync, pending_ops},
+helpers::{
+automerge::reconcile_to_automerge,
+sync_status::queue_or_sync,
+},
+models::{
+pending_operation::{OpType, PendingOperation},
+sync::{SyncProfile, SyncSecurity},
+},
+veilid::{dht_sync, pending_ops},
 };
 
 /// Derives a DHT secret for a username from session memory or persisted hash.
@@ -86,7 +89,7 @@ async fn do_sync_security(user: &User) -> anyhow::Result<()> {
 
 /// Writes a CRDT-reconciled operation to the pending queue for offline sync.
 async fn enqueue_op<T: autosurgeon::Reconcile>(user: &User, op_type: OpType, data: T) {
-    if let Ok(payload) = crate::helpers::automerge::reconcile_to_automerge(None, &data) {
+    if let Ok(payload) = reconcile_to_automerge(None, &data) {
         let _ = pending_ops::enqueue(PendingOperation::new(user.username(), op_type, payload)).await;
     }
 }

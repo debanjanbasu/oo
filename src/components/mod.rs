@@ -14,6 +14,7 @@ pub use {
     features::calendar::Calendar,
     features::calls::Calls,
     features::chat::Chat,
+    features::chat::ChatConversation,
     features::totp::Totp,
     overlays::error_toast::ErrorToast,
     overlays::network_status_bar::NetworkStatusBar,

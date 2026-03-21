@@ -107,6 +107,7 @@ const fn op_type_name(op_type: OpType) -> &'static str {
         OpType::Directory => "Directory",
         OpType::Totp => "TOTP",
         OpType::Pointers => "Pointers",
+        OpType::Chat => "Chat",
     }
 }
 

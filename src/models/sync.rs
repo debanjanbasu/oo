@@ -63,4 +63,9 @@ pub struct ChildPointer {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct SyncPointers {
     pub totp: Option<ChildPointer>,
+    pub contacts: Option<ChildPointer>,
+    pub conversations: Option<ChildPointer>,
+    /// Current dictionary version for compression compatibility.
+    /// All devices must have this version to decompress messages correctly.
+    pub dict_version: u64,
 }

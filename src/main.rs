@@ -38,6 +38,23 @@ static NETWORK_STATUS: GlobalSignal<NetworkStatus> = Signal::global(NetworkStatu
 
 fn main() {
     let _ = logger::init(Level::INFO);
+    
+    // Initialize compression dictionaries
+    if let Err(e) = veilid::compression::init() {
+        dioxus::logger::tracing::error!("Failed to init compression: {:?}", e);
+        std::process::abort();
+    }
+    
+    // Initialize sample collector for dictionary training
+    if let Err(e) = veilid::sample_collector::init() {
+        dioxus::logger::tracing::error!("Failed to init sample collector: {:?}", e);
+        std::process::abort();
+    }
+    
+    // Spawn background tasks
+    veilid::dict_trainer::spawn();
+    veilid::recompression_manager::spawn();
+    
     dioxus::launch(App);
 }
 

@@ -5,7 +5,8 @@
 use crate::{
     helpers::encryption::crypto_system,
     veilid::{
-        compression::{compress_force, decompress},
+        compression::{self, CompressionDomain},
+        recompression_manager,
         veilid_core::get_veilid_api,
     },
 };
@@ -87,7 +88,7 @@ pub async fn close_record(key: RecordKey) -> Result<()> {
         .context("failed to close DHT record")
 }
 
-/// Writes `data` to the given subkey after compressing with zstd and
+/// Writes `data` to the given subkey after compressing with zstd + dictionary and
 /// encrypting with AEAD. The record must already be open for writing.
 pub async fn store(
     key: RecordKey,
@@ -95,7 +96,23 @@ pub async fn store(
     data: &[u8],
     secret: &SharedSecret,
 ) -> Result<()> {
-    let compressed = compress_force(data)?;
+    let compressed = compression::compress(data, CompressionDomain::Structured)?;
+    let encrypted = encrypt(&compressed, secret).await?;
+    let rc = routing_context().await?;
+    rc.set_dht_value(key, subkey, encrypted, None)
+        .await
+        .context("failed to write DHT subkey")?;
+    Ok(())
+}
+
+/// Writes `data` to the given subkey with chat dictionary compression.
+pub async fn store_chat(
+    key: RecordKey,
+    subkey: u32,
+    data: &[u8],
+    secret: &SharedSecret,
+) -> Result<()> {
+    let compressed = compression::compress(data, CompressionDomain::Chat)?;
     let encrypted = encrypt(&compressed, secret).await?;
     let rc = routing_context().await?;
     rc.set_dht_value(key, subkey, encrypted, None)
@@ -121,14 +138,36 @@ pub async fn load_opt(
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
-    let decompressed = decompress(&decrypted)?;
+    let decompressed = compression::decompress(&decrypted, CompressionDomain::Structured)?;
+    recompression_manager::track_version(CompressionDomain::Structured, &decrypted);
     Ok(Some(decompressed))
 }
 
-/// Writes raw bytes to a subkey **without** encryption (only zstd compressed).
+/// Reads a subkey with chat dictionary decompression.
+pub async fn load_chat(
+    key: RecordKey,
+    subkey: u32,
+    secret: &SharedSecret,
+    force_refresh: bool,
+) -> Result<Option<Vec<u8>>> {
+    let rc = routing_context().await?;
+    let Some(value) = rc
+        .get_dht_value(key, subkey, force_refresh)
+        .await
+        .context("failed to read DHT subkey")?
+    else {
+        return Ok(None);
+    };
+    let decrypted = decrypt(value.data(), secret).await?;
+    let decompressed = compression::decompress(&decrypted, CompressionDomain::Chat)?;
+    recompression_manager::track_version(CompressionDomain::Chat, &decrypted);
+    Ok(Some(decompressed))
+}
+
+/// Writes raw bytes to a subkey **without** encryption (only zstd + dictionary compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
 pub async fn store_unencrypted(key: RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
-    let compressed = compress_force(data)?;
+    let compressed = compression::compress(data, CompressionDomain::Structured)?;
     let rc = routing_context().await?;
     rc.set_dht_value(key, subkey, compressed, None)
         .await
