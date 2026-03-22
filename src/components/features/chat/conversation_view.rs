@@ -58,7 +58,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
 
             let latest_ts = msg_list.messages.last().map_or(0, |m| m.timestamp);
             if latest_ts > 0 {
-                let _ = dht_sync::mark_messages_read(conv_key, (*keypair).clone(), &secret, latest_ts).await;
+                let _ = dht_sync::mark_messages_read(conv_key, &secret, latest_ts).await;
             }
         }
 
@@ -115,7 +115,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     ck.as_bytes(), &username, &text, conv_dht_key.clone(), kp.clone(), &secret,
                 ).await {
                     messages.write().push(msg);
-                    let _ = dht_sync::clear_typing_indicator(conv_dht_key, kp.clone(), &secret).await;
+                    let _ = dht_sync::clear_typing_indicator(conv_dht_key, &secret).await;
                 }
             } else if let Ok(msg) = msg_list.send_text_message(ck.as_bytes(), &username, &text).await {
                 messages.write().push(msg);
@@ -231,7 +231,6 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                     // Best effort - ignore errors
                                     let _ = dht_sync::set_typing_indicator(
                                         conv_key,
-                                        kp.clone(),
                                         &secret,
                                     ).await;
                                 }
@@ -269,7 +268,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                                 let _ = msg_list.save_local_then_sync(
                                                     ck.as_bytes(), username, conv_dht_key.clone(), kp.clone(), &secret,
                                                 ).await;
-                                                let _ = dht_sync::clear_typing_indicator(conv_dht_key, kp, &secret).await;
+                                                let _ = dht_sync::clear_typing_indicator(conv_dht_key, &secret).await;
                                             } else {
                                                 let _ = msg_list.save_local(ck.as_bytes()).await;
                                             }

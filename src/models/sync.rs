@@ -5,15 +5,10 @@
 //! multiple devices.
 
 use autosurgeon::{Hydrate, Reconcile};
-use veilid_core::{RecordKey, SharedSecret, KeyPair};
-use anyhow::Result;
 
 use crate::{
-    helpers::{
-        sync::store_trait::DhtSubkey, automerge::{from_automerge, reconcile_to_automerge},
-    },
-    models::user::User,
-    veilid::{compression::CompressionDomain, dht_store},
+    helpers::sync::store_trait::DhtSubkey, models::user::User,
+    veilid::compression::CompressionDomain,
 };
 
 /// Profile data synced across devices (DHT subkey 0).
@@ -96,11 +91,6 @@ pub struct SyncPointers {
 }
 
 impl SyncPointers {
-    pub async fn read_from(key: RecordKey, secret: &SharedSecret) -> Result<Self> {
-        let bytes = dht_store::load(key, 4, secret, CompressionDomain::Structured).await?;
-        from_automerge(&bytes)
-    }
-
     pub fn get_feature_record(&self, feature_id: &str) -> Option<String> {
         // Check dynamic features first
         if let Some(record_key) = self.features.get(feature_id) {
@@ -114,20 +104,10 @@ impl SyncPointers {
             _ => None,
         }
     }
-    
-    pub fn set_feature_record(&mut self, feature_id: &str, record_key: &str) {
-        self.features.insert(feature_id.to_string(), record_key.to_string());
-    }
 
-    pub async fn write_to(
-        &self,
-        key: RecordKey,
-        _keypair: Option<KeyPair>,
-        secret: &SharedSecret,
-    ) -> Result<()> {
-        let existing = dht_store::load_opt(key.clone(), 4, secret, false, CompressionDomain::Structured).await?;
-        let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-        dht_store::store(key, 4, &bytes, secret, CompressionDomain::Structured).await
+    pub fn set_feature_record(&mut self, feature_id: &str, record_key: &str) {
+        self.features
+            .insert(feature_id.to_string(), record_key.to_string());
     }
 }
 

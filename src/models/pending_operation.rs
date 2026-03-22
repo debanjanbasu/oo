@@ -24,6 +24,7 @@ pub enum OpType {
     Pointers,
     Chat,
     ChatContacts,
+    CreateIdentity,
 }
 
 use veilid_core::bytes::Bytes;
@@ -109,6 +110,7 @@ impl From<OpType> for pending_operation_capnp::OpType {
             OpType::Pointers => Self::Pointers,
             OpType::Chat => Self::Chat,
             OpType::ChatContacts => Self::ChatContacts,
+            OpType::CreateIdentity => Self::CreateIdentity,
         }
     }
 }
@@ -124,6 +126,7 @@ impl From<pending_operation_capnp::OpType> for OpType {
             pending_operation_capnp::OpType::Pointers => Self::Pointers,
             pending_operation_capnp::OpType::Chat => Self::Chat,
             pending_operation_capnp::OpType::ChatContacts => Self::ChatContacts,
+            pending_operation_capnp::OpType::CreateIdentity => Self::CreateIdentity,
         }
     }
 }

@@ -6,7 +6,7 @@
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::warn;
+use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -63,7 +63,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     async fn sync_to_dht(
         &self,
         record_key: RecordKey,
-        _keypair: KeyPair,
+        keypair: KeyPair,
         secret: &SharedSecret,
     ) -> Result<()> {
         let existing =
@@ -72,13 +72,12 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
                 .ok()
                 .flatten();
         let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-        crate::veilid::dht_store::store(
-            record_key,
-            Self::SUBKEY,
-            &bytes,
-            secret,
-            Self::DOMAIN,
-        )
+        let subkey = Self::SUBKEY;
+        let domain = Self::DOMAIN;
+        let secret = secret.clone();
+        sync_manager::with_record(record_key, Some(keypair), |k| async move {
+            crate::veilid::dht_store::store(k, subkey, &bytes, &secret, domain).await
+        })
         .await
     }
 
@@ -118,7 +117,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     ) -> Result<()> {
         self.save_local(key).await?;
         if let Err(e) = self.sync_to_dht(record_key, keypair, secret).await {
-            warn!("Immediate DHT sync failed, enqueueing: {e}");
+            debug!("Immediate DHT sync failed, enqueueing: {e}");
             self.enqueue_sync(username).await?;
         }
         Ok(())
@@ -174,17 +173,20 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         keypair: Option<KeyPair>,
         secret: &SharedSecret,
     ) -> Result<()> {
-        let existing = sync_manager::read_subkey(
-            record_key.clone(),
-            Self::SUBKEY,
-            secret,
-            Self::DOMAIN,
-        )
-        .await
-        .ok();
-        let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-        sync_manager::write_subkey(record_key, keypair, Self::SUBKEY, &bytes, secret, Self::DOMAIN)
+        let subkey = Self::SUBKEY;
+        let domain = Self::DOMAIN;
+        let secret = secret.clone();
+        sync_manager::with_record(record_key, keypair, |k| async move {
+            let existing = crate::veilid::dht_store::load_opt(
+                k.clone(), subkey, &secret, true, domain,
+            )
             .await
+            .ok()
+            .flatten();
+            let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
+            crate::veilid::dht_store::store(k, subkey, &bytes, &secret, domain).await
+        })
+        .await
     }
 }
 

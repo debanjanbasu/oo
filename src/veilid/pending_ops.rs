@@ -216,26 +216,6 @@ pub async fn remove(id: u64) -> Result<()> {
     Ok(())
 }
 
-pub async fn mark_failed(id: u64, error: &str) -> Result<()> {
-    let key = id_to_key(id);
-
-    if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await? {
-        let mut op = PendingOperation::from_bytes(&bytes)?;
-        op.attempts += 1;
-        op.last_error = error.to_string();
-
-        if op.attempts >= u32::from(MAX_RETRIES) {
-            return move_to_dead_letter(op).await;
-        }
-
-        let updated = op.to_bytes()?;
-        table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &updated).await?;
-    }
-
-    refresh_sync_status().await;
-    Ok(())
-}
-
 pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
     let key = id_to_key(op.id);
     let value = op.to_bytes()?;
@@ -297,4 +277,16 @@ pub async fn count_dead_letter() -> Result<u32> {
 pub async fn list_dead_letter() -> Result<Vec<PendingOperation>> {
     let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
     load_ops_by_ids(&ids, COL_DEAD_LETTER).await
+}
+
+pub async fn list_pending() -> Result<Vec<PendingOperation>> {
+    let ids: Vec<u64> = indexes().read().await.pending.iter().map(|(_, id)| *id).collect();
+    load_ops_by_ids(&ids, COL_PENDING).await
+}
+
+/// Returns `true` if this op ID is still the current one for its (username, `op_type`).
+/// If another op was enqueued (squashing replaced this one), returns `false`.
+pub async fn is_current(id: u64, username: &str, op_type: OpType) -> bool {
+    let idx = indexes().read().await;
+    idx.dedup.get(&(username.to_string(), op_type)) == Some(&id)
 }

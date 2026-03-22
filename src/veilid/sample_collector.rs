@@ -157,7 +157,6 @@ fn lock_collector() -> Result<MutexGuard<'static, Option<SampleCollector>>> {
 
 /// Initialize the global sample collector.
 pub fn init() -> Result<()> {
-    #[cfg(debug_assertions)]
     dioxus::logger::tracing::debug!("Initializing sample collector...");
     lock_collector()?.replace(SampleCollector::new());
     Ok(())
@@ -172,7 +171,7 @@ pub fn collect_chat(pattern: ChatPattern) -> Result<()> {
             drop(guard);
             spawn(async {
                 if let Err(e) = flush().await {
-                    dioxus::logger::tracing::warn!("failed to flush samples: {:?}", e);
+                    dioxus::logger::tracing::debug!("failed to flush samples: {:?}", e);
                 }
             });
         }
@@ -189,7 +188,7 @@ pub fn collect_structured(pattern: StructuredPattern) -> Result<()> {
             drop(guard);
             spawn(async {
                 if let Err(e) = flush().await {
-                    dioxus::logger::tracing::warn!("failed to flush samples: {:?}", e);
+                    dioxus::logger::tracing::debug!("failed to flush samples: {:?}", e);
                 }
             });
         }

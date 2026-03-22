@@ -217,7 +217,7 @@ async fn add_contact_from_input(input: &str) -> Result<(), String> {
         && let Some(secret) = user::dht_secret_for_username(&current_username).await
     {
         // Create the conversation DFLT(4) record
-        match dht_sync::create_conversation_record(username, &current_username, &secret).await {
+        match dht_sync::create_conversation_record(username, &secret).await {
             Ok(conv_key) => {
                 conversation_key = conv_key.to_string();
 
@@ -255,7 +255,6 @@ async fn add_contact_from_input(input: &str) -> Result<(), String> {
                 }
             }
             Err(e) => {
-                #[cfg(debug_assertions)]
                 dioxus::logger::tracing::warn!("Failed to create conversation record: {e}");
             }
         }

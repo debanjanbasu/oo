@@ -1,7 +1,6 @@
 //! Veilid API lifecycle: singleton initialisation, platform-branched config,
 //! and update callback processing.
 
-#[cfg(debug_assertions)]
 use dioxus::logger::tracing::{debug, trace};
 use std::{
     str::FromStr,
@@ -94,7 +93,6 @@ fn update_callback(update: VeilidUpdate) {
 async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
     while let Some(update) = receiver.recv().await {
         match update {
-            #[cfg(debug_assertions)]
             VeilidUpdate::AppMessage(msg) => trace!("Veilid message: {:?}", msg.message()),
             VeilidUpdate::Network(msg) => {
                 trace!(
@@ -126,14 +124,12 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
                     sync_queue::get_sync_queue().await.notify_enqueue();
                 }
 
-                #[cfg(debug_assertions)]
                 debug!(
                     "Veilid attachment: state={:?}, public_ready={}, local_ready={}",
                     attachment.state, attachment.public_internet_ready, attachment.local_network_ready
                 );
             }
         VeilidUpdate::ValueChange(change) => {
-            #[cfg(debug_assertions)]
             trace!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
 
             let change = (*change).clone();

@@ -9,7 +9,7 @@ use crate::{
     veilid::dht_sync,
 };
 use anyhow::{Context, Result, bail};
-use dioxus::logger::tracing::warn;
+use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, bytes::Bytes};
 
 /// Creates a local user from a pairing payload (DHT key + keypair + password).
@@ -96,6 +96,6 @@ async fn pull_totp_on_pair(
     .await;
 
     if let Err(e) = result {
-        warn!("Failed to pull TOTP tokens during pairing: {e}");
+        debug!("Failed to pull TOTP tokens during pairing: {e}");
     }
 }

@@ -11,10 +11,6 @@ use crate::veilid::pending_ops;
 pub struct SyncStatus {
     pub pending_count: u32,
     pub in_progress: bool,
-    #[allow(dead_code)]
-    pub last_sync_at: Option<i64>,
-    #[allow(dead_code)]
-    pub last_error: Option<String>,
     pub dead_letter_count: u32,
 }
 

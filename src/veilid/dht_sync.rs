@@ -36,7 +36,7 @@ use crate::{
 };
 
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::info;
+use dioxus::logger::tracing::debug;
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 const SUBKEY_PROFILE: u32 = 0;
@@ -44,18 +44,6 @@ const SUBKEY_SECURITY: u32 = 1;
 const SUBKEY_APP_STATE: u32 = 2;
 const SUBKEY_KEYPAIR: u32 = 3;
 const SUBKEY_POINTERS: u32 = 4;
-
-/// Resolves a username to its identity record key via the global directory.
-#[expect(dead_code)]
-pub async fn resolve_username(username: &str) -> Result<Option<RecordKey>> {
-    let api = get_veilid_api().await?;
-    let table = api.table_store()?.open("oo_directory", 1).await?;
-    let bytes = table.load(0, username.as_bytes()).await?;
-    match bytes {
-        Some(b) => Ok(Some(RecordKey::from_str(&String::from_utf8(b)?)?)),
-        None => Ok(None),
-    }
-}
 
 /// Creates a mapping from username to identity key in the global directory.
 pub async fn create_directory_entry(username: &str, key: &RecordKey) -> Result<()> {
@@ -69,7 +57,6 @@ pub async fn create_directory_entry(username: &str, key: &RecordKey) -> Result<(
 
 /// Creates a new child DHT record for a direct conversation.
 pub async fn create_conversation_record(
-    _my_username: &str,
     other_username: &str,
     secret: &SharedSecret,
 ) -> Result<RecordKey> {
@@ -105,7 +92,6 @@ pub async fn write_remote_pointer(
 /// Helper for CRDT reconciliation of conversation metadata.
 async fn update_conversation_meta(
     key: RecordKey,
-    _keypair: KeyPair,
     secret: &SharedSecret,
     transform: impl FnOnce(&mut ConversationMeta),
 ) -> Result<()> {
@@ -126,40 +112,24 @@ async fn update_conversation_meta(
 
 pub async fn set_typing_indicator(
     conversation_key: RecordKey,
-    keypair: KeyPair,
     secret: &SharedSecret,
 ) -> Result<()> {
-    update_conversation_meta(conversation_key, keypair, secret, ConversationMeta::set_typing).await
+    update_conversation_meta(conversation_key, secret, ConversationMeta::set_typing).await
 }
 
 pub async fn clear_typing_indicator(
     conversation_key: RecordKey,
-    keypair: KeyPair,
     secret: &SharedSecret,
 ) -> Result<()> {
-    update_conversation_meta(conversation_key, keypair, secret, ConversationMeta::clear_typing).await
+    update_conversation_meta(conversation_key, secret, ConversationMeta::clear_typing).await
 }
 
 pub async fn mark_messages_read(
     conversation_key: RecordKey,
-    keypair: KeyPair,
     secret: &SharedSecret,
     timestamp: u64,
 ) -> Result<()> {
-    update_conversation_meta(conversation_key, keypair, secret, |meta| meta.mark_read(timestamp)).await
-}
-
-#[expect(dead_code)]
-async fn write_sync_subkey<T: autosurgeon::Reconcile>(
-    key: RecordKey,
-    subkey: u32,
-    data: &T,
-    secret: &SharedSecret,
-    domain: CompressionDomain,
-) -> Result<()> {
-    let existing = dht_store::load_opt(key.clone(), subkey, secret, false, domain).await?;
-    let bytes = reconcile_to_automerge(existing.as_deref(), data)?;
-    dht_store::store(key, subkey, &bytes, secret, domain).await
+    update_conversation_meta(conversation_key, secret, |meta| meta.mark_read(timestamp)).await
 }
 
 /// Creates the initial DFLT(16) identity record for a new user.
@@ -178,7 +148,7 @@ pub async fn create_identity_record(
 
     // Pre-create child record for TOTP (index 4 registry)
     let (totp_key, _totp_cp, _totp_mig) =
-        ensure_child_record(None, TotpTokenList::CHILD_SUBKEYS, password_secret, user.keypair.as_ref().context("no keypair")?)
+        ensure_child_record(None, TotpTokenList::CHILD_SUBKEYS)
             .await?;
 
     let mut pointers = SyncPointers {
@@ -224,8 +194,6 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     let (key, new_cp, migrated) = ensure_child_record(
         T::child_pointer(&pointers),
         T::CHILD_SUBKEYS,
-        secret,
-        keypair,
     )
     .await?;
 
@@ -243,15 +211,13 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
 pub async fn ensure_child_record(
     pointer: Option<&ChildPointer>,
     expected_count: u16,
-    _secret: &SharedSecret,
-    _keypair: &KeyPair,
 ) -> Result<(RecordKey, ChildPointer, bool)> {
     if let Some(cp) = pointer {
         let key = RecordKey::from_str(&cp.key).context("invalid child record key in pointer")?;
         if cp.subkey_count == expected_count {
             return Ok((key, cp.clone(), false));
         }
-        info!("Migrating child record {} from {} to {} subkeys", cp.key, cp.subkey_count, expected_count);
+        debug!("Migrating child record {} from {} to {} subkeys", cp.key, cp.subkey_count, expected_count);
     }
 
     let (key, _owner) = dht_store::create_record(DHTSchema::dflt(expected_count)?).await?;

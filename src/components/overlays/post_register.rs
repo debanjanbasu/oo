@@ -35,7 +35,6 @@ struct OnboardingDraft {
 pub fn PostRegister() -> Element {
     let nav = use_navigator();
     let is_bio_available = biometric::can_check();
-    let mut is_completing = use_signal(|| false);
 
     let (username, has_existing_pin, initial_draft) = {
         let user_guard = USER.read();
@@ -234,27 +233,23 @@ pub fn PostRegister() -> Element {
 
                     button {
                         class: "btn btn-secondary btn-sm w-full mt-6",
-                        disabled: !can_continue() || is_completing(),
+                        disabled: !can_continue(),
                         onclick: move |_| {
-                            is_completing.set(true);
                             let name = username.clone();
                             async move {
                                 let d = draft.read();
                                 let dob_val = input_to_yyyymmdd(&d.dob).unwrap_or_default();
                                 let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
 
-                                let result = user::update_onboarding(
+                                match user::update_onboarding(
                                         &name,
                                         dob_val,
                                         &d.pin,
                                         d.terms,
                                         d.biometric_verified,
                                     )
-                                    .await;
-
-                                is_completing.set(false);
-
-                                match result {
+                                    .await
+                                {
                                     Ok(mut updated) => {
                                         if updated.keypair.is_none() {
                                             updated.keypair = existing_keypair;
@@ -271,16 +266,7 @@ pub fn PostRegister() -> Element {
                                 }
                             }
                         },
-                        {
-                            if is_completing() {
-                                rsx! {
-                                    span { class: "icon-[line-md--loading-twotone-loop] size-4" }
-                                    " Setting up..."
-                                }
-                            } else {
-                                rsx! { "Complete Setup" }
-                            }
-                        }
+                        "Complete Setup"
                     }
                 }
             }

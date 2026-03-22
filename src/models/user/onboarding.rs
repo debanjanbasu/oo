@@ -5,14 +5,9 @@ use super::{
     password::hash_pin,
     session_crypto::get_session_crypto,
     store, store_user,
-    sync::{dht_secret_for_username, enqueue_user_sync},
+    sync::{enqueue_user_sync, enqueue_create_identity},
 };
-use crate::{
-    helpers::post_register::validate_pin,
-    helpers::spawn,
-    models::{app_state::AppState, pending_operation::OpType},
-    veilid::dht_sync,
-};
+use crate::{helpers::post_register::validate_pin, models::pending_operation::OpType};
 use anyhow::{Context, Result, bail};
 
 /// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
@@ -37,21 +32,6 @@ pub async fn update_onboarding(
     user.terms_accepted = terms_accepted;
     user.biometrics_enabled = biometrics_enabled;
 
-    // Create DHT identity record on first onboarding completion
-    let default_app_state = AppState::default();
-    if user.dht_key.is_empty()
-        && let Some(secret) = dht_secret_for_username(username).await
-        && let Ok(key) = dht_sync::create_identity_record(&user, &default_app_state, &secret).await
-    {
-        // Spawn directory entry creation as background task - not critical for immediate use
-        let username_clone = user.username().to_string();
-        let identity_key = key.clone();
-        spawn(async move {
-            let _ = dht_sync::create_directory_entry(&username_clone, &identity_key).await;
-        });
-        user.dht_key = key.to_string();
-    }
-
     store_user(&user).await?;
     let _ = crate::veilid::sample_collector::collect_structured(
         crate::veilid::pattern_extractor::extract_structured_pattern(&[
@@ -60,7 +40,14 @@ pub async fn update_onboarding(
             "terms_accepted",
         ]),
     );
-    enqueue_user_sync(&user, OpType::Profile).await;
+
+    // Queue identity creation + profile sync for background processing.
+    // No network dependency — always succeeds offline.
+    if user.dht_key().is_empty() {
+        enqueue_create_identity(username).await?;
+    } else {
+        enqueue_user_sync(&user, OpType::Profile).await?;
+    }
 
     let password_hash = match store::load_password_hash_opt(username).await? {
         Some(h) if !h.is_empty() => h,
@@ -93,7 +80,7 @@ pub async fn update_security(username: &str, pin: &str, biometrics_enabled: bool
             "biometrics_enabled",
         ]),
     );
-    enqueue_user_sync(&user, OpType::Security).await;
+    enqueue_user_sync(&user, OpType::Security).await?;
     Ok(user)
 }
 
@@ -115,6 +102,6 @@ pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
             "terms_accepted",
         ]),
     );
-    enqueue_user_sync(&user, OpType::Profile).await;
+    enqueue_user_sync(&user, OpType::Profile).await?;
     Ok(())
 }

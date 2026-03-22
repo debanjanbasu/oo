@@ -6,7 +6,7 @@
 use std::{future::Future, time::Duration};
 
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::warn;
+use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -49,7 +49,7 @@ where
     let result = timeout(duration, f(key.clone())).await;
 
     if let Err(e) = dht_store::close_record(key).await {
-        warn!("failed to close DHT record: {:?}", e);
+        debug!("failed to close DHT record: {:?}", e);
     }
 
     result.map_err(anyhow::Error::from)?

@@ -8,7 +8,7 @@
 use crate::helpers::spawn_blocking;
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use dioxus::logger::tracing::info;
+use dioxus::logger::tracing::debug;
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock, RwLock},
@@ -128,7 +128,7 @@ impl DictionaryRegistry {
 /// Initialize dictionaries from compile-time embedded bytes.
 #[allow(clippy::unnecessary_wraps)]
 pub fn init() -> Result<()> {
-    info!("Initializing compression dictionaries...");
+    debug!("Initializing compression dictionaries...");
     let mut guard = write_registry();
     guard.current_version = 1;
     guard.add_version(CompressionDomain::Chat, 1, Arc::from(embedded::CHAT_ZDICT));
@@ -284,14 +284,28 @@ fn decompress_with_version_blocking(
     domain: CompressionDomain,
     version: u64,
 ) -> Result<Vec<u8>> {
-    let dict = read_registry()
-        .get_dict(domain, version)
-        .ok_or_else(|| anyhow::anyhow!("dictionary v{version} not found for {domain:?}"))?;
+    let registry = read_registry();
 
-    let mut decoder = Decompressor::with_dictionary(&dict)?;
-    decoder
-        .decompress(data, MAX_DECOMPRESSED_BYTES)
-        .map_err(|e| anyhow::anyhow!("decompression failed: {e}"))
+    // Try the requested version first
+    if let Some(dict) = registry.get_dict(domain, version) {
+        let mut decoder = Decompressor::with_dictionary(&dict)?;
+        return decoder
+            .decompress(data, MAX_DECOMPRESSED_BYTES)
+            .map_err(|e| anyhow::anyhow!("decompression failed: {e}"));
+    }
+
+    // Version not found — fall back to current version
+    if version != registry.current_version {
+        if let Some(dict) = registry.get_current_dict(domain) {
+            let mut decoder = Decompressor::with_dictionary(&dict)?;
+            return decoder
+                .decompress(data, MAX_DECOMPRESSED_BYTES)
+                .map_err(|e| anyhow::anyhow!("decompression failed with current dict: {e}"));
+        }
+    }
+
+    // Last resort: try plain decompression (no dictionary)
+    decompress_plain_blocking(data)
 }
 
 // ── Dictionary swapping ─────────────────────────────────────────────────────

@@ -3,6 +3,7 @@
 //! Bridges local user mutations to the DHT sync layer.
 //! All operations save local first, then enqueue for background DHT sync.
 
+use anyhow::Result;
 use veilid_core::SharedSecret;
 
 use super::{
@@ -28,13 +29,19 @@ pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
 
 /// Enqueues a sync operation for background DHT processing.
 /// The queue processor will load the latest User from local storage and sync.
-pub(super) async fn enqueue_user_sync(user: &User, op_type: OpType) {
+pub(super) async fn enqueue_user_sync(user: &User, op_type: OpType) -> Result<()> {
     if user.dht_key().is_empty() {
-        return;
+        return Ok(());
     }
-    let Ok(seq) = pending_ops::next_sequence_number().await else {
-        return;
-    };
+    let seq = pending_ops::next_sequence_number().await?;
     let op = PendingOperation::new(user.username(), op_type, Vec::new(), seq);
-    let _ = pending_ops::enqueue(op).await;
+    pending_ops::enqueue(op).await
+}
+
+/// Enqueues a `CreateIdentity` operation — no `dht_key` guard.
+/// Called after onboarding when the DHT identity doesn't exist yet.
+pub async fn enqueue_create_identity(username: &str) -> Result<()> {
+    let seq = pending_ops::next_sequence_number().await?;
+    let op = PendingOperation::new(username, OpType::CreateIdentity, Vec::new(), seq);
+    pending_ops::enqueue(op).await
 }

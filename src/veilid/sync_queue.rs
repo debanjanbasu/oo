@@ -26,10 +26,12 @@ use crate::{
         sync_status::{refresh_sync_status, set_sync_in_progress},
     },
     models::{
+        app_state::AppState,
         chat::{contact::ContactList, conversation::ConversationIndex},
         pending_operation::{OpType, PendingOperation},
         sync::SyncPointers,
         totp::TotpTokenList,
+        user::{self, get_session_crypto},
     },
     veilid::{dht_context::DhtContext, dht_sync, pending_ops},
 };
@@ -65,17 +67,31 @@ impl SyncQueue {
 
             if let Err(e) = self.execute_operation(&op).await {
                 warn!("Sync operation failed for {}: {e}", op.username);
-                let _ = pending_ops::mark_failed(op.id, &e.to_string()).await;
-                
+
+                // If this op was squashed while executing, don't persist stale error state
+                if !pending_ops::is_current(op.id, &op.username, op.op_type).await {
+                    break;
+                }
+
                 op.attempts += 1;
+                op.last_error = e.to_string();
+
+                if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
+                    let _ = pending_ops::move_to_dead_letter(op).await;
+                    break;
+                }
+
                 let delay = (2u64.pow(op.attempts.min(10)) * 1000).min(3_600_000);
                 op.scheduled_at = now + delay;
-                op.last_error = e.to_string();
-                let _ = pending_ops::update_op(op).await;
+                if let Err(e) = pending_ops::update_op(op).await {
+                    warn!("Failed to update op backoff: {e}");
+                }
                 break;
             }
 
-            let _ = pending_ops::remove(op.id).await;
+            if let Err(e) = pending_ops::remove(op.id).await {
+                warn!("Failed to remove completed op: {e}");
+            }
             debug!("Sync operation completed: {:?} for {}", op.op_type, op.username);
         }
 
@@ -112,6 +128,7 @@ impl SyncQueue {
             OpType::Totp => self.sync_child::<TotpTokenList>(op).await,
             OpType::Chat => self.sync_child::<ConversationIndex>(op).await,
             OpType::ChatContacts => self.sync_child::<ContactList>(op).await,
+            OpType::CreateIdentity => self.create_identity(op).await,
         }
     }
 
@@ -153,6 +170,70 @@ impl SyncQueue {
         T::load_local(op.username.as_bytes()).await?
             .sync_to_dht(child_key, ctx.keypair, &ctx.secret).await
     }
+
+    /// Creates the DHT identity record for a user with no `dht_key` yet.
+    /// This is the first operation after onboarding — everything else depends on it.
+    /// Idempotent: if `dht_key` is already set (e.g. from a partial prior run), skips creation.
+    async fn create_identity(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        let user = user::load_user(&op.username).await?
+            .ok_or_else(|| anyhow!("User not found"))?;
+
+        // Idempotent: if dht_key already set from a prior run, just enqueue sync ops
+        if !user.dht_key().is_empty() {
+            enqueue_profile_and_security(&op.username).await?;
+            return Ok(());
+        }
+
+        let Some(secret) = user::dht_secret_for_username(&op.username).await else {
+            return Err(anyhow!("No DHT secret available"));
+        };
+
+        // Keypair isn't persisted — get it from session crypto (set during signup)
+        let mut user = user;
+        if let Some(session) = get_session_crypto(&op.username) {
+            user.keypair = Some(session.keypair);
+        }
+        if user.keypair.is_none() {
+            return Err(anyhow!("No keypair available for identity creation"));
+        }
+
+        // Serialize user bytes BEFORE network calls — if this fails, no DHT record created
+        let app_state = AppState::default();
+        let dht_key = dht_sync::create_identity_record(&user, &app_state, &secret).await?;
+
+        user.set_dht_key(&dht_key.to_string());
+        let user_bytes = user.to_packed_capnp()?;
+
+        // Persist dht_key to local storage. On failure, DHT record exists but is orphaned.
+        if let Err(e) = user::store::store_user_bytes(&op.username, &user_bytes).await {
+            warn!(
+                "DHT identity {} created but local persist failed — \
+                 DHT record is orphaned and will not be retried: {e}",
+                dht_key
+            );
+            return Err(e);
+        }
+
+        // Create directory entry so other users can find this identity
+        dht_sync::create_directory_entry(&op.username, &dht_key).await?;
+
+        // Enqueue profile and security sync now that identity exists
+        enqueue_profile_and_security(&op.username).await?;
+
+        Ok(())
+    }
+}
+
+async fn enqueue_profile_and_security(username: &str) -> anyhow::Result<()> {
+    let seq = pending_ops::next_sequence_number().await?;
+    pending_ops::enqueue(PendingOperation::new(
+        username, OpType::Profile, Vec::new(), seq,
+    )).await?;
+    let seq = pending_ops::next_sequence_number().await?;
+    pending_ops::enqueue(PendingOperation::new(
+        username, OpType::Security, Vec::new(), seq,
+    )).await?;
+    Ok(())
 }
 
 impl Default for SyncQueue {

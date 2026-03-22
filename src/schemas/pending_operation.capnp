@@ -9,6 +9,7 @@ enum OpType {
 	pointers @5;
 	chat @6;
 	chatContacts @7;
+	createIdentity @8;
 }
 
 struct PendingOperation {

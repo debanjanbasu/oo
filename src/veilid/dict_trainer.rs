@@ -5,7 +5,7 @@
 //! status changes. CPU-heavy work (zstd training, validation) runs in
 //! `spawn_blocking` to avoid blocking the Dioxus runtime.
 
-use dioxus::logger::tracing::{debug, info, warn};
+use dioxus::logger::tracing::debug;
 use dioxus::prelude::ReadableExt;
 use std::str::FromStr;
 use tokio::sync::Notify;
@@ -51,7 +51,7 @@ use crate::helpers::spawn;
 pub fn spawn_trainer() {
     spawn(async {
 
-        info!("Starting dictionary trainer background task");
+        debug!("Starting dictionary trainer background task");
 
         let orchestrator = get_task_orchestrator().await;
         let mut state_rx = orchestrator.subscribe();
@@ -59,7 +59,7 @@ pub fn spawn_trainer() {
         loop {
             tokio::select! {
                 () = TRAIN_NOTIFY.notified() => {
-                    let _ = maybe_train().await.map_err(|e| warn!("Training check failed: {:?}", e));
+                    let _ = maybe_train().await.map_err(|e| debug!("Training check failed: {:?}", e));
                 }
                 res = state_rx.changed() => {
                     if res.is_ok() {
@@ -104,7 +104,7 @@ async fn maybe_train() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    info!(
+    debug!(
         "Training dictionaries from {} chat patterns, {} structured patterns",
         chat_patterns.word_freq.len(),
         structured_patterns.word_freq.len()
@@ -163,7 +163,7 @@ async fn train_and_swap(
 
     compression::swap_both_dicts(next_version, chat_dict.clone(), struct_dict.clone()).await?;
 
-    info!(
+    debug!(
         "Dictionary v{} trained and swapped: {:.1}% improvement, {} chat bytes, {} structured bytes",
         next_version, improvement, chat_dict.len(), struct_dict.len()
     );
@@ -272,7 +272,7 @@ fn publish_dict_to_dht() {
         };
 
         if let Err(e) = dict_sync::publish_to_dht(user_key, keypair, &secret).await {
-            warn!("Failed to publish dicts to DHT: {:?}", e);
+            debug!("Failed to publish dicts to DHT: {:?}", e);
         }
     });
 }

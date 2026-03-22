@@ -4,7 +4,7 @@
 //! circular dependencies — any device can decompress received dict blobs
 //! without already having that dictionary version.
 
-use dioxus::logger::tracing::info;
+use dioxus::logger::tracing::debug;
 
 use super::{
     compression::{self, CompressionDomain},
@@ -73,7 +73,7 @@ pub async fn publish_to_dht(
         &struct_compressed, secret, CompressionDomain::Structured,
     ).await?;
 
-    info!("Published dictionary v{} to DHT ({} + {} bytes)",
+    debug!("Published dictionary v{} to DHT ({} + {} bytes)",
         version, chat_compressed.len(), struct_compressed.len());
 
     Ok(())
@@ -102,7 +102,7 @@ pub async fn check_and_sync(
         return Ok(());
     }
 
-    info!("Remote dictionary v{} > local v{}, syncing...", remote_version, local_version);
+    debug!("Remote dictionary v{} > local v{}, syncing...", remote_version, local_version);
 
     sync_one(&identity_key, secret, CompressionDomain::Chat, SUBKEY_CHAT_DICT, remote_version).await?;
     sync_one(&identity_key, secret, CompressionDomain::Structured, SUBKEY_STRUCT_DICT, remote_version).await?;
@@ -125,7 +125,7 @@ async fn sync_one(
         ).await?;
         let dict = compression::decompress(compressed, None).await?;
         compression::add_dict_version(domain, version, dict.to_vec()).await?;
-        info!("Synced {} dictionary v{} from DHT", domain.prefix(), version);
+        debug!("Synced {} dictionary v{} from DHT", domain.prefix(), version);
     }
     Ok(())
 }

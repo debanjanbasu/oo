@@ -8,7 +8,7 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret, bytes};
 use crate::{
     models::user::User,
     user::{dht_secret_for_username, get_session_crypto, load_user},
-    veilid::{dht_store, compression::{self, CompressionDomain}},
+    veilid::{dht_store, compression::CompressionDomain},
 };
 
 /// Bundles every value DHT operations need: record key, writer keypair,
@@ -61,10 +61,9 @@ impl DhtContext {
         Ok(data.map(bytes::Bytes::from))
     }
 
-    /// Compresses, encrypts, and stores data to a DHT subkey.
+    /// Stores data to a DHT subkey. `dht_store::store` handles compression + encryption.
     pub async fn store_bytes(&self, subkey: u32, data: &[u8], domain: Option<CompressionDomain>) -> Result<()> {
         let domain_val = domain.unwrap_or(CompressionDomain::Structured);
-        let compressed = compression::compress(data.to_vec(), domain).await?;
-        dht_store::store(self.key.clone(), subkey, &compressed, &self.secret, domain_val).await
+        dht_store::store(self.key.clone(), subkey, data, &self.secret, domain_val).await
     }
 }

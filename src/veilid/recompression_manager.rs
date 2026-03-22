@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use dioxus::logger::tracing::{debug, info, warn};
+use dioxus::logger::tracing::debug;
 use crate::helpers::spawn;
 use tokio::sync::Notify;
 
@@ -56,13 +56,13 @@ pub fn notify_recompress() {
 /// Wakes reactively when dictionaries are swapped, with a 1-hour fallback timer.
 pub fn spawn_recompressor() {
     spawn(async {
-        info!("Starting recompression manager background task");
+        debug!("Starting recompression manager background task");
 
         loop {
             tokio::select! {
                 () = RECOMPRESS_NOTIFY.notified() => {
                     if let Err(e) = run_recompression_cycle().await {
-                        warn!("Recompression cycle failed: {:?}", e);
+                        debug!("Recompression cycle failed: {:?}", e);
                     }
                 }
                 () = sleep_ms(CHECK_INTERVAL_MS) => {
@@ -116,7 +116,7 @@ async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
 
     if total_migrated > 0 {
         OLD_VERSION_COUNT.fetch_sub(total_migrated, Ordering::Relaxed);
-        info!(
+        debug!(
             "Recompressed {total_migrated} items to dictionary v{current_version}"
         );
     }
@@ -207,7 +207,7 @@ async fn cleanup_old_dictionaries(current_version: u64) -> anyhow::Result<()> {
         for v in 1..versions_to_keep {
             let key = format!("{prefix}.v{v}");
             if let Err(e) = table_store::delete_dict(key.as_bytes()).await {
-                warn!("Failed to delete old dict {key}: {:?}", e);
+                debug!("Failed to delete old dict {key}: {:?}", e);
             } else {
                 debug!("Deleted old dict {key} from TableDB");
             }
