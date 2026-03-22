@@ -110,16 +110,21 @@ impl AppState {
             &buf,
         )
         .await?;
+        let _ = crate::veilid::sample_collector::collect_structured(
+            crate::veilid::pattern_extractor::extract_structured_pattern(
+                &["nav_order", "last_active_route"]
+            )
+        );
         Ok(())
     }
 
 /// Enqueues this state for serialized background persistence.
-pub fn enqueue_persist(&self, username: String) {
-    let _ = persist_queue().send(PersistRequest {
-        username,
-        state: self.clone(),
-    });
-}
+    pub fn enqueue_persist(&self, username: String) {
+        let _ = persist_queue().send(PersistRequest {
+            username,
+            state: self.clone(),
+        });
+    }
 
     fn to_capnp(&self) -> Result<Vec<u8>> {
         pack::<app_state_capnp::AppState>(|mut root| {

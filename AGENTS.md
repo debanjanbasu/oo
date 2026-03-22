@@ -48,7 +48,10 @@ Each user identity is stored in a DFLT(16) record with the following subkeys:
 * **Subkey 2**: App state (navigation order) - automerge CRDT
 * **Subkey 3**: Encrypted keypair blob (already password-encrypted, stored compressed)
 * **Subkey 4**: Pointers to child DHT records (TOTP, future features) - automerge CRDT
-* **Subkeys 5–15**: Reserved for future inline data
+* **Subkey 5**: Dictionary metadata (automerge CRDT with `dict_version`)
+* **Subkey 6**: Chat dictionary blob (compressed zstd)
+* **Subkey 7**: Structured dictionary blob (compressed zstd)
+* **Subkeys 8–15**: Reserved for future use
 
 ### Child Records
 Feature-specific data lives in separate DHT records referenced by pointers in subkey 4:
@@ -93,7 +96,8 @@ All data stored in Veilid undergoes:
 Identity records use DFLT(16) with subkey isolation:
 - **Subkeys 0-2, 4**: Automerge CRDTs (profile, security, app state, pointers)
 - **Subkey 3**: Already password-encrypted keypair blob
-- **Subkeys 5-15**: Reserved for future use
+- **Subkeys 5-7**: Dictionary sync (metadata, chat dict blob, structured dict blob)
+- **Subkeys 8-15**: Reserved for future use
 - Each subkey is independently encrypted and compressed
 
 # Project Structure
@@ -127,7 +131,11 @@ src/
 │   │   ├── ai.rs
 │   │   ├── calendar.rs
 │   │   ├── calls.rs
-│   │   ├── chat.rs
+│   │   ├── chat/
+│   │   │   ├── chat_list.rs
+│   │   │   ├── conversation_view.rs
+│   │   │   ├── add_contact.rs
+│   │   │   └── mod.rs
 │   │   └── mod.rs
 │   ├── shared/                # Reusable widgets
 │   │   ├── shared_widgets.rs (CenteredPage, OrDividerLink)
@@ -155,8 +163,8 @@ src/
 │   │   ├── share.rs
 │   │   ├── deep_link.rs
 │   │   └── mod.rs
-│   ├── sync/                  # Adaptive timing, sync status helpers
-│   │   ├── timing.rs
+│   ├── sync/                  # Store traits, sync status, automerge helpers
+│   │   ├── store_trait.rs
 │   │   ├── sync_status.rs
 │   │   ├── automerge.rs
 │   │   └── mod.rs
@@ -179,28 +187,44 @@ src/
 │   │   ├── session_crypto.rs
 │   │   ├── onboarding.rs
 │   │   └── mod.rs
+│   ├── chat/                  # Chat model submodules
+│   │   ├── contact.rs         # ContactList, ChatContact (DhtSyncableChild)
+│   │   ├── conversation.rs    # ConversationMeta, ConversationIndex
+│   │   ├── message.rs         # ChatMessage, ChatMessageList
+│   │   └── mod.rs
 │   ├── app_state.rs           # App navigation state
 │   ├── pending_operation.rs   # DHT sync operation model
 │   ├── totp.rs                # TOTP token model and storage
-│   ├── sync.rs                # Autosurgeon CRDT types
+│   ├── sync.rs                # Autosurgeon CRDT types (SyncPointers, ChildPointer)
 │   └── mod.rs
 ├── veilid/                    # Veilid integration
 │   ├── veilid_core.rs         # Initialization and lifecycle
-│   ├── compression.rs         # ZSTD compression utilities
+│   ├── compression.rs         # Versioned zstd compression with trained dictionaries
 │   ├── dht_store.rs           # Generic DHT CRUD
 │   ├── dht_sync.rs            # Identity-specific DHT sync with automerge
 │   ├── dht_watcher.rs         # DHT ValueChange watcher
+│   ├── dht_context.rs         # DHT operation context
 │   ├── table_store.rs         # Local key-value storage
 │   ├── sync_manager.rs        # Background sync orchestrator
 │   ├── sync_queue.rs          # Sync queue with tokio::sync::Notify
 │   ├── pending_ops.rs         # Pending operations queue
 │   ├── task_orchestrator.rs   # System state machine
+│   ├── dict_trainer.rs        # Background dictionary training task
+│   ├── dict_sync.rs           # DHT dictionary synchronization
+│   ├── training_queue.rs      # Pattern persistence with automerge
+│   ├── pattern_extractor.rs   # N-gram, emoji, template extraction
+│   ├── sample_collector.rs    # LRU cache for training samples
+│   ├── recompression_manager.rs # Migrate old-version compressed data
 │   └── mod.rs
-└── schemas/                   # Cap'n Proto .capnp schema files
-    ├── user.capnp
-    ├── totp.capnp
-    ├── pending_operation.capnp
-    └── app_state.capnp
+├── schemas/                   # Cap'n Proto .capnp schema files
+│   ├── user.capnp
+│   ├── totp.capnp
+│   ├── chat.capnp
+│   ├── pending_operation.capnp
+│   ├── app_state.capnp
+│   └── learned_samples.capnp
+└── bin/
+    └── sample_generator.rs    # Generates binary training samples for dictionaries
 ```
 
 # Rust Coding Standards
@@ -230,8 +254,6 @@ This project enforces very strict clippy lints. All new code must comply:
 
 * `now_epoch_millis()` → `u64` milliseconds since Unix epoch (uses `js_sys::Date::now()` on WASM, `SystemTime` on native)
 * `now_epoch_secs()` → `u64` seconds since Unix epoch
-
-For scheduling/timing, use the adaptive timer in `helpers/sync/timing.rs` which uses `Instant` on native (monotonic, no clock-skew) and epoch-millis on WASM automatically.
 
 Only use `Instant` or `SystemTime::now()` inside `#[cfg(not(target_arch = "wasm32"))]` blocks.
 

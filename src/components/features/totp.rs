@@ -9,17 +9,15 @@ use crate::{
     components::shared::CenteredPage,
     helpers::{
         async_utils::sleep_ms,
-        automerge::reconcile_to_automerge,
         qr_scanner,
-        sync_status::queue_or_sync,
+        sync::store_trait::{DhtSyncable, Mergeable},
         totp::{parse_totp_uri, TotpToken},
     },
     models::{
-        pending_operation::{OpType, PendingOperation},
         totp::{TotpTokenData, TotpTokenList},
         user,
     },
-    veilid::{dht_sync, pending_ops},
+    veilid::dht_sync,
     USER,
 };
 
@@ -49,14 +47,14 @@ pub fn Totp() -> Element {
             return;
         };
 
-        match TotpTokenList::load(&username).await {
+        match TotpTokenList::load_local(username.as_bytes()).await {
             Ok(mut token_list) => {
                 // Try to sync from DHT via child record
                 if let Some(kp) = keypair.as_ref()
                     && !dht_key_str.is_empty()
                     && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
                     && let Some(secret) = user::dht_secret_for_username(&username).await
-                    && let Ok(totp_key) = dht_sync::resolve_totp_child_key(dht_key, &secret, kp).await
+                    && let Ok(totp_key) = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
                     && let Ok(remote_tokens) = TotpTokenList::load_from_dht(totp_key, &secret).await
                 {
                     token_list.merge(&remote_tokens);
@@ -186,16 +184,13 @@ use_future(move || async move {
                         div { class: "space-y-3",
                             for (token, code, seconds_remaining) in tokens.read().iter() {
                                 {
-                                    let token = token.clone();
-                                    let code = code.clone();
-                                    let seconds_remaining = *seconds_remaining;
                                     let issuer = token.issuer.clone();
                                     let account_name = token.account_name.clone();
                                     rsx! {
                                         TokenCard {
-                                            token,
-                                            code,
-                                            seconds_remaining,
+                                            token: token.clone(),
+                                            code: code.clone(),
+                                            seconds_remaining: *seconds_remaining,
                                             on_remove: move |()| {
                                                 let issuer = issuer.clone();
                                                 let account_name = account_name.clone();
@@ -283,58 +278,24 @@ async fn add_token(uri: &str) -> Result<(), String> {
         .username()
         .to_string();
 
-    let mut token_list = TotpTokenList::load(&username)
+    let mut token_list = TotpTokenList::load_local(username.as_bytes())
         .await
         .map_err(|e| format!("Failed to load tokens: {e}"))?;
 
     token_list.add_token(token);
 
+    let _ = crate::veilid::sample_collector::collect_structured(
+        crate::veilid::pattern_extractor::extract_structured_pattern(
+            &["issuer", "account_name", "secret", "algorithm", "digits", "period"]
+        )
+    );
+
     token_list
-        .save(&username)
+        .save_local_then_enqueue(username.as_bytes(), &username)
         .await
         .map_err(|e| format!("Failed to save token: {e}"))?;
 
-    queue_or_sync_totp(&username, &token_list).await;
-
     Ok(())
-}
-
-async fn queue_or_sync_totp(username: &str, token_list: &TotpTokenList) {
-    let username = username.to_string();
-    let token_list = token_list.clone();
-    queue_or_sync(
-        || do_sync_totp(&username, &token_list),
-        || enqueue_totp_op(&username, &token_list),
-    )
-    .await;
-}
-
-async fn do_sync_totp(username: &str, token_list: &TotpTokenList) -> anyhow::Result<()> {
-    let (keypair, dht_key_str) = {
-        let guard = USER.read();
-        let Some(u) = guard.as_ref() else {
-            return Ok(());
-        };
-        (u.keypair.clone(), u.dht_key().to_string())
-    };
-    if let Some(keypair) = keypair.as_ref()
-        && !dht_key_str.is_empty()
-        && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
-        && let Some(secret) = user::dht_secret_for_username(username).await
-    {
-        let totp_key = dht_sync::resolve_totp_child_key(dht_key, &secret, keypair).await?;
-        token_list
-            .sync_to_dht(totp_key, keypair.clone(), &secret)
-            .await?;
-    }
-    Ok(())
-}
-
-async fn enqueue_totp_op(username: &str, token_list: &TotpTokenList) {
-    if let Ok(payload) = reconcile_to_automerge(None, token_list) {
-        let op = PendingOperation::new(username, OpType::Totp, payload);
-        let _ = pending_ops::enqueue(op).await;
-    }
 }
 
 async fn remove_token(issuer: &str, account_name: &str) {
@@ -342,7 +303,7 @@ async fn remove_token(issuer: &str, account_name: &str) {
         return;
     };
 
-    let Ok(mut token_list) = TotpTokenList::load(&username).await else {
+    let Ok(mut token_list) = TotpTokenList::load_local(username.as_bytes()).await else {
         return;
     };
 
@@ -350,11 +311,15 @@ async fn remove_token(issuer: &str, account_name: &str) {
         return;
     }
 
-    if token_list.save(&username).await.is_err() {
-        return;
-    }
+    let _ = crate::veilid::sample_collector::collect_structured(
+        crate::veilid::pattern_extractor::extract_structured_pattern(
+            &["issuer", "account_name", "secret", "algorithm", "digits", "period"]
+        )
+    );
 
-    queue_or_sync_totp(&username, &token_list).await;
+    if token_list.save_local_then_enqueue(username.as_bytes(), &username).await.is_err() {
+        // Log?
+    }
 }
 
 fn to_totp_token(token: &TotpTokenData) -> TotpToken {

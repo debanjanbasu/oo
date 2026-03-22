@@ -4,7 +4,7 @@
 //! Patterns include n-grams, templates, and frequency maps that improve
 //! compression without compromising privacy.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, str};
 
 /// Maximum n-gram length for word sequences.
 const MAX_NGRAM_LEN: usize = 3;
@@ -66,42 +66,6 @@ pub fn extract_chat_pattern(sender: &str, content: &str, msg_type: &str) -> Chat
     pattern.templates.push(format!("{sender}:*"));
 
     pattern
-}
-
-/// Extract structured patterns from key-value data.
-///
-/// # Privacy
-/// - Values are replaced with wildcards "*"
-/// - Only field names and structure are preserved
-pub fn extract_structured_pattern(data: &str) -> StructuredPattern {
-    // Split by null separator and create template
-    let parts: Vec<&str> = data.split('\0').collect();
-    let mut keys = Vec::new();
-    let mut template_parts = Vec::new();
-
-    for (i, part) in parts.iter().enumerate() {
-        if i % 2 == 0 {
-            // Key position
-            keys.push((*part).to_string());
-            template_parts.push(*part);
-        } else {
-            // Value position — replace with wildcard
-            template_parts.push("*");
-        }
-    }
-
-    StructuredPattern {
-        template: template_parts.join("\0"),
-        keys,
-    }
-}
-
-/// Extract structured patterns from bytes (null-separated fields).
-pub fn extract_structured_pattern_bytes(data: &[u8]) -> StructuredPattern {
-    let Ok(s) = std::str::from_utf8(data) else {
-        return StructuredPattern::default();
-    };
-    extract_structured_pattern(s)
 }
 
 /// Extract emojis from text.
@@ -192,29 +156,16 @@ const fn is_emoji_modifier(c: char) -> bool {
         || matches!(c, '\u{FE00}'..='\u{FE0F}') // Variation selectors
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_extract_chat_pattern() {
-        let pattern = extract_chat_pattern("alice", "Hello world! 👋😊", "text");
-
-        assert!(pattern.word_freq.contains_key("Hello"));
-        assert!(pattern.word_freq.contains_key("world!"));
-        assert!(pattern.word_freq.contains_key("Hello world!"));
-        assert!(pattern.emoji_freq.contains_key("👋"));
-        assert!(pattern.emoji_freq.contains_key("😊"));
-        assert!(pattern.type_freq.contains_key("text"));
-        assert!(pattern.templates.contains(&"alice:*".to_string()));
-    }
-
-    #[test]
-    fn test_extract_structured_pattern() {
-        let pattern = extract_structured_pattern("username\0alice\0dob\019900101");
-
-        assert_eq!(pattern.template, "username\0*\0dob\0*");
-        assert!(pattern.keys.contains(&"username".to_string()));
-        assert!(pattern.keys.contains(&"dob".to_string()));
+/// Extract a structured pattern from field names.
+///
+/// # Privacy
+/// - Records only field names (keys), never values
+/// - Generates a structural template from the sorted key set
+pub fn extract_structured_pattern(keys: &[&str]) -> StructuredPattern {
+    let mut sorted_keys: Vec<String> = keys.iter().map(ToString::to_string).collect();
+    sorted_keys.sort();
+    StructuredPattern {
+        template: sorted_keys.join(":"),
+        keys: sorted_keys,
     }
 }

@@ -5,12 +5,14 @@
 use dioxus::logger::tracing::info;
 use std::{
     env,
+    str::FromStr,
     sync::{Arc, OnceLock},
 };
 use tokio::sync::{mpsc, OnceCell};
 use veilid_core::{
-    VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig, VeilidConfigBlockStore,
-    VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate, api_startup,
+    api_startup, VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
+    VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate,
+    RecordKey, ValueSubkeyRangeSet,
 };
 
 use crate::{
@@ -151,18 +153,8 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
             
             dioxus::prelude::spawn(process_updates(receiver));
             
-            #[cfg(not(target_arch = "wasm32"))]
-            let api = {
-                let api = api_startup(Arc::new(update_callback), create_config()).await?;
-                api.attach().await?;
-                api
-            };
-            #[cfg(target_arch = "wasm32")]
-            let api = {
-                let api = api_startup(Arc::new(update_callback), create_config()).await?;
-                api.attach().await?;
-                api
-            };
+            let api = api_startup(Arc::new(update_callback), create_config()).await?;
+            api.attach().await?;
             sync_queue::get_sync_queue().await.start_background_processor();
 
             Ok(api)
@@ -177,4 +169,46 @@ pub async fn veilid_shutdown() -> VeilidAPIResult<()> {
     } else {
         Err(NotInitialized)
     }
+}
+
+// ── Conversation record watching ─────────────────────────────────────────────
+
+/// Watch a conversation record's subkey 0 for `ValueChange` notifications.
+pub async fn watch_conversation(key: &str) {
+    crate::WATCHED_CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(key.to_string());
+
+    if let Ok(api) = get_veilid_api().await
+        && let Ok(ctx) = api.routing_context()
+        && let Ok(record_key) = RecordKey::from_str(key)
+    {
+        let subkeys = ValueSubkeyRangeSet::single(0);
+        let _ = ctx.watch_dht_values(record_key, Some(subkeys), None, None).await;
+    }
+}
+
+/// Stop watching a conversation record.
+pub async fn unwatch_conversation(key: &str) {
+    crate::WATCHED_CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|k| k != key);
+
+    if let Ok(api) = get_veilid_api().await
+        && let Ok(ctx) = api.routing_context()
+        && let Ok(record_key) = RecordKey::from_str(key)
+    {
+        let subkeys = ValueSubkeyRangeSet::single(0);
+        let _ = ctx.cancel_dht_watch(record_key, Some(subkeys)).await;
+    }
+}
+
+/// Check if a record key string is in the watched conversations set.
+pub fn is_watched_conversation(key: &str) -> bool {
+    crate::WATCHED_CONVERSATIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&key.to_string())
 }

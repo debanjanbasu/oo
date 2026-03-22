@@ -24,18 +24,17 @@ fn session_crypto_map() -> &'static RwLock<HashMap<String, SessionCrypto>> {
 }
 
 pub(super) fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSecret) {
-    match session_crypto_map().write() {
-        Ok(mut map) => {
-            map.insert(
-                username.to_string(),
-                SessionCrypto {
-                    keypair,
-                    dht_secret,
-                    created_at: now_epoch_millis(),
-                },
-            );
-        }
-        Err(e) => warn!("Session crypto lock poisoned: {e}"),
+    if let Ok(mut map) = session_crypto_map().write() {
+        map.insert(
+            username.to_string(),
+            SessionCrypto {
+                keypair,
+                dht_secret,
+                created_at: now_epoch_millis(),
+            },
+        );
+    } else {
+        warn!("Session crypto lock poisoned");
     }
 }
 
@@ -54,10 +53,9 @@ pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
 }
 
 pub(super) fn clear_session_crypto(username: &str) {
-    match session_crypto_map().write() {
-        Ok(mut map) => {
-            map.remove(username);
-        }
-        Err(e) => warn!("Session crypto lock poisoned: {e}"),
+    if let Ok(mut map) = session_crypto_map().write() {
+        map.remove(username);
+    } else {
+        warn!("Session crypto lock poisoned");
     }
 }

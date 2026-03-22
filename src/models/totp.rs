@@ -3,16 +3,15 @@
 use crate::{
     helpers::{
         async_utils::now_epoch_secs,
-        automerge::{from_automerge, reconcile_to_automerge},
         capnp::{pack, unpack},
+        sync::store_trait::{impl_dht_syncable, DhtSyncableChild, Mergeable},
     },
-    models::generated::totp_capnp,
-    veilid::{sync_manager, table_store},
+    models::{generated::totp_capnp, pending_operation::OpType, sync::SyncPointers},
+    veilid::compression::CompressionDomain,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use totp_rs::Algorithm;
-use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 /// Subkey index within the TOTP child DHT record.
 const CHILD_SUBKEY: u32 = 0;
@@ -89,116 +88,16 @@ impl TotpTokenList {
     }
 }
 
-// ── Local storage (Table Store) ────────────────────────────────────────────
-
-const TOTP_TABLE: &str = "oo_totp";
-const TOTP_TABLE_COLS: u32 = 1;
-const TOTP_COL: u32 = 0;
-
-impl TotpTokenList {
-    pub async fn load(username: &str) -> Result<Self> {
-        let Some(bytes) = table_store::load_opt(
-            TOTP_TABLE,
-            TOTP_TABLE_COLS,
-            TOTP_COL,
-            username.as_bytes(),
-        )
-        .await?
-        else {
-            return Ok(Self::default());
-        };
-
-        let tokens = unpack::<totp_capnp::TotpTokenList, _>(&bytes, |root| {
-            let list = root.tokens().get();
-            let mut tokens = Vec::with_capacity(list.len() as usize);
-
-            for i in 0..list.len() {
-                let token = list.at(i);
-                tokens.push(TotpTokenData {
-                    issuer: token.issuer().get().as_str()?.to_string(),
-                    account_name: token.account_name().get().as_str()?.to_string(),
-                    secret: token.secret().get().as_str()?.to_string(),
-                    algorithm: token.algorithm().get().as_str()?.to_string(),
-                    digits: token.digits(),
-                    period: token.period(),
-                    created_at: token.created_at(),
-                });
-            }
-
-            Ok(tokens)
-        })?;
-
-        Ok(Self { tokens })
-    }
-
-    pub async fn save(&self, username: &str) -> Result<()> {
-        let buf = pack::<totp_capnp::TotpTokenList>(|mut root| {
-            #[allow(clippy::cast_possible_truncation)]
-            let len = self.tokens.len() as u32;
-            let mut list = root.tokens().init(len);
-
-            for (i, token) in self.tokens.iter().enumerate() {
-                #[allow(clippy::cast_possible_truncation)]
-                let idx = i as u32;
-                let mut entry = list.at(idx).get();
-                entry.issuer().set_str(&token.issuer);
-                entry.account_name().set_str(&token.account_name);
-                entry.secret().set_str(&token.secret);
-                entry.algorithm().set_str(&token.algorithm);
-                entry.digits().set(token.digits);
-                entry.period().set(token.period);
-                entry.created_at().set(token.created_at);
-            }
-        })?;
-
-        table_store::store(
-            TOTP_TABLE,
-            TOTP_TABLE_COLS,
-            TOTP_COL,
-            username.as_bytes(),
-            &buf,
-        )
-        .await?;
-
-        Ok(())
-    }
-}
-
-// ── DHT Sync (CRDT-based) ───────────────────────────────────────────────
-
-impl TotpTokenList {
-    /// Syncs TOTP tokens to the TOTP child DHT record.
-    pub async fn sync_to_dht(
-        &self,
-        totp_record_key: RecordKey,
-        keypair: KeyPair,
-        secret: &SharedSecret,
-    ) -> Result<()> {
-        let existing = sync_manager::read_subkey(totp_record_key.clone(), CHILD_SUBKEY, secret)
-            .await
-            .ok();
-
-        let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-        sync_manager::write_subkey(totp_record_key, Some(keypair), CHILD_SUBKEY, &bytes, secret).await
-    }
-
-    /// Loads TOTP tokens from the TOTP child DHT record.
-    pub async fn load_from_dht(totp_record_key: RecordKey, secret: &SharedSecret) -> Result<Self> {
-        let bytes = sync_manager::read_subkey(totp_record_key, CHILD_SUBKEY, secret).await?;
-        from_automerge(&bytes)
-    }
-
-    /// Merges remote tokens into local, preferring newer tokens on conflict.
-    /// Returns `true` if any tokens changed.
-    pub fn merge(&mut self, remote: &Self) -> bool {
+impl Mergeable for TotpTokenList {
+    fn merge(&mut self, remote: &Self) -> bool {
         if remote.tokens.is_empty() {
             return false;
         }
         let mut changed = false;
         for remote_token in &remote.tokens {
-            if let Some(existing) = self.tokens.iter_mut()
-                .find(|t| t.issuer == remote_token.issuer && t.account_name == remote_token.account_name)
-            {
+            if let Some(existing) = self.tokens.iter_mut().find(|t| {
+                t.issuer == remote_token.issuer && t.account_name == remote_token.account_name
+            }) {
                 if remote_token.created_at > existing.created_at {
                     *existing = remote_token.clone();
                     changed = true;
@@ -209,8 +108,80 @@ impl TotpTokenList {
             }
         }
         if changed {
-            self.tokens.sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
+            self.tokens
+                .sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
         }
         changed
     }
+}
+
+impl DhtSyncableChild for TotpTokenList {
+    const FEATURE_ID: &'static str = "totp";
+    const CHILD_SUBKEYS: u16 = TOTP_EXPECTED_SUBKEYS;
+
+    fn child_pointer(pointers: &SyncPointers) -> Option<&crate::models::sync::ChildPointer> {
+        pointers.totp.as_ref()
+    }
+
+    fn set_child_pointer(pointers: &mut SyncPointers, cp: crate::models::sync::ChildPointer) {
+        pointers.totp = Some(cp);
+    }
+}
+
+// ── DhtSyncable via macro ───────────────────────────────────────────────
+
+impl_dht_syncable!(TotpTokenList {
+    table: "oo_totp",
+    cols: 1,
+    col: 0,
+    subkey: CHILD_SUBKEY,
+    domain: CompressionDomain::Structured,
+    op_type: OpType::Totp,
+    pack: pack_totp_list,
+    unpack: unpack_totp_list,
+});
+
+// ── Cap'n Proto helpers ──────────────────────────────────────────────────
+
+fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
+    pack::<totp_capnp::TotpTokenList>(|mut root| {
+        #[allow(clippy::cast_possible_truncation)]
+        let len = list.tokens.len() as u32;
+        let mut tokens = root.tokens().init(len);
+
+        for (i, token) in list.tokens.iter().enumerate() {
+            #[allow(clippy::cast_possible_truncation)]
+            let idx = i as u32;
+            let mut entry = tokens.at(idx).get();
+            entry.issuer().set_str(&token.issuer);
+            entry.account_name().set_str(&token.account_name);
+            entry.secret().set_str(&token.secret);
+            entry.algorithm().set_str(&token.algorithm);
+            entry.digits().set(token.digits);
+            entry.period().set(token.period);
+            entry.created_at().set(token.created_at);
+        }
+    })
+}
+
+fn unpack_totp_list(bytes: &[u8]) -> Result<TotpTokenList> {
+    unpack::<totp_capnp::TotpTokenList, _>(bytes, |root| {
+        let list = root.tokens().get();
+        let mut tokens = Vec::with_capacity(list.len() as usize);
+
+        for i in 0..list.len() {
+            let token = list.at(i);
+            tokens.push(TotpTokenData {
+                issuer: token.issuer().get().as_str()?.to_string(),
+                account_name: token.account_name().get().as_str()?.to_string(),
+                secret: token.secret().get().as_str()?.to_string(),
+                algorithm: token.algorithm().get().as_str()?.to_string(),
+                digits: token.digits(),
+                period: token.period(),
+                created_at: token.created_at(),
+            });
+        }
+
+        Ok(TotpTokenList { tokens })
+    })
 }

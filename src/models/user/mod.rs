@@ -34,14 +34,16 @@ pub use password::{verify_pin, verify_pin_hash};
 pub use session_crypto::get_session_crypto;
 pub use sync::dht_secret_for_username;
 
+use bytes::Bytes;
+
 /// Local user profile, stored as packed Cap'n Proto in Veilid's table store.
 ///
 /// The `keypair` field is only populated after a successful login (decryption).
 #[derive(Clone, Debug, Default)]
 pub struct User {
     username: String,
-    keypair_encrypted: Vec<u8>,
-    nonce: Vec<u8>,
+    keypair_encrypted: Bytes,
+    nonce: Bytes,
     dht_key: String,
     dob: i32,
     pin_hash: String,
@@ -126,8 +128,8 @@ impl User {
             let key_pair = root.key_pair().get();
             Ok(Self {
                 username: root.username().get().as_str()?.to_string(),
-                keypair_encrypted: key_pair.ciphertext().get().as_slice().to_vec(),
-                nonce: key_pair.nonce().get().as_slice().to_vec(),
+                keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
+                nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
                 dht_key: root.dht_key().get().as_str()?.to_string(),
                 dob: root.dob(),
                 pin_hash: root.pin_hash().get().as_str()?.to_string(),

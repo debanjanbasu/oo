@@ -16,16 +16,16 @@ const GLITCH: &[u8] = b"!@#$%^&*+-<>?0123456789ABCDEFXYZ";
 /// iterations per character, then settles to the final text.
 #[component]
 pub fn GlitchText(
-    text: ReadSignal<String>,
+    #[props(into)] text: ReadSignal<String>,
     #[props(default = 30)] delay_ms: u64,
     #[props(default = 2)] cycles: usize,
-    #[props(default)] class: String,
+    #[props(default = "")] class: &'static str,
 ) -> Element {
     let mut out = use_signal(|| text.read().clone());
     let cycles = cycles.max(1);
 
     use_resource(move || async move {
-        let current_text = text();
+        let current_text = text.read();
         let chars: Vec<char> = current_text.chars().collect();
         let len = chars.len();
         if len == 0 {

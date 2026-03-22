@@ -21,6 +21,20 @@ use {
     web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlInputElement, ImageBitmap},
 };
 
+#[cfg(target_os = "windows")]
+use {
+    crate::helpers::async_utils::{block_on_winrt, now_epoch_millis, sleep_ms},
+    std::time::{Duration, Instant},
+    windows::{
+        core::HSTRING,
+        Media::Capture::{
+            MediaCapture, MediaCaptureInitializationSettings,
+            MediaCaptureInitializationSettingsVideoDeviceId, StreamingCaptureMode,
+        },
+        Storage::Streams::{Buffer, DataReader},
+    },
+};
+
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
 // ---------------------------------------------------------------------------
@@ -49,16 +63,7 @@ extern "Kotlin" {
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "windows")]
 mod windows_impl {
-use crate::helpers::async_utils::{block_on_winrt, now_epoch_millis, sleep_ms};
-use dioxus::prelude::*;
-use windows::{
-    core::HSTRING,
-    Media::Capture::{
-        MediaCapture, MediaCaptureInitializationSettings, MediaCaptureInitializationSettingsVideoDeviceId,
-        StreamingCaptureMode,
-    },
-    Storage::Streams::{Buffer, DataReader},
-};
+    use super::*;
 
     pub struct QRScannerPlugin;
     impl QRScannerPlugin {
@@ -104,9 +109,9 @@ use windows::{
             .ok()?;
         capture.StartPreviewAsync().ok()?.await.ok()?;
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let mut result = None;
-        while std::time::Instant::now() < deadline {
+	let deadline = Instant::now() + Duration::from_secs(60);
+	let mut result = None;
+	while Instant::now() < deadline {
             if let Some(code) = try_decode_frame(&capture).await {
                 result = Some(code);
                 break;

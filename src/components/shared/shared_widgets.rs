@@ -18,10 +18,16 @@ pub fn CenteredPage(children: Element) -> Element {
 
 /// "OR" divider followed by a ghost link (e.g. "Pair from another device").
 #[component]
-pub fn OrDividerLink(href: String, label: String, #[props(default)] icon_class: String) -> Element {
+pub fn OrDividerLink(
+    href: &'static str,
+    label: &'static str,
+    #[props(default = "")] icon_class: &'static str,
+) -> Element {
     rsx! {
         div { class: "divider opacity-60", "OR" }
-        Link { class: "btn btn-ghost btn-sm w-full", to: href,
+        Link {
+            class: "btn btn-ghost btn-sm w-full",
+            to: href,
             if !icon_class.is_empty() {
                 span { class: "{icon_class} size-4", "aria-hidden": "true" }
             }

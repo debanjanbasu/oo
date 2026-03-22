@@ -10,18 +10,28 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
     components::sync_toast::show_sync_toast,
-    helpers::sync_status::refresh_sync_status,
+    helpers::{
+        sync::store_trait::{DhtSyncable, DhtSyncableChild, Mergeable},
+        sync_status::refresh_sync_status,
+    },
     models::{
-        chat::conversation::ConversationIndex,
+        chat::{contact::ContactList, conversation::{ConversationIndex, ConversationMeta}},
         sync::{SyncAppState, SyncProfile, SyncSecurity},
         totp::TotpTokenList,
     },
     user,
-    veilid::{dht_sync, dict_sync},
-    USER,
+    veilid::{dht_sync, dict_sync, veilid_core::is_watched_conversation},
+    CONVERSATION_META, USER,
 };
 
 pub async fn handle_dht_change(change: VeilidValueChange) {
+    // Check if this is a watched conversation record
+    let change_key_str = change.key.to_string();
+    if is_watched_conversation(&change_key_str) {
+        handle_conversation_change(change_key_str).await;
+        return;
+    }
+
     let (username, user_key, keypair) = {
         let user_guard = USER.read();
         let Some(user) = user_guard.as_ref() else {
@@ -58,17 +68,25 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
         Ok((profile, security, app_state, _pointers)) => {
             let user_changed = merge_and_notify(&username, profile, security, app_state).await;
 
-            let totp_changed = if let Some(kp) = keypair.as_ref() {
-                pull_totp(&username, user_key.clone(), &secret, kp).await
-            } else {
-                false
+            let Some(kp) = keypair.as_ref() else {
+                if user_changed {
+                    refresh_sync_status().await;
+                    show_sync_toast("Updated from another device");
+                }
+                return;
             };
 
-            let chat_changed = if let Some(kp) = keypair.as_ref() {
-                pull_chat(&username, user_key.clone(), &secret, kp).await
-            } else {
-                false
-            };
+            let totp_changed = pull_child_if_resolved::<TotpTokenList>(
+                &username, &user_key, &secret, kp,
+            ).await;
+
+            let chat_changed = pull_child_if_resolved::<ConversationIndex>(
+                &username, &user_key, &secret, kp,
+            ).await;
+
+            let contacts_changed = pull_child_if_resolved::<ContactList>(
+                &username, &user_key, &secret, kp,
+            ).await;
 
             // Check and sync dictionaries from DHT if remote has a newer version
             if let Err(e) = dict_sync::check_and_sync(user_key.clone(), &secret).await {
@@ -76,7 +94,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 info!("Dictionary sync check failed: {e}");
             }
 
-            if user_changed || totp_changed || chat_changed {
+            if user_changed || totp_changed || chat_changed || contacts_changed {
                 refresh_sync_status().await;
                 show_sync_toast("Updated from another device");
             }
@@ -88,62 +106,42 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     }
 }
 
-async fn pull_totp(
+/// Resolve child key for a `DhtSyncableChild` type, then pull-and-merge if successful.
+async fn pull_child_if_resolved<T: DhtSyncableChild + Mergeable>(
     username: &str,
-    dht_key: RecordKey,
+    user_key: &RecordKey,
     secret: &SharedSecret,
     keypair: &KeyPair,
 ) -> bool {
-    let Ok(totp_key) = dht_sync::resolve_totp_child_key(dht_key, secret, keypair).await else {
+    let Some(child_key) = dht_sync::resolve_child_key_for::<T>(
+        user_key.clone(), secret, keypair,
+    ).await.ok() else {
         return false;
     };
-
-    let Ok(remote_tokens) = TotpTokenList::load_from_dht(totp_key, secret).await else {
-        return false;
-    };
-
-    let Ok(mut local_tokens) = TotpTokenList::load(username).await else {
-        return false;
-    };
-
-    if !local_tokens.merge(&remote_tokens) {
-        return false;
-    }
-
-    if let Err(e) = local_tokens.save(username).await {
-        #[cfg(debug_assertions)]
-        info!("Failed to save merged TOTP tokens: {e}");
-        return false;
-    }
-    true
+    pull_child::<T>(username, child_key, secret).await
 }
 
-async fn pull_chat(
+/// Generic pull-and-merge for any `DhtSyncable + Mergeable` child record.
+async fn pull_child<T: DhtSyncable + Mergeable>(
     username: &str,
-    dht_key: RecordKey,
+    child_key: RecordKey,
     secret: &SharedSecret,
-    keypair: &KeyPair,
 ) -> bool {
-    let Ok(conv_key) = dht_sync::resolve_conversations_child_key(dht_key, secret, keypair).await
-    else {
+    let Ok(remote) = T::load_from_dht(child_key, secret).await else {
         return false;
     };
 
-    let Ok(remote_index) = ConversationIndex::load_from_dht(conv_key, secret).await else {
+    let Ok(mut local) = T::load_local(username.as_bytes()).await else {
         return false;
     };
 
-    let Ok(mut local_index) = ConversationIndex::load(username).await else {
-        return false;
-    };
-
-    if !local_index.merge(&remote_index) {
+    if !local.merge(&remote) {
         return false;
     }
 
-    if let Err(e) = local_index.save(username).await {
+    if let Err(e) = local.save_local(username.as_bytes()).await {
         #[cfg(debug_assertions)]
-        info!("Failed to save merged conversation index: {e}");
+        info!("Failed to save merged {}: {e}", std::any::type_name::<T>());
         return false;
     }
     true
@@ -160,8 +158,7 @@ async fn merge_and_notify(
         return false;
     };
 
-    let dht_pin_hash = String::from_utf8(security.pin_hash.clone())
-        .unwrap_or_else(|_| user.pin_hash().to_string());
+    let dht_pin_hash = String::from_utf8_lossy(&security.pin_hash);
     let changed = user.dob_yyyymmdd() != profile.dob
         || user.terms_accepted() != profile.terms_accepted
         || user.pin_hash() != dht_pin_hash
@@ -210,4 +207,43 @@ async fn update_local_user(
     USER.write().replace(user);
 
     Ok(())
+}
+
+/// Handle `ValueChange` for a watched conversation record.
+/// Pulls `ConversationMeta` and updates the `CONVERSATION_META` signal.
+async fn handle_conversation_change(conv_key_str: String) {
+    let (username, keypair, dht_key_str) = {
+        let user_guard = USER.read();
+        let Some(user) = user_guard.as_ref() else {
+            return;
+        };
+        let Some(kp) = user.keypair.clone() else {
+            return;
+        };
+        (user.username().to_string(), kp, user.dht_key().to_string())
+    };
+
+    let Some(secret) = user::dht_secret_for_username(&username).await else {
+        return;
+    };
+
+    let Ok(dht_key) = RecordKey::from_str(&dht_key_str) else {
+        return;
+    };
+
+    let Ok(resolved) = dht_sync::resolve_child_key_for::<ConversationIndex>(
+        dht_key, &secret, &keypair,
+    ).await else {
+        return;
+    };
+
+    let resolved_str = resolved.to_string();
+    if resolved_str != conv_key_str {
+        return;
+    }
+
+    if let Ok(meta) = ConversationMeta::load_from_dht(resolved, &secret).await {
+        let mut map = CONVERSATION_META.write();
+        map.insert(conv_key_str, (meta.is_typing(), meta.read_up_to));
+    }
 }

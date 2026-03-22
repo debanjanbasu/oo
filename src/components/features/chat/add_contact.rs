@@ -1,23 +1,23 @@
 //! Add contact dialog with QR code share and scan.
 
+use std::str::FromStr;
+
 use dioxus::prelude::*;
+use veilid_core::RecordKey;
 
 use crate::{
-helpers::{
-automerge::reconcile_to_automerge,
-qr::{render_png, render_svg},
-qr_scanner,
-share,
-sync_status::queue_or_sync,
-},
-models::{
-chat::contact::{ChatContact, ContactList},
-chat::conversation::{ConversationEntry, ConversationIndex},
-pending_operation::{OpType, PendingOperation},
-user,
-},
-veilid::{dht_sync, pending_ops},
-USER,
+    USER,
+    helpers::{
+        qr::{render_png, render_svg},
+        qr_scanner, share,
+        sync::store_trait::DhtSyncable,
+    },
+    models::{
+        chat::contact::{ChatContact, ContactList},
+        chat::conversation::{ConversationEntry, ConversationIndex},
+        user,
+    },
+    veilid::dht_sync,
 };
 
 /// Dialog for adding a new contact via QR code or manual entry.
@@ -30,9 +30,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
     // Generate shareable QR from current user identity
     let share_data = use_memo(move || {
         let user_guard = USER.read();
-        let Some(user) = user_guard.as_ref() else {
-            return None;
-        };
+        let user = user_guard.as_ref()?;
         let dht_key = user.dht_key().to_string();
         let username = user.username().to_string();
         if dht_key.is_empty() {
@@ -180,8 +178,6 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
 
 #[allow(clippy::too_many_lines)]
 async fn add_contact_from_input(input: &str) -> Result<(), String> {
-    use std::str::FromStr;
-
     let parts: Vec<&str> = input.splitn(2, '|').collect();
     if parts.len() != 2 {
         return Err("Invalid format. Expected: username|dht_key".to_string());
@@ -204,9 +200,9 @@ async fn add_contact_from_input(input: &str) -> Result<(), String> {
         )
     };
 
-let mut contact_list = ContactList::load(&current_username)
-.await
-.map_err(|e| format!("Failed to load contacts: {e}"))?;
+    let mut contact_list = ContactList::load_local(current_username.as_bytes())
+        .await
+        .map_err(|e| format!("Failed to load contacts: {e}"))?;
 
     // Check if contact already exists
     if contact_list.find_by_username(username).is_some() {
@@ -217,52 +213,40 @@ let mut contact_list = ContactList::load(&current_username)
     let mut conversation_key = String::new();
     if let Some(ref kp) = keypair
         && !my_dht_key_str.is_empty()
-        && let Ok(my_dht_key) = veilid_core::RecordKey::from_str(&my_dht_key_str)
+        && let Ok(my_dht_key) = RecordKey::from_str(&my_dht_key_str)
         && let Some(secret) = user::dht_secret_for_username(&current_username).await
     {
         // Create the conversation DFLT(4) record
-        match dht_sync::create_conversation_record(
-            username,
-            &current_username,
-            &secret,
-        )
-        .await
-        {
-            Ok((conv_key, _owner)) => {
+        match dht_sync::create_conversation_record(username, &current_username, &secret).await {
+            Ok(conv_key) => {
                 conversation_key = conv_key.to_string();
 
                 // Close the record (it will be opened with our keypair when writing)
-                let _ = dht_sync::write_remote_pointer(
-                    conv_key.clone(),
-                    dht_key_str,
-                    &secret,
-                )
-                .await;
+                let _ =
+                    dht_sync::write_remote_pointer(conv_key.clone(), dht_key_str.to_string(), &secret).await;
 
                 // Add conversation to our conversations child record
-                if let Ok(conv_child_key) = dht_sync::resolve_conversations_child_key(
-                    my_dht_key,
-                    &secret,
-                    kp,
-                )
-                .await
+                if let Ok(conv_child_key) =
+                    dht_sync::resolve_child_key_for::<ConversationIndex>(my_dht_key, &secret, kp).await
                 {
-// Load existing conversation index
-let mut conv_index = ConversationIndex::load(&current_username)
-.await
-.unwrap_or_default();
+                    // Load existing conversation index
+                    let mut conv_index = ConversationIndex::load_local(current_username.as_bytes())
+                        .await
+                        .unwrap_or_default();
 
                     // Add new conversation entry
-                    let entry = ConversationEntry::new(
-                        &conversation_key,
-                        username,
-                        username,
-                        "direct",
-                    );
+                    let entry =
+                        ConversationEntry::new(&conversation_key, username, username, crate::models::chat::conversation::ConversationType::Direct);
                     conv_index.add_entry(entry);
 
+                    let _ = crate::veilid::sample_collector::collect_structured(
+                        crate::veilid::pattern_extractor::extract_structured_pattern(
+                            &["conversation_record_key", "contact_username", "conversation_type", "title"]
+                        )
+                    );
+
                     // Save locally
-                    let _ = conv_index.save(&current_username).await;
+                    let _ = conv_index.save_local(current_username.as_bytes()).await;
 
                     // Sync to DHT
                     let _ = conv_index
@@ -277,47 +261,24 @@ let mut conv_index = ConversationIndex::load(&current_username)
         }
     }
 
-// Create contact with conversation key
-let mut contact = ChatContact::new(username, dht_key_str, username);
+    // Create contact with conversation key
+    let mut contact = ChatContact::new(username, dht_key_str, username);
     if !conversation_key.is_empty() {
         contact.conversation_record_key = conversation_key;
-        contact.status = "active".to_string();
+        contact.status = crate::models::chat::contact::ContactStatus::Active;
     }
     contact_list.add_contact(contact);
 
+    let _ = crate::veilid::sample_collector::collect_structured(
+        crate::veilid::pattern_extractor::extract_structured_pattern(
+            &["id", "username", "dht_key", "display_name", "conversation_record_key", "status"]
+        )
+    );
+
     contact_list
-        .save(&current_username)
+        .save_local_then_enqueue(current_username.as_bytes(), &current_username)
         .await
         .map_err(|e| format!("Failed to save contact: {e}"))?;
-
-    // Queue chat sync
-    queue_or_sync(
-        || async {
-            if let Some(ref kp) = keypair
-                && !my_dht_key_str.is_empty()
-                && let Ok(my_dht_key) = veilid_core::RecordKey::from_str(&my_dht_key_str)
-                && let Some(secret) =
-                    user::dht_secret_for_username(&current_username).await
-            {
-                if let Ok(contacts_key) =
-                    dht_sync::resolve_contacts_child_key(my_dht_key, &secret, kp)
-                        .await
-                {
-                    let _ = contact_list
-                        .sync_to_dht(contacts_key, kp.clone(), &secret)
-                        .await;
-                }
-            }
-            Ok(())
-        },
-|| async {
-if let Ok(payload) = reconcile_to_automerge(None, &contact_list) {
-                let op = PendingOperation::new(&current_username, OpType::Chat, payload);
-                let _ = pending_ops::enqueue(op).await;
-            }
-        },
-    )
-    .await;
 
     Ok(())
 }

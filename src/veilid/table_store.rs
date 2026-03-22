@@ -15,13 +15,19 @@ use crate::veilid::{
 
 static TABLE_CACHE: OnceCell<RwLock<HashMap<String, TableDB>>> = OnceCell::const_new();
 
+/// Table name for dictionary storage.
+const DICTS_TABLE: &str = "oo_dicts";
+
+/// Column count for the dictionaries table.
+const DICTS_COLS: u32 = 1;
+
 async fn table_cache() -> &'static RwLock<HashMap<String, TableDB>> {
     TABLE_CACHE
         .get_or_init(|| async { RwLock::new(HashMap::new()) })
         .await
 }
 
-async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
+pub async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
     let cache = table_cache().await;
     if let Some(db) = cache.read().await.get(table_name) {
         return Ok(db.clone());
@@ -36,6 +42,27 @@ async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
     Ok(db)
 }
 
+/// Open a table and return the raw `TableDB` handle (for recompression).
+/// Callers handle compression/decompression themselves.
+pub async fn open_raw(table_name: &str, column_count: u32) -> Result<TableDB> {
+    open_table(table_name, column_count).await
+}
+
+/// Deletes the value stored under `key` in the specified table and column.
+pub async fn delete(
+    table_name: &str,
+    column_count: u32,
+    column: u32,
+    key: &[u8],
+) -> Result<()> {
+    let _ = open_table(table_name, column_count)
+        .await?
+        .delete(column, key)
+        .await
+        .context("failed to delete value")?;
+    Ok(())
+}
+
 /// Writes `value` under `key`, zstd + dictionary compressed, in the specified table and column.
 pub async fn store(
     table_name: &str,
@@ -44,7 +71,7 @@ pub async fn store(
     key: &[u8],
     value: &[u8],
 ) -> Result<()> {
-    let compressed = compression::compress(value, CompressionDomain::Structured)?;
+    let compressed = compression::compress(value.to_vec(), Some(CompressionDomain::Structured)).await?;
     open_table(table_name, column_count)
         .await?
         .store(column, key, &compressed)
@@ -67,30 +94,49 @@ pub async fn load_opt(
     else {
         return Ok(None);
     };
-    recompression_manager::track_version(CompressionDomain::Structured, &compressed);
-    Ok(Some(compression::decompress(
-        &compressed,
-        CompressionDomain::Structured,
-    )?))
+    recompression_manager::track_version(&compressed);
+    let decompressed = compression::decompress(compressed, Some(CompressionDomain::Structured)).await?;
+    Ok(Some(decompressed.to_vec()))
 }
 
-/// Deletes the value stored under `key` in the specified table and column.
-pub async fn delete(
-    table_name: &str,
-    column_count: u32,
-    column: u32,
-    key: &[u8],
-) -> Result<()> {
-    open_table(table_name, column_count)
+// ── Dictionary blob storage (plain zstd, no dictionary) ──────────────────────
+
+/// Open the dictionaries table.
+async fn open_dicts() -> Result<TableDB> {
+    open_raw(DICTS_TABLE, DICTS_COLS).await
+}
+
+/// Store a dictionary blob compressed with plain zstd (no trained dictionary).
+/// This avoids circular dependency — dict blobs don't need themselves to decompress.
+pub async fn store_dict(key: &[u8], value: &[u8]) -> Result<()> {
+    let compressed = compression::compress(value.to_vec(), None).await?;
+    open_dicts()
         .await?
-        .delete(column, key)
+        .store(0, key, &compressed)
         .await
-        .context("failed to delete value")?;
-    Ok(())
+        .context("failed to store dict")
 }
 
-/// Open a table and return the raw `TableDB` handle (for recompression).
-/// Callers handle compression/decompression themselves.
-pub async fn open_raw(table_name: &str, column_count: u32) -> Result<TableDB> {
-    open_table(table_name, column_count).await
+/// Load a dictionary blob, decompressed with plain zstd.
+pub async fn load_dict_opt(key: &[u8]) -> Result<Option<Vec<u8>>> {
+    let Some(compressed) = open_dicts()
+        .await?
+        .load(0, key)
+        .await
+        .context("failed to load dict")?
+    else {
+        return Ok(None);
+    };
+    let decompressed = compression::decompress(compressed, None).await?;
+    Ok(Some(decompressed.to_vec()))
+}
+
+/// Delete a dictionary blob.
+pub async fn delete_dict(key: &[u8]) -> Result<()> {
+    open_dicts()
+        .await?
+        .delete(0, key)
+        .await
+        .context("failed to delete dict")?;
+    Ok(())
 }

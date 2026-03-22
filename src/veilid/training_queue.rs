@@ -41,7 +41,6 @@ const KEY_STRUCTURED: &[u8] = b"structured";
 #[derive(Debug, Clone, Default)]
 struct TrainingMetadata {
     last_training: u64,
-    total_samples: u64,
 }
 
 /// Aggregated patterns ready for training.
@@ -62,14 +61,14 @@ pub struct AggregatedPatterns {
 // ── Persistence ──────────────────────────────────────────────────────────────
 
 /// Persist collected samples to `TableDB`.
-pub fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPattern]) -> Result<()> {
+pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPattern]) -> Result<()> {
     if chat.is_empty() && structured.is_empty() {
         return Ok(());
     }
 
     // Load existing patterns
-    let mut aggregated_chat = load_aggregated(COL_CHAT_PATTERNS, KEY_CHAT)?;
-    let mut aggregated_structured = load_aggregated(COL_STRUCTURED_PATTERNS, KEY_STRUCTURED)?;
+    let mut aggregated_chat = load_aggregated(COL_CHAT_PATTERNS, KEY_CHAT).await?;
+    let mut aggregated_structured = load_aggregated(COL_STRUCTURED_PATTERNS, KEY_STRUCTURED).await?;
 
     // Merge new patterns
     for pattern in chat {
@@ -87,14 +86,8 @@ pub fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPattern]) -
     let chat_bytes = serialize_patterns(&aggregated_chat)?;
     let struct_bytes = serialize_patterns(&aggregated_structured)?;
 
-    // Use blocking write since this is called from sample_collector::flush
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async {
-            table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT, &chat_bytes).await?;
-            table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED, &struct_bytes).await?;
-            Ok::<(), anyhow::Error>(())
-        })
-    })?;
+    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT, &chat_bytes).await?;
+    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED, &struct_bytes).await?;
 
     info!(
         "Persisted {} chat patterns, {} structured patterns",
@@ -106,26 +99,11 @@ pub fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPattern]) -
 }
 
 /// Load aggregated patterns from `TableDB`.
-fn load_aggregated(column: u32, key: &[u8]) -> Result<AggregatedPatterns> {
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async {
-            let Some(bytes) = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key).await? else {
-                return Ok(AggregatedPatterns::default());
-            };
-            deserialize_patterns(&bytes)
-        })
-    })
-}
-
-/// Update the last training timestamp.
-pub async fn update_training_timestamp() -> Result<()> {
-    let metadata = TrainingMetadata {
-        last_training: now_epoch_millis(),
-        total_samples: 0, // Reset after training
+async fn load_aggregated(column: u32, key: &[u8]) -> Result<AggregatedPatterns> {
+    let Some(bytes) = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key).await? else {
+        return Ok(AggregatedPatterns::default());
     };
-    let bytes = serialize_metadata(&metadata);
-    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_METADATA, KEY_METADATA, &bytes).await?;
-    Ok(())
+    deserialize_patterns(&bytes)
 }
 
 /// Get the last training timestamp.
@@ -137,33 +115,38 @@ pub async fn get_last_training() -> Result<u64> {
     Ok(metadata.last_training)
 }
 
-/// Get total sample count for training decision.
-pub fn get_sample_count() -> Result<(usize, usize)> {
-    let chat = load_aggregated(COL_CHAT_PATTERNS, KEY_CHAT)?;
-    let structured = load_aggregated(COL_STRUCTURED_PATTERNS, KEY_STRUCTURED)?;
-    Ok((chat.word_freq.len() + chat.emoji_freq.len(), structured.templates.len()))
+/// Reset after training: update timestamp and clear all patterns in one pass.
+pub async fn reset_after_training() -> Result<()> {
+    // Update timestamp
+    let metadata = TrainingMetadata {
+        last_training: now_epoch_millis(),
+    };
+    let bytes = serialize_metadata(&metadata);
+    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_METADATA, KEY_METADATA, &bytes).await?;
+
+    // Clear patterns
+    let empty = AggregatedPatterns::default();
+    let empty_bytes = serialize_patterns(&empty)?;
+    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT, &empty_bytes).await?;
+    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED, &empty_bytes).await?;
+
+    info!("Reset training queue after training");
+    Ok(())
 }
 
 // ── Merge helpers ────────────────────────────────────────────────────────────
 
 /// Merge a chat pattern into aggregated patterns.
 fn merge_chat_pattern(aggregated: &mut AggregatedPatterns, pattern: &ChatPattern) {
-    // Merge word frequencies
     for (word, count) in &pattern.word_freq {
         *aggregated.word_freq.entry(word.clone()).or_default() += count;
     }
-
-    // Merge emoji frequencies
     for (emoji, count) in &pattern.emoji_freq {
         *aggregated.emoji_freq.entry(emoji.clone()).or_default() += count;
     }
-
-    // Merge type frequencies
     for (msg_type, count) in &pattern.type_freq {
         *aggregated.type_freq.entry(msg_type.clone()).or_default() += count;
     }
-
-    // Merge templates (dedupe)
     for template in &pattern.templates {
         if !aggregated.templates.contains(template) {
             aggregated.templates.push(template.clone());
@@ -175,7 +158,6 @@ fn merge_chat_pattern(aggregated: &mut AggregatedPatterns, pattern: &ChatPattern
 fn merge_structured_pattern(aggregated: &mut AggregatedPatterns, pattern: &StructuredPattern) {
     let template_key = format!("template:{}", pattern.template);
     *aggregated.word_freq.entry(template_key).or_default() += 1;
-
     for key in &pattern.keys {
         let key_entry = format!("key:{key}");
         *aggregated.word_freq.entry(key_entry).or_default() += 1;
@@ -186,7 +168,6 @@ fn merge_structured_pattern(aggregated: &mut AggregatedPatterns, pattern: &Struc
 
 /// Serialize patterns to bytes.
 fn serialize_patterns(patterns: &AggregatedPatterns) -> Result<Vec<u8>> {
-    // Use automerge for CRDT-compatible serialization
     reconcile_to_automerge(None, patterns)
 }
 
@@ -197,23 +178,16 @@ fn deserialize_patterns(bytes: &[u8]) -> Result<AggregatedPatterns> {
 
 /// Serialize metadata to bytes (simple binary format).
 fn serialize_metadata(metadata: &TrainingMetadata) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(16);
-    bytes.extend_from_slice(&metadata.last_training.to_le_bytes());
-    bytes.extend_from_slice(&metadata.total_samples.to_le_bytes());
-    bytes
+    metadata.last_training.to_le_bytes().to_vec()
 }
 
 /// Deserialize metadata from bytes.
 fn deserialize_metadata(bytes: &[u8]) -> Result<TrainingMetadata> {
-    if bytes.len() < 16 {
+    if bytes.len() < 8 {
         anyhow::bail!("metadata too short");
     }
     let last_training = u64::from_le_bytes(bytes[0..8].try_into()?);
-    let total_samples = u64::from_le_bytes(bytes[8..16].try_into()?);
-    Ok(TrainingMetadata {
-        last_training,
-        total_samples,
-    })
+    Ok(TrainingMetadata { last_training })
 }
 
 // ── Training data generation ─────────────────────────────────────────────────
@@ -223,15 +197,11 @@ fn deserialize_metadata(bytes: &[u8]) -> Result<TrainingMetadata> {
 pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<u8>> {
     let mut samples = Vec::new();
 
-    // Add word/n-gram samples with frequency weighting
     let mut weighted_words: Vec<_> = aggregated.word_freq.iter().collect();
-    weighted_words.sort_by(|a, b| b.1.cmp(a.1)); // Sort by frequency descending
+    weighted_words.sort_by(|a, b| b.1.cmp(a.1));
 
     for (word, count) in weighted_words.iter().take(5000) {
-        // Add the word itself
         samples.push(word.as_bytes().to_vec());
-
-        // Add frequency-weighted repetitions for common words
         let count_val: u64 = **count;
         let repetitions = if count_val > 10 { 10 } else { count_val as usize };
         for _ in 0..repetitions {
@@ -239,7 +209,6 @@ pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<
         }
     }
 
-    // Add emoji samples
     for (emoji, count) in aggregated.emoji_freq.iter().take(1000) {
         samples.push(emoji.as_bytes().to_vec());
         let count_val: u64 = *count;
@@ -249,7 +218,6 @@ pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<
         }
     }
 
-    // Add template samples
     for template in aggregated.templates.iter().take(500) {
         samples.push(template.as_bytes().to_vec());
     }
@@ -258,18 +226,8 @@ pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<
 }
 
 /// Load all patterns for training.
-pub fn load_all_patterns() -> Result<(AggregatedPatterns, AggregatedPatterns)> {
-    let chat = load_aggregated(COL_CHAT_PATTERNS, KEY_CHAT)?;
-    let structured = load_aggregated(COL_STRUCTURED_PATTERNS, KEY_STRUCTURED)?;
+pub async fn load_all_patterns() -> Result<(AggregatedPatterns, AggregatedPatterns)> {
+    let chat = load_aggregated(COL_CHAT_PATTERNS, KEY_CHAT).await?;
+    let structured = load_aggregated(COL_STRUCTURED_PATTERNS, KEY_STRUCTURED).await?;
     Ok((chat, structured))
-}
-
-/// Clear all collected patterns after training.
-pub async fn clear_patterns() -> Result<()> {
-    let empty = AggregatedPatterns::default();
-    let bytes = serialize_patterns(&empty)?;
-    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT, &bytes).await?;
-    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED, &bytes).await?;
-    info!("Cleared collected patterns after training");
-    Ok(())
 }

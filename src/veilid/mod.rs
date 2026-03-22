@@ -3,6 +3,7 @@
 pub mod compression;
 pub mod dict_sync;
 pub mod dict_trainer;
+pub mod dht_context;
 pub mod dht_store;
 pub mod dht_sync;
 pub mod dht_watcher;

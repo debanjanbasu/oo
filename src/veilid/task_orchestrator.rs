@@ -40,6 +40,12 @@ impl TaskOrchestrator {
         self.state_rx.borrow().clone()
     }
 
+    /// Subscribe to system state changes. Returns a `watch::Receiver` that
+    /// can be used with `.changed().await` in `tokio::select!` blocks.
+    pub fn subscribe(&self) -> watch::Receiver<SystemState> {
+        self.state_rx.clone()
+    }
+
     /// Update the system state
     pub fn update_system_state(&self, state: SystemState) {
         let _ = self.state_tx.send(state);

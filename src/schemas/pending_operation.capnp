@@ -8,6 +8,7 @@ enum OpType {
 	totp @4;
 	pointers @5;
 	chat @6;
+	chatContacts @7;
 }
 
 struct PendingOperation {
@@ -16,6 +17,8 @@ struct PendingOperation {
 	opType @2 :OpType;
 	payload @3 :Data;
 	createdAt @4 :Int64;
-	retryCount @5 :UInt8;
-	lastError @6 :Text;
+	sequenceNumber @5 :UInt64;
+	attempts @6 :UInt32;
+	lastError @7 :Text;
+	scheduledAt @8 :UInt64;
 }

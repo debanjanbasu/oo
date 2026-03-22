@@ -3,13 +3,14 @@
 // Top-level modules
 pub mod async_utils;
 pub mod capnp;
+pub mod hooks;
 pub mod network;
 pub mod totp;
 
 // Grouped modules
 mod crypto;
 mod platform;
-mod sync;
+pub mod sync;
 mod validation;
 
 // Re-exports to preserve existing import paths

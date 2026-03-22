@@ -7,6 +7,7 @@ components::{
 features::chat::add_contact::AddContact,
 shared::CenteredPage,
 },
+helpers::sync::store_trait::DhtSyncable,
 models::chat::contact::{ChatContact, ContactList},
 USER,
 };
@@ -27,7 +28,7 @@ pub fn ChatList() -> Element {
         let Some(username) = username_memo() else {
             return;
         };
-        match ContactList::load(&username).await {
+        match ContactList::load_local(username.as_bytes()).await {
             Ok(list) => contacts.set(list.contacts),
             Err(e) => error.set(Some(format!("Failed to load contacts: {e}"))),
         }
@@ -68,26 +69,23 @@ pub fn ChatList() -> Element {
                     div { class: "space-y-1",
                         for contact in contacts.read().iter() {
                             {
-                                let key = contact.id.clone();
-                                let name = contact.display_name.clone();
-                                let username = contact.username.clone();
-                                let conv_key = contact.conversation_record_key.clone();
+                                let conv_key = &contact.conversation_record_key;
                                 rsx! {
                                     a {
-                                        key: "{key}",
+                                        key: "{contact.id}",
                                         class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
                                         href: if conv_key.is_empty() { "#" } else { "/chat/{conv_key}" },
                                         div { class: "avatar placeholder",
                                             div { class: "bg-primary text-primary-content rounded-full w-10",
                                                 span { class: "text-sm font-bold",
-                                                    "{name.chars().next().unwrap_or('?')}"
+                                                    "{contact.display_name.chars().next().unwrap_or('?')}"
                                                 }
                                             }
                                         }
                                         div { class: "flex-1 min-w-0",
-                                            p { class: "font-semibold truncate", "{name}" }
+                                            p { class: "font-semibold truncate", "{contact.display_name}" }
                                             p { class: "text-base-content/50 truncate text-sm",
-                                                "@{username}"
+                                                "@{contact.username}"
                                             }
                                         }
                                         if conv_key.is_empty() {

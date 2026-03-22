@@ -14,51 +14,24 @@ use std::{
 };
 
 use anyhow::{anyhow, Context};
-use dioxus::logger::tracing::{info, warn};
+use dioxus::{logger::tracing::{info, warn}, prelude::spawn};
 use tokio::sync::{Notify, OnceCell};
-use veilid_core::{KeyPair, RecordKey, SharedSecret};
+use veilid_core::RecordKey;
 
 use crate::{
-helpers::{
-automerge::from_automerge,
-sync_status::{refresh_sync_status, set_sync_in_progress},
-},
-models::{
-chat::conversation::ConversationIndex,
-pending_operation::{OpType, PendingOperation},
-sync::SyncPointers,
-totp::TotpTokenList,
-user,
-},
-veilid::{dht_sync, pending_ops},
+    helpers::{
+        automerge::from_automerge,
+        sync::store_trait::DhtSyncableChild,
+        sync_status::{refresh_sync_status, set_sync_in_progress},
+    },
+    models::{
+        chat::{contact::ContactList, conversation::ConversationIndex},
+        pending_operation::{OpType, PendingOperation},
+        sync::SyncPointers,
+        totp::TotpTokenList,
+    },
+    veilid::{dht_context::DhtContext, dht_sync, pending_ops},
 };
-
-const BATCH_SIZE: usize = 10;
-
-/// Resolves the DHT context needed for sync operations.
-async fn resolve_dht_context(username: &str) -> anyhow::Result<(user::User, RecordKey, SharedSecret, KeyPair)> {
-    let loaded_user = user::load_user(username).await?
-        .ok_or_else(|| anyhow!("User not found: {username}"))?;
-
-    if loaded_user.dht_key().is_empty() {
-        return Err(anyhow!("User has no DHT key"));
-    }
-
-    let key = RecordKey::from_str(loaded_user.dht_key())
-        .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
-
-    let secret = user::dht_secret_for_username(username).await
-        .context("No DHT secret available")?;
-
-    let session = user::get_session_crypto(username);
-    let keypair = session
-        .as_ref()
-        .map(|ctx| ctx.keypair.clone())
-        .or_else(|| loaded_user.keypair.clone())
-        .context("No keypair available")?;
-
-    Ok((loaded_user, key, secret, keypair))
-}
 
 #[derive(Debug, Clone)]
 pub struct SyncQueue {
@@ -82,31 +55,27 @@ impl SyncQueue {
         set_sync_in_progress(true);
         refresh_sync_status().await;
 
-        'batch: loop {
-            let ops = match pending_ops::peek_batch(BATCH_SIZE).await {
-                Ok(o) if o.is_empty() => break,
-                Ok(o) => o,
-                Err(e) => {
-                    warn!("Failed to peek pending operations: {e}");
-                    break;
-                }
-            };
+        let now = crate::helpers::async_utils::now_epoch_millis();
 
-            for op in ops {
-                match self.execute_operation(&op).await {
-                    Ok(()) => {
-                        let _ = pending_ops::remove(op.id).await;
-                        info!("Sync operation completed: {:?} for {}", op.op_type, op.username);
-                        continue 'batch;
-                    }
-                    Err(e) => {
-                        warn!("Sync operation failed: {e}");
-                        let _ = pending_ops::mark_failed(op.id, &e.to_string()).await;
-                    }
-                }
+        while let Ok(Some(mut op)) = pending_ops::next_op().await {
+            if op.scheduled_at > now {
+                break;
             }
-            // Entire batch failed — stop to avoid tight retry loop
-            break;
+
+            if let Err(e) = self.execute_operation(&op).await {
+                warn!("Sync operation failed for {}: {e}", op.username);
+                let _ = pending_ops::mark_failed(op.id, &e.to_string()).await;
+                
+                op.attempts += 1;
+                let delay = (2u64.pow(op.attempts.min(10)) * 1000).min(3_600_000);
+                op.scheduled_at = now + delay;
+                op.last_error = e.to_string();
+                let _ = pending_ops::update_op(op).await;
+                break;
+            }
+
+            let _ = pending_ops::remove(op.id).await;
+            info!("Sync operation completed: {:?} for {}", op.op_type, op.username);
         }
 
         self.is_processing.store(false, Ordering::SeqCst);
@@ -114,19 +83,17 @@ impl SyncQueue {
         refresh_sync_status().await;
     }
 
-    /// Wake the background processor to drain pending operations.
     pub fn notify_enqueue(&self) {
         self.notify.notify_one();
     }
 
-    /// Spawn a background task that waits for notifications and processes the queue.
     pub fn start_background_processor(&self) {
         static STARTED: AtomicBool = AtomicBool::new(false);
         if STARTED.swap(true, Ordering::SeqCst) {
             return;
         }
         let queue = self.clone();
-        dioxus::prelude::spawn(async move {
+        spawn(async move {
             loop {
                 queue.notify.notified().await;
                 queue.process_queue().await;
@@ -138,65 +105,52 @@ impl SyncQueue {
         match op.op_type {
             OpType::Profile => self.sync_profile(op).await,
             OpType::Security => self.sync_security(op).await,
-            OpType::AppState => self.sync_app_state(op).await,
+            OpType::AppState => Ok(()),
             OpType::Directory => self.sync_directory(op).await,
-            OpType::Totp => self.sync_totp(op).await,
             OpType::Pointers => self.sync_pointers(op).await,
-            OpType::Chat => self.sync_chat(op).await,
+            OpType::Totp => self.sync_child::<TotpTokenList>(op).await,
+            OpType::Chat => self.sync_child::<ConversationIndex>(op).await,
+            OpType::ChatContacts => self.sync_child::<ContactList>(op).await,
         }
     }
 
     async fn sync_profile(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let (mut user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
-        user.keypair = Some(keypair);
-        dht_sync::sync_profile(key, &user, &secret).await
+        let mut ctx = DhtContext::for_user(&op.username).await?;
+        ctx.user.keypair = Some(ctx.keypair.clone());
+        dht_sync::sync_profile(ctx.key, &ctx.user, &ctx.secret).await
     }
 
     async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let (mut user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
-        user.keypair = Some(keypair);
-        dht_sync::sync_security(key, &user, &secret).await
-    }
-
-    #[allow(clippy::unused_async)]
-    async fn sync_app_state(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        #[cfg(debug_assertions)]
-        info!("App state sync not yet implemented for user {}", op.username);
-        Ok(())
+        let mut ctx = DhtContext::for_user(&op.username).await?;
+        ctx.user.keypair = Some(ctx.keypair.clone());
+        dht_sync::sync_security(ctx.key, &ctx.user, &ctx.secret).await
     }
 
     async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let identity_key = RecordKey::from_str(
-            &String::from_utf8(op.payload.clone()).context("Invalid directory payload")?
+            &String::from_utf8(op.payload.to_vec()).context("Invalid directory payload")?
         ).map_err(|e| anyhow!("Invalid identity key: {e}"))?;
         dht_sync::create_directory_entry(&op.username, &identity_key).await
     }
 
-    async fn sync_totp(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
-        let totp_key = dht_sync::resolve_totp_child_key(key, &secret, &keypair).await?;
-        TotpTokenList::load(&op.username).await?.sync_to_dht(totp_key, keypair, &secret).await
-    }
-
     async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
-        dht_sync::sync_pointers_to_dht(
-            key, &from_automerge::<SyncPointers>(&op.payload)?, Some(keypair), &secret,
-        ).await
+        let ctx = DhtContext::for_user(&op.username).await?;
+        let existing = ctx.fetch_bytes(4, Some(crate::veilid::compression::CompressionDomain::Structured)).await?;
+        let pointers = from_automerge::<SyncPointers>(&op.payload)?;
+        let bytes = crate::helpers::automerge::reconcile_to_automerge(existing.as_deref(), &pointers)?;
+        ctx.store_bytes(4, &bytes, Some(crate::veilid::compression::CompressionDomain::Structured)).await
     }
 
-    async fn sync_chat(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let (_user, key, secret, keypair) = resolve_dht_context(&op.username).await?;
-
-        // Resolve conversation child record key
-        let conv_key = dht_sync::resolve_conversations_child_key(key, &secret, &keypair).await?;
-
-        // Load conversation index from local and sync to DHT
-let conv_index = ConversationIndex::load(&op.username).await?;
-ConversationIndex::default().merge(&conv_index);
-        conv_index
-            .sync_to_dht(conv_key, keypair, &secret)
-            .await
+    async fn sync_child<T: DhtSyncableChild>(
+        &self,
+        op: &PendingOperation,
+    ) -> anyhow::Result<()> {
+        let ctx = DhtContext::for_user(&op.username).await?;
+        let child_key = dht_sync::resolve_child_key_for::<T>(
+            ctx.key, &ctx.secret, &ctx.keypair,
+        ).await?;
+        T::load_local(op.username.as_bytes()).await?
+            .sync_to_dht(child_key, ctx.keypair, &ctx.secret).await
     }
 }
 
@@ -210,4 +164,12 @@ static SYNC_QUEUE: OnceCell<SyncQueue> = OnceCell::const_new();
 
 pub async fn get_sync_queue() -> &'static SyncQueue {
     SYNC_QUEUE.get_or_init(|| async { SyncQueue::new() }).await
+}
+
+pub fn notify_sync() {
+    spawn(async move {
+        if let Some(queue) = SYNC_QUEUE.get() {
+            queue.notify_enqueue();
+        }
+    });
 }

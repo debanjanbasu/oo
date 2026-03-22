@@ -95,24 +95,9 @@ pub async fn store(
     subkey: u32,
     data: &[u8],
     secret: &SharedSecret,
+    domain: CompressionDomain,
 ) -> Result<()> {
-    let compressed = compression::compress(data, CompressionDomain::Structured)?;
-    let encrypted = encrypt(&compressed, secret).await?;
-    let rc = routing_context().await?;
-    rc.set_dht_value(key, subkey, encrypted, None)
-        .await
-        .context("failed to write DHT subkey")?;
-    Ok(())
-}
-
-/// Writes `data` to the given subkey with chat dictionary compression.
-pub async fn store_chat(
-    key: RecordKey,
-    subkey: u32,
-    data: &[u8],
-    secret: &SharedSecret,
-) -> Result<()> {
-    let compressed = compression::compress(data, CompressionDomain::Chat)?;
+    let compressed = compression::compress(data.to_vec(), Some(domain)).await?;
     let encrypted = encrypt(&compressed, secret).await?;
     let rc = routing_context().await?;
     rc.set_dht_value(key, subkey, encrypted, None)
@@ -128,6 +113,7 @@ pub async fn load_opt(
     subkey: u32,
     secret: &SharedSecret,
     force_refresh: bool,
+    domain: CompressionDomain,
 ) -> Result<Option<Vec<u8>>> {
     let rc = routing_context().await?;
     let Some(value) = rc
@@ -138,38 +124,29 @@ pub async fn load_opt(
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
-    let decompressed = compression::decompress(&decrypted, CompressionDomain::Structured)?;
-    recompression_manager::track_version(CompressionDomain::Structured, &decrypted);
-    Ok(Some(decompressed))
+    let decompressed = compression::decompress(decrypted, Some(domain)).await?;
+    recompression_manager::track_version(value.data());
+    Ok(Some(decompressed.to_vec()))
 }
 
-/// Reads a subkey with chat dictionary decompression.
-pub async fn load_chat(
+/// Helper for `load_opt` that fails if the subkey is missing.
+pub async fn load(
     key: RecordKey,
     subkey: u32,
     secret: &SharedSecret,
-    force_refresh: bool,
-) -> Result<Option<Vec<u8>>> {
-    let rc = routing_context().await?;
-    let Some(value) = rc
-        .get_dht_value(key, subkey, force_refresh)
-        .await
-        .context("failed to read DHT subkey")?
-    else {
-        return Ok(None);
-    };
-    let decrypted = decrypt(value.data(), secret).await?;
-    let decompressed = compression::decompress(&decrypted, CompressionDomain::Chat)?;
-    recompression_manager::track_version(CompressionDomain::Chat, &decrypted);
-    Ok(Some(decompressed))
+    domain: CompressionDomain,
+) -> Result<Vec<u8>> {
+    load_opt(key.clone(), subkey, secret, false, domain)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("subkey {subkey} not found on record {key}"))
 }
 
 /// Writes raw bytes to a subkey **without** encryption (only zstd + dictionary compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
 pub async fn store_unencrypted(key: RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
-    let compressed = compression::compress(data, CompressionDomain::Structured)?;
+    let compressed = compression::compress(data.to_vec(), Some(CompressionDomain::Structured)).await?;
     let rc = routing_context().await?;
-    rc.set_dht_value(key, subkey, compressed, None)
+    rc.set_dht_value(key, subkey, compressed.to_vec(), None)
         .await
         .context("failed to write unencrypted DHT subkey")?;
     Ok(())

@@ -5189,6 +5189,7 @@ dependencies = [
  "automerge",
  "autosurgeon",
  "base64 0.22.1",
+ "bytes",
  "dioxus",
  "getrandom 0.3.4",
  "getrandom 0.4.2",

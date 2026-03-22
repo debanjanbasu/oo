@@ -8,6 +8,8 @@ mod helpers;
 mod models;
 mod router;
 mod veilid;
+use std::{collections::HashMap, sync::Mutex, process};
+
 use crate::{
     components::{CenteredPage, ErrorToast, PinGate},
     helpers::{auth::admit_user, network::NetworkStatus},
@@ -19,7 +21,7 @@ use crate::{
         veilid_core::{get_veilid_api, veilid_shutdown},
     },
 };
-use dioxus::{core::use_drop, logger, logger::tracing::Level, prelude::*};
+use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -36,26 +38,36 @@ static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 /// Network connectivity status for offline-first behavior.
 static NETWORK_STATUS: GlobalSignal<NetworkStatus> = Signal::global(NetworkStatus::default);
 
+/// Conversation record keys currently being watched for `ValueChange`.
+/// Stored as string representations since `TypedRecordKey` is not easily hashable.
+static WATCHED_CONVERSATIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Latest `ConversationMeta` for watched conversation records.
+/// Updated by `dht_watcher` when `ValueChange` fires for a watched record.
+/// Maps conversation key string → (`is_typing`, `read_up_to`).
+static CONVERSATION_META: GlobalSignal<HashMap<String, (bool, u64)>> =
+    Signal::global(HashMap::new);
+
 fn main() {
     let _ = logger::init(Level::INFO);
     
-    // Initialize compression dictionaries
+    // Initialize compression dictionaries from embedded bytes
     if let Err(e) = veilid::compression::init() {
-        dioxus::logger::tracing::error!("Failed to init compression: {:?}", e);
-        std::process::abort();
+        tracing::error!("Failed to init compression: {:?}", e);
+        process::abort();
     }
     
     // Initialize sample collector for dictionary training
     if let Err(e) = veilid::sample_collector::init() {
-        dioxus::logger::tracing::error!("Failed to init sample collector: {:?}", e);
-        std::process::abort();
+        tracing::error!("Failed to init sample collector: {:?}", e);
+        process::abort();
     }
     
-    // Spawn background tasks
+    // Spawn background tasks — run on all platforms
     veilid::dict_trainer::spawn();
-    veilid::recompression_manager::spawn();
+    veilid::recompression_manager::spawn_recompressor();
     
-    dioxus::launch(App);
+    launch(App);
 }
 
 /// Selects the appropriate router based on auth and onboarding state.
@@ -80,10 +92,17 @@ fn App() -> Element {
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
         get_veilid_api().await?;
-        pending_ops::init_indexes().await?;
-        if let Some(user) = user::hydrate_remembered_user().await? {
-            admit_user(user).await;
-        }
+        // Parallelize loading of dictionaries, indexes, and user hydration
+        tokio::try_join!(
+            veilid::compression::reload_from_tablestore(),
+            pending_ops::init_indexes(),
+            async {
+                if let Some(user) = user::hydrate_remembered_user().await? {
+                    admit_user(user).await;
+                }
+                Ok(())
+            }
+        )?;
         Ok::<(), anyhow::Error>(())
     });
 

@@ -6,9 +6,9 @@
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     helpers::{
-        async_utils::sleep_ms,
         auth::admit_user,
         deep_link,
+        hooks::use_countdown,
         pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS},
         qr::{render_png, render_svg},
         qr_scanner,
@@ -22,6 +22,8 @@ use dioxus::prelude::*;
 use std::str::FromStr;
 use veilid_core::RecordKey;
 
+use std::borrow::Cow;
+
 /// Generated pairing payload ready to share with the other device.
 ///
 /// Contains the QR code in two formats (SVG for display, PNG for download),
@@ -30,7 +32,7 @@ struct ShareData {
     svg: String,
     pin: String,
     link: String,
-    png: Vec<u8>,
+    png: bytes::Bytes,
 }
 
 /// Pairing page shown in the auth flow for new-device login,
@@ -41,14 +43,21 @@ pub fn Pairing() -> Element {
     let mut share_data = use_signal(|| None::<ShareData>);
     let mut share_password = use_signal(String::new);
     let mut share_pw_error = use_signal(|| false);
-    let mut remaining_secs = use_signal(|| 0u64);
+    let mut remaining_secs = use_countdown(0);
+
+    // Clear share data when countdown expires
+    use_effect(move || {
+        if remaining_secs() == 0 {
+            share_data.set(None);
+        }
+    });
     let mut generation = use_signal(|| 0u32);
 
     // Pair mode form inputs
     let mut payload_input = use_signal(String::new);
     let mut pin_input = use_signal(String::new);
     let mut password_input = use_signal(String::new);
-    let mut scan_error = use_signal(|| None::<String>);
+    let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
     let can_scan = qr_scanner::can_scan();
     let can_upload = qr_scanner::can_decode_image_file();
 
@@ -70,34 +79,34 @@ pub fn Pairing() -> Element {
         if USER.read().is_some() && pw.len() >= 8 && share_data.read().is_none() {
             spawn(async move {
                 if let Err(e) = async {
-                    let user_ref = USER.read();
-                    let current_user = user_ref.as_ref().context("Not logged in")?;
+                    let user_guard = USER.read();
+                    let current_user = user_guard.as_ref().context("Not logged in")?;
                     let dht_key_str = current_user.dht_key();
                     anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
                     let dht_key = RecordKey::from_str(dht_key_str)
                         .map_err(|_| anyhow!("Invalid DHT key"))?;
-                    let keypair = current_user
-                        .keypair
-                        .clone()
-                        .context("Keypair not decrypted")?;
+                    let Some(ref keypair) = current_user.keypair else {
+                        return Err(anyhow!("Keypair not decrypted"));
+                    };
                     let username = current_user.username().to_string();
-                    drop(user_ref);
+                    let kp = keypair.clone();
+                    drop(user_guard);
+
                     if !user::verify_password(&username, &pw).await? {
                         share_pw_error.set(true);
                         return Ok::<(), anyhow::Error>(());
                     }
                     share_pw_error.set(false);
-                    let (payload, pin) = generate_pairing_payload(&dht_key, &keypair, &pw).await?;
+                    let (payload, pin) = generate_pairing_payload(&dht_key, &kp, &pw).await?;
                     let (svg, png) = (render_svg(&payload)?, render_png(&payload, 8)?);
                     share_data.set(Some(ShareData {
                         svg,
                         pin,
                         link: format!("oo://pair?data={payload}"),
-                        png,
+                        png: png.into(),
                     }));
                     remaining_secs.set(PAIRING_TTL_SECS);
-                    let g = *generation.peek();
-                    generation.set(g.wrapping_add(1));
+                    generation.with_mut(|g| *g = g.wrapping_add(1));
                     Ok::<(), anyhow::Error>(())
                 }
                 .await
@@ -108,28 +117,13 @@ pub fn Pairing() -> Element {
         }
     });
 
-    // Countdown timer — runs every second to update remaining_secs signal
-    use_future(move || async move {
-        loop {
-            let secs = remaining_secs();
-            if secs > 0 {
-                let new_secs = secs.saturating_sub(1);
-                remaining_secs.set(new_secs);
-                if new_secs == 0 {
-                    share_data.set(None);
-                }
-            }
-            sleep_ms(1000).await;
-        }
-    });
-
     let pair_valid = use_memo(move || {
         !payload_input.read().is_empty()
             && pin_input.read().len() == 6
             && password_input.read().len() >= 8
     });
 
-    let mut pair_error = use_signal(|| None::<String>);
+    let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
 
     // Auto-pair logic: triggers once everything is valid.
     use_effect(move || {
@@ -155,7 +149,7 @@ pub fn Pairing() -> Element {
             }
             .await
             {
-                pair_error.set(Some(e.to_string()));
+                pair_error.set(Some(e.to_string().into()));
             }
         });
     });
@@ -266,7 +260,7 @@ pub fn Pairing() -> Element {
                                     scan_error.set(None);
                                     let result = qr_scanner::scan_async().await;
                                     if result.is_empty() {
-                                        scan_error.set(Some("No QR code detected".to_string()));
+                                        scan_error.set(Some("No QR code detected".into()));
                                         return;
                                     }
                                     payload_input.set(
@@ -289,7 +283,7 @@ pub fn Pairing() -> Element {
                                     scan_error.set(None);
                                     let result = qr_scanner::decode_image_file().await;
                                     if result.is_empty() {
-                                        scan_error.set(Some("No QR code found in the selected image".to_string()));
+                                        scan_error.set(Some("No QR code found in the selected image".into()));
                                         return;
                                     }
                                     payload_input.set(

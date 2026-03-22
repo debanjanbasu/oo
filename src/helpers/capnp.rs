@@ -7,7 +7,7 @@ use recapn::{
     message::{Message, Reader as MessageReader, ReaderOptions},
     rpc::Empty,
 };
-use std::io::{BufReader, Cursor};
+use std::io::Cursor;
 
 /// Pack a Cap'n Proto struct into bytes.
 ///
@@ -29,8 +29,7 @@ pub fn unpack<T: recapn::ty::Struct, R>(
     bytes: &[u8],
     read: impl FnOnce(T::Reader<'_, Empty>) -> Result<R>,
 ) -> Result<R> {
-    let message =
-        io::read_from_packed_stream(BufReader::new(Cursor::new(bytes)), StreamOptions::default())?;
+    let message = io::read_from_packed_stream(Cursor::new(bytes), StreamOptions::default())?;
     let reader = MessageReader::new(&message, ReaderOptions::default());
     let root = reader.read_as_struct::<T>();
     read(root)

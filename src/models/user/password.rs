@@ -3,7 +3,7 @@ use super::{
     session_crypto::set_session_crypto,
 };
 use crate::helpers::{
-    encryption::app_pepper,
+    encryption::{app_pepper, hash_password_with_pepper},
     login_signup::validate_password,
 };
 use anyhow::{Context, Result, bail};
@@ -22,35 +22,30 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     // Decrypt keypair with old password
     let encrypted = mem::take(&mut user.keypair_encrypted);
     let nonce_bytes = mem::take(&mut user.nonce);
-    let old_hash = crypto
-        .hash_password(Bytes::copy_from_slice(old_password.as_bytes()), pepper.into())
-        .await?;
+    let old_hash = hash_password_with_pepper(old_password).await?;
     let old_secret = crypto
         .derive_shared_secret(Bytes::copy_from_slice(old_hash.as_bytes()), pepper.into())
         .await?;
-    let old_nonce = Nonce::new(nonce_bytes.as_slice());
+    let old_nonce = Nonce::new(nonce_bytes.as_ref());
     let decrypted = crypto
-        .decrypt_aead(Bytes::from(encrypted), &old_nonce, &old_secret, None)
+        .decrypt_aead(encrypted, &old_nonce, &old_secret, None)
         .await
         .map_err(|_| anyhow::anyhow!("Incorrect password"))?;
     let keypair = KeyPair::from_str(str::from_utf8(&decrypted).context("Invalid keypair data")?)
         .context("Invalid keypair")?;
 
     // Re-encrypt with new password
-    let new_hash = crypto
-        .hash_password(Bytes::copy_from_slice(new_password.as_bytes()), pepper.into())
-        .await?;
+    let new_hash = hash_password_with_pepper(new_password).await?;
     let new_secret = crypto
         .derive_shared_secret(Bytes::copy_from_slice(new_hash.as_bytes()), pepper.into())
         .await?;
     let new_nonce = crypto.random_nonce().await;
     let keypair_encrypted = crypto
         .encrypt_aead(decrypted, &new_nonce, &new_secret, None)
-        .await?
-        .to_vec();
+        .await?;
 
     user.keypair_encrypted = keypair_encrypted;
-    user.nonce = new_nonce.bytes().to_vec();
+    user.nonce = new_nonce.bytes();
     store_user(&user).await?;
 
     // Update stored hash if the user has "remember me" active

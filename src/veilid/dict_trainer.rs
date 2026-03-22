@@ -1,23 +1,17 @@
 //! Background dictionary training task.
 //!
-//! Periodically retrains compression dictionaries from learned samples.
-//! Only trains when:
-//! - App is idle (no recent user activity)
-//! - Network is available (for DHT sync)
-//! - Sufficient samples collected or minimum interval passed
-//!
-//! Uses versioned dictionaries to ensure backward compatibility with
-//! existing compressed data. New dictionaries are saved as version N+1.
+//! Trains compression dictionaries from learned samples reactively — wakes
+//! via `tokio::sync::Notify` when new samples are flushed, or when network
+//! status changes. CPU-heavy work (zstd training, validation) runs in
+//! `spawn_blocking` to avoid blocking the Dioxus runtime.
 
 use dioxus::{logger::tracing::{info, warn}, prelude::ReadableExt};
 use std::str::FromStr;
+use tokio::sync::Notify;
 use zstd::bulk::Compressor;
 
-#[cfg(unix)]
-use std::os::unix::fs::symlink;
-
 use super::{
-    compression::{self, train_dictionary},
+    compression::{self, train_dictionary, CompressionDomain},
     dict_sync,
     sample_collector,
     task_orchestrator::{get_task_orchestrator, NetworkStatus},
@@ -29,11 +23,11 @@ use crate::USER;
 /// Minimum samples before training can occur.
 const MIN_SAMPLES: usize = 1000;
 
-/// Minimum interval between training runs (24 hours in seconds).
-const MIN_INTERVAL_SECS: u64 = 86_400;
+/// Minimum interval between training runs (1 hour in seconds).
+const MIN_INTERVAL_SECS: u64 = 3600;
 
-/// Training interval check (1 minute).
-const CHECK_INTERVAL_SECS: u64 = 60;
+/// Fallback check interval (1 hour).
+const FALLBACK_INTERVAL_MS: u64 = 3_600_000;
 
 /// Dictionary size for training.
 const DICT_SIZE: usize = 16_384;
@@ -41,18 +35,41 @@ const DICT_SIZE: usize = 16_384;
 /// Minimum improvement percentage to swap dictionary.
 const MIN_IMPROVEMENT_PERCENT: f64 = 1.0;
 
+/// Base chat samples embedded at compile time.
+const BASE_CHAT_SAMPLES: &str = include_str!("../../assets/dict/samples/chat.txt");
+
+/// Base structured samples embedded at compile time.
+const BASE_STRUCTURED_SAMPLES: &str = include_str!("../../assets/dict/samples/structured.txt");
+
+/// Notification signal — set by [`sample_collector`] when new samples are persisted.
+pub static TRAIN_NOTIFY: Notify = Notify::const_new();
+
 /// Spawn the background training task.
+///
+/// Uses `tokio::select!` to wake reactively on:
+/// - `TRAIN_NOTIFY` — new samples persisted by the collector
+/// - Network status changes from the task orchestrator
+/// - 1-hour fallback timer as a safety net
 pub fn spawn() {
     dioxus::prelude::spawn(async {
         info!("Starting dictionary trainer background task");
 
-        loop {
-            // Wait before checking
-            sleep_ms(CHECK_INTERVAL_SECS * 1000).await;
+        let orchestrator = get_task_orchestrator().await;
+        let mut state_rx = orchestrator.subscribe();
 
-            // Check if we should train
-            if let Err(e) = maybe_train().await {
-                warn!("Training check failed: {:?}", e);
+        loop {
+            tokio::select! {
+                () = TRAIN_NOTIFY.notified() => {
+                    let _ = maybe_train().await.map_err(|e| warn!("Training check failed: {:?}", e));
+                }
+                res = state_rx.changed() => {
+                    if res.is_ok() {
+                        let _ = maybe_train().await.map_err(|e| warn!("Training check failed: {:?}", e));
+                    }
+                }
+                () = sleep_ms(FALLBACK_INTERVAL_MS) => {
+                    let _ = maybe_train().await.map_err(|e| warn!("Training check failed: {:?}", e));
+                }
             }
         }
     });
@@ -60,40 +77,31 @@ pub fn spawn() {
 
 /// Check conditions and train if appropriate.
 async fn maybe_train() -> anyhow::Result<()> {
-    // Check network status
     let orchestrator = get_task_orchestrator().await;
     let state = orchestrator.get_system_state();
 
     if state.network_status == NetworkStatus::Offline {
-        // Skip training while offline
         return Ok(());
     }
 
-    // Check last training time
+    // Debounce — don't train more than once per hour
     let last_training = training_queue::get_last_training().await?;
     let now = now_epoch_secs();
-
-    if now - last_training < MIN_INTERVAL_SECS {
-        // Not enough time has passed
+    if now.saturating_sub(last_training) < MIN_INTERVAL_SECS {
         return Ok(());
     }
 
-    // Check sample count
-    let (chat_count, structured_count) = training_queue::get_sample_count()?;
+    // Drain any remaining in-flight samples
+    sample_collector::flush().await?;
 
-    if chat_count < MIN_SAMPLES && structured_count < MIN_SAMPLES {
-        // Not enough samples yet
-        return Ok(());
-    }
+    // Load patterns ONCE
+    let (chat_patterns, structured_patterns) = training_queue::load_all_patterns().await?;
 
-    // Flush any pending samples from collector
-    sample_collector::flush()?;
+    let total = chat_patterns.word_freq.len()
+        + chat_patterns.emoji_freq.len()
+        + structured_patterns.word_freq.len();
 
-    // Load all patterns
-    let (chat_patterns, structured_patterns) = training_queue::load_all_patterns()?;
-
-    // Check if we have enough data
-    if chat_patterns.word_freq.is_empty() && structured_patterns.word_freq.is_empty() {
+    if total < MIN_SAMPLES {
         return Ok(());
     }
 
@@ -103,52 +111,48 @@ async fn maybe_train() -> anyhow::Result<()> {
         structured_patterns.word_freq.len()
     );
 
-    // Train
-    train_and_swap(&chat_patterns, &structured_patterns)?;
+    train_and_swap(&chat_patterns, &structured_patterns).await?;
 
-    // Publish new dictionaries to DHT (fire-and-forget)
     publish_dict_to_dht();
 
-    // Update training timestamp and clear samples
-    training_queue::update_training_timestamp().await?;
-    training_queue::clear_patterns().await?;
-
-    Ok(())
+    training_queue::reset_after_training().await
 }
 
 /// Train dictionaries and hot-swap if improvement is significant.
-fn train_and_swap(
+///
+/// CPU-bound work (`train_dictionary`, `validate_improvement`) runs in
+/// `spawn_blocking` to avoid blocking the Dioxus runtime.
+async fn train_and_swap(
     chat_patterns: &training_queue::AggregatedPatterns,
     structured_patterns: &training_queue::AggregatedPatterns,
 ) -> anyhow::Result<()> {
-    // Get next version number
     let next_version = compression::current_version() + 1;
 
-    // Load base samples
-    let base_chat = load_base_samples("assets/dict/samples/chat.txt")?;
-    let base_structured = load_base_samples("assets/dict/samples/structured.txt")?;
+    // Clone data for spawn_blocking (must be 'static)
+    let chat_patterns = chat_patterns.clone();
+    let structured_patterns = structured_patterns.clone();
 
-    // Convert learned patterns to training samples
-    let learned_chat = training_queue::patterns_to_training_samples(&chat_patterns);
-    let learned_structured = training_queue::patterns_to_training_samples(&structured_patterns);
+    let (chat_dict, struct_dict, improvement) = tokio::task::spawn_blocking(move || {
+        let base_chat = load_base_samples(BASE_CHAT_SAMPLES);
+        let base_structured = load_base_samples(BASE_STRUCTURED_SAMPLES);
 
-    // Merge with base samples
-    let mut chat_samples = base_chat;
-    chat_samples.extend(learned_chat);
+        let learned_chat = training_queue::patterns_to_training_samples(&chat_patterns);
+        let learned_structured = training_queue::patterns_to_training_samples(&structured_patterns);
 
-    let mut structured_samples = base_structured;
-    structured_samples.extend(learned_structured);
+        let mut chat_samples = base_chat;
+        chat_samples.extend(learned_chat);
+        let mut structured_samples = base_structured;
+        structured_samples.extend(learned_structured);
 
-    // Convert to slices for zstd
-    let chat_refs: Vec<&[u8]> = chat_samples.iter().map(Vec::as_slice).collect();
-    let struct_refs: Vec<&[u8]> = structured_samples.iter().map(Vec::as_slice).collect();
+        let chat_refs: Vec<&[u8]> = chat_samples.iter().map(Vec::as_slice).collect();
+        let struct_refs: Vec<&[u8]> = structured_samples.iter().map(Vec::as_slice).collect();
 
-    // Train dictionaries
-    let chat_dict = train_dictionary(&chat_refs, DICT_SIZE)?;
-    let struct_dict = train_dictionary(&struct_refs, DICT_SIZE)?;
+        let chat_dict = train_dictionary(&chat_refs, DICT_SIZE)?;
+        let struct_dict = train_dictionary(&struct_refs, DICT_SIZE)?;
+        let improvement = compare_improvement(&chat_dict, &struct_dict)?;
 
-    // Validate improvement
-    let improvement = validate_improvement(&chat_dict, &struct_dict)?;
+        Ok::<_, anyhow::Error>((chat_dict, struct_dict, improvement))
+    }).await??;
 
     if improvement < MIN_IMPROVEMENT_PERCENT {
         info!(
@@ -158,51 +162,29 @@ fn train_and_swap(
         return Ok(());
     }
 
-    // Hot-swap dictionaries with new version
-    compression::swap_both_dicts(next_version, chat_dict.clone(), struct_dict.clone())?;
+    compression::swap_both_dicts(next_version, chat_dict.clone(), struct_dict.clone()).await?;
 
     info!(
         "Dictionary v{} trained and swapped: {:.1}% improvement, {} chat bytes, {} structured bytes",
-        next_version,
-        improvement,
-        chat_dict.len(),
-        struct_dict.len()
+        next_version, improvement, chat_dict.len(), struct_dict.len()
     );
-
-    // Update symlinks for convenience (non-versioned paths point to current)
-    #[cfg(unix)]
-    {
-        let _ = std::fs::remove_file("assets/dict/chat.zdict");
-        let _ = symlink(format!("chat.zdict.v{next_version}"), "assets/dict/chat.zdict");
-        let _ = std::fs::remove_file("assets/dict/structured.zdict");
-        let _ = symlink(format!("structured.zdict.v{next_version}"), "assets/dict/structured.zdict");
-    }
 
     Ok(())
 }
 
-/// Load base samples from a file.
-fn load_base_samples(path: &str) -> anyhow::Result<Vec<Vec<u8>>> {
-    let content = std::fs::read_to_string(path)?;
-
-    let samples: Vec<Vec<u8>> = content
+/// Parse base samples from embedded text content.
+fn load_base_samples(content: &str) -> Vec<Vec<u8>> {
+    content
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            // Preserve the full "sender:content" format for chat samples
-            // This matches the actual runtime format better
-            line.as_bytes().to_vec()
-        })
-        .collect();
-
-    Ok(samples)
+        .map(|line| line.as_bytes().to_vec())
+        .collect()
 }
 
-/// Validate that new dictionaries provide meaningful improvement.
+/// Compare improvement of new dictionaries against current ones.
 #[allow(clippy::cast_precision_loss)]
-fn validate_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<f64> {
-    // Test data for validation - realistic chat messages and structured data
-    let chat_test_data: [&[u8]; 10] = [
+fn compare_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<f64> {
+    let chat_test: [&[u8]; 10] = [
         b"alice: Hey! How's it going?",
         b"bob: Pretty good! Just finished lunch",
         b"alice: Nice! What did you have?",
@@ -214,8 +196,7 @@ fn validate_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<
         b"bob: Works for me! Saturday afternoon?",
         b"alice: Perfect! I'll send you the address",
     ];
-
-    let struct_test_data: [&[u8]; 5] = [
+    let struct_test: [&[u8]; 5] = [
         b"username\x00alice\x00dob\x0019900101\x00terms_accepted\x00true",
         b"username\x00bob\x00dob\x0019850515\x00terms_accepted\x00true",
         b"issuer\x00Google\x00account_name\x00alice@example.com\x00secret\x00JBSWY3DPEHPK3PXP",
@@ -223,78 +204,51 @@ fn validate_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<
         b"nav_order\x00TOTP\x00AI\x00Chat\x00Calendar\x00Calls\x00Account",
     ];
 
-    // Get current dictionaries for comparison
-    let current_chat = compression::get_dict_bytes(compression::CompressionDomain::Chat, compression::current_version());
-    let current_struct = compression::get_dict_bytes(compression::CompressionDomain::Structured, compression::current_version());
-
-    let mut total_improvement = 0.0f64;
+    let version = compression::current_version();
+    let mut total = 0.0f64;
     let mut count = 0usize;
 
-    // Test chat compression - create compressors once and reuse
-    if let Some(current_dict) = current_chat.as_deref() {
-        let mut baseline_compressor = Compressor::with_dictionary(compression::ZSTD_LEVEL, current_dict)?;
-        let mut new_compressor = Compressor::with_dictionary(compression::ZSTD_LEVEL, chat_dict)?;
-
-        for data in &chat_test_data {
-            let baseline_size = baseline_compressor.compress(data)?.len() as f64;
-            let new_size = new_compressor.compress(data)?.len() as f64;
-
-            if baseline_size > 0.0 {
-                let improvement = ((baseline_size - new_size) / baseline_size) * 100.0;
-                total_improvement += improvement;
-                count += 1;
-            }
-        }
+    if let Some(current) = compression::get_dict_bytes(CompressionDomain::Chat, version) {
+        let (imp, n) = measure_improvement(&current, chat_dict, &chat_test)?;
+        total += imp;
+        count += n;
+    }
+    if let Some(current) = compression::get_dict_bytes(CompressionDomain::Structured, version) {
+        let (imp, n) = measure_improvement(&current, struct_dict, &struct_test)?;
+        total += imp;
+        count += n;
     }
 
-    // Test structured compression - create compressors once and reuse
-    if let Some(current_dict) = current_struct.as_deref() {
-        let mut baseline_compressor = Compressor::with_dictionary(compression::ZSTD_LEVEL, current_dict)?;
-        let mut new_compressor = Compressor::with_dictionary(compression::ZSTD_LEVEL, struct_dict)?;
-
-        for data in &struct_test_data {
-            let baseline_size = baseline_compressor.compress(data)?.len() as f64;
-            let new_size = new_compressor.compress(data)?.len() as f64;
-
-            if baseline_size > 0.0 {
-                let improvement = ((baseline_size - new_size) / baseline_size) * 100.0;
-                total_improvement += improvement;
-                count += 1;
-            }
-        }
-    }
-
-    Ok(if count > 0 { total_improvement / count as f64 } else { 0.0 })
+    Ok(if count > 0 { total / count as f64 } else { 0.0 })
 }
 
-/// Force a training run (for manual trigger from settings).
-pub async fn force_train() -> anyhow::Result<()> {
-    info!("Force training triggered");
+/// Measure compression improvement for a set of test data.
+#[allow(clippy::cast_precision_loss)]
+fn measure_improvement(
+    baseline_dict: &[u8],
+    new_dict: &[u8],
+    test_data: &[&[u8]],
+) -> anyhow::Result<(f64, usize)> {
+    let mut baseline_compressor = Compressor::with_dictionary(compression::ZSTD_LEVEL, baseline_dict)?;
+    let mut new_compressor = Compressor::with_dictionary(compression::ZSTD_LEVEL, new_dict)?;
+    let mut total = 0.0f64;
+    let mut count = 0usize;
 
-    // Flush pending samples
-    sample_collector::flush()?;
-
-    // Load patterns
-    let (chat_patterns, structured_patterns) = training_queue::load_all_patterns()?;
-
-    if chat_patterns.word_freq.is_empty() && structured_patterns.word_freq.is_empty() {
-        anyhow::bail!("No patterns collected yet");
+    for data in test_data {
+        let baseline_size = baseline_compressor.compress(data)?.len() as f64;
+        let new_size = new_compressor.compress(data)?.len() as f64;
+        if baseline_size > 0.0 {
+            total = ((baseline_size - new_size) / baseline_size).mul_add(100.0, total);
+            count += 1;
+        }
     }
 
-    // Train
-    train_and_swap(&chat_patterns, &structured_patterns)?;
-
-    // Update timestamp and clear
-    training_queue::update_training_timestamp().await?;
-    training_queue::clear_patterns().await?;
-
-    Ok(())
+    Ok((total, count))
 }
 
 // ── DHT Publishing ────────────────────────────────────────────────────────────
 
 /// Publish new dictionaries to DHT after training.
-/// Reads user identity from the USER signal and publishes in a background task.
 fn publish_dict_to_dht() {
     let (user_key, keypair, username) = {
         let user_guard = USER.read();
@@ -318,12 +272,8 @@ fn publish_dict_to_dht() {
             return;
         };
 
-        if let Err(e) = dict_sync::publish_dict_version(user_key.clone(), keypair.clone(), &secret).await {
-            warn!("Failed to publish dict version to DHT: {:?}", e);
-            return;
-        }
-        if let Err(e) = dict_sync::publish_dict_blobs(user_key, keypair, &secret).await {
-            warn!("Failed to publish dict blobs to DHT: {:?}", e);
+        if let Err(e) = dict_sync::publish_to_dht(user_key, keypair, &secret).await {
+            warn!("Failed to publish dicts to DHT: {:?}", e);
         }
     });
 }

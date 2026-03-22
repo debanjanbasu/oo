@@ -46,9 +46,8 @@ pub async fn admit_user(user: User) {
 /// Logs out the current user: clears signals and removes the remembered session.
 pub fn log_out() {
     if let Some(user) = USER.with_mut(Option::take) {
-        let username = user.username().to_string();
         spawn(async move {
-            user::logout(&username).await;
+            user::logout(user.username()).await;
         });
     }
     PENDING_USER.with_mut(|p| *p = None);

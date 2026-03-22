@@ -1,8 +1,9 @@
 use super::{store, store_user, session_crypto::set_session_crypto, User};
 use crate::{
     helpers::{
-        encryption::app_pepper,
+        encryption::{app_pepper, hash_password_with_pepper},
         login_signup::validate_password,
+        sync::store_trait::{DhtSyncable, Mergeable},
     },
     models::totp::TotpTokenList,
     veilid::dht_sync,
@@ -24,11 +25,9 @@ pub async fn new_device_login(
     if !validate_password(password) {
         bail!("Invalid password");
     }
+    let password_hash = hash_password_with_pepper(password).await?;
     crypto!(crypto);
     let pepper = app_pepper()?;
-    let password_hash = crypto
-        .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
-        .await?;
     let dht_secret = crypto
         .derive_shared_secret(Bytes::copy_from_slice(password_hash.as_bytes()), pepper.into())
         .await?;
@@ -46,13 +45,12 @@ pub async fn new_device_login(
             &dht_secret,
             None,
         )
-        .await?
-        .to_vec();
+        .await?;
 
     let user = User {
         username: profile.username,
         keypair_encrypted,
-        nonce: nonce.bytes().to_vec(),
+        nonce: nonce.bytes(),
         dht_key: dht_key.to_string(),
         dob: profile.dob,
         pin_hash: String::from_utf8(security.pin_hash).context("invalid PIN hash in DHT")?,
@@ -84,13 +82,13 @@ async fn pull_totp_on_pair(
     keypair: &KeyPair,
 ) {
     let result: Result<()> = async {
-        let totp_key = dht_sync::resolve_totp_child_key(dht_key, secret, keypair).await?;
+        let totp_key = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, secret, keypair).await?;
 
         let remote_tokens = TotpTokenList::load_from_dht(totp_key, secret).await?;
         if !remote_tokens.tokens.is_empty() {
-            let mut local_tokens = TotpTokenList::load(username).await?;
+            let mut local_tokens = TotpTokenList::load_local(username.as_bytes()).await?;
             local_tokens.merge(&remote_tokens);
-            local_tokens.save(username).await?;
+            local_tokens.save_local(username.as_bytes()).await?;
         }
 
         Ok(())

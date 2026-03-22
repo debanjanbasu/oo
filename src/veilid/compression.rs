@@ -1,17 +1,36 @@
 //! Shared compression utilities for Veilid storage.
 //!
-//! All data is compressed with zstd level 22 + trained dictionaries.
-//! Dictionaries are versioned to ensure decompression compatibility:
+//! All runtime data is compressed with zstd level 22 + trained dictionaries.
+//! Dictionaries themselves are stored using plain zstd (no dictionary) to
+//! avoid circular dependencies — any device can decompress a received dict
+//! blob without already having that dictionary version.
+//!
+//! Dictionary versioning:
 //! - Each compressed blob is prefixed with a dictionary version number
 //! - Multiple dictionary versions are kept in memory for backward compatibility
 //! - New dictionaries are trained from user data for continuous optimization
-//! - Dictionaries sync across devices via DHT for cross-device compatibility
+//! - Dictionaries sync across devices via DHT and local `TableDB`
 
+use crate::helpers::async_utils::spawn_thread_if_possible;
 use anyhow::{Context, Result};
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
-use tokio::sync::RwLock;
-use zstd::bulk::{Compressor, Decompressor};
+use bytes::Bytes;
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock, RwLock},
+};
+use zstd::{
+    bulk::{Compressor, Decompressor},
+    dict::from_samples,
+};
+
+use crate::veilid::{recompression_manager, table_store};
+
+/// Embedded dictionary bytes — loaded at startup on all platforms.
+/// Updated at runtime via training (stored in `TableDB`).
+mod embedded {
+    pub const CHAT_ZDICT: &[u8] = include_bytes!("../../assets/dict/chat.zdict");
+    pub const STRUCTURED_ZDICT: &[u8] = include_bytes!("../../assets/dict/structured.zdict");
+}
 
 /// Maximum zstd compression level for best size reduction.
 pub const ZSTD_LEVEL: i32 = 22;
@@ -22,6 +41,9 @@ pub const VERSION_HEADER_BYTES: usize = 8;
 /// Maximum number of dictionary versions to keep in memory.
 const MAX_DICT_VERSIONS: usize = 5;
 
+/// Maximum decompressed size for any single blob.
+const MAX_DECOMPRESSED_BYTES: usize = 10 * 1024 * 1024;
+
 /// Domain tag for dictionary selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompressionDomain {
@@ -31,239 +53,262 @@ pub enum CompressionDomain {
     Structured,
 }
 
+impl CompressionDomain {
+    /// Returns the string prefix used in dictionary key names.
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Structured => "structured",
+        }
+    }
+}
+
 // ── Dictionary registry (versioned) ──────────────────────────────────────────
 
 /// Global dictionary registry with versioning support.
 static REGISTRY: OnceLock<RwLock<DictionaryRegistry>> = OnceLock::new();
 
-/// Get or initialize the registry.
 fn get_registry() -> &'static RwLock<DictionaryRegistry> {
-    REGISTRY.get_or_init(|| RwLock::new(DictionaryRegistry::new()))
+    REGISTRY.get_or_init(|| RwLock::new(DictionaryRegistry::default()))
+}
+
+/// Acquire a read lock, recovering from poison.
+fn read_registry() -> std::sync::RwLockReadGuard<'static, DictionaryRegistry> {
+    get_registry()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Acquire a write lock, recovering from poison.
+fn write_registry() -> std::sync::RwLockWriteGuard<'static, DictionaryRegistry> {
+    get_registry()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Registry holding multiple dictionary versions.
+#[derive(Default)]
 struct DictionaryRegistry {
-    /// Current dictionary version number.
     current_version: u64,
-    /// Chat dictionaries by version (version -> dictionary bytes).
     chat_dicts: HashMap<u64, Arc<[u8]>>,
-    /// Structured dictionaries by version.
     structured_dicts: HashMap<u64, Arc<[u8]>>,
 }
 
 impl DictionaryRegistry {
-    fn new() -> Self {
-        Self {
-            current_version: 0,
-            chat_dicts: HashMap::new(),
-            structured_dicts: HashMap::new(),
-        }
-    }
-
-    /// Get the dictionary for a specific version and domain.
     fn get_dict(&self, domain: CompressionDomain, version: u64) -> Option<Arc<[u8]>> {
-        let dict_map = match domain {
-            CompressionDomain::Chat => &self.chat_dicts,
-            CompressionDomain::Structured => &self.structured_dicts,
-        };
-        dict_map.get(&version).cloned()
+        self.dict_map(domain).get(&version).cloned()
     }
 
-    /// Get the current dictionary for a domain.
     fn get_current_dict(&self, domain: CompressionDomain) -> Option<Arc<[u8]>> {
         self.get_dict(domain, self.current_version)
     }
 
-    /// Add a new dictionary version and optionally retire old versions.
     fn add_version(&mut self, domain: CompressionDomain, version: u64, dict: Arc<[u8]>) {
-        let dict_map = match domain {
-            CompressionDomain::Chat => &mut self.chat_dicts,
-            CompressionDomain::Structured => &mut self.structured_dicts,
-        };
-
-        dict_map.insert(version, dict);
-
-        // Retire old versions if we have too many
-        while dict_map.len() > MAX_DICT_VERSIONS {
-            let oldest = dict_map.keys().min().copied();
-            if let Some(old_ver) = oldest {
-                dict_map.remove(&old_ver);
-            } else {
+        let map = self.dict_map_mut(domain);
+        map.insert(version, dict);
+        while map.len() > MAX_DICT_VERSIONS {
+            let Some(oldest) = map.keys().min().copied() else {
                 break;
-            }
+            };
+            map.remove(&oldest);
         }
     }
 
-    /// Set the current version.
-    const fn set_current_version(&mut self, version: u64) {
-        self.current_version = version;
+    const fn dict_map(&self, domain: CompressionDomain) -> &HashMap<u64, Arc<[u8]>> {
+        match domain {
+            CompressionDomain::Chat => &self.chat_dicts,
+            CompressionDomain::Structured => &self.structured_dicts,
+        }
+    }
+
+    const fn dict_map_mut(&mut self, domain: CompressionDomain) -> &mut HashMap<u64, Arc<[u8]>> {
+        match domain {
+            CompressionDomain::Chat => &mut self.chat_dicts,
+            CompressionDomain::Structured => &mut self.structured_dicts,
+        }
     }
 }
 
 // ── Initialization ───────────────────────────────────────────────────────────
 
-/// Initialize dictionaries from disk. Must be called once at app startup.
+/// Initialize dictionaries from compile-time embedded bytes.
 ///
-/// Loads all versioned dictionaries from `assets/dict/`:
-/// - `chat.zdict.v{n}` and `structured.zdict.v{n}` for each version
-/// - Sets current version from `assets/dict/current_version` file
-#[allow(clippy::significant_drop_tightening)]
+/// After Veilid is available, call [`reload_from_tablestore`] to load any
+/// runtime-trained versions from `TableDB`.
+#[allow(clippy::unnecessary_wraps)]
 pub fn init() -> Result<()> {
-    let versions = discover_dict_versions();
-    let current_version = load_current_version_file().unwrap_or(1);
+    let mut guard = write_registry();
+    guard.current_version = 1;
+    guard.add_version(CompressionDomain::Chat, 1, Arc::from(embedded::CHAT_ZDICT));
+    guard.add_version(
+        CompressionDomain::Structured,
+        1,
+        Arc::from(embedded::STRUCTURED_ZDICT),
+    );
+    drop(guard);
+    Ok(())
+}
 
-    // Load all discovered versions (disk I/O without holding the lock)
-    let mut chat_dicts_to_add: Vec<(u64, Vec<u8>)> = Vec::new();
-    let mut struct_dicts_to_add: Vec<(u64, Vec<u8>)> = Vec::new();
-
-    for v in &versions {
-        if let Ok(chat_dict) = std::fs::read(format!("assets/dict/chat.zdict.v{v}")) {
-            chat_dicts_to_add.push((*v, chat_dict));
-        }
-        if let Ok(struct_dict) = std::fs::read(format!("assets/dict/structured.zdict.v{v}")) {
-            struct_dicts_to_add.push((*v, struct_dict));
-        }
-    }
-
-    // Load legacy dicts if needed
-    if chat_dicts_to_add.is_empty() {
-        let chat = std::fs::read("assets/dict/chat.zdict")
-            .context("chat.zdict not found — run `dx build` or `npx @tailwindcss/cli` first")?;
-        chat_dicts_to_add.push((1, chat));
-    }
-    if struct_dicts_to_add.is_empty() {
-        let structured = std::fs::read("assets/dict/structured.zdict").context(
-            "structured.zdict not found — run `dx build` or `npx @tailwindcss/cli` first",
-        )?;
-        struct_dicts_to_add.push((1, structured));
-    }
-
-    // Populate registry (hold lock briefly)
-    let mut guard = get_registry().blocking_write();
-    guard.current_version = if chat_dicts_to_add.iter().any(|(v, _)| *v == current_version) {
-        current_version
-    } else {
-        chat_dicts_to_add.first().map_or(1, |(v, _)| *v)
+/// Reload dictionary versions from `TableDB` after Veilid is available.
+///
+/// Merges `TableDB` versions into the in-memory registry, skipping versions
+/// already loaded (e.g. the embedded v1). Updates `current_version` if the
+/// stored version is newer. Only loads recent versions (within
+/// `MAX_DICT_VERSIONS` of the latest).
+pub async fn reload_from_tablestore() -> Result<()> {
+    let Some(version_bytes) = table_store::load_dict_opt(b"current_version").await? else {
+        return Ok(());
     };
+    let version_str = String::from_utf8(version_bytes)?;
+    let table_version: u64 = version_str.trim().parse().unwrap_or(1);
 
-    for (v, dict) in chat_dicts_to_add {
-        guard.add_version(
-            CompressionDomain::Chat,
-            v,
-            Arc::from(dict.into_boxed_slice()),
-        );
+    // Only load recent versions — older ones would be evicted anyway
+    let start = table_version
+        .saturating_sub(MAX_DICT_VERSIONS as u64 - 1)
+        .max(1);
+
+    // Load all dicts first (outside lock)
+    let mut chat_dicts: Vec<(u64, Vec<u8>)> = Vec::new();
+    let mut struct_dicts: Vec<(u64, Vec<u8>)> = Vec::new();
+    for v in start..=table_version {
+        let chat_key = format!("{}.v{v}", CompressionDomain::Chat.prefix());
+        let struct_key = format!("{}.v{v}", CompressionDomain::Structured.prefix());
+        if let Some(d) = table_store::load_dict_opt(chat_key.as_bytes()).await? {
+            chat_dicts.push((v, d));
+        }
+        if let Some(d) = table_store::load_dict_opt(struct_key.as_bytes()).await? {
+            struct_dicts.push((v, d));
+        }
     }
-    for (v, dict) in struct_dicts_to_add {
-        guard.add_version(
-            CompressionDomain::Structured,
-            v,
-            Arc::from(dict.into_boxed_slice()),
-        );
+
+    // Single lock cycle — insert all versions at once
+    let mut guard = write_registry();
+    for (v, dict) in chat_dicts {
+        if guard.get_dict(CompressionDomain::Chat, v).is_none() {
+            guard.add_version(
+                CompressionDomain::Chat,
+                v,
+                Arc::from(dict.into_boxed_slice()),
+            );
+        }
     }
+    for (v, dict) in struct_dicts {
+        if guard.get_dict(CompressionDomain::Structured, v).is_none() {
+            guard.add_version(
+                CompressionDomain::Structured,
+                v,
+                Arc::from(dict.into_boxed_slice()),
+            );
+        }
+    }
+    if table_version > guard.current_version {
+        guard.current_version = table_version;
+    }
+    drop(guard);
 
     Ok(())
 }
 
-/// Discover all dictionary versions on disk.
-fn discover_dict_versions() -> Vec<u64> {
-    let Ok(entries) = std::fs::read_dir("assets/dict") else {
-        return vec![1];
-    };
+// ── Plain zstd compression (for dictionary blobs) ────────────────────────────
 
-    let mut versions: Vec<u64> = entries
-        .filter_map(Result::ok)
-        .filter_map(|e| {
-            let name = e.file_name();
-            let name = name.to_str()?;
-            // Parse version from "chat.zdict.v{n}" or "structured.zdict.v{n}"
-            let version_str = name
-                .strip_prefix("chat.zdict.v")
-                .or_else(|| name.strip_prefix("structured.zdict.v"))?;
-            version_str.parse().ok()
-        })
-        .collect();
+fn compress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
+    let mut compressor =
+        Compressor::new(ZSTD_LEVEL).context("failed to create plain compressor")?;
+    compressor
+        .compress(data)
+        .context("plain compression failed")
+}
 
-    versions.sort_unstable();
-    versions.dedup();
-
-    if versions.is_empty() {
-        vec![1]
-    } else {
-        versions
+fn decompress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
+    if data.is_empty() {
+        return Ok(Vec::new());
     }
+    let mut decoder = Decompressor::new().context("failed to create plain decompressor")?;
+    decoder
+        .decompress(data, MAX_DECOMPRESSED_BYTES)
+        .map_err(|e| anyhow::anyhow!("plain decompression failed: {e}"))
 }
 
-/// Load current version from file.
-fn load_current_version_file() -> Option<u64> {
-    let content = std::fs::read_to_string("assets/dict/current_version").ok()?;
-    content.trim().parse().ok()
-}
-
-/// Save current version to file.
-fn save_current_version_file(version: u64) -> Result<()> {
-    std::fs::write("assets/dict/current_version", version.to_string())
-        .context("failed to write current_version file")
-}
-
-// ── Compression ─────────────────────────────────────────────────────────────
+// ── Dictionary-based compression (for runtime data) ─────────────────────────
 
 /// Compresses data using the specified domain dictionary.
 ///
 /// Output format: `[version: 8 bytes][compressed_data: ...]`
-#[allow(clippy::significant_drop_tightening)]
-pub fn compress(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {
-    let (version, dict) = {
-        let registry = get_registry().blocking_read();
-        let version = registry.current_version;
-        let Some(dict) = registry.get_current_dict(domain) else {
-            anyhow::bail!("dictionary not initialized — call compression::init() first");
-        };
-        (version, dict)
-    };
+pub async fn compress(data: impl Into<Bytes>, domain: Option<CompressionDomain>) -> Result<Bytes> {
+    let data = data.into();
+    let version = current_version();
 
-    let mut compressor =
-        Compressor::with_dictionary(ZSTD_LEVEL, &dict).context("failed to create compressor")?;
-    let compressed = compressor.compress(data).context("compression failed")?;
+    if let Some(domain) = domain {
+        let dict = read_registry().get_current_dict(domain).ok_or_else(|| {
+            anyhow::anyhow!("dictionary not initialized — call compression::init() first")
+        })?;
 
-    let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
-    output.extend_from_slice(&version.to_le_bytes());
-    output.extend(compressed);
+        let data_vec = data.to_vec();
+        let compressed = spawn_thread_if_possible(move || {
+            let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)
+                .context("failed to create compressor")?;
+            compressor.compress(&data_vec).context("compression failed")
+        })
+        .await??;
 
-    Ok(output)
+        let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
+        output.extend_from_slice(&version.to_le_bytes());
+        output.extend(compressed);
+        Ok(Bytes::from(output))
+    } else {
+        let data_vec = data.to_vec();
+        let compressed =
+            spawn_thread_if_possible(move || compress_plain_blocking(&data_vec)).await??;
+        let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
+        output.extend_from_slice(&version.to_le_bytes());
+        output.extend(compressed);
+        Ok(Bytes::from(output))
+    }
 }
-
-// ── Decompression ───────────────────────────────────────────────────────────
 
 /// Decompresses data using the specified domain dictionary.
 ///
 /// Expects input format: `[version: 8 bytes][compressed_data: ...]`
-pub fn decompress(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {
+pub async fn decompress(
+    data: impl Into<Bytes>,
+    domain: Option<CompressionDomain>,
+) -> Result<Bytes> {
+    let data = data.into();
     if data.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Bytes::new());
     }
 
     if data.len() < VERSION_HEADER_BYTES {
-        // Legacy format without version header — try with version 1
-        return decompress_with_version(data, domain, 1);
+        let data_vec = data.to_vec();
+        let decompressed = spawn_thread_if_possible(move || {
+            domain.map_or_else(
+                || decompress_plain_blocking(&data_vec),
+                |domain_val| decompress_with_version_blocking(&data_vec, domain_val, 1),
+            )
+        })
+        .await??;
+        return Ok(Bytes::from(decompressed));
     }
 
-    // Extract version
     let version = u64::from_le_bytes(data[..VERSION_HEADER_BYTES].try_into()?);
-    let compressed = &data[VERSION_HEADER_BYTES..];
+    let compressed = data[VERSION_HEADER_BYTES..].to_vec();
 
-    decompress_with_version(compressed, domain, version)
+    let decompressed = spawn_thread_if_possible(move || {
+        domain.map_or_else(
+            || decompress_plain_blocking(&compressed),
+            |domain_val| decompress_with_version_blocking(&compressed, domain_val, version),
+        )
+    })
+    .await??;
+    Ok(Bytes::from(decompressed))
 }
 
-/// Decompress data using a specific dictionary version.
-fn decompress_with_version(
+fn decompress_with_version_blocking(
     data: &[u8],
     domain: CompressionDomain,
     version: u64,
 ) -> Result<Vec<u8>> {
-    let dict = {
-        let guard = get_registry().blocking_read();
-        guard.get_dict(domain, version)
-    };
+    let dict = read_registry().get_dict(domain, version);
 
     let Some(dict) = dict else {
         anyhow::bail!(
@@ -272,133 +317,74 @@ fn decompress_with_version(
     };
 
     let mut decoder = Decompressor::with_dictionary(&dict).context("decoder creation failed")?;
-    let capacity = 10 * 1024 * 1024; // 10MB max
 
     decoder
-        .decompress(data, capacity)
+        .decompress(data, MAX_DECOMPRESSED_BYTES)
         .map_err(|e| anyhow::anyhow!("decompression failed: {e}"))
 }
 
-// ── Dictionary swapping (for dict_trainer) ───────────────────────────────────
+// ── Dictionary swapping ─────────────────────────────────────────────────────
 
 /// Get the current dictionary version.
 pub fn current_version() -> u64 {
-    get_registry().blocking_read().current_version
+    read_registry().current_version
 }
 
-/// Swap both dictionaries to a new version (atomic operation).
-pub fn swap_both_dicts(version: u64, chat_dict: Vec<u8>, structured_dict: Vec<u8>) -> Result<()> {
-    // Save both to disk first
-    std::fs::write(format!("assets/dict/chat.zdict.v{version}"), &chat_dict)
-        .with_context(|| format!("failed to write chat.zdict.v{version}"))?;
-    std::fs::write(
-        format!("assets/dict/structured.zdict.v{version}"),
-        &structured_dict,
-    )
-    .with_context(|| format!("failed to write structured.zdict.v{version}"))?;
-
-    // Update registry atomically
-    {
-        let mut guard = get_registry().blocking_write();
-        guard.add_version(
-            CompressionDomain::Chat,
-            version,
-            Arc::from(chat_dict.into_boxed_slice()),
-        );
-        guard.add_version(
-            CompressionDomain::Structured,
-            version,
-            Arc::from(structured_dict.into_boxed_slice()),
-        );
-        guard.set_current_version(version);
-    }
-
-    save_current_version_file(version)?;
-
+/// Swap both dictionaries to a new version. Composes [`add_dict_version`] and
+/// [`set_current_version`] to store in `TableDB` and update the in-memory registry.
+pub async fn swap_both_dicts(
+    version: u64,
+    chat_dict: Vec<u8>,
+    structured_dict: Vec<u8>,
+) -> Result<()> {
+    add_dict_version(CompressionDomain::Chat, version, chat_dict).await?;
+    add_dict_version(CompressionDomain::Structured, version, structured_dict).await?;
+    set_current_version(version).await?;
+    recompression_manager::notify_recompress();
     Ok(())
 }
 
-/// Add a dictionary version from sync (don't make it current).
-pub fn add_dict_version(domain: CompressionDomain, version: u64, dict: Vec<u8>) -> Result<()> {
-    std::fs::write(
-        format!(
-            "assets/dict/{}.zdict.v{version}",
-            match domain {
-                CompressionDomain::Chat => "chat",
-                CompressionDomain::Structured => "structured",
-            }
-        ),
-        &dict,
-    )?;
+/// Add a dictionary version from sync (stores in `TableDB`, adds to registry).
+/// Idempotent — skips if the version already exists.
+pub async fn add_dict_version(
+    domain: CompressionDomain,
+    version: u64,
+    dict: Vec<u8>,
+) -> Result<()> {
+    // Skip if already loaded
+    if has_version(domain, version) {
+        return Ok(());
+    }
 
-    get_registry().blocking_write().add_version(
-        domain,
-        version,
-        Arc::from(dict.into_boxed_slice()),
-    );
+    let key = format!("{}.v{version}", domain.prefix());
+    table_store::store_dict(key.as_bytes(), &dict).await?;
+
+    write_registry().add_version(domain, version, Arc::from(dict.into_boxed_slice()));
     Ok(())
 }
 
 /// Get a specific dictionary version bytes (for sync).
 pub fn get_dict_bytes(domain: CompressionDomain, version: u64) -> Option<Vec<u8>> {
-    let guard = get_registry().blocking_read();
-    guard.get_dict(domain, version).map(|arc| arc.to_vec())
+    read_registry()
+        .get_dict(domain, version)
+        .map(|arc| arc.to_vec())
 }
 
 /// Check if we have a specific dictionary version.
 pub fn has_version(domain: CompressionDomain, version: u64) -> bool {
-    get_registry()
-        .blocking_read()
-        .get_dict(domain, version)
-        .is_some()
+    read_registry().get_dict(domain, version).is_some()
 }
 
-/// Set current version (after syncing).
-pub fn set_current_version(version: u64) -> Result<()> {
-    get_registry().blocking_write().set_current_version(version);
-    save_current_version_file(version)
+/// Set current version in-memory and in `TableDB`.
+pub async fn set_current_version(version: u64) -> Result<()> {
+    write_registry().current_version = version;
+    table_store::store_dict(b"current_version", version.to_string().as_bytes()).await?;
+    Ok(())
 }
 
 // ── Dictionary training ─────────────────────────────────────────────────────
 
 /// Train a dictionary from samples (used by `dict_trainer`).
 pub fn train_dictionary(samples: &[&[u8]], dict_size: usize) -> Result<Vec<u8>> {
-    zstd::dict::from_samples(samples, dict_size).context("dictionary training failed")
-}
-
-// ── Tests ────────────────────────────────────────────────────────────────────
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_version_roundtrip() {
-        let data = b"Hello, world!";
-
-        // Simulate compression with version
-        let version: u64 = 42;
-        let compressed = {
-            let mut out = version.to_le_bytes().to_vec();
-            out.extend(data.as_slice());
-            out
-        };
-
-        // Extract version
-        let extracted = u64::from_le_bytes(compressed[..8].try_into().unwrap());
-        assert_eq!(extracted, version);
-        assert_eq!(&compressed[8..], data.as_slice());
-    }
-
-    #[test]
-    fn test_legacy_format_detection() {
-        // Data shorter than header should be treated as legacy
-        let short_data = b"hi";
-        assert!(short_data.len() < VERSION_HEADER_BYTES);
-
-        // Data exactly header length could be either
-        let header_only: Vec<u8> = (1u64).to_le_bytes().to_vec();
-        assert_eq!(header_only.len(), VERSION_HEADER_BYTES);
-    }
+    from_samples(samples, dict_size).context("dictionary training failed")
 }

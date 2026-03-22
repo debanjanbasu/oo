@@ -1,9 +1,10 @@
 //! Platform-agnostic async utilities (sleep, timers).
 
+use anyhow::{Context, Result};
 use std::{
     future::Future,
     io::{Error as IoError, ErrorKind},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -22,9 +23,14 @@ pub async fn timeout<F: Future<Output = T>, T>(
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn timeout<F: Future<Output = T>, T>(duration: Duration, future: F) -> Result<T, IoError> {
+pub async fn timeout<F: Future<Output = T>, T>(
+    duration: Duration,
+    future: F,
+) -> Result<T, IoError> {
     let mut future = pin!(future);
-    let mut delay = pin!(js_sleep(duration.as_millis().try_into().unwrap_or(u32::MAX)));
+    let mut delay = pin!(js_sleep(
+        duration.as_millis().try_into().unwrap_or(u32::MAX)
+    ));
 
     std::future::poll_fn(|cx| {
         if let Poll::Ready(result) = future.as_mut().poll(cx) {
@@ -70,11 +76,12 @@ pub async fn sleep_ms(ms: u64) {
 #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 pub fn now_epoch_millis() -> u64 {
     #[cfg(target_arch = "wasm32")]
-    { js_sys::Date::now() as u64 }
+    {
+        js_sys::Date::now() as u64
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use std::time::{SystemTime, UNIX_EPOCH};
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -86,11 +93,12 @@ pub fn now_epoch_millis() -> u64 {
 #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 pub fn now_epoch_secs() -> u64 {
     #[cfg(target_arch = "wasm32")]
-    { (js_sys::Date::now() / 1000.0) as u64 }
+    {
+        (js_sys::Date::now() / 1000.0) as u64
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use std::time::{SystemTime, UNIX_EPOCH};
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -100,6 +108,24 @@ pub fn now_epoch_secs() -> u64 {
 
 pub const fn is_true(s: &str) -> bool {
     s.eq_ignore_ascii_case("true")
+}
+
+/// Spawns a CPU-intensive task on a background thread (native) or runs it immediately (WASM).
+pub async fn spawn_thread_if_possible<F, R>(f: F) -> Result<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        tokio::task::spawn_blocking(f)
+            .await
+            .context("spawn_cpu task panicked or was cancelled")
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok(f())
+    }
 }
 
 #[cfg(target_os = "windows")]

@@ -1,18 +1,24 @@
 //! Sample collection for dictionary training.
 //!
-//! Collects patterns from user data using an LRU cache to limit memory usage.
-//! Patterns are periodically flushed to the training queue for persistence.
+//! Collects chat and structured patterns from user data using an LRU cache
+//! to limit memory usage. Patterns are periodically flushed to the training
+//! queue for persistence. When patterns are persisted, the trainer is notified
+//! via [`dict_trainer::TRAIN_NOTIFY`] to wake reactively.
 
-use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
-use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+    num::NonZeroUsize,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex, MutexGuard,
+    },
+};
 
 use anyhow::Result;
+use std::collections::HashMap;
 
-use super::pattern_extractor::ChatPattern;
+use super::pattern_extractor::{ChatPattern, StructuredPattern};
 
 /// Maximum entries in each LRU cache.
 const LRU_CAPACITY: NonZeroUsize = match NonZeroUsize::new(10_000) {
@@ -29,9 +35,10 @@ static COLLECTOR: Mutex<Option<SampleCollector>> = Mutex::new(None);
 /// Pending sample count for automatic flush trigger.
 static PENDING_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// Sample collector with LRU cache for chat patterns.
+/// Sample collector with LRU cache for chat and structured patterns.
 pub struct SampleCollector {
     chat_cache: LruCache<PatternHash, ChatPattern>,
+    structured_cache: LruCache<PatternHash, StructuredPattern>,
 }
 
 /// Hash wrapper for pattern deduplication.
@@ -45,6 +52,17 @@ impl PatternHash {
         words.sort();
         for w in words {
             w.hash(&mut hasher);
+        }
+        Self(hasher.finish())
+    }
+
+    fn from_structured(pattern: &StructuredPattern) -> Self {
+        let mut hasher = DefaultHasher::new();
+        pattern.template.hash(&mut hasher);
+        let mut keys = pattern.keys.clone();
+        keys.sort();
+        for k in &keys {
+            k.hash(&mut hasher);
         }
         Self(hasher.finish())
     }
@@ -67,11 +85,11 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
     }
 
     fn push(&mut self, key: K, value: V) {
-        if self.entries.len() >= self.capacity.get() {
-            if let Some(old_key) = self.order.first().cloned() {
-                self.entries.remove(&old_key);
-                self.order.remove(0);
-            }
+        if self.entries.len() >= self.capacity.get()
+            && let Some(old_key) = self.order.first().cloned()
+        {
+            self.entries.remove(&old_key);
+            self.order.remove(0);
         }
         if !self.entries.contains_key(&key) {
             self.order.push(key.clone());
@@ -93,6 +111,7 @@ impl SampleCollector {
     fn new() -> Self {
         Self {
             chat_cache: LruCache::new(LRU_CAPACITY),
+            structured_cache: LruCache::new(LRU_CAPACITY),
         }
     }
 
@@ -102,12 +121,23 @@ impl SampleCollector {
         PENDING_COUNT.fetch_add(1, Ordering::Relaxed);
     }
 
+    fn collect_structured(&mut self, pattern: StructuredPattern) {
+        let hash = PatternHash::from_structured(&pattern);
+        self.structured_cache.push(hash, pattern);
+        PENDING_COUNT.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn drain_chat(&self) -> Vec<ChatPattern> {
         self.chat_cache.iter().cloned().collect()
     }
 
+    fn drain_structured(&self) -> Vec<StructuredPattern> {
+        self.structured_cache.iter().cloned().collect()
+    }
+
     fn clear(&mut self) {
         self.chat_cache.clear();
+        self.structured_cache.clear();
         PENDING_COUNT.store(0, Ordering::Relaxed);
     }
 
@@ -118,7 +148,7 @@ impl SampleCollector {
 }
 
 /// Acquire the global collector lock, returning an error on poison.
-fn lock_collector() -> Result<std::sync::MutexGuard<'static, Option<SampleCollector>>> {
+fn lock_collector() -> Result<MutexGuard<'static, Option<SampleCollector>>> {
     COLLECTOR
         .lock()
         .map_err(|_| anyhow::anyhow!("sample collector lock poisoned"))
@@ -130,34 +160,62 @@ pub fn init() -> Result<()> {
     Ok(())
 }
 
-/// Collect a chat pattern.
+/// Collect a chat pattern. Triggers auto-flush at threshold.
 pub fn collect_chat(pattern: ChatPattern) -> Result<()> {
     let mut guard = lock_collector()?;
     if let Some(collector) = guard.as_mut() {
         collector.collect_chat(pattern);
-
         if collector.pending_count() >= FLUSH_THRESHOLD {
             drop(guard);
-            if let Err(e) = flush() {
-                dioxus::logger::tracing::warn!("failed to flush samples: {:?}", e);
-            }
+            dioxus::prelude::spawn(async {
+                if let Err(e) = flush().await {
+                    dioxus::logger::tracing::warn!("failed to flush samples: {:?}", e);
+                }
+            });
         }
     }
     Ok(())
 }
 
-/// Flush all collected samples to the training queue.
-pub fn flush() -> Result<()> {
+/// Collect a structured pattern. Triggers auto-flush at threshold.
+pub fn collect_structured(pattern: StructuredPattern) -> Result<()> {
+    let mut guard = lock_collector()?;
+    if let Some(collector) = guard.as_mut() {
+        collector.collect_structured(pattern);
+        if collector.pending_count() >= FLUSH_THRESHOLD {
+            drop(guard);
+            dioxus::prelude::spawn(async {
+                if let Err(e) = flush().await {
+                    dioxus::logger::tracing::warn!("failed to flush samples: {:?}", e);
+                }
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Flush all collected samples to the training queue and notify the trainer.
+pub async fn flush() -> Result<()> {
     let (chat, structured) = {
         let mut guard = lock_collector()?;
         if let Some(collector) = guard.as_mut() {
             let chat = collector.drain_chat();
+            let structured = collector.drain_structured();
             collector.clear();
-            (chat, Vec::new())
+            (chat, structured)
         } else {
             return Ok(());
         }
     };
 
-    super::training_queue::persist_samples(&chat, &structured)
+    if chat.is_empty() && structured.is_empty() {
+        return Ok(());
+    }
+
+    super::training_queue::persist_samples(&chat, &structured).await?;
+
+    // Notify trainer that new samples are available
+    super::dict_trainer::TRAIN_NOTIFY.notify_one();
+
+    Ok(())
 }

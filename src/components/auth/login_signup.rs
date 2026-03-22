@@ -1,6 +1,7 @@
 //! Login and signup page. Uses a reactive auto-login pattern: credential
 //! validation triggers automatically whenever the username/password signals change.
 
+use std::borrow::Cow;
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     helpers::{
@@ -19,7 +20,7 @@ enum AuthStatus {
     /// Password did not match (keypair decryption failed).
     Incorrect,
     /// Unexpected error during authentication.
-    Error(String),
+    Error(Cow<'static, str>),
 }
 
 /// Combined login / signup form.
@@ -65,10 +66,10 @@ pub fn LoginSignup() -> Element {
                     status.set(Some(AuthStatus::Incorrect));
                 }
                 Ok((CredentialCheck::Success, None)) => {
-                    status.set(Some(AuthStatus::Error("internal auth state".to_string())));
+                    status.set(Some(AuthStatus::Error("internal auth state".into())));
                 }
                 Err(err) => {
-                    status.set(Some(AuthStatus::Error(err.to_string())));
+                    status.set(Some(AuthStatus::Error(err.to_string().into())));
                 }
             }
         });

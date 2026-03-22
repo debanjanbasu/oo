@@ -18,6 +18,16 @@
 
 use crate::helpers::async_utils::is_true;
 
+#[cfg(target_os = "windows")]
+use crate::helpers::async_utils::block_on_winrt;
+#[cfg(target_os = "windows")]
+use windows::{
+    Security::Credentials::UI::{
+        UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
+    },
+    core::HSTRING,
+};
+
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
 // ---------------------------------------------------------------------------
@@ -45,13 +55,7 @@ extern "Kotlin" {
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "windows")]
 mod windows_impl {
-    use crate::helpers::async_utils::block_on_winrt;
-    use windows::{
-        Security::Credentials::UI::{
-            UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
-        },
-        core::HSTRING,
-    };
+    use super::*;
 
     pub struct BiometricPlugin;
     impl BiometricPlugin {

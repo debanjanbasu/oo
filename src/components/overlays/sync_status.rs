@@ -52,9 +52,9 @@ pub fn SyncStatusModal() -> Element {
                                         p { class: "text-sm text-base-content/60",
                                             "{format_time(op.created_at)}"
                                         }
-                                        if let Some(ref err) = op.last_error {
+                                        if !op.last_error.is_empty() {
                                             p { class: "text-sm text-error mt-1",
-                                                "Error: {err}"
+                                                "Error: {&op.last_error}"
                                             }
                                         }
                                     }
@@ -108,6 +108,7 @@ const fn op_type_name(op_type: OpType) -> &'static str {
         OpType::Totp => "TOTP",
         OpType::Pointers => "Pointers",
         OpType::Chat => "Chat",
+        OpType::ChatContacts => "Contacts",
     }
 }
 

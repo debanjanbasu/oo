@@ -23,31 +23,43 @@ pub enum OpType {
     Totp,
     Pointers,
     Chat,
+    ChatContacts,
 }
+
+use veilid_core::bytes::Bytes;
 
 #[derive(Debug, Clone)]
 pub struct PendingOperation {
     pub id: u64,
     pub username: String,
     pub op_type: OpType,
-    pub payload: Vec<u8>,
+    pub payload: Bytes,
     pub created_at: i64,
-    pub retry_count: u8,
-    pub last_error: Option<String>,
+    pub sequence_number: u64,
+    pub attempts: u32,
+    pub last_error: String,
+    pub scheduled_at: u64,
 }
 
 impl PendingOperation {
-    pub fn new(username: &str, op_type: OpType, payload: Vec<u8>) -> Self {
+    pub fn new(
+        username: &str,
+        op_type: OpType,
+        payload: impl Into<Bytes>,
+        sequence_number: u64,
+    ) -> Self {
         let millis = now_epoch_millis();
         Self {
             id: millis,
             username: username.to_string(),
             op_type,
-            payload,
+            payload: payload.into(),
             #[allow(clippy::cast_possible_wrap)]
             created_at: millis as i64,
-            retry_count: 0,
-            last_error: None,
+            sequence_number,
+            attempts: 0,
+            last_error: String::new(),
+            scheduled_at: 0,
         }
     }
 
@@ -58,10 +70,10 @@ impl PendingOperation {
             root.op_type().set(self.op_type.into());
             root.payload().set_slice(&self.payload);
             root.created_at().set(self.created_at);
-            root.retry_count().set(self.retry_count);
-            if let Some(ref err) = self.last_error {
-                root.last_error().set_str(err);
-            }
+            root.sequence_number().set(self.sequence_number);
+            root.attempts().set(self.attempts);
+            root.last_error().set_str(&self.last_error);
+            root.scheduled_at().set(self.scheduled_at);
         })
     }
 
@@ -71,21 +83,16 @@ impl PendingOperation {
                 root.op_type()
                     .map_err(|_| anyhow!("Invalid OpType value"))?,
             );
-            let last_error = root
-                .last_error()
-                .get()
-                .as_str()
-                .ok()
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
             Ok(Self {
                 id: root.id(),
                 username: root.username().get().as_str()?.to_string(),
                 op_type,
-                payload: root.payload().get().as_slice().to_vec(),
+                payload: Bytes::copy_from_slice(root.payload().get().as_slice()),
                 created_at: root.created_at(),
-                retry_count: root.retry_count(),
-                last_error,
+                sequence_number: root.sequence_number(),
+                attempts: root.attempts(),
+                last_error: root.last_error().get().as_str()?.to_string(),
+                scheduled_at: root.scheduled_at(),
             })
         })
     }
@@ -101,6 +108,7 @@ impl From<OpType> for pending_operation_capnp::OpType {
             OpType::Totp => Self::Totp,
             OpType::Pointers => Self::Pointers,
             OpType::Chat => Self::Chat,
+            OpType::ChatContacts => Self::ChatContacts,
         }
     }
 }
@@ -115,6 +123,7 @@ impl From<pending_operation_capnp::OpType> for OpType {
             pending_operation_capnp::OpType::Totp => Self::Totp,
             pending_operation_capnp::OpType::Pointers => Self::Pointers,
             pending_operation_capnp::OpType::Chat => Self::Chat,
+            pending_operation_capnp::OpType::ChatContacts => Self::ChatContacts,
         }
     }
 }

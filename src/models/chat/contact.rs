@@ -3,15 +3,14 @@
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
-        automerge::{from_automerge, reconcile_to_automerge},
         capnp::{pack, unpack},
+        sync::store_trait::{impl_dht_syncable, DhtSyncableChild, Mergeable},
     },
-    models::generated::chat_capnp,
-    veilid::{sync_manager, table_store},
+    models::{generated::chat_capnp, pending_operation::OpType, sync::SyncPointers},
+    veilid::compression::CompressionDomain,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 /// Subkey within contacts child record for the contact list.
 pub const CONTACTS_SUBKEY: u32 = 0;
@@ -19,28 +18,29 @@ pub const CONTACTS_SUBKEY: u32 = 0;
 /// Expected subkeys for the contacts child DHT record.
 pub const CONTACTS_EXPECTED_SUBKEYS: u16 = 1;
 
-/// Contact status in the chat system.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
 pub enum ContactStatus {
     Pending,
     Active,
     Blocked,
 }
 
-impl ContactStatus {
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Active => "active",
-            Self::Blocked => "blocked",
+impl From<chat_capnp::ContactStatus> for ContactStatus {
+    fn from(s: chat_capnp::ContactStatus) -> Self {
+        match s {
+            chat_capnp::ContactStatus::Active => Self::Active,
+            chat_capnp::ContactStatus::Blocked => Self::Blocked,
+            chat_capnp::ContactStatus::Pending => Self::Pending,
         }
     }
+}
 
-    pub fn from_str(s: &str) -> Self {
+impl From<ContactStatus> for chat_capnp::ContactStatus {
+    fn from(s: ContactStatus) -> Self {
         match s {
-            "active" => Self::Active,
-            "blocked" => Self::Blocked,
-            "pending" | _ => Self::Pending,
+            ContactStatus::Active => Self::Active,
+            ContactStatus::Blocked => Self::Blocked,
+            ContactStatus::Pending => Self::Pending,
         }
     }
 }
@@ -53,7 +53,7 @@ pub struct ChatContact {
     pub dht_key: String,
     pub display_name: String,
     pub conversation_record_key: String,
-    pub status: String,
+    pub status: ContactStatus,
     pub added_at: u64,
 }
 
@@ -65,7 +65,7 @@ impl ChatContact {
             dht_key: dht_key.to_string(),
             display_name: display_name.to_string(),
             conversation_record_key: String::new(),
-            status: ContactStatus::Pending.as_str().to_string(),
+            status: ContactStatus::Pending,
             added_at: now_epoch_millis(),
         }
     }
@@ -84,21 +84,13 @@ impl ContactList {
         self.contacts.push(contact);
     }
 
-    pub fn remove_contact(&mut self, id: &str) -> bool {
-        let initial_len = self.contacts.len();
-        self.contacts.retain(|c| c.id != id);
-        let removed = self.contacts.len() < initial_len;
-        if removed {
-            self.last_updated = now_epoch_millis();
-        }
-        removed
-    }
-
     pub fn find_by_username(&self, username: &str) -> Option<&ChatContact> {
         self.contacts.iter().find(|c| c.username == username)
     }
+}
 
-    pub fn merge(&mut self, remote: &Self) -> bool {
+impl Mergeable for ContactList {
+    fn merge(&mut self, remote: &Self) -> bool {
         if remote.contacts.is_empty() {
             return false;
         }
@@ -115,77 +107,42 @@ impl ContactList {
             }
         }
         if changed {
-            self.contacts.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+            self.contacts.sort_by_key(|c| c.added_at);
             self.last_updated = now_epoch_millis();
         }
         changed
     }
 }
 
-// ── Local storage (Table Store) ────────────────────────────────────────────
+impl DhtSyncableChild for ContactList {
+    const FEATURE_ID: &'static str = "contacts";
+    const CHILD_SUBKEYS: u16 = CONTACTS_EXPECTED_SUBKEYS;
 
-const CONTACTS_TABLE: &str = "oo_chat_contacts";
-const CONTACTS_TABLE_COLS: u32 = 1;
-const CONTACTS_COL: u32 = 0;
-
-impl ContactList {
-    pub async fn load(username: &str) -> Result<Self> {
-        let Some(bytes) = table_store::load_opt(
-            CONTACTS_TABLE,
-            CONTACTS_TABLE_COLS,
-            CONTACTS_COL,
-            username.as_bytes(),
-        )
-        .await?
-        else {
-            return Ok(Self::default());
-        };
-        unpack_contact_list(&bytes)
+    fn child_pointer(pointers: &SyncPointers) -> Option<&crate::models::sync::ChildPointer> {
+        pointers.contacts.as_ref()
     }
 
-    pub async fn save(&self, username: &str) -> Result<()> {
-        let buf = pack_contact_list(self)?;
-        table_store::store(
-            CONTACTS_TABLE,
-            CONTACTS_TABLE_COLS,
-            CONTACTS_COL,
-            username.as_bytes(),
-            &buf,
-        )
-        .await
+    fn set_child_pointer(pointers: &mut SyncPointers, cp: crate::models::sync::ChildPointer) {
+        pointers.contacts = Some(cp);
     }
 }
 
-// ── DHT Sync (CRDT-based) ───────────────────────────────────────────────
+// ── DhtSyncable via macro ───────────────────────────────────────────────
 
-impl ContactList {
-    pub async fn sync_to_dht(
-        &self,
-        contacts_key: RecordKey,
-        keypair: KeyPair,
-        secret: &SharedSecret,
-    ) -> Result<()> {
-        let existing =
-            sync_manager::read_subkey(contacts_key.clone(), CONTACTS_SUBKEY, secret)
-                .await
-                .ok();
-        let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-        sync_manager::write_subkey(contacts_key, Some(keypair), CONTACTS_SUBKEY, &bytes, secret)
-            .await
-    }
-
-    pub async fn load_from_dht(
-        contacts_key: RecordKey,
-        secret: &SharedSecret,
-    ) -> Result<Self> {
-        let bytes = sync_manager::read_subkey(contacts_key, CONTACTS_SUBKEY, secret).await?;
-        from_automerge(&bytes)
-    }
-}
+impl_dht_syncable!(ContactList {
+    table: "oo_chat_contacts",
+    cols: 1,
+    col: 0,
+    subkey: CONTACTS_SUBKEY,
+    domain: CompressionDomain::Chat,
+    op_type: OpType::ChatContacts,
+    pack: pack_contact_list,
+    unpack: unpack_contact_list,
+});
 
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────
 
-pub fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
+fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
     pack::<chat_capnp::ChatContactList>(|mut root| {
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
@@ -199,19 +156,16 @@ pub fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
             entry.username().set_str(&contact.username);
             entry.dht_key().set_str(&contact.dht_key);
             entry.display_name().set_str(&contact.display_name);
-            entry.conversation_record_key()
+            entry
+                .conversation_record_key()
                 .set_str(&contact.conversation_record_key);
-            entry.status().set(match contact.status.as_str() {
-                "active" => chat_capnp::ContactStatus::Active,
-                "blocked" => chat_capnp::ContactStatus::Blocked,
-                _ => chat_capnp::ContactStatus::Pending,
-            });
+            entry.status().set(contact.status.into());
             entry.added_at().set(contact.added_at);
         }
     })
 }
 
-pub fn unpack_contact_list(bytes: &[u8]) -> Result<ContactList> {
+fn unpack_contact_list(bytes: &[u8]) -> Result<ContactList> {
     unpack::<chat_capnp::ChatContactList, _>(bytes, |root| {
         let contacts_capnp = root.contacts().get();
         let mut contacts = Vec::with_capacity(contacts_capnp.len() as usize);
@@ -223,11 +177,7 @@ pub fn unpack_contact_list(bytes: &[u8]) -> Result<ContactList> {
                 dht_key: c.dht_key().get().as_str()?.to_string(),
                 display_name: c.display_name().get().as_str()?.to_string(),
                 conversation_record_key: c.conversation_record_key().get().as_str()?.to_string(),
-status: match c.status()? {
-	chat_capnp::ContactStatus::Active => "active".to_string(),
-	chat_capnp::ContactStatus::Blocked => "blocked".to_string(),
-	_ => "pending".to_string(),
-},
+                status: c.status()?.into(),
                 added_at: c.added_at(),
             });
         }

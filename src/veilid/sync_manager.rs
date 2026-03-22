@@ -11,7 +11,7 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     helpers::async_utils::timeout,
-    veilid::dht_store,
+    veilid::{compression::CompressionDomain, dht_store},
 };
 
 /// Default timeout for DHT operations (30 seconds).
@@ -31,6 +31,8 @@ where
 }
 
 /// Opens a DHT record with custom timeout, runs `f`, then always closes it.
+///
+/// The record is guaranteed to be closed even if `f` returns an error or times out.
 pub async fn with_record_timeout<F, Fut, T>(
     key: RecordKey,
     keypair: Option<KeyPair>,
@@ -43,16 +45,14 @@ where
 {
     let _ = dht_store::open_record(key.clone(), keypair).await?;
 
+    // Ensure close happens regardless of outcome
     let result = timeout(duration, f(key.clone())).await;
 
     if let Err(e) = dht_store::close_record(key).await {
         warn!("failed to close DHT record: {:?}", e);
     }
 
-    match result {
-        Ok(inner) => inner,
-        Err(e) => Err(e.into()),
-    }
+    result.map_err(anyhow::Error::from)?
 }
 
 /// Writes data to a subkey with automatic record management.
@@ -62,8 +62,9 @@ pub async fn write_subkey(
     subkey: u32,
     data: &[u8],
     secret: &SharedSecret,
+    domain: CompressionDomain,
 ) -> Result<()> {
-    with_record(key, keypair, |k| async move { dht_store::store(k, subkey, data, secret).await }).await
+    with_record(key, keypair, |k| async move { dht_store::store(k, subkey, data, secret, domain).await }).await
 }
 
 /// Reads data from a subkey with automatic record management.
@@ -71,9 +72,10 @@ pub async fn read_subkey(
     key: RecordKey,
     subkey: u32,
     secret: &SharedSecret,
+    domain: CompressionDomain,
 ) -> Result<Vec<u8>> {
     with_record(key, None, |k| async move {
-        dht_store::load_opt(k, subkey, secret, true)
+        dht_store::load_opt(k, subkey, secret, true, domain)
             .await?
             .context("Subkey not found on DHT")
     })

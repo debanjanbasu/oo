@@ -1,17 +1,18 @@
 //! Chat message models and DHT sync utilities.
 
+use std::collections::HashSet;
+
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
-        automerge::{from_automerge, reconcile_to_automerge},
         capnp::{pack, unpack},
+        sync::store_trait::{impl_dht_syncable, Mergeable},
     },
-    models::generated::chat_capnp,
-    veilid::{sync_manager, table_store},
+    models::{generated::chat_capnp, pending_operation::OpType},
+    veilid::compression::CompressionDomain,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 /// Subkey within conversation record for local messages.
 pub const SUBKEY_LOCAL_MESSAGES: u32 = 1;
@@ -22,13 +23,37 @@ pub const SUBKEY_REMOTE_POINTER: u32 = 2;
 /// Expected subkeys for a conversation DHT record.
 pub const CONVERSATION_EXPECTED_SUBKEYS: u16 = 4;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
+pub enum MessageType {
+    Text,
+    System,
+}
+
+impl From<chat_capnp::MessageType> for MessageType {
+    fn from(s: chat_capnp::MessageType) -> Self {
+        match s {
+            chat_capnp::MessageType::Text => Self::Text,
+            chat_capnp::MessageType::System => Self::System,
+        }
+    }
+}
+
+impl From<MessageType> for chat_capnp::MessageType {
+    fn from(s: MessageType) -> Self {
+        match s {
+            MessageType::Text => Self::Text,
+            MessageType::System => Self::System,
+        }
+    }
+}
+
 /// A single chat message.
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct ChatMessage {
     pub id: String,
     pub sender_username: String,
     pub content: String,
-    pub message_type: String,
+    pub message_type: MessageType,
     pub timestamp: u64,
     pub delivered: bool,
     /// Timestamp when the message was read by the recipient (0 = not read).
@@ -41,45 +66,20 @@ impl ChatMessage {
             id: generate_id(),
             sender_username: sender.to_string(),
             content: content.to_string(),
-            message_type: "text".to_string(),
+            message_type: MessageType::Text,
             timestamp: now_epoch_millis(),
             delivered: false,
             read_at: 0,
         };
 
         // Extract pattern for dictionary training
-        let pattern = crate::veilid::pattern_extractor::extract_chat_pattern(
-            sender,
-            content,
-            "text",
-        );
+        let pattern =
+            crate::veilid::pattern_extractor::extract_chat_pattern(sender, content, "text");
         if let Err(e) = crate::veilid::sample_collector::collect_chat(pattern) {
             dioxus::logger::tracing::warn!("failed to collect chat pattern: {:?}", e);
         }
 
         msg
-    }
-
-    pub fn new_system(content: &str) -> Self {
-        Self {
-            id: generate_id(),
-            sender_username: "system".to_string(),
-            content: content.to_string(),
-            message_type: "system".to_string(),
-            timestamp: now_epoch_millis(),
-            delivered: true,
-            read_at: now_epoch_millis(),
-        }
-    }
-
-    /// Mark message as read now.
-    pub fn mark_read(&mut self) {
-        self.read_at = now_epoch_millis();
-    }
-
-    /// Returns true if this message has been read.
-    pub const fn is_read(&self) -> bool {
-        self.read_at > 0
     }
 }
 
@@ -95,14 +95,15 @@ impl ChatMessageList {
         self.last_updated = message.timestamp;
         self.messages.push(message);
     }
+}
 
-    pub fn merge(&mut self, remote: &Self) -> bool {
+impl Mergeable for ChatMessageList {
+    fn merge(&mut self, remote: &Self) -> bool {
         if remote.messages.is_empty() {
             return false;
         }
         let mut changed = false;
-        let existing_ids: std::collections::HashSet<String> =
-            self.messages.iter().map(|m| m.id.clone()).collect();
+        let existing_ids: HashSet<String> = self.messages.iter().map(|m| m.id.clone()).collect();
         for msg in &remote.messages {
             if !existing_ids.contains(&msg.id) {
                 self.messages.push(msg.clone());
@@ -111,82 +112,24 @@ impl ChatMessageList {
         }
         if changed {
             self.messages.sort_by_key(|m| m.timestamp);
-            self.last_updated = self
-                .messages
-                .last()
-                .map_or(0, |m| m.timestamp);
+            self.last_updated = self.messages.last().map_or(0, |m| m.timestamp);
         }
         changed
     }
 }
 
-// ── Local storage (Table Store) ────────────────────────────────────────────
+// ── DhtSyncable via macro ───────────────────────────────────────────────
 
-const CHAT_MESSAGES_TABLE: &str = "oo_chat_msgs";
-const CHAT_MESSAGES_TABLE_COLS: u32 = 1;
-const CHAT_MESSAGES_COL: u32 = 0;
-
-impl ChatMessageList {
-    pub async fn load_local(conversation_key: &str) -> Result<Self> {
-        let Some(bytes) = table_store::load_opt(
-            CHAT_MESSAGES_TABLE,
-            CHAT_MESSAGES_TABLE_COLS,
-            CHAT_MESSAGES_COL,
-            conversation_key.as_bytes(),
-        )
-        .await?
-        else {
-            return Ok(Self::default());
-        };
-        unpack_message_list(&bytes)
-    }
-
-    pub async fn save_local(&self, conversation_key: &str) -> Result<()> {
-        let buf = pack_message_list(self)?;
-        table_store::store(
-            CHAT_MESSAGES_TABLE,
-            CHAT_MESSAGES_TABLE_COLS,
-            CHAT_MESSAGES_COL,
-            conversation_key.as_bytes(),
-            &buf,
-        )
-        .await
-    }
-}
-
-// ── DHT Sync (CRDT-based) ───────────────────────────────────────────────
-
-impl ChatMessageList {
-    pub async fn sync_to_dht(
-        &self,
-        conversation_key: RecordKey,
-        keypair: KeyPair,
-        secret: &SharedSecret,
-    ) -> Result<()> {
-        let existing =
-            sync_manager::read_subkey(conversation_key.clone(), SUBKEY_LOCAL_MESSAGES, secret)
-                .await
-                .ok();
-        let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-        sync_manager::write_subkey(
-            conversation_key,
-            Some(keypair),
-            SUBKEY_LOCAL_MESSAGES,
-            &bytes,
-            secret,
-        )
-        .await
-    }
-
-    pub async fn load_from_dht(
-        conversation_key: RecordKey,
-        secret: &SharedSecret,
-    ) -> Result<Self> {
-        let bytes =
-            sync_manager::read_subkey(conversation_key, SUBKEY_LOCAL_MESSAGES, secret).await?;
-        from_automerge(&bytes)
-    }
-}
+impl_dht_syncable!(ChatMessageList {
+    table: "oo_chat_msgs",
+    cols: 1,
+    col: 0,
+    subkey: SUBKEY_LOCAL_MESSAGES,
+    domain: CompressionDomain::Chat,
+    op_type: OpType::Chat,
+    pack: pack_message_list,
+    unpack: unpack_message_list,
+});
 
 // ── ID generation ────────────────────────────────────────────────────────
 
@@ -200,7 +143,7 @@ fn generate_id() -> String {
 
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────
 
-pub fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
+fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
     pack::<chat_capnp::ChatMessageList>(|mut root| {
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
@@ -213,35 +156,28 @@ pub fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
             entry.id().set_str(&msg.id);
             entry.sender_username().set_str(&msg.sender_username);
             entry.content().set_str(&msg.content);
-            entry.message_type().set(if msg.message_type == "system" {
-                chat_capnp::MessageType::System
-            } else {
-                chat_capnp::MessageType::Text
-            });
+            entry.message_type().set(msg.message_type.into());
             entry.timestamp().set(msg.timestamp);
             entry.delivered().set(msg.delivered);
         }
     })
 }
 
-pub fn unpack_message_list(bytes: &[u8]) -> Result<ChatMessageList> {
+fn unpack_message_list(bytes: &[u8]) -> Result<ChatMessageList> {
     unpack::<chat_capnp::ChatMessageList, _>(bytes, |root| {
         let msgs = root.messages().get();
         let mut messages = Vec::with_capacity(msgs.len() as usize);
         for i in 0..msgs.len() {
             let msg = msgs.at(i);
-        messages.push(ChatMessage {
-            id: msg.id().get().as_str()?.to_string(),
-            sender_username: msg.sender_username().get().as_str()?.to_string(),
-            content: msg.content().get().as_str()?.to_string(),
-message_type: match msg.message_type()? {
-	chat_capnp::MessageType::System => "system".to_string(),
-	_ => "text".to_string(),
-},
-            timestamp: msg.timestamp(),
-            delivered: msg.delivered(),
-            read_at: 0, // Not stored in Cap'n Proto, will be set by recipient
-        });
+            messages.push(ChatMessage {
+                id: msg.id().get().as_str()?.to_string(),
+                sender_username: msg.sender_username().get().as_str()?.to_string(),
+                content: msg.content().get().as_str()?.to_string(),
+                message_type: msg.message_type()?.into(),
+                timestamp: msg.timestamp(),
+                delivered: msg.delivered(),
+                read_at: 0, // Not stored in Cap'n Proto, will be set by recipient
+            });
         }
         Ok(ChatMessageList {
             messages,
