@@ -1,0 +1,109 @@
+//! Chat helper utilities.
+
+use std::str::FromStr;
+
+use anyhow::Result;
+use dioxus::prelude::ReadableExt;
+use veilid_core::RecordKey;
+
+use crate::{
+    helpers::sync::store_trait::DhtSyncable,
+    models::{
+        chat::{
+            contact::{ChatContact, ContactList, ContactStatus},
+            conversation::{ConversationEntry, ConversationIndex, ConversationType},
+        },
+        user,
+    },
+    veilid::dht_sync,
+    USER,
+};
+
+/// Adds a contact from a `"username|dht_key"` input string.
+/// Creates a conversation DHT record, adds the contact to the local list,
+/// and enqueues sync operations.
+pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
+    let parts: Vec<&str> = input.splitn(2, '|').collect();
+    if parts.len() != 2 {
+        return Err("Invalid format. Expected: username|dht_key".to_string());
+    }
+    let username = parts[0].trim();
+    let dht_key_str = parts[1].trim();
+
+    if username.is_empty() || dht_key_str.is_empty() {
+        return Err("Username and DHT key are required".to_string());
+    }
+
+    // Get current user context
+    let (current_username, keypair, my_dht_key_str) = {
+        let guard = USER.read();
+        let user = guard.as_ref().ok_or_else(|| "Not logged in".to_string())?;
+        (
+            user.username().to_string(),
+            user.keypair.clone(),
+            user.dht_key().to_string(),
+        )
+    };
+
+    let mut contact_list = ContactList::load_local(current_username.as_bytes())
+        .await
+        .map_err(|e| format!("Failed to load contacts: {e}"))?;
+
+    // Check if contact already exists
+    if contact_list.find_by_username(username).is_some() {
+        return Err("Contact already exists".to_string());
+    }
+
+    // Create conversation record on DHT if we have a keypair
+    let mut conversation_key = String::new();
+    if let Some(ref kp) = keypair
+        && !my_dht_key_str.is_empty()
+        && let Ok(my_dht_key) = RecordKey::from_str(&my_dht_key_str)
+        && let Some(secret) = user::dht_secret_for_username(&current_username).await
+    {
+        // Create the conversation DFLT(4) record
+        match dht_sync::create_conversation_record(username, &secret).await {
+            Ok(conv_key) => {
+                conversation_key = conv_key.to_string();
+
+                // Write remote pointer
+                let _ = dht_sync::write_remote_pointer(conv_key.clone(), dht_key_str.to_string(), &secret).await;
+
+                // Add conversation to our conversations child record
+                if let Ok(conv_child_key) =
+                    dht_sync::resolve_child_key_for::<ConversationIndex>(my_dht_key, &secret, kp).await
+                {
+                    let mut conv_index = ConversationIndex::load_local(current_username.as_bytes())
+                        .await
+                        .unwrap_or_default();
+
+                    let entry = ConversationEntry::new(
+                        &conversation_key, username, username, ConversationType::Direct,
+                    );
+                    conv_index.add_entry(entry);
+
+                    let _ = conv_index.save_local(current_username.as_bytes()).await;
+                    let _ = conv_index.sync_to_dht(conv_child_key, kp.clone(), &secret).await;
+                }
+            }
+            Err(e) => {
+                dioxus::logger::tracing::warn!("Failed to create conversation record: {e}");
+            }
+        }
+    }
+
+    // Create contact with conversation key
+    let mut contact = ChatContact::new(username, dht_key_str, username);
+    if !conversation_key.is_empty() {
+        contact.conversation_record_key = conversation_key;
+        contact.status = ContactStatus::Active;
+    }
+    contact_list.add_contact(contact);
+
+    contact_list
+        .save_local_then_enqueue(current_username.as_bytes(), &current_username)
+        .await
+        .map_err(|e| format!("Failed to save contact: {e}"))?;
+
+    Ok(())
+}

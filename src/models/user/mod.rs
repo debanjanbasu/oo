@@ -6,7 +6,7 @@
 
 use crate::{
     helpers::capnp::{pack, unpack},
-    models::generated::user_capnp,
+    models::{generated::user_capnp, sync::SyncPointers},
 };
 use anyhow::Result;
 use veilid_core::KeyPair;
@@ -32,7 +32,7 @@ pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_se
 pub use pairing::new_device_login;
 pub use password::{verify_pin, verify_pin_hash};
 pub use session_crypto::get_session_crypto;
-pub use sync::{dht_secret_for_username, enqueue_create_identity};
+pub use sync::dht_secret_for_username;
 
 use bytes::Bytes;
 
@@ -51,6 +51,8 @@ pub struct User {
     biometrics_enabled: bool,
     /// Decrypted Veilid keypair; `None` until the user logs in.
     pub keypair: Option<KeyPair>,
+    /// Cached pointers to child DHT records; `None` until fetched.
+    pub sync_pointers: Option<SyncPointers>,
 }
 
 impl User {
@@ -61,6 +63,10 @@ impl User {
     #[must_use]
     pub fn dht_key(&self) -> &str {
         &self.dht_key
+    }
+    #[must_use]
+    pub fn sync_pointers(&self) -> Option<&SyncPointers> {
+        self.sync_pointers.as_ref()
     }
     #[must_use]
     pub const fn terms_accepted(&self) -> bool {
@@ -105,6 +111,9 @@ impl User {
     pub const fn set_terms_accepted(&mut self, accepted: bool) {
         self.terms_accepted = accepted;
     }
+    pub fn set_sync_pointers(&mut self, pointers: SyncPointers) {
+        self.sync_pointers = Some(pointers);
+    }
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
@@ -139,6 +148,7 @@ impl User {
                 terms_accepted: root.terms_accepted(),
                 biometrics_enabled: root.biometrics_enabled(),
                 keypair: None,
+                sync_pointers: None,
             })
         })
     }

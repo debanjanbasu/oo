@@ -4,7 +4,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_secs,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, DhtSyncable, DhtSyncableChild, Mergeable},
+        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, DhtSyncableChild, Mergeable},
         totp::TotpToken,
     },
     models::{generated::totp_capnp, pending_operation::OpType, sync::SyncPointers},
@@ -142,28 +142,17 @@ impl TotpTokenList {
 
 impl Mergeable for TotpTokenList {
     fn merge(&mut self, remote: &Self) -> bool {
-        if remote.tokens.is_empty() {
-            return false;
-        }
-        let mut changed = false;
-        for remote_token in &remote.tokens {
-            if let Some(existing) = self.tokens.iter_mut().find(|t| {
-                t.issuer == remote_token.issuer && t.account_name == remote_token.account_name
-            }) {
-                if remote_token.created_at > existing.created_at {
-                    *existing = remote_token.clone();
-                    changed = true;
-                }
-            } else {
-                self.tokens.push(remote_token.clone());
-                changed = true;
-            }
-        }
-        if changed {
-            self.tokens
-                .sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
-        }
-        changed
+        merge_by_key(
+            &mut self.tokens,
+            &remote.tokens,
+            |t| (t.issuer.clone(), t.account_name.clone()),
+            |t| t.created_at,
+            |tokens| {
+                tokens.sort_by(|a, b| {
+                    (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name))
+                });
+            },
+        )
     }
 }
 

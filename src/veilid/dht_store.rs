@@ -91,7 +91,7 @@ pub async fn close_record(key: RecordKey) -> Result<()> {
 /// Writes `data` to the given subkey after compressing with zstd + dictionary and
 /// encrypting with AEAD. The record must already be open for writing.
 pub async fn store(
-    key: RecordKey,
+    key: &RecordKey,
     subkey: u32,
     data: &[u8],
     secret: &SharedSecret,
@@ -100,7 +100,7 @@ pub async fn store(
     let compressed = compression::compress(data.to_vec(), Some(domain)).await?;
     let encrypted = encrypt(&compressed, secret).await?;
     let rc = routing_context().await?;
-    rc.set_dht_value(key, subkey, encrypted, None)
+    rc.set_dht_value(key.clone(), subkey, encrypted, None)
         .await
         .context("failed to write DHT subkey")?;
     Ok(())
@@ -109,7 +109,7 @@ pub async fn store(
 /// Reads a subkey value, decrypts, and decompresses it.
 /// Returns `None` if the subkey has never been written.
 pub async fn load_opt(
-    key: RecordKey,
+    key: &RecordKey,
     subkey: u32,
     secret: &SharedSecret,
     force_refresh: bool,
@@ -117,7 +117,7 @@ pub async fn load_opt(
 ) -> Result<Option<Vec<u8>>> {
     let rc = routing_context().await?;
     let Some(value) = rc
-        .get_dht_value(key, subkey, force_refresh)
+        .get_dht_value(key.clone(), subkey, force_refresh)
         .await
         .context("failed to read DHT subkey")?
     else {
@@ -131,22 +131,22 @@ pub async fn load_opt(
 
 /// Helper for `load_opt` that fails if the subkey is missing.
 pub async fn load(
-    key: RecordKey,
+    key: &RecordKey,
     subkey: u32,
     secret: &SharedSecret,
     domain: CompressionDomain,
 ) -> Result<Vec<u8>> {
-    load_opt(key.clone(), subkey, secret, false, domain)
+    load_opt(key, subkey, secret, false, domain)
         .await?
         .ok_or_else(|| anyhow::anyhow!("subkey {subkey} not found on record {key}"))
 }
 
 /// Writes raw bytes to a subkey **without** encryption (only zstd + dictionary compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
-pub async fn store_unencrypted(key: RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
+pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
     let compressed = compression::compress(data.to_vec(), Some(CompressionDomain::Structured)).await?;
     let rc = routing_context().await?;
-    rc.set_dht_value(key, subkey, compressed.to_vec(), None)
+    rc.set_dht_value(key.clone(), subkey, compressed.to_vec(), None)
         .await
         .context("failed to write unencrypted DHT subkey")?;
     Ok(())

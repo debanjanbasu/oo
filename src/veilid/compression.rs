@@ -295,14 +295,17 @@ fn decompress_with_version_blocking(
     }
 
     // Version not found — fall back to current version
-    if version != registry.current_version {
-        if let Some(dict) = registry.get_current_dict(domain) {
-            let mut decoder = Decompressor::with_dictionary(&dict)?;
-            return decoder
-                .decompress(data, MAX_DECOMPRESSED_BYTES)
-                .map_err(|e| anyhow::anyhow!("decompression failed with current dict: {e}"));
-        }
+    if version != registry.current_version
+        && let Some(dict) = registry.get_current_dict(domain)
+    {
+        let mut decoder = Decompressor::with_dictionary(&dict)?;
+        return decoder
+            .decompress(data, MAX_DECOMPRESSED_BYTES)
+            .map_err(|e| anyhow::anyhow!("decompression failed with current dict: {e}"));
     }
+
+    // Drop registry before the final fallback
+    drop(registry);
 
     // Last resort: try plain decompression (no dictionary)
     decompress_plain_blocking(data)

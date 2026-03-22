@@ -11,7 +11,10 @@ use std::str::FromStr;
 use tokio::sync::Notify;
 use zstd::bulk::Compressor;
 
-use crate::helpers::async_utils::{now_epoch_secs, sleep_ms};
+use crate::helpers::{
+    async_utils::{now_epoch_secs, sleep_ms},
+    spawn,
+};
 use super::{
     compression::{self, train_dictionary, CompressionDomain},
     dict_sync,
@@ -44,8 +47,6 @@ const BASE_STRUCTURED_SAMPLES: &str = include_str!("../../assets/dict/samples/st
 
 /// Notification signal — set by [`sample_collector`] when new samples are persisted.
 pub static TRAIN_NOTIFY: Notify = Notify::const_new();
-
-use crate::helpers::spawn;
 
 /// Spawn the background training task.
 pub fn spawn_trainer() {

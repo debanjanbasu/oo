@@ -7,16 +7,16 @@ use std::{
     sync::{Arc, OnceLock},
 };
 use tokio::sync::{mpsc, OnceCell};
-use crate::helpers::spawn;
 use veilid_core::{
     api_startup, VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
     VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate,
-    RecordKey, ValueSubkeyRangeSet,
+    RecordKey, ValueSubkeyRangeSet, AttachmentState,
 };
 
 use crate::{
-    helpers::network::NetworkStatus as AppNetworkStatus,
+    helpers::{network::NetworkStatus as AppNetworkStatus, spawn},
     veilid::{
+        config,
         dht_watcher,
         sync_queue,
         task_orchestrator::{self, NetworkStatus as OrchestratorNetworkStatus},
@@ -28,41 +28,7 @@ static VEILID_API: OnceCell<VeilidAPI> = OnceCell::const_new();
 static UPDATE_SENDER: OnceLock<mpsc::Sender<VeilidUpdate>> = OnceLock::new();
 
 fn create_config() -> VeilidConfig {
-    #[cfg(target_arch = "wasm32")]
-    let base_dir = ".veilid".to_string();
-    #[cfg(not(target_arch = "wasm32"))]
-    let base_dir = {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        {
-            std::env::var("HOME")
-                .map(|h| format!("{}/Documents/.veilid", h))
-                .unwrap_or_else(|_| "./.veilid".to_string())
-        }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        {
-            let project_name = "com.oo";
-            #[cfg(target_os = "macos")]
-            {
-                std::env::var("APPDATA")
-                    .or_else(|_| std::env::var("XDG_DATA_HOME"))
-                    .or_else(|_| std::env::var("HOME"))
-                    .map_or_else(
-                        |_| "./.veilid".to_string(),
-                        |p| format!("{p}/Library/Application Support/{project_name}/.veilid"),
-                    )
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                std::env::var("APPDATA")
-                    .or_else(|_| std::env::var("XDG_DATA_HOME"))
-                    .or_else(|_| std::env::var("HOME"))
-                    .map_or_else(
-                        |_| "./.veilid".to_string(),
-                        |p| format!("{p}/.local/share/{project_name}/.veilid"),
-                    )
-            }
-        }
-    };
+    let base_dir = config::get_base_dir();
     VeilidConfig {
         program_name: "oo".to_string(),
         namespace: "com.oo".to_string(),
@@ -102,42 +68,41 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
                     msg.bps_down
                 );
             }
-            VeilidUpdate::Attachment(attachment) => {
-                *NETWORK_STATUS.write() = AppNetworkStatus::from_attachment(&attachment);
-
-                // Update task orchestrator system state
-                {
-                    let net_status = if attachment.state.is_attached() && attachment.public_internet_ready {
-                        OrchestratorNetworkStatus::Excellent
-                    } else if attachment.state.is_attached() {
-                        OrchestratorNetworkStatus::Poor
-                    } else {
-                        OrchestratorNetworkStatus::Offline
-                    };
-                    let orchestrator = task_orchestrator::get_task_orchestrator().await;
-                    let mut state = orchestrator.get_system_state();
-                    state.network_status = net_status;
-                    orchestrator.update_system_state(state);
-                }
-
-                if attachment.state.is_attached() && attachment.public_internet_ready {
-                    sync_queue::get_sync_queue().await.notify_enqueue();
-                }
-
-                debug!(
-                    "Veilid attachment: state={:?}, public_ready={}, local_ready={}",
-                    attachment.state, attachment.public_internet_ready, attachment.local_network_ready
-                );
+            VeilidUpdate::Attachment(attachment) => handle_attachment(*attachment).await,
+            VeilidUpdate::ValueChange(change) => {
+                trace!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
+                spawn(dht_watcher::handle_dht_change((*change).clone()));
             }
-        VeilidUpdate::ValueChange(change) => {
-            trace!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
-
-            let change = (*change).clone();
-            spawn(dht_watcher::handle_dht_change(change));
-        }
             _ => {}
         }
     }
+}
+
+async fn handle_attachment(attachment: veilid_core::VeilidStateAttachment) {
+    *NETWORK_STATUS.write() = AppNetworkStatus::from_attachment(&attachment);
+
+    // Update task orchestrator system state
+    let net_status = if attachment.state.is_attached() && attachment.public_internet_ready {
+        OrchestratorNetworkStatus::Excellent
+    } else if attachment.state.is_attached() {
+        OrchestratorNetworkStatus::Poor
+    } else {
+        OrchestratorNetworkStatus::Offline
+    };
+
+    let orchestrator = task_orchestrator::get_task_orchestrator().await;
+    let mut state = orchestrator.get_system_state();
+    state.network_status = net_status;
+    orchestrator.update_system_state(state);
+
+    if attachment.state.is_attached() && attachment.public_internet_ready {
+        sync_queue::get_sync_queue().await.notify_enqueue();
+    }
+
+    debug!(
+        "Veilid attachment: state={:?}, public_ready={}, local_ready={}",
+        attachment.state, attachment.public_internet_ready, attachment.local_network_ready
+    );
 }
 
 pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {

@@ -33,10 +33,11 @@ use crate::{
         sync_manager,
         veilid_core::get_veilid_api,
     },
+    USER,
 };
 
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::debug;
+use dioxus::{logger::tracing::debug, prelude::{ReadableExt, WritableExt}};
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 const SUBKEY_PROFILE: u32 = 0;
@@ -64,11 +65,11 @@ pub async fn create_conversation_record(
 
     let meta = ConversationMeta::new_direct(other_username);
     let meta_bytes = reconcile_to_automerge(None, &meta)?;
-    dht_store::store(key.clone(), SUBKEY_CONVERSATION_META, &meta_bytes, secret, CompressionDomain::Chat).await?;
+    dht_store::store(&key, SUBKEY_CONVERSATION_META, &meta_bytes, secret, CompressionDomain::Chat).await?;
 
     let empty_msgs = ChatMessageList::default();
     let msg_bytes = reconcile_to_automerge(None, &empty_msgs)?;
-    dht_store::store(key.clone(), SUBKEY_LOCAL_MESSAGES, &msg_bytes, secret, CompressionDomain::Chat).await?;
+    dht_store::store(&key, SUBKEY_LOCAL_MESSAGES, &msg_bytes, secret, CompressionDomain::Chat).await?;
 
     Ok(key)
 }
@@ -80,7 +81,7 @@ pub async fn write_remote_pointer(
     secret: &SharedSecret,
 ) -> Result<()> {
     dht_store::store(
-        conversation_key,
+        &conversation_key,
         SUBKEY_REMOTE_POINTER,
         remote_identity_key.as_bytes(),
         secret,
@@ -97,7 +98,7 @@ async fn update_conversation_meta(
 ) -> Result<()> {
     sync_manager::with_record(key.clone(), None, |key| async move {
         let existing = dht_store::load_opt(
-            key.clone(), SUBKEY_CONVERSATION_META, secret, false, CompressionDomain::Chat,
+            &key, SUBKEY_CONVERSATION_META, secret, false, CompressionDomain::Chat,
         ).await?;
         let mut meta: ConversationMeta = match &existing {
             Some(bytes) => from_automerge(bytes)?,
@@ -105,7 +106,7 @@ async fn update_conversation_meta(
         };
         transform(&mut meta);
         let bytes = reconcile_to_automerge(existing.as_deref(), &meta)?;
-        dht_store::store(key, SUBKEY_CONVERSATION_META, &bytes, secret, CompressionDomain::Chat).await
+        dht_store::store(&key, SUBKEY_CONVERSATION_META, &bytes, secret, CompressionDomain::Chat).await
     })
     .await
 }
@@ -182,7 +183,31 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     secret: &SharedSecret,
     keypair: &KeyPair,
 ) -> Result<RecordKey> {
-    let pointers = SyncPointers::read_from(dht_key.clone(), secret).await?;
+    // Try to get cached pointers if this is the current user
+    let (cached_pointers, is_current_user) = {
+        let guard = USER.read();
+        if let Some(user) = guard.as_ref() {
+            if user.dht_key() == dht_key.to_string() {
+                (user.sync_pointers.clone(), true)
+            } else {
+                (None, false)
+            }
+        } else {
+            (None, false)
+        }
+    };
+
+    let mut pointers = if let Some(p) = cached_pointers {
+        p
+    } else {
+        let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
+        if is_current_user {
+             if let Some(user) = USER.write().as_mut() {
+                 user.set_sync_pointers(p.clone());
+             }
+        }
+        p
+    };
     
     // Check registry first
     if let Some(record_key_str) = pointers.get_feature_record(T::FEATURE_ID)
@@ -198,10 +223,18 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     .await?;
 
     if migrated {
+        // Update local cache if we modified pointers
         let mut updated = pointers;
         T::set_child_pointer(&mut updated, new_cp.clone());
         updated.set_feature_record(T::FEATURE_ID, &new_cp.key);
+        
         updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
+
+        if is_current_user {
+             if let Some(user) = USER.write().as_mut() {
+                 user.set_sync_pointers(updated);
+             }
+        }
     }
 
     Ok(key)
@@ -241,7 +274,7 @@ async fn write_initial<T: autosurgeon::Reconcile>(
     domain: CompressionDomain,
 ) -> Result<()> {
     let bytes = reconcile_to_automerge(None, data)?;
-    dht_store::store((*key).clone(), subkey, &bytes, secret, domain).await
+    dht_store::store(key, subkey, &bytes, secret, domain).await
 }
 
 /// Pulls identity from DHT and returns merged sync data including pointers.
@@ -302,5 +335,5 @@ async fn write_keypair_blob(key: &RecordKey, user: &User) -> Result<()> {
     blob.extend_from_slice(&nonce_len.to_le_bytes());
     blob.extend_from_slice(user.nonce());
     blob.extend_from_slice(user.keypair_encrypted());
-    dht_store::store_unencrypted((*key).clone(), SUBKEY_KEYPAIR, &blob).await
+    dht_store::store_unencrypted(key, SUBKEY_KEYPAIR, &blob).await
 }

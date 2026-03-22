@@ -64,7 +64,7 @@ pub async fn write_subkey(
     secret: &SharedSecret,
     domain: CompressionDomain,
 ) -> Result<()> {
-    with_record(key, keypair, |k| async move { dht_store::store(k, subkey, data, secret, domain).await }).await
+    with_record(key, keypair, |k| async move { dht_store::store(&k, subkey, data, secret, domain).await }).await
 }
 
 /// Reads data from a subkey with automatic record management.
@@ -75,7 +75,7 @@ pub async fn read_subkey(
     domain: CompressionDomain,
 ) -> Result<Vec<u8>> {
     with_record(key, None, |k| async move {
-        dht_store::load_opt(k, subkey, secret, true, domain)
+        dht_store::load_opt(&k, subkey, secret, true, domain)
             .await?
             .context("Subkey not found on DHT")
     })

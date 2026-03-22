@@ -7,7 +7,7 @@ use crate::{
         async_utils::now_epoch_millis,
         automerge::from_automerge,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, DhtSyncableChild, Mergeable},
+        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType, sync::SyncPointers},
     veilid::{compression::CompressionDomain, sync_manager},
@@ -140,28 +140,15 @@ impl ConversationIndex {
 
 impl Mergeable for ConversationIndex {
     fn merge(&mut self, remote: &Self) -> bool {
-        if remote.conversations.is_empty() {
-            return false;
-        }
-        let mut changed = false;
-        for remote_entry in &remote.conversations {
-            if let Some(existing) = self
-                .conversations
-                .iter_mut()
-                .find(|e| e.conversation_record_key == remote_entry.conversation_record_key)
-            {
-                if remote_entry.last_message_at > existing.last_message_at {
-                    *existing = remote_entry.clone();
-                    changed = true;
-                }
-            } else {
-                self.conversations.push(remote_entry.clone());
-                changed = true;
-            }
-        }
+        let changed = merge_by_key(
+            &mut self.conversations,
+            &remote.conversations,
+            |e| e.conversation_record_key.clone(),
+            |e| e.last_message_at,
+            |conversations| conversations.sort_by_key(|b| Reverse(b.last_message_at)),
+        );
         if changed {
-            self.conversations.sort_by_key(|b| Reverse(b.last_message_at));
-            self.last_updated = now_epoch_millis();
+            self.last_updated = self.last_updated.max(remote.last_updated);
         }
         changed
     }

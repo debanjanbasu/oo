@@ -15,13 +15,13 @@ use std::{
 
 use anyhow::{anyhow, Context};
 use dioxus::logger::tracing::{debug, warn};
-use crate::helpers::spawn;
 use tokio::sync::{Notify, OnceCell};
 use veilid_core::RecordKey;
 
 use crate::{
     helpers::{
         automerge::from_automerge,
+        spawn,
         sync::store_trait::DhtSyncableChild,
         sync_status::{refresh_sync_status, set_sync_in_progress},
     },

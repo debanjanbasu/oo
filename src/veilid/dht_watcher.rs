@@ -15,7 +15,11 @@ use crate::{
         sync_status::refresh_sync_status,
     },
     models::{
-        chat::{contact::ContactList, conversation::{ConversationIndex, ConversationMeta}},
+        chat::{
+            contact::ContactList,
+            conversation::{ConversationIndex, ConversationMeta},
+            message::ChatMessageList,
+        },
         sync::{SyncAppState, SyncProfile, SyncSecurity},
         totp::TotpTokenList,
     },
@@ -74,17 +78,11 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 return;
             };
 
-            let totp_changed = pull_child_if_resolved::<TotpTokenList>(
-                &username, &user_key, &secret, kp,
-            ).await;
-
-            let chat_changed = pull_child_if_resolved::<ConversationIndex>(
-                &username, &user_key, &secret, kp,
-            ).await;
-
-            let contacts_changed = pull_child_if_resolved::<ContactList>(
-                &username, &user_key, &secret, kp,
-            ).await;
+            let (totp_changed, chat_changed, contacts_changed) = tokio::join!(
+                pull_child_if_resolved::<TotpTokenList>(&username, &user_key, &secret, kp),
+                pull_child_if_resolved::<ConversationIndex>(&username, &user_key, &secret, kp),
+                pull_child_if_resolved::<ContactList>(&username, &user_key, &secret, kp),
+            );
 
             // Check and sync dictionaries from DHT if remote has a newer version
             if let Err(e) = dict_sync::check_and_sync(user_key.clone(), &secret).await {
@@ -153,10 +151,10 @@ async fn merge_and_notify(
         return false;
     };
 
-    let dht_pin_hash = String::from_utf8_lossy(&security.pin_hash);
+    let dht_pin_hash = &security.pin_hash;
     let changed = user.dob_yyyymmdd() != profile.dob
         || user.terms_accepted() != profile.terms_accepted
-        || user.pin_hash() != dht_pin_hash
+        || user.pin_hash() != *dht_pin_hash
         || user.biometrics_enabled() != security.biometrics_enabled;
 
     drop(user_guard);
@@ -183,15 +181,7 @@ async fn update_local_user(
 
     user.set_dob(profile.dob);
     user.set_terms_accepted(profile.terms_accepted);
-    
-    // Handle corrupted PIN hash from DHT gracefully - keep existing if DHT hash is invalid
-    match String::from_utf8(security.pin_hash) {
-        Ok(pin_hash) => user.set_pin_hash(&pin_hash),
-        Err(_) => {
-            warn!("Corrupted PIN hash in DHT, keeping local version");
-        }
-    }
-    
+    user.set_pin_hash(&security.pin_hash);
     user.set_biometrics_enabled(security.biometrics_enabled);
 
     user::store::store_user_bytes(username, &user.to_packed_capnp()?).await?;
@@ -234,8 +224,39 @@ async fn handle_conversation_change(conv_key_str: String) {
         return;
     }
 
-    if let Ok(meta) = ConversationMeta::load_from_dht(resolved, &secret).await {
+    // 1. Update typing status / read receipts (Meta)
+    if let Ok(meta) = ConversationMeta::load_from_dht(resolved.clone(), &secret).await {
         let mut map = CONVERSATION_META.write();
-        map.insert(conv_key_str, (meta.is_typing(), meta.read_up_to));
+        map.insert(conv_key_str.clone(), (meta.is_typing(), meta.read_up_to));
+    }
+
+    // 2. Update Inbox Preview (ConversationIndex)
+    if let Ok(remote_msgs) = ChatMessageList::load_from_dht(resolved, &secret).await {
+        if let Some(last_msg) = remote_msgs.messages.last() {
+            if let Ok(mut conv_index) = ConversationIndex::load_local(username.as_bytes()).await {
+                let mut changed = false;
+                if let Some(entry) = conv_index
+                    .conversations
+                    .iter_mut()
+                    .find(|c| c.conversation_record_key == conv_key_str)
+                {
+                    // Only update if this message is newer than what we have
+                    if last_msg.timestamp > entry.last_message_at {
+                        entry.last_message_at = last_msg.timestamp;
+                        entry.last_message_preview = last_msg.content.chars().take(50).collect();
+                        if last_msg.sender_username != username {
+                            entry.unread_count += 1;
+                        }
+                        changed = true;
+                    }
+                }
+
+                if changed {
+                    conv_index.last_updated = crate::helpers::async_utils::now_epoch_millis();
+                    conv_index.conversations.sort_by_key(|c| std::cmp::Reverse(c.last_message_at));
+                    let _ = conv_index.save_local(username.as_bytes()).await;
+                }
+            }
+        }
     }
 }

@@ -67,7 +67,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
         secret: &SharedSecret,
     ) -> Result<()> {
         let existing =
-            crate::veilid::dht_store::load_opt(record_key.clone(), Self::SUBKEY, secret, false, Self::DOMAIN)
+            crate::veilid::dht_store::load_opt(&record_key, Self::SUBKEY, secret, false, Self::DOMAIN)
                 .await
                 .ok()
                 .flatten();
@@ -76,7 +76,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
         let domain = Self::DOMAIN;
         let secret = secret.clone();
         sync_manager::with_record(record_key, Some(keypair), |k| async move {
-            crate::veilid::dht_store::store(k, subkey, &bytes, &secret, domain).await
+            crate::veilid::dht_store::store(&k, subkey, &bytes, &secret, domain).await
         })
         .await
     }
@@ -84,15 +84,21 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     /// Load from DHT via automerge hydration.
     async fn load_from_dht(record_key: RecordKey, secret: &SharedSecret) -> Result<Self> {
         let bytes =
-            crate::veilid::dht_store::load(record_key, Self::SUBKEY, secret, Self::DOMAIN).await?;
+            crate::veilid::dht_store::load(&record_key, Self::SUBKEY, secret, Self::DOMAIN).await?;
         from_automerge(&bytes)
     }
 
     /// Save local + enqueue for background DHT sync.
     /// This is the default local-first pattern: always persist locally, queue DHT writes.
+    /// Reuses the serialized bytes from `save_local` to avoid double serialization.
     async fn save_local_then_enqueue(&self, key: &[u8], username: &str) -> Result<()> {
-        self.save_local(key).await?;
-        self.enqueue_sync(username).await
+        let bytes = self.pack_capnp()?;
+        table_store::store(Self::TABLE, Self::TABLE_COLS, Self::COL, key, &bytes).await?;
+        let seq = crate::veilid::pending_ops::next_sequence_number().await?;
+        let op = PendingOperation::new(username, Self::OP_TYPE, bytes, seq);
+        pending_ops::enqueue(op).await?;
+        crate::veilid::sync_queue::notify_sync();
+        Ok(())
     }
 
     /// Internal helper to enqueue a sync operation with a fresh sequence number.
@@ -129,6 +135,42 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
 pub trait Mergeable {
     /// Merge remote data into `self`, returning `true` if anything changed.
     fn merge(&mut self, remote: &Self) -> bool;
+}
+
+/// Generic merge: update existing items by key when remote is newer, push new ones, then sort.
+pub fn merge_by_key<T, K>(
+    local: &mut Vec<T>,
+    remote: &[T],
+    key: impl Fn(&T) -> K,
+    timestamp: impl Fn(&T) -> u64,
+    mut sort: impl FnMut(&mut [T]),
+) -> bool
+where
+    T: Clone,
+    K: Eq + std::hash::Hash,
+{
+    if remote.is_empty() {
+        return false;
+    }
+    use std::collections::HashMap;
+    let key_to_idx: HashMap<K, usize> =
+        local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
+    let mut changed = false;
+    for remote_item in remote {
+        if let Some(&idx) = key_to_idx.get(&key(remote_item)) {
+            if timestamp(remote_item) > timestamp(&local[idx]) {
+                local[idx] = remote_item.clone();
+                changed = true;
+            }
+        } else {
+            local.push(remote_item.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        sort(local);
+    }
+    changed
 }
 
 /// A [`DhtSyncable`] model stored in a child DHT record, resolvable from the
@@ -178,13 +220,13 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         let secret = secret.clone();
         sync_manager::with_record(record_key, keypair, |k| async move {
             let existing = crate::veilid::dht_store::load_opt(
-                k.clone(), subkey, &secret, true, domain,
+                &k, subkey, &secret, true, domain,
             )
             .await
             .ok()
             .flatten();
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-            crate::veilid::dht_store::store(k, subkey, &bytes, &secret, domain).await
+            crate::veilid::dht_store::store(&k, subkey, &bytes, &secret, domain).await
         })
         .await
     }

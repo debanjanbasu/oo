@@ -51,15 +51,9 @@ static CONVERSATION_META: GlobalSignal<HashMap<String, (bool, u64)>> =
 fn main() {
     let _ = logger::init(Level::INFO);
     
-    // Initialize compression dictionaries from embedded bytes
-    if let Err(e) = veilid::compression::init() {
-        tracing::error!("Failed to init compression: {:?}", e);
-        return;
-    }
-    
-    // Initialize sample collector for dictionary training
-    if let Err(e) = veilid::sample_collector::init() {
-        tracing::error!("Failed to init sample collector: {:?}", e);
+    // Initialize core subsystems
+    if let Err(e) = veilid::startup::init() {
+        tracing::error!("Failed to initialize Veilid: {:?}", e);
         return;
     }
     

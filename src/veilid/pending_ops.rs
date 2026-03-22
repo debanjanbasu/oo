@@ -143,15 +143,15 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     if should_squash {
         let mut idx = indexes().write().await;
         if let Some(old_id) = idx.dedup.remove(&dedup_key) {
-            // Find the sequence number for the old ID to maintain chronological position
-            if let Some(old_bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(old_id)).await?
-                && let Ok(old_op) = PendingOperation::from_bytes(&old_bytes)
-            {
-                // Inherit the original sequence number so we don't jump ahead of other types
-                op.sequence_number = old_op.sequence_number;
-                idx.pending.remove(&(old_op.sequence_number, old_id));
-                drop(idx);
+            // Find the sequence number for the old ID from the index (avoids DB read)
+            let old_seq = idx.pending.iter()
+                .find(|(_, id)| *id == old_id)
+                .map(|(seq, _)| *seq);
+            if let Some(seq) = old_seq {
+                op.sequence_number = seq;
+                idx.pending.remove(&(seq, old_id));
             }
+            drop(idx);
             table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(old_id)).await?;
         }
     }

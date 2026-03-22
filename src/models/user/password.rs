@@ -7,7 +7,7 @@ use crate::helpers::{
     login_signup::validate_password,
 };
 use anyhow::{Context, Result, bail};
-use std::{mem, str, str::FromStr};
+use std::{str, str::FromStr};
 use veilid_core::{KeyPair, Nonce, bytes::Bytes};
 
 /// Changes the user's password by re-encrypting the keypair.
@@ -20,8 +20,8 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     let mut user = load_user(username).await?.context("user not found")?;
 
     // Decrypt keypair with old password
-    let encrypted = mem::take(&mut user.keypair_encrypted);
-    let nonce_bytes = mem::take(&mut user.nonce);
+    let encrypted = user.keypair_encrypted.clone();
+    let nonce_bytes = user.nonce.clone();
     let old_hash = hash_password_with_pepper(old_password).await?;
     let old_secret = crypto
         .derive_shared_secret(Bytes::copy_from_slice(old_hash.as_bytes()), pepper.into())

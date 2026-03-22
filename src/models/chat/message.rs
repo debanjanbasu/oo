@@ -4,7 +4,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, DhtSyncable, Mergeable},
+        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
     veilid::compression::CompressionDomain,
@@ -63,7 +63,7 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     pub fn new_text(sender: &str, content: &str) -> Self {
-        let msg = Self {
+        Self {
             id: generate_id(),
             sender_username: sender.to_string(),
             content: content.to_string(),
@@ -71,16 +71,7 @@ impl ChatMessage {
             timestamp: now_epoch_millis(),
             delivered: false,
             read_at: 0,
-        };
-
-        // Extract pattern for dictionary training
-        let pattern =
-            crate::veilid::pattern_extractor::extract_chat_pattern(sender, content, "text");
-        if let Err(e) = crate::veilid::sample_collector::collect_chat(pattern) {
-            dioxus::logger::tracing::debug!("failed to collect chat pattern: {:?}", e);
         }
-
-        msg
     }
 }
 
@@ -106,6 +97,7 @@ impl ChatMessageList {
         sender: &str,
         content: &str,
     ) -> Result<ChatMessage> {
+        collect_chat_sample(sender, content);
         let msg = ChatMessage::new_text(sender, content);
         self.add_message(msg.clone());
         self.save_local(conversation_key).await?;
@@ -122,6 +114,7 @@ impl ChatMessageList {
         keypair: KeyPair,
         secret: &SharedSecret,
     ) -> Result<ChatMessage> {
+        collect_chat_sample(sender, content);
         let msg = ChatMessage::new_text(sender, content);
         self.add_message(msg.clone());
         self.save_local_then_sync(conversation_key, sender, conv_dht_key, keypair, secret).await?;
@@ -131,15 +124,14 @@ impl ChatMessageList {
 
 impl Mergeable for ChatMessageList {
     fn merge(&mut self, remote: &Self) -> bool {
-        let mut changed = false;
-        for msg in &remote.messages {
-            if !self.messages.iter().any(|m| m.id == msg.id) {
-                self.messages.push(msg.clone());
-                changed = true;
-            }
-        }
+        let changed = merge_by_key(
+            &mut self.messages,
+            &remote.messages,
+            |m| m.id.clone(),
+            |m| m.timestamp,
+            |messages| messages.sort_by_key(|m| m.timestamp),
+        );
         if changed {
-            self.messages.sort_by_key(|m| m.timestamp);
             self.last_updated = now_epoch_millis();
         }
         changed
@@ -159,13 +151,24 @@ impl_dht_syncable!(ChatMessageList {
     unpack: unpack_message_list,
 });
 
+// ── Sample collection ──────────────────────────────────────────────────
+
+fn collect_chat_sample(sender: &str, content: &str) {
+    let pattern = crate::veilid::pattern_extractor::extract_chat_pattern(sender, content, "text");
+    if let Err(e) = crate::veilid::sample_collector::collect_chat(pattern) {
+        dioxus::logger::tracing::debug!("failed to collect chat pattern: {:?}", e);
+    }
+}
+
 // ── ID generation ────────────────────────────────────────────────────────
 
+static INSTANCE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 fn generate_id() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let ts = now_epoch_millis();
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{ts:016x}{seq:016x}")
+    let instance = INSTANCE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    format!("{ts:016x}{pid:08x}{instance:08x}")
 }
 
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────

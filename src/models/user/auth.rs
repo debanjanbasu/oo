@@ -7,7 +7,7 @@ use crate::helpers::{
     login_signup::{validate_password, validate_username},
 };
 use anyhow::{Result, bail};
-use std::{mem, str, str::FromStr};
+use std::{str, str::FromStr};
 use veilid_core::{KeyPair, Nonce, bytes::Bytes};
 
 use super::User;
@@ -62,6 +62,7 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         terms_accepted: false,
         biometrics_enabled: false,
         keypair: Some(keypair.clone()),
+        sync_pointers: None,
     };
     store_user(&user).await?;
     set_session_crypto(username, keypair, dht_secret);
@@ -160,15 +161,15 @@ async fn try_login(
     let mut user = load_user(username).await?
         .ok_or(LoginResult::NotFound)?;
     
-    let encrypted = mem::take(&mut user.keypair_encrypted);
-    let nonce_bytes = mem::take(&mut user.nonce);
+    let encrypted = user.keypair_encrypted.clone();
+    let nonce_bytes = user.nonce.clone();
     crypto!(crypto);
     let pepper = app_pepper()?;
     let shared_secret = crypto
         .derive_shared_secret(Bytes::copy_from_slice(password_hash), pepper.into())
         .await?;
     let nonce = Nonce::new(nonce_bytes.as_ref());
-    
+
     let decrypted = crypto
         .decrypt_aead(encrypted, &nonce, &shared_secret, None)
         .await

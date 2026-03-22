@@ -37,15 +37,14 @@ impl DhtSubkey for SyncProfile {
 /// Security settings synced across devices (DHT subkey 1).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct SyncSecurity {
-    /// UTF-8 bytes of Argon2 PHC hash (never plaintext PIN).
-    pub pin_hash: Vec<u8>,
+    pub pin_hash: String,
     pub biometrics_enabled: bool,
 }
 
 impl From<&User> for SyncSecurity {
     fn from(user: &User) -> Self {
         Self {
-            pin_hash: user.pin_hash().as_bytes().to_vec(),
+            pin_hash: user.pin_hash().to_string(),
             biometrics_enabled: user.biometrics_enabled(),
         }
     }

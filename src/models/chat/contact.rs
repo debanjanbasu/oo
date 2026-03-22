@@ -4,7 +4,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, DhtSyncableChild, Mergeable},
+        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType, sync::SyncPointers},
     veilid::compression::CompressionDomain,
@@ -91,24 +91,15 @@ impl ContactList {
 
 impl Mergeable for ContactList {
     fn merge(&mut self, remote: &Self) -> bool {
-        if remote.contacts.is_empty() {
-            return false;
-        }
-        let mut changed = false;
-        for remote_contact in &remote.contacts {
-            if let Some(existing) = self.contacts.iter_mut().find(|c| c.id == remote_contact.id) {
-                if remote_contact.added_at > existing.added_at {
-                    *existing = remote_contact.clone();
-                    changed = true;
-                }
-            } else {
-                self.contacts.push(remote_contact.clone());
-                changed = true;
-            }
-        }
+        let changed = merge_by_key(
+            &mut self.contacts,
+            &remote.contacts,
+            |c| c.id.clone(),
+            |c| c.added_at,
+            |contacts| contacts.sort_by_key(|c| c.added_at),
+        );
         if changed {
-            self.contacts.sort_by_key(|c| c.added_at);
-            self.last_updated = now_epoch_millis();
+            self.last_updated = self.last_updated.max(remote.last_updated);
         }
         changed
     }

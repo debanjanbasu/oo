@@ -8,7 +8,7 @@ use crate::{
     models::totp::TotpTokenList,
     veilid::dht_sync,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, bytes::Bytes};
 
@@ -53,10 +53,11 @@ pub async fn new_device_login(
         nonce: nonce.bytes(),
         dht_key: dht_key.to_string(),
         dob: profile.dob,
-        pin_hash: String::from_utf8(security.pin_hash).context("invalid PIN hash in DHT")?,
+        pin_hash: security.pin_hash,
         terms_accepted: profile.terms_accepted,
         biometrics_enabled: security.biometrics_enabled,
         keypair: Some(keypair.clone()),
+        sync_pointers: None,
     };
     store_user(&user).await?;
     if remember_me {

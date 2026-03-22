@@ -57,13 +57,13 @@ impl DhtContext {
     /// Fetches, decrypts, and decompresses data from a DHT subkey.
     pub async fn fetch_bytes(&self, subkey: u32, domain: Option<CompressionDomain>) -> Result<Option<bytes::Bytes>> {
         let domain_val = domain.unwrap_or(CompressionDomain::Structured);
-        let data = dht_store::load_opt(self.key.clone(), subkey, &self.secret, true, domain_val).await?;
+        let data = dht_store::load_opt(&self.key, subkey, &self.secret, true, domain_val).await?;
         Ok(data.map(bytes::Bytes::from))
     }
 
     /// Stores data to a DHT subkey. `dht_store::store` handles compression + encryption.
     pub async fn store_bytes(&self, subkey: u32, data: &[u8], domain: Option<CompressionDomain>) -> Result<()> {
         let domain_val = domain.unwrap_or(CompressionDomain::Structured);
-        dht_store::store(self.key.clone(), subkey, data, &self.secret, domain_val).await
+        dht_store::store(&self.key, subkey, data, &self.secret, domain_val).await
     }
 }
