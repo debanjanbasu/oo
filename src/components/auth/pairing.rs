@@ -18,7 +18,7 @@ use crate::{
     USER,
 };
 use anyhow::{Context, anyhow};
-use dioxus::prelude::*;
+use dioxus::prelude::{spawn as dioxus_spawn, *};
 use std::str::FromStr;
 use veilid_core::RecordKey;
 
@@ -77,7 +77,7 @@ pub fn Pairing() -> Element {
     use_effect(move || {
         let pw = share_password();
         if USER.read().is_some() && pw.len() >= 8 && share_data.read().is_none() {
-            spawn(async move {
+            dioxus_spawn(async move {
                 if let Err(e) = async {
                     let user_guard = USER.read();
                     let current_user = user_guard.as_ref().context("Not logged in")?;
@@ -134,7 +134,7 @@ pub fn Pairing() -> Element {
         let payload = payload_input();
         let pin = pin_input();
         let password = password_input();
-        spawn(async move {
+        dioxus_spawn(async move {
             if payload != *payload_input.peek() || pin != *pin_input.peek() || password != *password_input.peek() {
                 return;
             }

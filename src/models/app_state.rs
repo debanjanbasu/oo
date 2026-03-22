@@ -6,13 +6,14 @@ use crate::{
     models::generated::app_state_capnp,
     router::nav_item::NavItemData,
     veilid::table_store,
+    helpers::spawn,
 };
 use anyhow::Result;
 use std::{
     collections::HashSet,
     sync::OnceLock,
 };
-use tokio::{spawn, sync::mpsc};
+use tokio::sync::mpsc;
 
 const APP_STATE_TABLE: &str = "oo_app_state";
 const APP_STATE_COLS: u32 = 1;

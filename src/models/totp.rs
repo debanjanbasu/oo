@@ -4,14 +4,15 @@ use crate::{
     helpers::{
         async_utils::now_epoch_secs,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, DhtSyncableChild, Mergeable},
+        sync::store_trait::{impl_dht_syncable, DhtSyncable, DhtSyncableChild, Mergeable},
+        totp::TotpToken,
     },
     models::{generated::totp_capnp, pending_operation::OpType, sync::SyncPointers},
     veilid::compression::CompressionDomain,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use totp_rs::Algorithm;
+use totp_rs::{Algorithm, Secret, TOTP};
 
 /// Subkey index within the TOTP child DHT record.
 const CHILD_SUBKEY: u32 = 0;
@@ -67,6 +68,44 @@ impl TotpTokenData {
             _ => Algorithm::SHA1,
         }
     }
+
+    fn to_totp(&self) -> Result<TOTP> {
+        let secret = Secret::Encoded(self.secret.clone());
+        let bytes = secret
+            .to_bytes()
+            .map_err(|e| anyhow::anyhow!("invalid secret: {e}"))?;
+        TOTP::new(
+            self.to_algorithm(),
+            self.digits as usize,
+            0,
+            u64::from(self.period),
+            bytes,
+        )
+        .map_err(|e| anyhow::anyhow!("failed to build TOTP: {e}"))
+    }
+
+    pub fn calculate_token(&self) -> Result<String> {
+        Ok(self.to_totp()?.generate(now_epoch_secs()))
+    }
+
+    pub fn seconds_remaining(&self) -> u64 {
+        let now = now_epoch_secs();
+        let period = u64::from(self.period);
+        period - (now % period)
+    }
+}
+
+impl From<TotpToken> for TotpTokenData {
+    fn from(t: TotpToken) -> Self {
+        Self::new(
+            t.issuer,
+            t.account_name,
+            t.secret,
+            t.algorithm,
+            u32::try_from(t.digits).unwrap_or(6),
+            u32::try_from(t.period).unwrap_or(30),
+        )
+    }
 }
 
 /// List of TOTP tokens for a user.
@@ -80,11 +119,24 @@ impl TotpTokenList {
         self.tokens.push(token);
     }
 
+    /// Parses a URI and adds the token to the list.
+    pub fn add_from_uri(&mut self, uri: &str) -> Result<TotpTokenData> {
+        let token = crate::helpers::totp::parse_totp_uri(uri)?;
+        let data = TotpTokenData::from(token);
+        self.add_token(data.clone());
+        Ok(data)
+    }
+
     pub fn remove_token(&mut self, issuer: &str, account_name: &str) -> bool {
         let initial_len = self.tokens.len();
         self.tokens
             .retain(|t| !(t.issuer == issuer && t.account_name == account_name));
         self.tokens.len() < initial_len
+    }
+
+    /// Persists changes locally and enqueues for DHT sync.
+    pub async fn persist_and_sync(&self, username: &str) -> Result<()> {
+        self.save_local_then_enqueue(username.as_bytes(), username).await
     }
 }
 

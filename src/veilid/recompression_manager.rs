@@ -9,6 +9,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::logger::tracing::{info, warn};
+use crate::helpers::spawn_bg;
 use tokio::sync::Notify;
 
 use super::compression::{self, CompressionDomain, VERSION_HEADER_BYTES};
@@ -54,7 +55,7 @@ pub fn notify_recompress() {
 /// Spawn the background recompression task.
 /// Wakes reactively when dictionaries are swapped, with a 1-hour fallback timer.
 pub fn spawn_recompressor() {
-    tokio::spawn(async {
+    spawn_bg(async {
         info!("Starting recompression manager background task");
 
         loop {

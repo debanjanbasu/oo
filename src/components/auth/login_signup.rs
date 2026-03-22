@@ -10,7 +10,7 @@ use crate::{
     },
     models::user::{self, CredentialCheck},
 };
-use dioxus::prelude::*;
+use dioxus::prelude::{spawn as dioxus_spawn, *};
 
 /// Result of a credential check against the local Veilid store.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +51,7 @@ pub fn LoginSignup() -> Element {
         let p = password();
         let remember = *remember_me.peek();
         status.set(None);
-        spawn(async move {
+        dioxus_spawn(async move {
             if username.peek().as_str() != u || password.peek().as_str() != p {
                 return;
             }

@@ -5,7 +5,7 @@ use crate::{
     models::pending_operation::OpType,
     veilid::pending_ops,
 };
-use dioxus::prelude::*;
+use dioxus::prelude::{spawn as dioxus_spawn, *};
 
 use super::{hide_sync_modal, SHOW_SYNC_MODAL};
 
@@ -65,7 +65,7 @@ pub fn SyncStatusModal() -> Element {
                                                 let id = op.id;
                                                 move |_| {
                                                     let id = id;
-                                                    spawn(async move {
+                                                    dioxus_spawn(async move {
                                                         let _ = pending_ops::retry_from_dead_letter(id).await;
                                                     });
                                                     hide_sync_modal();
@@ -79,7 +79,7 @@ pub fn SyncStatusModal() -> Element {
                                                 let id = op.id;
                                                 move |_| {
                                                     let id = id;
-                                                    spawn(async move {
+                                                    dioxus_spawn(async move {
                                                         let _ = pending_ops::dismiss_from_dead_letter(id).await;
                                                     });
                                                     hide_sync_modal();

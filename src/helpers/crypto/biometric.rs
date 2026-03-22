@@ -16,8 +16,6 @@
 // FFI function names (canCheck, authenticate) use camelCase per their native language conventions.
 #![allow(non_snake_case)]
 
-use crate::helpers::async_utils::is_true;
-
 #[cfg(target_os = "windows")]
 use crate::helpers::async_utils::block_on_winrt;
 #[cfg(target_os = "windows")]
@@ -122,11 +120,11 @@ pub fn can_check() -> bool {
     };
     #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
     {
-        canCheck(&plugin).ok().as_deref().is_some_and(is_true)
+        canCheck(&plugin).ok().as_deref().is_some_and(|s| s.eq_ignore_ascii_case("true"))
     }
     #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     {
-        is_true(&canCheck(&plugin))
+        canCheck(&plugin).eq_ignore_ascii_case("true")
     }
 }
 
@@ -141,11 +139,11 @@ fn authenticate_sync(reason: &str) -> bool {
         authenticate(&plugin, reason.to_owned())
             .ok()
             .as_deref()
-            .is_some_and(is_true)
+            .is_some_and(|s| s.eq_ignore_ascii_case("true"))
     }
     #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     {
-        is_true(&authenticate(&plugin, reason.to_owned()))
+        authenticate(&plugin, reason.to_owned()).eq_ignore_ascii_case("true")
     }
 }
 

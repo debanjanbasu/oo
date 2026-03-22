@@ -21,6 +21,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 ## Core Architecture
 
 * **DHT Storage**: DFLT(16) identity records with subkeys for profile, security, app state, encrypted keypair, and pointers to child records; child records (e.g. DFLT(1) for TOTP) hold feature-specific data
+* **Registry Pattern**: Subkey 4 acts as a dynamic `Registry` (Automerge map of `feature_id -> record_key`) enabling near-infinite growth beyond the top-level record's 8KB limit.
 * **Local Storage**: Veilid TableDB with automatic zstd compression
 * **Conflict Resolution**: Automerge CRDTs via autosurgeon for cross-device syncing
 * **Security**: End-to-end AEAD encryption with Argon2 password hashing
@@ -36,7 +37,7 @@ The application uses a hybrid storage approach combining local and distributed s
 
 ### Distributed Storage (DHT)
 * **Identity Records**: DFLT(16) records containing user profile, security settings, app state, encrypted keypair, and pointers to child records with automatic zstd compression
-* **Child Records**: Feature-specific DHT records (e.g. DFLT(1) for TOTP tokens) referenced via pointers in the identity record
+* **Feature Registry**: Subkey 4 maps feature IDs to dedicated child DHT records
 * **Keypair Storage**: AES-encrypted keypairs stored in compressed format with zstd
 * **Directory Service**: Mapping of usernames to identity record keys with automatic zstd compression
 
@@ -47,16 +48,14 @@ Each user identity is stored in a DFLT(16) record with the following subkeys:
 * **Subkey 1**: Security settings (PIN hash, biometrics flag) - automerge CRDT
 * **Subkey 2**: App state (navigation order) - automerge CRDT
 * **Subkey 3**: Encrypted keypair blob (already password-encrypted, stored compressed)
-* **Subkey 4**: Pointers to child DHT records (TOTP, future features) - automerge CRDT
+* **Subkey 4**: Feature Registry (TOTP, Chat, future features) - automerge CRDT map
 * **Subkey 5**: Dictionary metadata (automerge CRDT with `dict_version`)
 * **Subkey 6**: Chat dictionary blob (compressed zstd)
 * **Subkey 7**: Structured dictionary blob (compressed zstd)
 * **Subkeys 8–15**: Reserved for future use
 
-### Child Records
-Feature-specific data lives in separate DHT records referenced by pointers in subkey 4:
-* **TOTP**: DFLT(1) record with subkey 0 holding automerge CRDT of token list
-* Child records are auto-created during signup and resolved via `ensure_child_record()` which handles creation and migration transparently
+### Feature Resolution
+Features resolve their remote storage via `dht_sync::resolve_child_key_for::<T>()`, which transparently checks the Subkey 4 Registry and handles record creation or migration as needed.
 
 All data is automatically compressed with zstd at level 22 before encryption and storage.
 
@@ -358,8 +357,8 @@ fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
         let key_pair = root.key_pair().get();
         Ok(Self {
             username: root.username().get().as_str()?.to_string(),
-            keypair_encrypted: key_pair.ciphertext().get().as_slice().to_vec(),
-            nonce: key_pair.nonce().get().as_slice().to_vec(),
+            keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
+            nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
             dht_key: root.dht_key().get().as_str()?.to_string(),
             dob: root.dob(),
             pin_hash: root.pin_hash().get().as_str()?.to_string(),
@@ -570,21 +569,19 @@ rsx! {
 
 ## Spawn Patterns
 
-Three spawn patterns, each suited to a different lifecycle:
+Two primary spawn patterns, designed for simplicity and safety:
 
 | Pattern | Import | When to use |
 |---------|--------|-------------|
-| `dioxus::prelude::spawn` | `use dioxus::prelude::*` | Any task that accesses Dioxus signals — runtime required on all platforms including native |
-| `tokio::spawn` | `use tokio::spawn` | Pure I/O fire-and-forget tasks that never touch Dioxus APIs: directory entry creation, table-store persistence |
-| `tokio::task::spawn_blocking` | `use tokio::task::spawn_blocking` | CPU-bound FFI that would block the async runtime: QR code scanning, biometric authentication |
+| `spawn` | `use crate::helpers::spawn` | **The default**. Used for all async tasks, including those that access Dioxus signals. Safe on all platforms. |
+| `spawn_blocking` | `use crate::helpers::spawn_blocking` | **CPU-bound tasks only**. Use for hashing, compression, or complex math. Offloads to background on native; runs inline on WASM. |
 
 ### Rules
 
-- **`dioxus::prelude::spawn`** — use for ALL tasks that access Dioxus signals. This includes component `onclick`/`use_effect` handlers, auth helpers (`admit_user`, `log_out`), the Veilid update processor (`process_updates`), and the sync queue background loop.
-- **`tokio::spawn`** — use ONLY for tasks that do pure async I/O without any Dioxus API access. **Never** access a `GlobalSignal` from `tokio::spawn`.
-- **`tokio::task::spawn_blocking`** — use for CPU-bound FFI (QR code scanning, biometric auth).
-- **Hoist** `use tokio::spawn` to the file header. Never use `tokio::spawn(...)` inline.
-- On native targets, `tokio::spawn` runs on the tokio thread pool **outside** the Dioxus runtime. Accessing Dioxus signals from `tokio::spawn` panics with "Must be called from inside a Dioxus runtime."
+- **`spawn`** — use for almost everything. It automatically uses the Dioxus runtime which is safe for `GlobalSignal` and component state.
+- **`spawn_blocking`** — use ONLY for operations that would freeze the UI thread (Argon2, Zstd level 22). 
+- **Prefer `spawn` over `tokio::spawn`** — our unified `spawn` abstraction prevents "outside of runtime" panics on native devices.
+- On native targets, `tokio::spawn` should be avoided unless the task is pure async I/O and performance is absolutely critical, but even then, `spawn` is safer.
 
 ### Global Signals (require Dioxus runtime)
 

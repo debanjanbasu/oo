@@ -9,7 +9,7 @@ use crate::{
     USER,
     helpers::{
         qr::{render_png, render_svg},
-        qr_scanner, share,
+        qr_scanner, share, spawn,
         sync::store_trait::DhtSyncable,
     },
     models::{

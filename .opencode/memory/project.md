@@ -22,9 +22,21 @@ read_only: false
 ## Spawn Conventions
 - Component-scoped (use_effect, onclick): `spawn` from `dioxus::prelude::*`
 - Dioxus signal access: `dioxus::prelude::spawn` — even in helpers/background tasks
-- Pure I/O: `tokio::spawn` (hoisted import)
-- CPU-bound FFI (QR, biometric): `tokio::task::spawn_blocking`
-- **Never** use `tokio::spawn` for tasks touching Dioxus signals
+- **Unified abstraction**: `spawn` from `crate::helpers::spawn` is the default.
+- CPU-bound (hashing, compression): `spawn_blocking` from `helpers/async_utils.rs` (handles native blocking/WASM async).
+- **Avoid**: Direct `tokio::spawn` or `tokio::task::spawn_blocking` unless absolutely necessary for pure I/O performance.
+
+## Storage Scalability (The Registry)
+- Top-level identity uses DFLT(16) DHT record.
+- **Subkey 4 (Registry)**: Automerge Map of `feature_id -> record_key`.
+- Features resolve storage via `resolve_child_key_for::<T>()`.
+- Allows infinite growth beyond the 8KB subkey limit.
+
+## Reliable Chronological Sync
+- `PendingOperation` schema includes `sequence_number`, `attempts`, `last_error`, and `scheduled_at`.
+- `SyncQueue` processes in strict chronological order.
+- **Squash Pattern**: New updates overwrite pending ones of the same type (except Chat) to reduce DHT churn.
+- **Exponential Backoff**: Automatic retries with increasing delays, moving to DLQ after 5 failures.
 
 ## Compression (Versioned Dictionary-First)
 - All runtime data: zstd level 22 + trained dictionaries

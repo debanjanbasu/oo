@@ -14,7 +14,8 @@ use std::{
 };
 
 use anyhow::{anyhow, Context};
-use dioxus::{logger::tracing::{info, warn}, prelude::spawn};
+use dioxus::logger::tracing::{info, warn};
+use dioxus::prelude::spawn as dioxus_spawn;
 use tokio::sync::{Notify, OnceCell};
 use veilid_core::RecordKey;
 
@@ -93,7 +94,7 @@ impl SyncQueue {
             return;
         }
         let queue = self.clone();
-        spawn(async move {
+        dioxus_spawn(async move {
             loop {
                 queue.notify.notified().await;
                 queue.process_queue().await;
@@ -167,7 +168,7 @@ pub async fn get_sync_queue() -> &'static SyncQueue {
 }
 
 pub fn notify_sync() {
-    spawn(async move {
+    dioxus_spawn(async move {
         if let Some(queue) = SYNC_QUEUE.get() {
             queue.notify_enqueue();
         }

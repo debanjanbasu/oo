@@ -2,12 +2,13 @@
 
 use std::{borrow::Cow, str::FromStr};
 
-use dioxus::prelude::*;
+use dioxus::prelude::{spawn as dioxus_spawn, *};
 use veilid_core::RecordKey;
 
 use crate::{
     components::shared::CenteredPage,
     helpers::{
+        spawn,
         sync::store_trait::{DhtSyncable, Mergeable},
     },
     models::{
@@ -98,15 +99,12 @@ pub fn ConversationView(conversation_key: String) -> Element {
 
         let identity = identity_memo();
         let ck = key_memo();
-        spawn(async move {
+        dioxus_spawn(async move {
             let Some((username, keypair, dht_key_str)) = identity else {
                 return;
             };
 
-            let msg = ChatMessage::new_text(&username, &text);
-
-            // Optimistically append to UI
-            messages.write().push(msg.clone());
+            let mut msg_list = ChatMessageList::load_local(ck.as_bytes()).await.unwrap_or_default();
 
             if let Some(ref kp) = keypair
                 && !dht_key_str.is_empty()
@@ -114,26 +112,14 @@ pub fn ConversationView(conversation_key: String) -> Element {
                 && let Some(secret) = user::dht_secret_for_username(&username).await
                 && let Ok(conv_dht_key) = dht_sync::resolve_child_key_for::<ConversationIndex>(dht_key, &secret, kp).await
             {
-                // Save local + immediate DHT write
-                let msg_list = messages.read();
-                let list_to_save = ChatMessageList {
-                    messages: msg_list.clone(),
-                    ..Default::default()
-                };
-                drop(msg_list);
-
-                let _ = list_to_save.save_local_then_sync(
-                    ck.as_bytes(), &username, conv_dht_key.clone(), kp.clone(), &secret,
-                ).await;
-                let _ = dht_sync::clear_typing_indicator(conv_dht_key, kp.clone(), &secret).await;
-            } else {
-                let msg_list = messages.read();
-                let list_to_save = ChatMessageList {
-                    messages: msg_list.clone(),
-                    ..Default::default()
-                };
-                drop(msg_list);
-                let _ = list_to_save.save_local(ck.as_bytes()).await;
+                if let Ok(msg) = msg_list.send_and_sync_text(
+                    ck.as_bytes(), &username, &text, conv_dht_key.clone(), kp.clone(), &secret,
+                ).await {
+                    messages.write().push(msg);
+                    let _ = dht_sync::clear_typing_indicator(conv_dht_key, kp.clone(), &secret).await;
+                }
+            } else if let Ok(msg) = msg_list.send_text_message(ck.as_bytes(), &username, &text).await {
+                messages.write().push(msg);
             }
         });
 

@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 use tokio::sync::{mpsc, OnceCell};
+use dioxus::prelude::spawn as dioxus_spawn;
 use veilid_core::{
     api_startup, VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
     VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate,
@@ -35,7 +36,7 @@ fn create_config() -> VeilidConfig {
     let base_dir = {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
-            env::var("HOME")
+            std::env::var("HOME")
                 .map(|h| format!("{}/Documents/.veilid", h))
                 .unwrap_or_else(|_| "./.veilid".to_string())
         }
@@ -44,9 +45,9 @@ fn create_config() -> VeilidConfig {
             let project_name = "com.oo";
             #[cfg(target_os = "macos")]
             {
-                env::var("APPDATA")
-                    .or_else(|_| env::var("XDG_DATA_HOME"))
-                    .or_else(|_| env::var("HOME"))
+                std::env::var("APPDATA")
+                    .or_else(|_| std::env::var("XDG_DATA_HOME"))
+                    .or_else(|_| std::env::var("HOME"))
                     .map_or_else(
                         |_| "./.veilid".to_string(),
                         |p| format!("{p}/Library/Application Support/{project_name}/.veilid"),
@@ -54,9 +55,9 @@ fn create_config() -> VeilidConfig {
             }
             #[cfg(not(target_os = "macos"))]
             {
-                env::var("APPDATA")
-                    .or_else(|_| env::var("XDG_DATA_HOME"))
-                    .or_else(|_| env::var("HOME"))
+                std::env::var("APPDATA")
+                    .or_else(|_| std::env::var("XDG_DATA_HOME"))
+                    .or_else(|_| std::env::var("HOME"))
                     .map_or_else(
                         |_| "./.veilid".to_string(),
                         |p| format!("{p}/.local/share/{project_name}/.veilid"),
@@ -138,7 +139,7 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
             info!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
 
             let change = (*change).clone();
-            dioxus::prelude::spawn(dht_watcher::handle_dht_change(change));
+            dioxus_spawn(dht_watcher::handle_dht_change(change));
         }
             _ => {}
         }
@@ -151,7 +152,7 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
             let (sender, receiver) = mpsc::channel(100);
             UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
             
-            dioxus::prelude::spawn(process_updates(receiver));
+            dioxus_spawn(process_updates(receiver));
             
             let api = api_startup(Arc::new(update_callback), create_config()).await?;
             api.attach().await?;

@@ -5,11 +5,13 @@
 //! status changes. CPU-heavy work (zstd training, validation) runs in
 //! `spawn_blocking` to avoid blocking the Dioxus runtime.
 
-use dioxus::{logger::tracing::{info, warn}, prelude::ReadableExt};
+use dioxus::logger::tracing::{info, warn};
+use dioxus::prelude::ReadableExt;
 use std::str::FromStr;
 use tokio::sync::Notify;
 use zstd::bulk::Compressor;
 
+use crate::helpers::async_utils::{now_epoch_secs, sleep_ms};
 use super::{
     compression::{self, train_dictionary, CompressionDomain},
     dict_sync,
@@ -17,7 +19,6 @@ use super::{
     task_orchestrator::{get_task_orchestrator, NetworkStatus},
     training_queue,
 };
-use crate::helpers::async_utils::{now_epoch_secs, sleep_ms};
 use crate::USER;
 
 /// Minimum samples before training can occur.
@@ -44,14 +45,12 @@ const BASE_STRUCTURED_SAMPLES: &str = include_str!("../../assets/dict/samples/st
 /// Notification signal — set by [`sample_collector`] when new samples are persisted.
 pub static TRAIN_NOTIFY: Notify = Notify::const_new();
 
+use dioxus::prelude::spawn as dioxus_spawn;
+
 /// Spawn the background training task.
-///
-/// Uses `tokio::select!` to wake reactively on:
-/// - `TRAIN_NOTIFY` — new samples persisted by the collector
-/// - Network status changes from the task orchestrator
-/// - 1-hour fallback timer as a safety net
-pub fn spawn() {
-    dioxus::prelude::spawn(async {
+pub fn spawn_trainer() {
+    dioxus_spawn(async {
+
         info!("Starting dictionary trainer background task");
 
         let orchestrator = get_task_orchestrator().await;
@@ -267,7 +266,7 @@ fn publish_dict_to_dht() {
         (key, kp, user.username().to_string())
     };
 
-    dioxus::prelude::spawn(async move {
+    dioxus_spawn(async move {
         let Some(secret) = crate::models::user::dht_secret_for_username(&username).await else {
             return;
         };

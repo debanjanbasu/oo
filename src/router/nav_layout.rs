@@ -8,7 +8,8 @@ use crate::{
     router::Route,
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, USER,
 };
-use dioxus::prelude::*;
+
+use dioxus::prelude::{spawn as dioxus_spawn, *};
 
 /// Maximum number of items shown directly in the dock; extras go into a "More" popup.
 const DOCK_ITEMS_COUNT: usize = 4;
@@ -232,7 +233,7 @@ pub fn NavLayout() -> Element {
                 "aria-label": "Main navigation",
                 onmounted: move |e: MountedEvent| {
                     let data = e.data();
-                    spawn(async move {
+                    dioxus_spawn(async move {
                         if let Ok(rect) = data.get_client_rect().await {
                             dock_rect.set(Some(DockRect {
                                 x: rect.origin.x,

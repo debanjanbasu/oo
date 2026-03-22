@@ -9,8 +9,6 @@
 #![allow(non_snake_case)]
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::helpers::async_utils::is_true;
-#[cfg(not(target_arch = "wasm32"))]
 use tokio::task::spawn_blocking;
 #[cfg(target_arch = "wasm32")]
 use {
@@ -318,11 +316,11 @@ pub fn can_scan() -> bool {
         };
         #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
         {
-            canScan(&plugin).ok().as_deref().is_some_and(is_true)
+            canScan(&plugin).ok().as_deref().is_some_and(|s| s.eq_ignore_ascii_case("true"))
         }
         #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
         {
-            is_true(&canScan(&plugin))
+            canScan(&plugin).eq_ignore_ascii_case("true")
         }
     }
 }

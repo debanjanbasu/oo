@@ -1,28 +1,29 @@
-//! Chat message models and DHT sync utilities.
-
-use std::collections::HashSet;
+//! Chat message models, storage, and sync utilities.
 
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, Mergeable},
+        sync::store_trait::{impl_dht_syncable, DhtSyncable, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
     veilid::compression::CompressionDomain,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
+use std::sync::atomic::{AtomicU64, Ordering};
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
-/// Subkey within conversation record for local messages.
+/// Subkey index for local messages in conversation record.
 pub const SUBKEY_LOCAL_MESSAGES: u32 = 1;
 
-/// Subkey within conversation record for remote messages pointer.
+/// Subkey index for the pointer to the remote record in a conversation.
 pub const SUBKEY_REMOTE_POINTER: u32 = 2;
 
-/// Expected subkeys for a conversation DHT record.
+/// Expected subkey count for direct conversation records.
 pub const CONVERSATION_EXPECTED_SUBKEYS: u16 = 4;
 
+/// Message type discriminator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
 pub enum MessageType {
     Text,
@@ -91,28 +92,55 @@ pub struct ChatMessageList {
 }
 
 impl ChatMessageList {
-    pub fn add_message(&mut self, message: ChatMessage) {
-        self.last_updated = message.timestamp;
-        self.messages.push(message);
+    pub fn add_message(&mut self, msg: ChatMessage) {
+        if !self.messages.iter().any(|m| m.id == msg.id) {
+            self.messages.push(msg);
+            self.messages.sort_by_key(|m| m.timestamp);
+        }
+    }
+
+    /// Appends a new text message and persists locally.
+    pub async fn send_text_message(
+        &mut self,
+        conversation_key: &[u8],
+        sender: &str,
+        content: &str,
+    ) -> Result<ChatMessage> {
+        let msg = ChatMessage::new_text(sender, content);
+        self.add_message(msg.clone());
+        self.save_local(conversation_key).await?;
+        Ok(msg)
+    }
+
+    /// Appends a new text message and attempts immediate DHT sync with local fallback.
+    pub async fn send_and_sync_text(
+        &mut self,
+        conversation_key: &[u8],
+        sender: &str,
+        content: &str,
+        conv_dht_key: RecordKey,
+        keypair: KeyPair,
+        secret: &SharedSecret,
+    ) -> Result<ChatMessage> {
+        let msg = ChatMessage::new_text(sender, content);
+        self.add_message(msg.clone());
+        self.save_local_then_sync(conversation_key, sender, conv_dht_key, keypair, secret).await?;
+        Ok(msg)
     }
 }
 
 impl Mergeable for ChatMessageList {
     fn merge(&mut self, remote: &Self) -> bool {
-        if remote.messages.is_empty() {
-            return false;
-        }
         let mut changed = false;
-        let existing_ids: HashSet<String> = self.messages.iter().map(|m| m.id.clone()).collect();
         for msg in &remote.messages {
-            if !existing_ids.contains(&msg.id) {
+            if !self.messages.iter().any(|m| m.id == msg.id) {
                 self.messages.push(msg.clone());
                 changed = true;
             }
         }
         if changed {
             self.messages.sort_by_key(|m| m.timestamp);
-            self.last_updated = self.messages.last().map_or(0, |m| m.timestamp);
+            self.last_updated = now_epoch_millis();
         }
         changed
     }
@@ -121,10 +149,10 @@ impl Mergeable for ChatMessageList {
 // ── DhtSyncable via macro ───────────────────────────────────────────────
 
 impl_dht_syncable!(ChatMessageList {
-    table: "oo_chat_msgs",
+    table: "oo_chat_messages",
     cols: 1,
     col: 0,
-    subkey: SUBKEY_LOCAL_MESSAGES,
+    subkey: 1, // Subkey 1 for messages in conversation record
     domain: CompressionDomain::Chat,
     op_type: OpType::Chat,
     pack: pack_message_list,
@@ -134,7 +162,6 @@ impl_dht_syncable!(ChatMessageList {
 // ── ID generation ────────────────────────────────────────────────────────
 
 fn generate_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let ts = now_epoch_millis();
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -148,11 +175,11 @@ fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.messages.len() as u32;
-        let mut msgs = root.messages().init(len);
+        let mut tokens = root.messages().init(len);
         for (i, msg) in list.messages.iter().enumerate() {
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
-            let mut entry = msgs.at(idx).get();
+            let mut entry = tokens.at(idx).get();
             entry.id().set_str(&msg.id);
             entry.sender_username().set_str(&msg.sender_username);
             entry.content().set_str(&msg.content);
@@ -165,10 +192,10 @@ fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
 
 fn unpack_message_list(bytes: &[u8]) -> Result<ChatMessageList> {
     unpack::<chat_capnp::ChatMessageList, _>(bytes, |root| {
-        let msgs = root.messages().get();
-        let mut messages = Vec::with_capacity(msgs.len() as usize);
-        for i in 0..msgs.len() {
-            let msg = msgs.at(i);
+        let list = root.messages().get();
+        let mut messages = Vec::with_capacity(list.len() as usize);
+        for i in 0..list.len() {
+            let msg = list.at(i);
             messages.push(ChatMessage {
                 id: msg.id().get().as_str()?.to_string(),
                 sender_username: msg.sender_username().get().as_str()?.to_string(),

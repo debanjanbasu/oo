@@ -43,7 +43,7 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
     array.copy_from(bytes);
     let parts = Array::of1(&array.buffer());
     let mut opts = BlobPropertyBag::new();
-    opts.type_("image/svg+xml");
+    opts.set_type("image/svg+xml");
     let Ok(blob) = Blob::new_with_buffer_source_sequence_and_options(&parts, &opts) else {
         return false;
     };
@@ -52,7 +52,7 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
     let navigator = window.navigator();
     let file_bits = Array::of1(&blob);
     let mut file_opts = FilePropertyBag::new();
-    file_opts.type_("image/svg+xml");
+    file_opts.set_type("image/svg+xml");
     if let Ok(file) = web_sys::File::new_with_blob_sequence_and_options(
         &file_bits,
         filename,
@@ -124,7 +124,7 @@ pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) {
     array.copy_from(bytes);
     let parts = Array::of1(&array.buffer());
     let mut opts = BlobPropertyBag::new();
-    opts.type_(mime);
+    opts.set_type(mime);
     let Ok(blob) = Blob::new_with_buffer_source_sequence_and_options(&parts, &opts) else {
         return;
     };

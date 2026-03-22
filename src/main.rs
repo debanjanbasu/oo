@@ -12,7 +12,7 @@ use std::{collections::HashMap, sync::Mutex, process};
 
 use crate::{
     components::{CenteredPage, ErrorToast, PinGate},
-    helpers::{auth::admit_user, network::NetworkStatus},
+    helpers::{auth::admit_user, network::NetworkStatus, async_utils::spawn_bg},
     models::{app_state::AppState, user, user::User},
     router::nav_item::{NavItemData, NAV_ITEMS},
     router::{AuthRoute, OnboardingRoute, Route},
@@ -49,23 +49,19 @@ static CONVERSATION_META: GlobalSignal<HashMap<String, (bool, u64)>> =
     Signal::global(HashMap::new);
 
 fn main() {
-    let _ = logger::init(Level::INFO);
+    let _ = logger::init(Level::DEBUG);
     
     // Initialize compression dictionaries from embedded bytes
     if let Err(e) = veilid::compression::init() {
         tracing::error!("Failed to init compression: {:?}", e);
-        process::abort();
+        return;
     }
     
     // Initialize sample collector for dictionary training
     if let Err(e) = veilid::sample_collector::init() {
         tracing::error!("Failed to init sample collector: {:?}", e);
-        process::abort();
+        return;
     }
-    
-    // Spawn background tasks — run on all platforms
-    veilid::dict_trainer::spawn();
-    veilid::recompression_manager::spawn_recompressor();
     
     launch(App);
 }
@@ -88,6 +84,14 @@ fn active_router() -> Element {
 
 #[component]
 fn App() -> Element {
+    // Spawn persistent background tasks inside the Dioxus runtime context.
+    // In Dioxus 0.7, a no-dependency use_hook or use_effect is the correct
+    // place for app-lifecycle tasks.
+    use_effect(move || {
+        veilid::dict_trainer::spawn_trainer();
+        veilid::recompression_manager::spawn_recompressor();
+    });
+
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
@@ -118,7 +122,7 @@ fn App() -> Element {
     });
 
     use_drop(|| {
-        spawn(async {
+        spawn_bg(async {
             let _ = veilid_shutdown().await;
         });
     });

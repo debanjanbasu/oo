@@ -2,10 +2,8 @@
 //! and encryption/decryption utilities.
 
 use anyhow::{bail, Context, Result};
-use totp_rs::{Algorithm, Secret, TOTP};
+use totp_rs::Algorithm;
 use url::Url;
-
-use crate::helpers::async_utils::now_epoch_secs;
 
 /// Parsed TOTP token from a QR code URI.
 #[derive(Debug, Clone)]
@@ -16,45 +14,6 @@ pub struct TotpToken {
     pub algorithm: Algorithm,
     pub digits: usize,
     pub period: u64,
-}
-
-impl TotpToken {
-    /// Builds the underlying `TOTP` struct once for reuse.
-    fn to_totp(&self) -> Result<TOTP> {
-        let secret = Secret::Encoded(self.secret.clone());
-        let bytes = secret.to_bytes()?;
-        Ok(TOTP::new(
-            self.algorithm,
-            self.digits,
-            0,
-            self.period,
-            bytes,
-        )?)
-    }
-
-    /// Generates the current TOTP code for this token.
-    ///
-    /// Uses [`now_epoch_secs`] instead of `generate_current()` to avoid
-    /// `SystemTime::now()` which panics on WASM.
-    pub fn generate_current(&self) -> Result<String> {
-        Ok(self.to_totp()?.generate(now_epoch_secs()))
-    }
-
-    /// Returns the time remaining until the current code expires.
-    pub fn seconds_remaining(&self) -> u64 {
-        let now = now_epoch_secs();
-        self.period - (now % self.period)
-    }
-
-    /// Generates the current code and seconds remaining in a single pass.
-    ///
-    /// Shares a single [`now_epoch_secs`] call for both the code and the
-    /// remaining-seconds calculation.
-    pub fn generate_code_and_remaining(&self) -> Result<(String, u64)> {
-        let now = now_epoch_secs();
-        let code = self.to_totp()?.generate(now);
-        Ok((code, self.period - (now % self.period)))
-    }
 }
 
 /// Parses a TOTP QR code URI (otpauth://) into a structured token.

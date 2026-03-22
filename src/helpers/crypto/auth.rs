@@ -1,7 +1,7 @@
 //! Authentication helpers: second-factor routing, session signals, and logout.
 
 use crate::{
-    helpers::biometric,
+    helpers::{biometric, spawn_bg},
     models::user::{self, User},
     veilid::sync_queue::get_sync_queue,
     NETWORK_STATUS,
@@ -34,7 +34,7 @@ pub async fn admit_user(user: User) {
         
         let status = NETWORK_STATUS.read();
         if status.is_attached && status.public_internet_ready {
-            spawn(async {
+            spawn_bg(async {
                 get_sync_queue().await.notify_enqueue();
             });
         }
@@ -46,7 +46,7 @@ pub async fn admit_user(user: User) {
 /// Logs out the current user: clears signals and removes the remembered session.
 pub fn log_out() {
     if let Some(user) = USER.with_mut(Option::take) {
-        spawn(async move {
+        spawn_bg(async move {
             user::logout(user.username()).await;
         });
     }

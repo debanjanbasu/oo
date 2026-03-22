@@ -2,7 +2,7 @@
 //! biometric authentication is unavailable or not enabled.
 
 use crate::{components::shared::CenteredPage, helpers::biometric, models::user, PENDING_USER, USER};
-use dioxus::prelude::*;
+use dioxus::prelude::{spawn as dioxus_spawn, *};
 
 /// Prompts the user for their PIN before granting full access.
 #[component]
@@ -28,7 +28,7 @@ pub fn PinGate() -> Element {
         };
         let pin_hash = pending.pin_hash().to_string();
         error.set(false);
-        spawn(async move {
+        dioxus_spawn(async move {
             let ok = user::verify_pin_hash(&attempt, &pin_hash).await.unwrap_or(false);
             if pin.peek().as_str() != attempt {
                 return;

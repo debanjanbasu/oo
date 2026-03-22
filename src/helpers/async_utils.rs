@@ -1,4 +1,4 @@
-//! Platform-agnostic async utilities (sleep, timers).
+//! Platform-agnostic async utilities (sleep, timers, spawning).
 
 use anyhow::{Context, Result};
 use std::{
@@ -12,39 +12,39 @@ use std::{pin::pin, task::Poll};
 #[cfg(target_arch = "wasm32")]
 use {wasm_bindgen::UnwrapThrowExt, wasm_bindgen_futures::JsFuture};
 
-#[cfg(not(target_arch = "wasm32"))]
-pub async fn timeout<F: Future<Output = T>, T>(
-    duration: Duration,
-    future: F,
-) -> Result<T, IoError> {
-    tokio::time::timeout(duration, future)
+/// Platform-agnostic timeout wrapper.
+pub async fn timeout<F, T>(duration: Duration, future: F) -> Result<T, IoError>
+where
+    F: Future<Output = T>,
+{
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        tokio::time::timeout(duration, future)
+            .await
+            .map_err(|_| IoError::new(ErrorKind::TimedOut, "operation timed out"))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut future = pin!(future);
+        let mut delay = pin!(js_sleep(
+            duration.as_millis().try_into().unwrap_or(u32::MAX)
+        ));
+
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(result) = future.as_mut().poll(cx) {
+                return Poll::Ready(Ok(result));
+            }
+            match delay.as_mut().poll(cx) {
+                Poll::Ready(()) => Poll::Ready(Err(IoError::new(
+                    ErrorKind::TimedOut,
+                    "operation timed out",
+                ))),
+                Poll::Pending => Poll::Pending,
+            }
+        })
         .await
-        .map_err(|_| IoError::new(ErrorKind::TimedOut, "operation timed out"))
-}
-
-#[cfg(target_arch = "wasm32")]
-pub async fn timeout<F: Future<Output = T>, T>(
-    duration: Duration,
-    future: F,
-) -> Result<T, IoError> {
-    let mut future = pin!(future);
-    let mut delay = pin!(js_sleep(
-        duration.as_millis().try_into().unwrap_or(u32::MAX)
-    ));
-
-    std::future::poll_fn(|cx| {
-        if let Poll::Ready(result) = future.as_mut().poll(cx) {
-            return Poll::Ready(Ok(result));
-        }
-        match delay.as_mut().poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(IoError::new(
-                ErrorKind::TimedOut,
-                "operation timed out",
-            ))),
-            Poll::Pending => Poll::Pending,
-        }
-    })
-    .await
+    }
 }
 
 /// Creates an async delay via `setTimeout` + `Promise` on WASM.
@@ -71,8 +71,6 @@ pub async fn sleep_ms(ms: u64) {
 }
 
 /// Platform-agnostic milliseconds since Unix epoch.
-///
-/// Uses `js_sys::Date::now()` on WASM, `SystemTime` on native.
 #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 pub fn now_epoch_millis() -> u64 {
     #[cfg(target_arch = "wasm32")]
@@ -90,28 +88,24 @@ pub fn now_epoch_millis() -> u64 {
 }
 
 /// Platform-agnostic seconds since Unix epoch.
-#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 pub fn now_epoch_secs() -> u64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        (js_sys::Date::now() / 1000.0) as u64
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    }
+    now_epoch_millis() / 1000
 }
 
-pub const fn is_true(s: &str) -> bool {
-    s.eq_ignore_ascii_case("true")
+/// Spawns an asynchronous task within the Dioxus runtime.
+///
+/// This is the safe entry point for all async tasks in the application.
+/// It ensures that tasks are executed within the Dioxus runtime context
+/// across all platforms, preventing panics when accessing signals.
+pub fn spawn<F>(future: F)
+where
+    F: Future<Output = ()> + 'static,
+{
+    dioxus::prelude::spawn(future);
 }
 
 /// Spawns a CPU-intensive task on a background thread (native) or runs it immediately (WASM).
-pub async fn spawn_thread_if_possible<F, R>(f: F) -> Result<R>
+pub async fn spawn_blocking<F, R>(f: F) -> Result<R>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
@@ -120,19 +114,10 @@ where
     {
         tokio::task::spawn_blocking(f)
             .await
-            .context("spawn_cpu task panicked or was cancelled")
+            .context("blocking task panicked or was cancelled")
     }
     #[cfg(target_arch = "wasm32")]
     {
         Ok(f())
     }
-}
-
-#[cfg(target_os = "windows")]
-pub fn block_on_winrt<F: Future>(f: F) -> Option<F::Output> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
-    Some(rt.block_on(f))
 }

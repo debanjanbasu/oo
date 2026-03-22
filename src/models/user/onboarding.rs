@@ -10,9 +10,9 @@ use crate::{
     helpers::post_register::validate_pin,
     models::{app_state::AppState, pending_operation::OpType},
     veilid::dht_sync,
+    helpers::spawn_bg,
 };
 use anyhow::{Context, Result, bail};
-use tokio::spawn;
 
 /// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
 /// Also creates the DHT identity record if not yet set.
@@ -45,7 +45,7 @@ pub async fn update_onboarding(
         // Spawn directory entry creation as background task - not critical for immediate use
         let username_clone = user.username().to_string();
         let identity_key = key.clone();
-        spawn(async move {
+        spawn_bg(async move {
             let _ = dht_sync::create_directory_entry(&username_clone, &identity_key).await;
         });
         user.dht_key = key.to_string();

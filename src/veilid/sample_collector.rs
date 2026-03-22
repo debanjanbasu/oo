@@ -17,6 +17,7 @@ use std::{
 
 use anyhow::Result;
 use std::collections::HashMap;
+use crate::helpers::spawn_bg;
 
 use super::pattern_extractor::{ChatPattern, StructuredPattern};
 
@@ -156,6 +157,8 @@ fn lock_collector() -> Result<MutexGuard<'static, Option<SampleCollector>>> {
 
 /// Initialize the global sample collector.
 pub fn init() -> Result<()> {
+    #[cfg(debug_assertions)]
+    dioxus::logger::tracing::info!("Initializing sample collector...");
     lock_collector()?.replace(SampleCollector::new());
     Ok(())
 }
@@ -167,7 +170,7 @@ pub fn collect_chat(pattern: ChatPattern) -> Result<()> {
         collector.collect_chat(pattern);
         if collector.pending_count() >= FLUSH_THRESHOLD {
             drop(guard);
-            dioxus::prelude::spawn(async {
+            spawn_bg(async {
                 if let Err(e) = flush().await {
                     dioxus::logger::tracing::warn!("failed to flush samples: {:?}", e);
                 }
@@ -184,7 +187,7 @@ pub fn collect_structured(pattern: StructuredPattern) -> Result<()> {
         collector.collect_structured(pattern);
         if collector.pending_count() >= FLUSH_THRESHOLD {
             drop(guard);
-            dioxus::prelude::spawn(async {
+            spawn_bg(async {
                 if let Err(e) = flush().await {
                     dioxus::logger::tracing::warn!("failed to flush samples: {:?}", e);
                 }
