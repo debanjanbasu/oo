@@ -5,7 +5,7 @@
 use std::str::FromStr;
 
 use anyhow::anyhow;
-use dioxus::{logger::tracing::{info, warn}, prelude::ReadableExt};
+use dioxus::{logger::tracing::{debug, warn}, prelude::ReadableExt};
 use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
@@ -53,12 +53,10 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
         (user.username().to_string(), user_key, user.keypair.clone())
     };
 
-    #[cfg(debug_assertions)]
-    info!("DHT value changed for user, pulling changes");
+    debug!("DHT value changed for user, pulling changes");
 
     let Some(secret) = user::dht_secret_for_username(&username).await else {
-        #[cfg(debug_assertions)]
-        info!("No DHT secret available for pull");
+        debug!("No DHT secret available for pull");
         return;
     };
 
@@ -90,8 +88,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
 
             // Check and sync dictionaries from DHT if remote has a newer version
             if let Err(e) = dict_sync::check_and_sync(user_key.clone(), &secret).await {
-                #[cfg(debug_assertions)]
-                info!("Dictionary sync check failed: {e}");
+                debug!("Dictionary sync check failed: {e}");
             }
 
             if user_changed || totp_changed || chat_changed || contacts_changed {
@@ -100,8 +97,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             }
         }
         Err(e) => {
-            #[cfg(debug_assertions)]
-            info!("Failed to pull from DHT: {e}");
+            warn!("Failed to pull from DHT: {e}");
         }
     }
 }
@@ -140,8 +136,7 @@ async fn pull_child<T: DhtSyncable + Mergeable>(
     }
 
     if let Err(e) = local.save_local(username.as_bytes()).await {
-        #[cfg(debug_assertions)]
-        info!("Failed to save merged {}: {e}", std::any::type_name::<T>());
+        warn!("Failed to save merged {}: {e}", std::any::type_name::<T>());
         return false;
     }
     true
@@ -167,12 +162,10 @@ async fn merge_and_notify(
     drop(user_guard);
 
     if changed {
-        #[cfg(debug_assertions)]
-        info!("Merged changes from remote device");
+        debug!("Merged changes from remote device");
 
         if let Err(e) = update_local_user(username, profile, security).await {
-            #[cfg(debug_assertions)]
-            info!("Failed to update local user: {e}");
+            warn!("Failed to update local user: {e}");
         }
     }
 
@@ -195,7 +188,6 @@ async fn update_local_user(
     match String::from_utf8(security.pin_hash) {
         Ok(pin_hash) => user.set_pin_hash(&pin_hash),
         Err(_) => {
-            #[cfg(debug_assertions)]
             warn!("Corrupted PIN hash in DHT, keeping local version");
         }
     }

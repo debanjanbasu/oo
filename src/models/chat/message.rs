@@ -77,7 +77,7 @@ impl ChatMessage {
         let pattern =
             crate::veilid::pattern_extractor::extract_chat_pattern(sender, content, "text");
         if let Err(e) = crate::veilid::sample_collector::collect_chat(pattern) {
-            dioxus::logger::tracing::warn!("failed to collect chat pattern: {:?}", e);
+            dioxus::logger::tracing::debug!("failed to collect chat pattern: {:?}", e);
         }
 
         msg

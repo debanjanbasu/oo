@@ -115,7 +115,7 @@ impl DictionaryRegistry {
         }
     }
 
-    fn dict_map_mut(&mut self, domain: CompressionDomain) -> &mut HashMap<u64, Arc<[u8]>> {
+    const fn dict_map_mut(&mut self, domain: CompressionDomain) -> &mut HashMap<u64, Arc<[u8]>> {
         match domain {
             CompressionDomain::Chat => &mut self.chat_dicts,
             CompressionDomain::Structured => &mut self.structured_dicts,

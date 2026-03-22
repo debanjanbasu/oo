@@ -8,8 +8,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use dioxus::logger::tracing::{info, warn};
-use crate::helpers::spawn_bg;
+use dioxus::logger::tracing::{debug, info, warn};
+use crate::helpers::spawn;
 use tokio::sync::Notify;
 
 use super::compression::{self, CompressionDomain, VERSION_HEADER_BYTES};
@@ -55,7 +55,7 @@ pub fn notify_recompress() {
 /// Spawn the background recompression task.
 /// Wakes reactively when dictionaries are swapped, with a 1-hour fallback timer.
 pub fn spawn_recompressor() {
-    spawn_bg(async {
+    spawn(async {
         info!("Starting recompression manager background task");
 
         loop {
@@ -66,9 +66,7 @@ pub fn spawn_recompressor() {
                     }
                 }
                 () = sleep_ms(CHECK_INTERVAL_MS) => {
-                    if let Err(e) = run_recompression_cycle().await {
-                        warn!("Recompression cycle failed: {:?}", e);
-                    }
+                    let _ = run_recompression_cycle().await;
                 }
             }
         }
@@ -84,7 +82,7 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    info!(
+    debug!(
         "Recompression cycle: {} items using old dictionaries",
         old_count
     );
@@ -165,7 +163,7 @@ async fn migrate_table(
     }
 
     if migrated > 0 {
-        info!("Migrated {migrated} items in table {table_name} to v{current_version}");
+        debug!("Migrated {migrated} items in table {table_name} to v{current_version}");
     }
 
     Ok(migrated)
@@ -211,7 +209,7 @@ async fn cleanup_old_dictionaries(current_version: u64) -> anyhow::Result<()> {
             if let Err(e) = table_store::delete_dict(key.as_bytes()).await {
                 warn!("Failed to delete old dict {key}: {:?}", e);
             } else {
-                info!("Deleted old dict {key} from TableDB");
+                debug!("Deleted old dict {key} from TableDB");
             }
         }
     }

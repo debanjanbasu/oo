@@ -2,14 +2,13 @@
 //! and update callback processing.
 
 #[cfg(debug_assertions)]
-use dioxus::logger::tracing::info;
+use dioxus::logger::tracing::{debug, trace};
 use std::{
-    env,
     str::FromStr,
     sync::{Arc, OnceLock},
 };
 use tokio::sync::{mpsc, OnceCell};
-use dioxus::prelude::spawn as dioxus_spawn;
+use crate::helpers::spawn;
 use veilid_core::{
     api_startup, VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
     VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate,
@@ -96,10 +95,9 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
     while let Some(update) = receiver.recv().await {
         match update {
             #[cfg(debug_assertions)]
-            VeilidUpdate::AppMessage(msg) => info!("Veilid message: {:?}", msg.message()),
-            #[cfg(debug_assertions)]
+            VeilidUpdate::AppMessage(msg) => trace!("Veilid message: {:?}", msg.message()),
             VeilidUpdate::Network(msg) => {
-                info!(
+                trace!(
                     "Veilid network: peers {}, bytes/sec [{} up] [{} down]",
                     msg.peers.len(),
                     msg.bps_up,
@@ -129,17 +127,17 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
                 }
 
                 #[cfg(debug_assertions)]
-                info!(
+                debug!(
                     "Veilid attachment: state={:?}, public_ready={}, local_ready={}",
                     attachment.state, attachment.public_internet_ready, attachment.local_network_ready
                 );
             }
         VeilidUpdate::ValueChange(change) => {
             #[cfg(debug_assertions)]
-            info!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
+            trace!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
 
             let change = (*change).clone();
-            dioxus_spawn(dht_watcher::handle_dht_change(change));
+            spawn(dht_watcher::handle_dht_change(change));
         }
             _ => {}
         }
@@ -152,7 +150,7 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
             let (sender, receiver) = mpsc::channel(100);
             UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
             
-            dioxus_spawn(process_updates(receiver));
+            spawn(process_updates(receiver));
             
             let api = api_startup(Arc::new(update_callback), create_config()).await?;
             api.attach().await?;
@@ -210,6 +208,6 @@ pub async fn unwatch_conversation(key: &str) {
 pub fn is_watched_conversation(key: &str) -> bool {
     crate::WATCHED_CONVERSATIONS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .contains(&key.to_string())
 }

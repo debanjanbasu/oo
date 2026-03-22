@@ -5,7 +5,7 @@
 //! status changes. CPU-heavy work (zstd training, validation) runs in
 //! `spawn_blocking` to avoid blocking the Dioxus runtime.
 
-use dioxus::logger::tracing::{info, warn};
+use dioxus::logger::tracing::{debug, info, warn};
 use dioxus::prelude::ReadableExt;
 use std::str::FromStr;
 use tokio::sync::Notify;
@@ -45,11 +45,11 @@ const BASE_STRUCTURED_SAMPLES: &str = include_str!("../../assets/dict/samples/st
 /// Notification signal — set by [`sample_collector`] when new samples are persisted.
 pub static TRAIN_NOTIFY: Notify = Notify::const_new();
 
-use dioxus::prelude::spawn as dioxus_spawn;
+use crate::helpers::spawn;
 
 /// Spawn the background training task.
 pub fn spawn_trainer() {
-    dioxus_spawn(async {
+    spawn(async {
 
         info!("Starting dictionary trainer background task");
 
@@ -63,11 +63,11 @@ pub fn spawn_trainer() {
                 }
                 res = state_rx.changed() => {
                     if res.is_ok() {
-                        let _ = maybe_train().await.map_err(|e| warn!("Training check failed: {:?}", e));
+                        let _ = maybe_train().await;
                     }
                 }
                 () = sleep_ms(FALLBACK_INTERVAL_MS) => {
-                    let _ = maybe_train().await.map_err(|e| warn!("Training check failed: {:?}", e));
+                    let _ = maybe_train().await;
                 }
             }
         }
@@ -154,7 +154,7 @@ async fn train_and_swap(
     }).await??;
 
     if improvement < MIN_IMPROVEMENT_PERCENT {
-        info!(
+        debug!(
             "Skipping swap: only {:.2}% improvement (need {:.1}%)",
             improvement, MIN_IMPROVEMENT_PERCENT
         );
@@ -266,7 +266,7 @@ fn publish_dict_to_dht() {
         (key, kp, user.username().to_string())
     };
 
-    dioxus_spawn(async move {
+    spawn(async move {
         let Some(secret) = crate::models::user::dht_secret_for_username(&username).await else {
             return;
         };

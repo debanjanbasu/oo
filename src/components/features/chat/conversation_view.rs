@@ -2,13 +2,12 @@
 
 use std::{borrow::Cow, str::FromStr};
 
-use dioxus::prelude::{spawn as dioxus_spawn, *};
+use dioxus::prelude::*;
 use veilid_core::RecordKey;
 
 use crate::{
     components::shared::CenteredPage,
     helpers::{
-        spawn,
         sync::store_trait::{DhtSyncable, Mergeable},
     },
     models::{
@@ -99,7 +98,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
 
         let identity = identity_memo();
         let ck = key_memo();
-        dioxus_spawn(async move {
+        spawn(async move {
             let Some((username, keypair, dht_key_str)) = identity else {
                 return;
             };

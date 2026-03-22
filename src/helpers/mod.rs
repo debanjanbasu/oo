@@ -14,7 +14,7 @@ pub mod sync;
 mod validation;
 
 // Re-exports to preserve existing import paths
-pub use async_utils::{spawn, spawn_blocking, spawn_bg};
+pub use async_utils::{spawn, spawn_blocking};
 pub use crypto::{auth, biometric, encryption, pairing};
 pub use platform::{deep_link, qr, qr_scanner, share};
 pub use sync::{automerge, sync_status};

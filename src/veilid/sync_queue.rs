@@ -14,8 +14,8 @@ use std::{
 };
 
 use anyhow::{anyhow, Context};
-use dioxus::logger::tracing::{info, warn};
-use dioxus::prelude::spawn as dioxus_spawn;
+use dioxus::logger::tracing::{debug, warn};
+use crate::helpers::spawn;
 use tokio::sync::{Notify, OnceCell};
 use veilid_core::RecordKey;
 
@@ -76,7 +76,7 @@ impl SyncQueue {
             }
 
             let _ = pending_ops::remove(op.id).await;
-            info!("Sync operation completed: {:?} for {}", op.op_type, op.username);
+            debug!("Sync operation completed: {:?} for {}", op.op_type, op.username);
         }
 
         self.is_processing.store(false, Ordering::SeqCst);
@@ -94,7 +94,7 @@ impl SyncQueue {
             return;
         }
         let queue = self.clone();
-        dioxus_spawn(async move {
+        spawn(async move {
             loop {
                 queue.notify.notified().await;
                 queue.process_queue().await;
@@ -168,7 +168,7 @@ pub async fn get_sync_queue() -> &'static SyncQueue {
 }
 
 pub fn notify_sync() {
-    dioxus_spawn(async move {
+    spawn(async move {
         if let Some(queue) = SYNC_QUEUE.get() {
             queue.notify_enqueue();
         }

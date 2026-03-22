@@ -1,16 +1,17 @@
 use super::{
+    User,
     auth::login_with_password_hash,
-    load_user, store, store_user,
+    load_user,
     password::hash_pin,
     session_crypto::get_session_crypto,
+    store, store_user,
     sync::{dht_secret_for_username, enqueue_user_sync},
-    User,
 };
 use crate::{
     helpers::post_register::validate_pin,
+    helpers::spawn,
     models::{app_state::AppState, pending_operation::OpType},
     veilid::dht_sync,
-    helpers::spawn_bg,
 };
 use anyhow::{Context, Result, bail};
 
@@ -45,7 +46,7 @@ pub async fn update_onboarding(
         // Spawn directory entry creation as background task - not critical for immediate use
         let username_clone = user.username().to_string();
         let identity_key = key.clone();
-        spawn_bg(async move {
+        spawn(async move {
             let _ = dht_sync::create_directory_entry(&username_clone, &identity_key).await;
         });
         user.dht_key = key.to_string();
@@ -53,12 +54,14 @@ pub async fn update_onboarding(
 
     store_user(&user).await?;
     let _ = crate::veilid::sample_collector::collect_structured(
-        crate::veilid::pattern_extractor::extract_structured_pattern(
-            &["username", "dob", "terms_accepted"]
-        )
+        crate::veilid::pattern_extractor::extract_structured_pattern(&[
+            "username",
+            "dob",
+            "terms_accepted",
+        ]),
     );
     enqueue_user_sync(&user, OpType::Profile).await;
-    
+
     let password_hash = match store::load_password_hash_opt(username).await? {
         Some(h) if !h.is_empty() => h,
         _ => {
@@ -68,17 +71,13 @@ pub async fn update_onboarding(
             return Ok(user);
         }
     };
-    
+
     login_with_password_hash(username, &password_hash, true).await
 }
 
 /// Updates the user's PIN and biometrics preference.
 /// Syncs security subkey to DHT in the background.
-pub async fn update_security(
-    username: &str,
-    pin: &str,
-    biometrics_enabled: bool,
-) -> Result<User> {
+pub async fn update_security(username: &str, pin: &str, biometrics_enabled: bool) -> Result<User> {
     if !pin.is_empty() && !validate_pin(pin) {
         bail!("Invalid PIN");
     }
@@ -89,9 +88,10 @@ pub async fn update_security(
     user.biometrics_enabled = biometrics_enabled;
     store_user(&user).await?;
     let _ = crate::veilid::sample_collector::collect_structured(
-        crate::veilid::pattern_extractor::extract_structured_pattern(
-            &["pin_hash", "biometrics_enabled"]
-        )
+        crate::veilid::pattern_extractor::extract_structured_pattern(&[
+            "pin_hash",
+            "biometrics_enabled",
+        ]),
     );
     enqueue_user_sync(&user, OpType::Security).await;
     Ok(user)
@@ -109,9 +109,11 @@ pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
     user.dob = dob_yyyymmdd;
     store_user(&user).await?;
     let _ = crate::veilid::sample_collector::collect_structured(
-        crate::veilid::pattern_extractor::extract_structured_pattern(
-            &["username", "dob", "terms_accepted"]
-        )
+        crate::veilid::pattern_extractor::extract_structured_pattern(&[
+            "username",
+            "dob",
+            "terms_accepted",
+        ]),
     );
     enqueue_user_sync(&user, OpType::Profile).await;
     Ok(())

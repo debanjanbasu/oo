@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use dioxus::prelude::{spawn as dioxus_spawn, *};
+use dioxus::prelude::*;
 use veilid_core::RecordKey;
 
 use crate::{
@@ -127,7 +127,7 @@ pub fn Totp() -> Element {
                                 button {
                                     class: "btn btn-secondary btn-sm join-item",
                                     onclick: move |_| {
-                                        dioxus_spawn(async move {
+                                        spawn(async move {
                                             let result = qr_scanner::scan_async().await;
                                             if !result.is_empty() {
                                                 scanned_uri.set(result);
@@ -144,13 +144,13 @@ pub fn Totp() -> Element {
                             disabled: scanned_uri().is_empty(),
                             onclick: move |_| {
                                 let uri = scanned_uri();
-                                dioxus_spawn(async move {
+                                spawn(async move {
                                     if let Err(e) = add_token(uri).await {
                                         error_message.set(Some(e));
                                     } else {
                                         scanned_uri.set(String::new());
                                         error_message.set(Some("Token added successfully!".to_string()));
-                                        dioxus_spawn(async move {
+                                        spawn(async move {
                                             sleep_ms(TOAST_AUTO_DISMISS_MS).await;
                                             if error_message() == Some("Token added successfully!".to_string()) {
                                                 error_message.set(None);
@@ -179,14 +179,14 @@ pub fn Totp() -> Element {
                                     let account_name = token.account_name.clone();
                                     rsx! {
                                         TokenCard {
-                                            token: token.clone(),
-                                            code: code.clone(),
+                                            token,
+                                            code,
                                             seconds_remaining,
                                             on_remove: move |()| {
                                                 let issuer = issuer.clone();
                                                 let account_name = account_name.clone();
-                                                dioxus_spawn(async move {
-                                                    let _ = remove_token(issuer, account_name).await;
+                                                spawn(async move {
+                                                    remove_token(issuer, account_name).await;
                                                 });
                                             },
                                         }

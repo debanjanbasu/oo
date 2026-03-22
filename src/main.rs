@@ -8,11 +8,11 @@ mod helpers;
 mod models;
 mod router;
 mod veilid;
-use std::{collections::HashMap, sync::Mutex, process};
+use std::{collections::HashMap, sync::Mutex};
 
 use crate::{
     components::{CenteredPage, ErrorToast, PinGate},
-    helpers::{auth::admit_user, network::NetworkStatus, async_utils::spawn_bg},
+    helpers::{auth::admit_user, network::NetworkStatus, spawn},
     models::{app_state::AppState, user, user::User},
     router::nav_item::{NavItemData, NAV_ITEMS},
     router::{AuthRoute, OnboardingRoute, Route},
@@ -49,7 +49,7 @@ static CONVERSATION_META: GlobalSignal<HashMap<String, (bool, u64)>> =
     Signal::global(HashMap::new);
 
 fn main() {
-    let _ = logger::init(Level::DEBUG);
+    let _ = logger::init(Level::INFO);
     
     // Initialize compression dictionaries from embedded bytes
     if let Err(e) = veilid::compression::init() {
@@ -122,7 +122,7 @@ fn App() -> Element {
     });
 
     use_drop(|| {
-        spawn_bg(async {
+        spawn(async {
             let _ = veilid_shutdown().await;
         });
     });
