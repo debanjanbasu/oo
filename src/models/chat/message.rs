@@ -4,7 +4,6 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        migration::MIGRATION_REGISTRY,
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
@@ -175,7 +174,7 @@ fn generate_id() -> String {
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────
 
 fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
-    let payload = pack::<chat_capnp::ChatMessageList>(|mut root| {
+    pack::<chat_capnp::ChatMessageList>(|mut root| {
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.messages.len() as u32;
@@ -192,16 +191,11 @@ fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
             entry.delivered().set(msg.delivered);
             entry.read_at().set(msg.read_at);
         }
-    })?;
-    let mut result = 2u32.to_le_bytes().to_vec();
-    result.extend(payload);
-    Ok(result)
+    })
 }
 
-fn unpack_message_list(bytes: &[u8]) -> Result<ChatMessageList> {
-    let (migrated, _) = MIGRATION_REGISTRY.migrate_to_current("ChatMessageList", bytes)?;
-    let payload = &migrated[4..];
-    unpack::<chat_capnp::ChatMessageList, _>(payload, |root| {
+fn unpack_message_list(bytes: &[u8]) -> Result<(ChatMessageList, u32)> {
+    unpack::<chat_capnp::ChatMessageList, _>(bytes, |root| {
         let list = root.messages().get();
         let mut messages = Vec::with_capacity(list.len() as usize);
         for i in 0..list.len() {
@@ -216,9 +210,12 @@ fn unpack_message_list(bytes: &[u8]) -> Result<ChatMessageList> {
                 read_at: msg.read_at(),
             });
         }
-        Ok(ChatMessageList {
-            messages,
-            last_updated: root.last_updated(),
-        })
+        Ok((
+            ChatMessageList {
+                messages,
+                last_updated: root.last_updated(),
+            },
+            root.schema_version(),
+        ))
     })
 }

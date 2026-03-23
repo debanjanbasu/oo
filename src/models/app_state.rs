@@ -2,11 +2,13 @@
 //! Veilid's table store via Cap'n Proto.
 
 use crate::{
-    helpers::{capnp::{pack, unpack}, migration::MIGRATION_REGISTRY, spawn},
+    helpers::{capnp::{pack, unpack}, spawn},
     models::generated::app_state_capnp,
     router::nav_item::NavItemData,
     veilid::table_store,
 };
+
+/// Current schema version for `AppState`.
 use anyhow::Result;
 use std::{
     collections::HashSet,
@@ -65,10 +67,8 @@ impl AppState {
                 last_active_route: String::new(),
             });
         };
-        let (migrated, _) = MIGRATION_REGISTRY.migrate_to_current("AppState", &bytes)?;
-        let payload = &migrated[4..];
         let (stored_labels, last_active_route) =
-            unpack::<app_state_capnp::AppState, _>(payload, |root| {
+            unpack::<app_state_capnp::AppState, _>(&bytes, |root| {
                 let items = root.nav_bar_items().get();
                 let labels: Vec<String> = (0..items.len())
                     .filter_map(|i| items.at(i).label().get().as_str().ok().map(str::to_string))
@@ -129,7 +129,7 @@ impl AppState {
     }
 
     fn to_capnp(&self) -> Result<Vec<u8>> {
-        let payload = pack::<app_state_capnp::AppState>(|mut root| {
+        pack::<app_state_capnp::AppState>(|mut root| {
             let len = u32::try_from(self.nav_bar_items.len()).unwrap_or(u32::MAX);
             let mut items_builder = root.nav_bar_items().init(len);
             for (i, item) in self.nav_bar_items.iter().enumerate() {
@@ -140,9 +140,6 @@ impl AppState {
                 entry.route().set_str(item.route);
             }
             root.last_active_route().set_str(&self.last_active_route);
-        })?;
-        let mut result = 1u32.to_le_bytes().to_vec();
-        result.extend(payload);
-        Ok(result)
+        })
     }
 }

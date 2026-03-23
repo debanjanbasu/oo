@@ -9,7 +9,6 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        migration::MIGRATION_REGISTRY,
     },
     models::generated::pending_operation_capnp,
 };
@@ -66,7 +65,7 @@ impl PendingOperation {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        let payload = pack::<pending_operation_capnp::PendingOperation>(|mut root| {
+        pack::<pending_operation_capnp::PendingOperation>(|mut root| {
             root.id().set(self.id);
             root.username().set_str(&self.username);
             root.op_type().set(self.op_type.into());
@@ -76,16 +75,11 @@ impl PendingOperation {
             root.attempts().set(self.attempts);
             root.last_error().set_str(&self.last_error);
             root.scheduled_at().set(self.scheduled_at);
-        })?;
-        let mut result = 1u32.to_le_bytes().to_vec();
-        result.extend(payload);
-        Ok(result)
+        })
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let (migrated, _) = MIGRATION_REGISTRY.migrate_to_current("PendingOperation", bytes)?;
-        let payload = &migrated[4..];
-        unpack::<pending_operation_capnp::PendingOperation, _>(payload, |root| {
+        unpack::<pending_operation_capnp::PendingOperation, _>(bytes, |root| {
             let op_type = OpType::from(
                 root.op_type()
                     .map_err(|_| anyhow!("Invalid OpType value"))?,

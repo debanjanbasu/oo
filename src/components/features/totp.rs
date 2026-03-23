@@ -54,7 +54,7 @@ pub fn Totp() -> Element {
 					list.merge(&remote_list);
 					let _ = list.save_local(username.as_bytes()).await;
 				}
-				token_data.set(list.tokens.iter().cloned().collect());
+				token_data.set(list.tokens.clone());
 				display_values.set(list.tokens.iter().map(|_| ("------".to_string(), u64::MAX)).collect());
 			}
 		}
@@ -95,7 +95,8 @@ pub fn Totp() -> Element {
 		if list.remove_token(&issuer, &account) {
 			let _ = list.persist_and_sync(&username).await;
 
-			// Refresh local state
+			// Refresh local state — collect needed to drop read guard before write locks
+			#[allow(clippy::needless_collect)]
 			let indices_to_remove: Vec<usize> = token_data
 				.read()
 				.iter()
@@ -185,7 +186,7 @@ pub fn Totp() -> Element {
 				div { class: "space-y-3", 
 					for (idx, token) in token_data.read().iter().enumerate() {
 						{
-							let (code, seconds_remaining) = display_values.read().get(idx).cloned().unwrap_or(("------".to_string(), u64::MAX));
+							let (code, seconds_remaining) = display_values.read().get(idx).cloned().unwrap_or_else(|| ("------".to_string(), u64::MAX));
 							let issuer = token.issuer.clone();
 							let account_name = token.account_name.clone();
 							rsx! {

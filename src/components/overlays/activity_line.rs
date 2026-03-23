@@ -7,7 +7,7 @@ use crate::{
 };
 use dioxus::prelude::*;
 
-fn is_connected(quality: AttachmentQuality) -> bool {
+const fn is_connected(quality: AttachmentQuality) -> bool {
     matches!(
         quality,
         AttachmentQuality::FullyAttached

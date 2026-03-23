@@ -9,4 +9,5 @@ struct NavItemData {
 struct AppState {
     navBarItems   @0 :List(NavItemData);
     lastActiveRoute @1 :Text;
+    schemaVersion @2 :UInt32 = 1;
 }

@@ -13,4 +13,5 @@ struct User {
   pinHash @4 :Text;        # Argon2 PHC string
   termsAccepted @5 :Bool;
   biometricsEnabled @6 :Bool;
+  schemaVersion @7 :UInt32 = 1;
 }

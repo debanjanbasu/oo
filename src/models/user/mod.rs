@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use crate::{
-    helpers::{capnp::{pack, unpack}, migration::MIGRATION_REGISTRY},
+    helpers::capnp::{pack, unpack},
     models::{generated::user_capnp, sync::SyncPointers},
 };
+
 use anyhow::Result;
 use veilid_core::KeyPair;
 
@@ -122,7 +123,7 @@ impl User {
     }
 
     pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {
-        let payload = pack::<user_capnp::User>(|mut root| {
+        pack::<user_capnp::User>(|mut root| {
             root.username().set_str(&self.username);
             let mut key_pair = root.key_pair().init();
             key_pair.ciphertext().set_slice(&self.keypair_encrypted);
@@ -132,29 +133,27 @@ impl User {
             root.pin_hash().set_str(&self.pin_hash);
             root.terms_accepted().set(self.terms_accepted);
             root.biometrics_enabled().set(self.biometrics_enabled);
-        })?;
-        let mut result = 1u32.to_le_bytes().to_vec();
-        result.extend(payload);
-        Ok(result)
+        })
     }
 
-    fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
-        let (migrated, _) = MIGRATION_REGISTRY.migrate_to_current("User", bytes)?;
-        let payload = &migrated[4..];
-        unpack::<user_capnp::User, _>(payload, |root| {
+    fn from_packed_capnp(bytes: &[u8]) -> Result<(Self, u32)> {
+        unpack::<user_capnp::User, _>(bytes, |root| {
             let key_pair = root.key_pair().get();
-            Ok(Self {
-                username: root.username().get().as_str()?.into(),
-                keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
-                nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
-                dht_key: root.dht_key().get().as_str()?.to_string(),
-                dob: root.dob(),
-                pin_hash: root.pin_hash().get().as_str()?.to_string(),
-                terms_accepted: root.terms_accepted(),
-                biometrics_enabled: root.biometrics_enabled(),
-                keypair: None,
-                sync_pointers: None,
-            })
+            Ok((
+                Self {
+                    username: root.username().get().as_str()?.into(),
+                    keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
+                    nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
+                    dht_key: root.dht_key().get().as_str()?.to_string(),
+                    dob: root.dob(),
+                    pin_hash: root.pin_hash().get().as_str()?.to_string(),
+                    terms_accepted: root.terms_accepted(),
+                    biometrics_enabled: root.biometrics_enabled(),
+                    keypair: None,
+                    sync_pointers: None,
+                },
+                root.schema_version(),
+            ))
         })
     }
 }
@@ -164,7 +163,8 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
     let Some(bytes) = store::load_user_bytes_opt(username).await? else {
         return Ok(None);
     };
-    Ok(Some(User::from_packed_capnp(&bytes)?))
+    let (user, _version) = User::from_packed_capnp(&bytes)?;
+    Ok(Some(user))
 }
 
 async fn store_user(user: &User) -> Result<()> {

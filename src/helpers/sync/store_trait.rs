@@ -38,10 +38,12 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     const OP_TYPE: OpType;
 
     /// Serialize to Cap'n Proto packed bytes.
+    /// The `schemaVersion` field is handled by the Cap'n Proto schema default.
     fn pack_capnp(&self) -> Result<Vec<u8>>;
 
-    /// Deserialize from Cap'n Proto packed bytes.
-    fn unpack_capnp(bytes: &[u8]) -> Result<Self>;
+    /// Deserialize from Cap'n Proto packed bytes, returning `(data, schema_version)`.
+    /// The version is read from the embedded `schemaVersion` field in the message.
+    fn unpack_capnp(bytes: &[u8]) -> Result<(Self, u32)>;
 
     /// Load from local `TableDB`. Returns `Default` if no entry exists.
     async fn load_local(key: &[u8]) -> Result<Self> {
@@ -50,7 +52,8 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
         else {
             return Ok(Self::default());
         };
-        Self::unpack_capnp(&bytes)
+        let (data, _version) = Self::unpack_capnp(&bytes)?;
+        Ok(data)
     }
 
     /// Save to local `TableDB`.
@@ -271,7 +274,7 @@ macro_rules! impl_dht_syncable {
                 $pack(self)
             }
 
-            fn unpack_capnp(bytes: &[u8]) -> ::anyhow::Result<Self> {
+            fn unpack_capnp(bytes: &[u8]) -> ::anyhow::Result<(Self, u32)> {
                 $unpack(bytes)
             }
         }

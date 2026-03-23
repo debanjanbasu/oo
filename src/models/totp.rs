@@ -4,7 +4,6 @@ use crate::{
     helpers::{
         async_utils::now_epoch_secs,
         capnp::{pack, unpack},
-        migration::MIGRATION_REGISTRY,
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, DhtSyncableChild, Mergeable},
         totp::TotpToken,
     },
@@ -186,7 +185,7 @@ impl_dht_syncable!(TotpTokenList {
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────
 
 fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
-    let payload = pack::<totp_capnp::TotpTokenList>(|mut root| {
+    pack::<totp_capnp::TotpTokenList>(|mut root| {
         #[allow(clippy::cast_possible_truncation)]
         let len = list.tokens.len() as u32;
         let mut tokens = root.tokens().init(len);
@@ -203,16 +202,11 @@ fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
             entry.period().set(token.period);
             entry.created_at().set(token.created_at);
         }
-    })?;
-    let mut result = 1u32.to_le_bytes().to_vec();
-    result.extend(payload);
-    Ok(result)
+    })
 }
 
-fn unpack_totp_list(bytes: &[u8]) -> Result<TotpTokenList> {
-    let (migrated, _) = MIGRATION_REGISTRY.migrate_to_current("TotpTokenList", bytes)?;
-    let payload = &migrated[4..];
-    unpack::<totp_capnp::TotpTokenList, _>(payload, |root| {
+fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
+    unpack::<totp_capnp::TotpTokenList, _>(bytes, |root| {
         let list = root.tokens().get();
         let mut tokens = Vec::with_capacity(list.len() as usize);
 
@@ -229,6 +223,6 @@ fn unpack_totp_list(bytes: &[u8]) -> Result<TotpTokenList> {
             });
         }
 
-        Ok(TotpTokenList { tokens })
+        Ok((TotpTokenList { tokens }, root.schema_version()))
     })
 }

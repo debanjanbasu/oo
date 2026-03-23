@@ -12,4 +12,5 @@ struct TotpToken {
 
 struct TotpTokenList {
   tokens @0 :List(TotpToken);
+  schemaVersion @1 :UInt32 = 1;
 }

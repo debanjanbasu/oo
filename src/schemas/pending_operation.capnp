@@ -22,4 +22,5 @@ struct PendingOperation {
 	attempts @6 :UInt32;
 	lastError @7 :Text;
 	scheduledAt @8 :UInt64;
+	schemaVersion @9 :UInt32 = 1;
 }

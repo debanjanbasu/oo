@@ -4,7 +4,6 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        migration::MIGRATION_REGISTRY,
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType, sync::SyncPointers},
@@ -135,7 +134,7 @@ impl_dht_syncable!(ContactList {
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────
 
 fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
-    let payload = pack::<chat_capnp::ChatContactList>(|mut root| {
+    pack::<chat_capnp::ChatContactList>(|mut root| {
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.contacts.len() as u32;
@@ -154,16 +153,11 @@ fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
             entry.status().set(contact.status.into());
             entry.added_at().set(contact.added_at);
         }
-    })?;
-    let mut result = 1u32.to_le_bytes().to_vec();
-    result.extend(payload);
-    Ok(result)
+    })
 }
 
-fn unpack_contact_list(bytes: &[u8]) -> Result<ContactList> {
-    let (migrated, _) = MIGRATION_REGISTRY.migrate_to_current("ContactList", bytes)?;
-    let payload = &migrated[4..];
-    unpack::<chat_capnp::ChatContactList, _>(payload, |root| {
+fn unpack_contact_list(bytes: &[u8]) -> Result<(ContactList, u32)> {
+    unpack::<chat_capnp::ChatContactList, _>(bytes, |root| {
         let contacts_capnp = root.contacts().get();
         let mut contacts = Vec::with_capacity(contacts_capnp.len() as usize);
         for i in 0..contacts_capnp.len() {
@@ -178,9 +172,12 @@ fn unpack_contact_list(bytes: &[u8]) -> Result<ContactList> {
                 added_at: c.added_at(),
             });
         }
-        Ok(ContactList {
-            contacts,
-            last_updated: root.last_updated(),
-        })
+        Ok((
+            ContactList {
+                contacts,
+                last_updated: root.last_updated(),
+            },
+            root.schema_version(),
+        ))
     })
 }
