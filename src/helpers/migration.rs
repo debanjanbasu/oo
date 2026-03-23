@@ -47,6 +47,7 @@ impl MigrationRegistry {
     }
 
     /// Register a migration from one version to the next.
+    #[allow(dead_code)]
     pub fn register(
         &mut self,
         type_name: &'static str,
@@ -140,6 +141,7 @@ impl Default for MigrationRegistry {
 }
 
 /// Trait for types that support versioned serialization.
+#[allow(dead_code)]
 pub trait Migratable: Sized {
     /// Type name for registry lookup.
     const TYPE_NAME: &'static str;

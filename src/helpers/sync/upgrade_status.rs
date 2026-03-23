@@ -9,17 +9,6 @@ pub enum UpgradeDomain {
     Schema,
 }
 
-impl UpgradeDomain {
-    pub fn display_name(self) -> &'static str {
-        match self {
-            UpgradeDomain::None => "",
-            UpgradeDomain::Chat => "Chat data",
-            UpgradeDomain::Structured => "App data",
-            UpgradeDomain::Schema => "Schema",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct UpgradeStatus {
     pub is_upgrading: bool,

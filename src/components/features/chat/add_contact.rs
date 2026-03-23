@@ -50,55 +50,46 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                         }
                     }
 
-                    // Share your QR
-                    if let Some((ref svg, ref png, ref link, ref username)) = *share_data.read() {
-                        div { class: "mb-6",
-                            h3 { class: "text-sm font-semibold mb-2", "Your Contact QR" }
-                            p { class: "text-base-content/50 mb-3",
-                                "Share this QR code or link so others can add you as a contact."
-                            }
-                            div {
-                                class: "w-32 mx-auto cursor-pointer",
-                                "aria-label": "Download QR image",
-                                onclick: {
-                                    let png = png.clone();
-                                    move |_| share::download_bytes(&png, "oo-contact.png", "image/png")
-                                },
-                                div {
-                                    class: "[&>svg]:w-full [&>svg]:h-auto",
-                                    dangerous_inner_html: "{svg}",
-                                }
-                            }
-                            p { class: "text-center font-bold mt-2", "@{username}" }
-                            div { class: "flex justify-center gap-2 mt-2",
-                                button {
-                                    class: "btn btn-ghost btn-sm",
-                                    onclick: {
-                                        let svg = svg.clone();
-                                        move |_| {
-                                            let svg = svg.clone();
-                                            async move { share::share_image_svg(&svg, "oo-contact.svg").await; }
-                                        }
-                                    },
-                                    span { class: "icon-[heroicons--photo] size-4" }
-                                    "Image"
-                                }
-                                button {
-                                    class: "btn btn-ghost btn-sm",
-                                    onclick: {
-                                        let link = link.clone();
-                                        move |_| {
-                                            let link = link.clone();
-                                            async move { share::share_text(&link).await; }
-                                        }
-                                    },
-                                    span { class: "icon-[heroicons--link] size-4" }
-                                    "Link"
-                                }
-                            }
-                        }
-                        div { class: "divider text-sm", "OR" }
+            // Share your QR
+            if let Some((svg, png, link, username)) = share_data.read().clone() {
+                div { class: "mb-6",
+                    h3 { class: "text-sm font-semibold mb-2", "Your Contact QR" }
+                    p { class: "text-base-content/50 mb-3",
+                        "Share this QR code or link so others can add you as a contact."
                     }
+                    div {
+                        class: "w-32 mx-auto cursor-pointer",
+                        "aria-label": "Download QR image",
+                        onclick: move |_| share::download_bytes(&png, "oo-contact.png", "image/png"),
+                        div {
+                            class: "[&>svg]:w-full [&>svg]:h-auto",
+                            dangerous_inner_html: "{svg}",
+                        }
+                    }
+                    p { class: "text-center font-bold mt-2", "@{username}" }
+                    div { class: "flex justify-center gap-2 mt-2",
+                        button {
+                            class: "btn btn-ghost btn-sm",
+                            onclick: move |_| {
+                                let svg = svg.clone();
+                                async move { share::share_image_svg(&svg, "oo-contact.svg").await; }
+                            },
+                            span { class: "icon-[heroicons--photo] size-4" }
+                            "Image"
+                        }
+                        button {
+                            class: "btn btn-ghost btn-sm",
+                            onclick: move |_| {
+                                let link = link.clone();
+                                async move { share::share_text(&link).await; }
+                            },
+                            span { class: "icon-[heroicons--link] size-4" }
+                            "Link"
+                        }
+                    }
+                }
+                div { class: "divider text-sm", "OR" }
+            }
 
                     // Scan or enter contact info
                     div {

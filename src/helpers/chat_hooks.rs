@@ -85,7 +85,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
 
     // 3. Typing status
     let is_typing = use_memo(move || {
-        CONVERSATION_META.read().get(&key_memo()).map_or(false, |(t, _)| *t)
+        CONVERSATION_META.read().get(&key_memo()).is_some_and(|(t, _)| *t)
     });
 
     // 4. Actions

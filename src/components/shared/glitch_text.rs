@@ -1,10 +1,11 @@
 //! Animated "glitch" text effect that progressively reveals characters through
 //! random noise, creating a hacker-style decode animation.
 
+use std::mem;
+
 use crate::helpers::async_utils::sleep_ms;
 use dioxus::prelude::*;
-use rand::RngExt;
-use std::{iter::repeat_with, mem};
+use veilid_core::bytes::Bytes;
 
 /// Character pool used for random glitch noise.
 const GLITCH: &[u8] = b"!@#$%^&*+-<>?0123456789ABCDEFXYZ";
@@ -32,7 +33,13 @@ pub fn GlitchText(
             return;
         }
         let mut buffer = String::with_capacity(current_text.len());
-        let mut rng = rand::rng();
+        // Get random bytes from Veilid's crypto for the entire animation
+        let crypto = crate::helpers::encryption::get_cached_async_crypto_system().await;
+        let Ok(crypto) = crypto else { return };
+        let bytes_needed = (len * cycles + 1) * GLITCH.len();
+        let random_bytes: Bytes = crypto.random_bytes(bytes_needed).await;
+        let random_bytes: Vec<u8> = random_bytes.to_vec();
+
         // Total iterations = len * cycles; every `cycles` ticks one more char is "revealed".
         for i in 0..=(len * cycles) {
             let revealed = i / cycles;
@@ -41,11 +48,11 @@ pub fn GlitchText(
             buffer.extend(&chars[..revealed]);
             // Remaining suffix: random glitch noise.
             buffer.extend(
-                repeat_with(|| {
-                    let idx = rng.random_range(0..GLITCH.len());
-                    GLITCH[idx] as char
-                })
-                .take(len - revealed),
+                random_bytes
+                    .iter()
+                    .skip(i)
+                    .take(len - revealed)
+                    .map(|b| GLITCH[usize::from(*b) % GLITCH.len()] as char),
             );
             {
                 // Swap buffers to reuse the allocation and minimise writes.

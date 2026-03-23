@@ -635,3 +635,142 @@ error!("Failed to connect to DHT: {:?}", err);
 * On Web, logs go to browser console via `tracing-wasm`
 * On Desktop/Mobile, logs use `tracing-subscriber`'s `FmtSubscriber`
 * Android logs appear in logcat; iOS logs go to oslog
+
+# Clone Avoidance Guidelines
+
+## Prefer References Over Clones
+
+**ALWAYS prefer references over cloning unless ownership transfer is required:**
+
+1. **Function Parameters**: Use `&str` instead of `String`, `&[u8]` instead of `Vec<u8>`
+2. **Struct Fields**: Use `Arc<str>` for frequently-cloned strings (usernames, IDs, keys)
+3. **Closures**: Use `move` with `&T` instead of cloning before capture
+4. **Collection Iteration**: Use `.iter()` with references, not `.into_iter()` with clones
+
+## When Cloning is Appropriate
+
+- Data must be sent across async boundaries (`spawn`, async tasks)
+- `GlobalSignal` read guard cannot be held during async operations
+- Creating owned values for serialization (Cap'n Proto pack)
+- Veilid API requirements (`RecordKey`, `KeyPair` are not Clone-cheap)
+
+## Anti-Patterns to Avoid
+
+```rust
+// BAD: Clone then clone again
+let data = value.clone();
+process(data.clone());
+
+// GOOD: Clone once
+process(value.clone());
+
+// BAD: Clone for closure capture
+let name = username.clone();
+spawn(async move { use_name(name) });
+
+// GOOD: Move the clone into closure
+spawn(async move {
+    let name = username.clone(); // If Arc<str>, this is free
+    use_name(&name)
+});
+```
+
+## Arc<str> for Shared Strings
+
+Use `Arc<str>` for strings that are:
+
+- Frequently cloned (usernames, identifiers, keys)
+- Long-lived across the application
+- Shared across multiple components
+
+Avoid `Arc<str>` for:
+
+- Short-lived temporary strings
+- Strings that are modified after creation
+
+# Migration Architecture
+
+## Overview
+
+All serialized data includes a version header enabling automatic migration:
+
+```
+[schema_version: 4 bytes (u32 LE)][payload]
+```
+
+## Adding New Schema Version
+
+1. **Add field to Cap'n Proto schema** (new field number, never reuse):
+
+```capnp
+struct User {
+    schemaVersion @0 :UInt32 = 1;
+    username @1 :Text;
+    // ... existing fields
+    newField @8 :Text;  // NEW: next available number
+}
+```
+
+2. **Bump CURRENT_VERSION** in model:
+
+```rust
+impl Migratable for User {
+    const CURRENT_VERSION: u32 = 2;  // Was 1
+    // ...
+}
+```
+
+3. **Register migration** in `helpers/migration.rs`:
+
+```rust
+registry.register("User", 1, 2, |data| {
+    let old = UserV1::from_packed_capnp(data)?;
+    let new = UserV2 {
+        schema_version: 2,
+        username: old.username,
+        new_field: compute_default(&old),
+        // ...
+    };
+    new.to_packed_capnp()
+});
+```
+
+## Migration Flow
+
+```
+Read Data
+    │
+    ▼
+Extract Version
+    │
+    ├─ version == CURRENT → Return data as-is
+    │
+    └─ version < CURRENT
+        │
+        ▼
+    Run Migration Chain: v1 → v2 → v3...
+        │
+        ▼
+    Store Migrated Data
+        │
+        ▼
+    Return Migrated (deprecated fields removed!)
+```
+
+## CRDT Migration (Automerge)
+
+- **Adding fields**: Backward compatible (old clients ignore unknown fields)
+- **Removing fields**: Use `#[serde(skip_serializing_if = "...")]` or migration
+- **Type changes**: Require explicit migration
+
+# Nightly Features
+
+This project uses nightly Rust (1.96.0+). Required features:
+
+```rust
+#![feature(random)]           // std::random for randomness
+#![feature(try_blocks)]       // try { } blocks for error handling
+#![feature(let_chains)]       // if let ... && let ... chains
+#![feature(slice_as_chunks)]  // Zero-copy chunking
+#![feature(btree_extract_if)] // Efficient collection mutation
+```

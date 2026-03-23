@@ -28,6 +28,7 @@ use std::borrow::Cow;
 ///
 /// Contains the QR code in two formats (SVG for display, PNG for download),
 /// the 6-digit pairing PIN, and the deep link URL.
+#[derive(Clone)]
 struct ShareData {
     svg: String,
     pin: String,
@@ -160,7 +161,7 @@ pub fn Pairing() -> Element {
         CenteredPage {
             fieldset { class: "fieldset w-full max-w-md gap-2 text-xs",
                 if is_logged_in {
-                    if let Some(ref sd) = *share_data.read() {
+                    if let Some(sd) = share_data.read().clone() {
                         div {
                             key: "{generation}",
                             class: "flex flex-col items-center gap-2 motion-preset-fade-md",
@@ -191,12 +192,9 @@ pub fn Pairing() -> Element {
                                 button {
                                     class: "btn btn-sm btn-ghost",
                                     "aria-label": "Share QR image",
-                                    onclick: {
+                                    onclick: move |_| {
                                         let svg = sd.svg.clone();
-                                        move |_| {
-                                            let svg = svg.clone();
-                                            async move { share::share_image_svg(&svg, "oo-pairing.svg").await; }
-                                        }
+                                        async move { share::share_image_svg(&svg, "oo-pairing.svg").await; }
                                     },
                                     span { class: "icon-[heroicons--photo] size-4" }
                                     "Image"
@@ -204,12 +202,9 @@ pub fn Pairing() -> Element {
                                 button {
                                     class: "btn btn-sm btn-ghost",
                                     "aria-label": "Share pairing link",
-                                    onclick: {
+                                    onclick: move |_| {
                                         let link = sd.link.clone();
-                                        move |_| {
-                                            let link = link.clone();
-                                            async move { share::share_text(&link).await; }
-                                        }
+                                        async move { share::share_text(&link).await; }
                                     },
                                     span { class: "icon-[heroicons--link] size-4" }
                                     "Link"

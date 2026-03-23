@@ -22,7 +22,6 @@ dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
 ] }
 manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
 veilid-core = { git = "https://gitlab.com/veilid/veilid.git", default-features = false }
-rand = "0.10"
 recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.7"
 autosurgeon = "0.10"
@@ -31,7 +30,6 @@ png = "0.18"
 base64 = "0.22"
 anyhow = "1"
 totp-rs = "5.7"
-url = "2.5"
 bytes = "1.11.1"
 
 [build-dependencies]
@@ -67,10 +65,7 @@ rqrr = { version = "0.10", default-features = false }
 zstd = { version = "0.13", features = ["fat-lto", "bindgen"] }
 zstd-sys = { version = "2", features = ["no_asm"] }
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
-getrandom_03 = { package = "getrandom", version = "0.3", features = [
-    "wasm_js",
-] }
-getrandom = { version = "0.4", features = ["wasm_js"] }
+getrandom = { version = "0.3", features = ["wasm_js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

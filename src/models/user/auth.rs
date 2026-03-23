@@ -53,7 +53,7 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         .await?
         .to_vec();
     let user = User {
-        username: username.to_string(),
+        username: username.into(),
         keypair_encrypted: keypair_encrypted.into(),
         nonce: nonce.bytes(),
         dht_key: String::new(),

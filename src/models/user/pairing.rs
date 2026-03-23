@@ -48,7 +48,7 @@ pub async fn new_device_login(
         .await?;
 
     let user = User {
-        username: profile.username,
+        username: profile.username.into(),
         keypair_encrypted,
         nonce: nonce.bytes(),
         dht_key: dht_key.to_string(),
