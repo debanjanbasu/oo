@@ -57,14 +57,13 @@ Create a new component that shows a thin 2px line at the top of the viewport dur
 
 **Dynamic Island Consideration:**
 
-On iOS devices with Dynamic Island (iPhone 14 Pro+), the activity line must be positioned below the island. The existing `CenteredPage` component already uses safe-area insets. The activity line should use the same pattern:
+The activity line is positioned at `top: 0` — behind the Dynamic Island/notch on iOS devices. This creates a subtle glow effect emanating from behind the system UI, which looks sleek and requires no safe-area calculations. The line is still visible at the edges where the screen extends past the island.
 
-- Use `top: env(safe-area-inset-top)` for the line position
-- On devices with Dynamic Island, this places the line below the island
-- On devices with a traditional notch, it sits below the notch
-- On devices without either, it sits at `top: 0` (or the status bar height)
-
-The line is positioned at the **bottom edge of the safe area** — immediately below the status bar/Dynamic Island, so it's always visible without being obscured.
+This approach:
+- Works uniformly across all platforms (iOS, Android, desktop, web)
+- No `env(safe-area-inset-top)` complexity
+- Creates a cohesive "activity under the surface" visual metaphor
+- The 2px height is subtle enough not to look broken when partially obscured
 
 **New file: `src/components/overlays/activity_line.rs`**
 
@@ -126,32 +125,15 @@ pub fn ActivityLine() -> Element {
 
     rsx! {
         div {
-            // Position below safe-area-inset-top (Dynamic Island / notch)
-            // Uses CSS env() which works on all platforms (returns 0 on desktop)
-            class: "fixed left-0 right-0 h-[2px] z-[999] {activity.color_class()}",
-            style: r#"
-                top: env(safe-area-inset-top, 0px);
-                opacity: {if activity.is_visible() { 1 } else { 0 }};
-            "#,
+            // Positioned at top: 0 — behind Dynamic Island/notch on iOS
+            // Creates subtle glow effect at screen edges
+            class: "fixed top-0 left-0 right-0 h-[2px] z-[999] {activity.color_class()}",
+            // Instant appear/disappear — no transition
+            style: if !activity.is_visible() { "opacity: 0" } else { "opacity: 1" },
         }
     }
 }
 ```
-
-**Alternative: Inside the App Shell**
-
-If `env(safe-area-inset-top)` doesn't work reliably across all platforms (Dioxus web/desktop/mobile), an alternative is to render the line inside the existing app shell where safe-area insets are already handled. The `NavLayout` already has padding for the dock — the activity line can render at the top of the content area:
-
-```rust
-// In nav_layout.rs, inside the main content div (before Outlet)
-div {
-    class: "h-[2px] {activity_color}",
-    style: "opacity: {opacity}",
-}
-Outlet::<Route> {}
-```
-
-This approach uses the existing layout's safe-area handling without additional CSS env().
 
 **Wire into `src/router/nav_layout.rs`:**
 
@@ -209,45 +191,59 @@ status.dead_letter_count = dead;
 #### 2.1.1 Double Compression in `dict_sync.rs`
 
 **File:** `src/veilid/dict_sync.rs`  
-**Lines:** 64-73
+**Lines:** 64-73, 126
 
-**Problem:** Dictionary blobs are compressed with `compression::compress(dict, None)` (plain zstd), then passed to `write_subkey(... CompressionDomain::Structured)` which compresses again with dictionary-based zstd. This is double compression — wasteful and confusing.
+**Problem:** Dictionary blobs are compressed twice — once with plain zstd, then again with Structured dictionary inside `write_subkey`. This is wasteful and the inner compression of random-ish dictionary bytes provides minimal benefit.
 
-**Current:**
+**Why dictionary compression works here:**
+
+All devices have Structured v1 dictionary embedded in the binary. When a new dictionary version (v2+) is published:
+1. It's compressed with Structured v1
+2. Receiving devices decompress with Structured v1
+3. They then use the new dictionary for future compression
+
+**Current (double compression):**
 
 ```rust
-// Line 64-65: First compression (plain zstd)
+// Line 64-65: First compression (plain zstd) — UNNECESSARY
 let chat_compressed = compression::compress(chat_dict, None).await?;
-let struct_compressed = compression::compress(struct_dict, None).await?;
 
-// Line 67-70: Second compression happens inside write_subkey
+// Line 67-70: Second compression with Structured dictionary
 sync_manager::write_subkey(
     identity_key.clone(),
     Some(keypair.clone()),
     SUBKEY_CHAT_DICT,
-    &chat_compressed, // already compressed!
-    secret,
-    CompressionDomain::Structured, // compresses again
-).await?;
-```
-
-**Fix:**
-
-Pass raw dictionary bytes directly. Remove the inner `compress` call:
-
-```rust
-// Pass raw bytes — write_subkey handles all compression
-sync_manager::write_subkey(
-    identity_key.clone(),
-    Some(keypair.clone()),
-    SUBKEY_CHAT_DICT,
-    chat_dict, // raw bytes
+    &chat_compressed,
     secret,
     CompressionDomain::Structured,
 ).await?;
 ```
 
-**Read path adjustment:** Remove the inner `decompress` call at line 126 since `load_opt` already returns decompressed data.
+**Fix:** Remove inner compression, pass raw dictionary bytes:
+
+```rust
+// publish_to_dht - pass raw bytes, write_subkey handles compression
+sync_manager::write_subkey(
+    identity_key.clone(),
+    Some(keypair.clone()),
+    SUBKEY_CHAT_DICT,
+    chat_dict,  // raw dictionary bytes
+    secret,
+    CompressionDomain::Structured,
+).await?;
+```
+
+**Read path fix:** `read_subkey` already returns decompressed data, so remove the extra `decompress` call:
+
+```rust
+// sync_one - BEFORE (double decompress):
+let compressed = sync_manager::read_subkey(...).await?;  // already decompressed!
+let dict = compression::decompress(compressed, None).await?;  // WRONG - decompressing already-decompressed data
+
+// sync_one - AFTER:
+let dict = sync_manager::read_subkey(identity_key.clone(), subkey, secret, CompressionDomain::Structured).await?;
+compression::add_dict_version(domain, version, dict).await?;
+```
 
 #### 2.1.2 TOTP Re-render Every Second
 
