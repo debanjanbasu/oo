@@ -64,13 +64,6 @@ impl User {
         &self.username
     }
 
-    /// Clone username cheaply (Arc increment, ~1ns vs ~50ns for String clone).
-    #[must_use]
-    #[allow(dead_code)]
-    pub fn username_arc(&self) -> Arc<str> {
-        Arc::clone(&self.username)
-    }
-
     #[must_use]
     pub fn dht_key(&self) -> &str {
         &self.dht_key
