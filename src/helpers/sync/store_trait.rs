@@ -149,12 +149,11 @@ where
     T: Clone,
     K: Eq + std::hash::Hash,
 {
+    use std::collections::HashMap;
     if remote.is_empty() {
         return false;
     }
-    use std::collections::HashMap;
-    let key_to_idx: HashMap<K, usize> =
-        local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
+    let key_to_idx: HashMap<K, usize> = local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
     let mut changed = false;
     for remote_item in remote {
         if let Some(&idx) = key_to_idx.get(&key(remote_item)) {

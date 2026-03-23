@@ -51,18 +51,18 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
             && let Some(secret) = user::dht_secret_for_username(&username).await
             && let Ok(conv_key) = dht_sync::resolve_child_key_for::<ConversationIndex>(dht_key, &secret, keypair).await
         {
-             if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_key.clone(), &secret).await {
-                if msg_list.merge(&remote_msgs) {
-                     let _ = msg_list.save_local(ck.as_bytes()).await;
-                }
-            }
+             if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_key.clone(), &secret).await
+                && msg_list.merge(&remote_msgs)
+             {
+                 let _ = msg_list.save_local(ck.as_bytes()).await;
+             }
 
-            // Mark as read
-            if let Some(last) = msg_list.messages.last() {
-                if last.timestamp > 0 {
-                    let _ = dht_sync::mark_messages_read(conv_key, &secret, last.timestamp).await;
-                }
-            }
+             // Mark as read
+             if let Some(last) = msg_list.messages.last()
+                && last.timestamp > 0
+             {
+                 let _ = dht_sync::mark_messages_read(conv_key, &secret, last.timestamp).await;
+             }
         }
         
         messages.set(msg_list.messages);
@@ -131,7 +131,6 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
     });
 
     let send_typing = Callback::new(move |()| {
-        let ck = key_memo();
         let identity = identity_memo();
         spawn(async move {
             if let Some((username, Some(ref kp), ref dht_str)) = identity

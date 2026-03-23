@@ -37,7 +37,7 @@ use crate::{
 };
 
 use anyhow::{Context, Result};
-use dioxus::{logger::tracing::debug, prelude::{ReadableExt, WritableExt}};
+use dioxus::{logger::tracing::debug, prelude::ReadableExt};
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 const SUBKEY_PROFILE: u32 = 0;
@@ -186,25 +186,21 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     // Try to get cached pointers if this is the current user
     let (cached_pointers, is_current_user) = {
         let guard = USER.read();
-        if let Some(user) = guard.as_ref() {
+        guard.as_ref().map_or((None, false), |user| {
             if user.dht_key() == dht_key.to_string() {
                 (user.sync_pointers.clone(), true)
             } else {
                 (None, false)
             }
-        } else {
-            (None, false)
-        }
+        })
     };
 
-    let mut pointers = if let Some(p) = cached_pointers {
+    let pointers = if let Some(p) = cached_pointers {
         p
     } else {
         let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
-        if is_current_user {
-             if let Some(user) = USER.write().as_mut() {
-                 user.set_sync_pointers(p.clone());
-             }
+        if is_current_user && let Some(user) = USER.write().as_mut() {
+             user.set_sync_pointers(p.clone());
         }
         p
     };
@@ -230,10 +226,8 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
         
         updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
 
-        if is_current_user {
-             if let Some(user) = USER.write().as_mut() {
-                 user.set_sync_pointers(updated);
-             }
+        if is_current_user && let Some(user) = USER.write().as_mut() {
+            user.set_sync_pointers(updated);
         }
     }
 

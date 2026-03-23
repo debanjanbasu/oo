@@ -65,7 +65,7 @@ impl User {
         &self.dht_key
     }
     #[must_use]
-    pub fn sync_pointers(&self) -> Option<&SyncPointers> {
+    pub const fn sync_pointers(&self) -> Option<&SyncPointers> {
         self.sync_pointers.as_ref()
     }
     #[must_use]

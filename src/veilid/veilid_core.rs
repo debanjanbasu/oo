@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, OnceCell};
 use veilid_core::{
     api_startup, VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
     VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate,
-    RecordKey, ValueSubkeyRangeSet, AttachmentState,
+    RecordKey, ValueSubkeyRangeSet,
 };
 
 use crate::{
