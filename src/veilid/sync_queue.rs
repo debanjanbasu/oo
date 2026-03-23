@@ -229,9 +229,8 @@ async fn enqueue_profile_and_security(username: &str) -> anyhow::Result<()> {
     pending_ops::enqueue(PendingOperation::new(
         username, OpType::Profile, Vec::new(), seq,
     )).await?;
-    let seq = pending_ops::next_sequence_number().await?;
     pending_ops::enqueue(PendingOperation::new(
-        username, OpType::Security, Vec::new(), seq,
+        username, OpType::Security, Vec::new(), seq + 1,
     )).await?;
     Ok(())
 }

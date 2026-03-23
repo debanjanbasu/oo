@@ -241,7 +241,12 @@ async fn handle_conversation_change(conv_key_str: String) {
                     // Only update if this message is newer than what we have
                     if last_msg.timestamp > entry.last_message_at {
                         entry.last_message_at = last_msg.timestamp;
-                        entry.last_message_preview = last_msg.content.chars().take(50).collect();
+                        let truncated: String = last_msg.content
+                        .char_indices()
+                        .take_while(|(i, _)| *i < 50)
+                        .map(|(_, c)| c)
+                        .collect();
+                    entry.last_message_preview = truncated;
                         if last_msg.sender_username != username {
                             entry.unread_count += 1;
                         }
