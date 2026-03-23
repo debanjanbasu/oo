@@ -46,7 +46,25 @@ Keep `ErrorToast` for actual errors (wrong password, network failure). It appear
 
 ### 1.3 Add Ambient Activity Line
 
-Create a new component that shows a thin 2px line at the top of the viewport during any background work:
+Create a new component that shows a thin 2px line at the top of the viewport during any background work. The line color reflects the type of activity:
+
+| Activity Type | Color | Tailwind Class |
+|---------------|-------|----------------|
+| Sync (DHT push/pull) | Primary (brand) | `bg-primary` |
+| Upgrade (recompression, migration) | Info (blue) | `bg-info` |
+| Both active | Warning (yellow) | `bg-warning` |
+| Offline + pending | Error (red) | `bg-error` |
+
+**Dynamic Island Consideration:**
+
+On iOS devices with Dynamic Island (iPhone 14 Pro+), the activity line must be positioned below the island. The existing `CenteredPage` component already uses safe-area insets. The activity line should use the same pattern:
+
+- Use `top: env(safe-area-inset-top)` for the line position
+- On devices with Dynamic Island, this places the line below the island
+- On devices with a traditional notch, it sits below the notch
+- On devices without either, it sits at `top: 0` (or the status bar height)
+
+The line is positioned at the **bottom edge of the safe area** — immediately below the status bar/Dynamic Island, so it's always visible without being obscured.
 
 **New file: `src/components/overlays/activity_line.rs`**
 
@@ -55,24 +73,85 @@ use dioxus::prelude::*;
 
 use crate::helpers::sync_status::SYNC_STATUS;
 use crate::helpers::sync::upgrade_status::UPGRADE_STATUS;
+use crate::NETWORK_STATUS;
+use crate::helpers::network::AttachmentQuality;
+
+/// Activity type enum for type-safe status tracking
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActivityType {
+    #[default]
+    None,
+    Sync,
+    Upgrade,
+    Offline,
+}
+
+impl ActivityType {
+    pub fn color_class(self) -> &'static str {
+        match self {
+            ActivityType::None => "bg-transparent",
+            ActivityType::Sync => "bg-primary",
+            ActivityType::Upgrade => "bg-info",
+            ActivityType::Offline => "bg-error",
+        }
+    }
+    
+    pub fn is_visible(self) -> bool {
+        self != ActivityType::None
+    }
+}
+
+fn determine_activity() -> ActivityType {
+    let syncing = SYNC_STATUS.read().in_progress;
+    let upgrading = UPGRADE_STATUS.read().is_upgrading;
+    let offline = matches!(NETWORK_STATUS.read().attachment_quality, AttachmentQuality::Unknown);
+    
+    if offline && SYNC_STATUS.read().pending_count > 0 {
+        ActivityType::Offline
+    } else if syncing && upgrading {
+        // Both active — could use a combined color or prioritize one
+        ActivityType::Sync // Default to sync, or create ActivityType::Both
+    } else if upgrading {
+        ActivityType::Upgrade
+    } else if syncing {
+        ActivityType::Sync
+    } else {
+        ActivityType::None
+    }
+}
 
 #[component]
 pub fn ActivityLine() -> Element {
-    let syncing = SYNC_STATUS.read().in_progress;
-    let upgrading = UPGRADE_STATUS.read().is_upgrading;
-    let visible = syncing || upgrading;
+    let activity = determine_activity();
 
     rsx! {
         div {
-            class: "fixed top-0 left-0 right-0 h-[2px] z-[999]",
-            // Instant appear/disappear — no transition
-            style: if !visible { "opacity: 0" } else { "opacity: 1" },
-            // Color based on activity type
-            class: if upgrading { "bg-info" } else { "bg-primary" },
+            // Position below safe-area-inset-top (Dynamic Island / notch)
+            // Uses CSS env() which works on all platforms (returns 0 on desktop)
+            class: "fixed left-0 right-0 h-[2px] z-[999] {activity.color_class()}",
+            style: r#"
+                top: env(safe-area-inset-top, 0px);
+                opacity: {if activity.is_visible() { 1 } else { 0 }};
+            "#,
         }
     }
 }
 ```
+
+**Alternative: Inside the App Shell**
+
+If `env(safe-area-inset-top)` doesn't work reliably across all platforms (Dioxus web/desktop/mobile), an alternative is to render the line inside the existing app shell where safe-area insets are already handled. The `NavLayout` already has padding for the dock — the activity line can render at the top of the content area:
+
+```rust
+// In nav_layout.rs, inside the main content div (before Outlet)
+div {
+    class: "h-[2px] {activity_color}",
+    style: "opacity: {opacity}",
+}
+Outlet::<Route> {}
+```
+
+This approach uses the existing layout's safe-area handling without additional CSS env().
 
 **Wire into `src/router/nav_layout.rs`:**
 
@@ -327,15 +406,40 @@ for msg in messages.read().iter() {
 
 **Problem:** `error_message` is reused for both errors and success ("Token added successfully!"). The auto-dismiss at line 153-157 can clear real errors.
 
-**Fix:** Use an enum or separate signals:
+**Fix:** Use a type-safe enum instead of `Option<String>`:
 
 ```rust
-enum Toast {
-    Error(String),
-    Success(String),
+#[derive(Debug, Clone, Default)]
+pub enum ToastState {
+    #[default]
     None,
+    Error(ToastKind),
+    Success,
+}
+
+#[derive(Debug, Clone)]
+pub enum ToastKind {
+    InvalidUri,
+    DuplicateToken,
+    NetworkError,
+}
+
+// In component:
+let toast_state: Signal<ToastState> = use_signal(ToastState::default);
+
+// Render:
+match toast_state.read().clone() {
+    ToastState::None => rsx! {},
+    ToastState::Error(kind) => rsx! {
+        div { class: "text-error", "{kind.display_text()}" }
+    },
+    ToastState::Success => rsx! {
+        div { class: "text-success", "Token added successfully!" }
+    },
 }
 ```
+
+Auto-dismiss only clears `Success` state, not errors.
 
 #### 2.2.6 Double Sequence Number Fetch
 
@@ -393,18 +497,60 @@ Follow the exact same pattern as `SYNC_STATUS`. No new toasts, no new modals.
 
 **New file: `src/helpers/sync/upgrade_status.rs`**
 
+Use an enum for the domain instead of `String`. This is type-safe and avoids heap allocations:
+
 ```rust
 use dioxus::prelude::*;
+
+/// The domain being upgraded — used for type-safe status tracking
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpgradeDomain {
+    #[default]
+    None,
+    Chat,       // Chat dictionary compression
+    Structured, // Structured data dictionary
+    Schema,     // Cap'n Proto schema migration
+}
+
+impl UpgradeDomain {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            UpgradeDomain::None => "",
+            UpgradeDomain::Chat => "Chat data",
+            UpgradeDomain::Structured => "App data",
+            UpgradeDomain::Schema => "Schema",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct UpgradeStatus {
     pub is_upgrading: bool,
     pub items_total: u64,
     pub items_completed: u64,
-    pub domain: Option<String>, // "chat", "structured", "schema"
+    pub domain: UpgradeDomain,
 }
 
 pub static UPGRADE_STATUS: GlobalSignal<UpgradeStatus> = Signal::global(UpgradeStatus::default);
+
+/// Helper to set upgrade status
+pub fn set_upgrade_status(domain: UpgradeDomain, total: u64) {
+    let mut status = UPGRADE_STATUS.write();
+    status.is_upgrading = true;
+    status.domain = domain;
+    status.items_total = total;
+    status.items_completed = 0;
+}
+
+/// Helper to increment progress
+pub fn increment_upgrade_progress(count: u64) {
+    UPGRADE_STATUS.write().items_completed += count;
+}
+
+/// Helper to clear upgrade status
+pub fn clear_upgrade_status() {
+    *UPGRADE_STATUS.write() = UpgradeStatus::default();
+}
 ```
 
 ### 3.3 Wire Recompression Manager
