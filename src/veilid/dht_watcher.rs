@@ -9,7 +9,6 @@ use dioxus::{logger::tracing::{debug, warn}, prelude::ReadableExt};
 use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
-    components::sync_toast::show_sync_toast,
     helpers::{
         sync::store_trait::{DhtSyncable, DhtSyncableChild, Mergeable},
         sync_status::refresh_sync_status,
@@ -70,13 +69,12 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
         Ok((profile, security, app_state, _pointers)) => {
             let user_changed = merge_and_notify(&username, profile, security, app_state).await;
 
-            let Some(kp) = keypair.as_ref() else {
-                if user_changed {
-                    refresh_sync_status().await;
-                    show_sync_toast("Updated from another device");
-                }
-                return;
-            };
+        let Some(kp) = keypair.as_ref() else {
+            if user_changed {
+                refresh_sync_status().await;
+            }
+            return;
+        };
 
             let (totp_changed, chat_changed, contacts_changed) = tokio::join!(
                 pull_child_if_resolved::<TotpTokenList>(&username, &user_key, &secret, kp),
@@ -89,10 +87,9 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 debug!("Dictionary sync check failed: {e}");
             }
 
-            if user_changed || totp_changed || chat_changed || contacts_changed {
-                refresh_sync_status().await;
-                show_sync_toast("Updated from another device");
-            }
+        if user_changed || totp_changed || chat_changed || contacts_changed {
+            refresh_sync_status().await;
+        }
         }
         Err(e) => {
             warn!("Failed to pull from DHT: {e}");
@@ -231,9 +228,10 @@ async fn handle_conversation_change(conv_key_str: String) {
     }
 
     // 2. Update Inbox Preview (ConversationIndex)
-    if let Ok(remote_msgs) = ChatMessageList::load_from_dht(resolved, &secret).await {
-        if let Some(last_msg) = remote_msgs.messages.last() {
-            if let Ok(mut conv_index) = ConversationIndex::load_local(username.as_bytes()).await {
+    if let Ok(remote_msgs) = ChatMessageList::load_from_dht(resolved, &secret).await
+        && let Some(last_msg) = remote_msgs.messages.last()
+        && let Ok(mut conv_index) = ConversationIndex::load_local(username.as_bytes()).await
+    {
                 let mut changed = false;
                 if let Some(entry) = conv_index
                     .conversations
@@ -256,7 +254,5 @@ async fn handle_conversation_change(conv_key_str: String) {
                     conv_index.conversations.sort_by_key(|c| std::cmp::Reverse(c.last_message_at));
                     let _ = conv_index.save_local(username.as_bytes()).await;
                 }
-            }
-        }
     }
 }

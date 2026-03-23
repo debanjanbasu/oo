@@ -17,12 +17,11 @@ pub struct SyncStatus {
 pub static SYNC_STATUS: GlobalSignal<SyncStatus> = Signal::global(SyncStatus::default);
 
 pub async fn refresh_sync_status() {
-    if let Ok(pending) = pending_ops::count_pending().await {
-        SYNC_STATUS.write().pending_count = pending;
-    }
-    if let Ok(dead) = pending_ops::count_dead_letter().await {
-        SYNC_STATUS.write().dead_letter_count = dead;
-    }
+    let pending = pending_ops::count_pending().await.unwrap_or(0);
+    let dead = pending_ops::count_dead_letter().await.unwrap_or(0);
+    let mut status = SYNC_STATUS.write();
+    status.pending_count = pending;
+    status.dead_letter_count = dead;
 }
 
 pub fn set_sync_in_progress(in_progress: bool) {
