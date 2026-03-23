@@ -1,8 +1,8 @@
 //! Dictionary synchronization across devices via DHT.
 //!
-//! Dictionary blobs are compressed with plain zstd (no dictionary) to avoid
-//! circular dependencies — any device can decompress received dict blobs
-//! without already having that dictionary version.
+//! Dictionary blobs are stored as raw zstd dictionary bytes. The `write_subkey`
+//! and `read_subkey` functions handle compression/decompression with the
+//! structured dictionary domain, avoiding double compression.
 
 use dioxus::logger::tracing::debug;
 
@@ -26,8 +26,8 @@ pub const SUBKEY_STRUCT_DICT: u32 = 7;
 /// Publish dictionary version metadata and blob data to DHT atomically.
 ///
 /// Writes both the version pointer (subkey 5) and dictionary blobs
-/// (subkeys 6-7). Both blobs are compressed with plain zstd so receiving
-/// devices can decompress without prior knowledge.
+/// (subkeys 6-7). Raw dictionary bytes are passed directly to `write_subkey`,
+/// which handles compression with the structured dictionary.
 pub async fn publish_to_dht(
     identity_key: veilid_core::RecordKey,
     keypair: veilid_core::KeyPair,
@@ -52,29 +52,26 @@ pub async fn publish_to_dht(
         &bytes, secret, CompressionDomain::Structured,
     ).await?;
 
-    // ── Publish dictionary blobs ──
-    let Some(chat_dict) = compression::get_dict_bytes(CompressionDomain::Chat, version) else {
-        anyhow::bail!("chat dictionary v{version} not found");
-    };
-    let Some(struct_dict) = compression::get_dict_bytes(CompressionDomain::Structured, version) else {
-        anyhow::bail!("structured dictionary v{version} not found");
-    };
+// ── Publish dictionary blobs ──
+	let Some(chat_dict) = compression::get_dict_bytes(CompressionDomain::Chat, version) else {
+		anyhow::bail!("chat dictionary v{version} not found");
+	};
+	let Some(struct_dict) = compression::get_dict_bytes(CompressionDomain::Structured, version) else {
+		anyhow::bail!("structured dictionary v{version} not found");
+	};
 
-    // Compress with plain zstd (no dictionary — avoids circular dependency)
-    let chat_compressed = compression::compress(chat_dict, None).await?;
-    let struct_compressed = compression::compress(struct_dict, None).await?;
+	// Pass raw dictionary bytes directly — write_subkey handles compression
+	sync_manager::write_subkey(
+		identity_key.clone(), Some(keypair.clone()), SUBKEY_CHAT_DICT,
+		&chat_dict, secret, CompressionDomain::Structured,
+	).await?;
+	sync_manager::write_subkey(
+		identity_key, Some(keypair), SUBKEY_STRUCT_DICT,
+		&struct_dict, secret, CompressionDomain::Structured,
+	).await?;
 
-    sync_manager::write_subkey(
-        identity_key.clone(), Some(keypair.clone()), SUBKEY_CHAT_DICT,
-        &chat_compressed, secret, CompressionDomain::Structured,
-    ).await?;
-    sync_manager::write_subkey(
-        identity_key, Some(keypair), SUBKEY_STRUCT_DICT,
-        &struct_compressed, secret, CompressionDomain::Structured,
-    ).await?;
-
-    debug!("Published dictionary v{} to DHT ({} + {} bytes)",
-        version, chat_compressed.len(), struct_compressed.len());
+	debug!("Published dictionary v{} to DHT ({} + {} bytes)",
+		version, chat_dict.len(), struct_dict.len());
 
     Ok(())
 }
@@ -113,19 +110,19 @@ pub async fn check_and_sync(
 
 /// Sync a single dictionary from DHT for a specific version.
 async fn sync_one(
-    identity_key: &veilid_core::RecordKey,
-    secret: &veilid_core::SharedSecret,
-    domain: CompressionDomain,
-    subkey: u32,
-    version: u64,
+	identity_key: &veilid_core::RecordKey,
+	secret: &veilid_core::SharedSecret,
+	domain: CompressionDomain,
+	subkey: u32,
+	version: u64,
 ) -> anyhow::Result<()> {
-    if !compression::has_version(domain, version) {
-        let compressed = sync_manager::read_subkey(
-            identity_key.clone(), subkey, secret, CompressionDomain::Structured,
-        ).await?;
-        let dict = compression::decompress(compressed, None).await?;
-        compression::add_dict_version(domain, version, dict.to_vec()).await?;
-        debug!("Synced {} dictionary v{} from DHT", domain.prefix(), version);
-    }
-    Ok(())
+	if !compression::has_version(domain, version) {
+		// read_subkey already decompresses — pass bytes directly
+		let dict = sync_manager::read_subkey(
+			identity_key.clone(), subkey, secret, CompressionDomain::Structured,
+		).await?;
+		compression::add_dict_version(domain, version, dict).await?;
+		debug!("Synced {} dictionary v{} from DHT", domain.prefix(), version);
+	}
+	Ok(())
 }

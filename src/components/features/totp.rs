@@ -29,79 +29,89 @@ const TOAST_AUTO_DISMISS_MS: u64 = 3000;
 /// TOTP management page.
 #[component]
 pub fn Totp() -> Element {
-    let mut scanned_uri = use_signal(String::new);
-    let mut error_message = use_signal(|| None::<String>);
-    let mut tokens = use_signal(Vec::new);
-    let can_scan = qr_scanner::can_scan();
+	let mut scanned_uri = use_signal(String::new);
+	let mut error_message = use_signal(|| None::<String>);
+	let mut token_data: Signal<Vec<TotpTokenData>> = use_signal(Vec::new);
+	let mut display_values: Signal<Vec<(String, u64)>> = use_signal(Vec::new);
+	let can_scan = qr_scanner::can_scan();
 
-    let username = USER.read().as_ref().map(|u| u.username().to_string()).unwrap_or_default();
+	let username = USER.read().as_ref().map(|u| u.username().to_string()).unwrap_or_default();
 
-    // Load tokens initially
-    use_resource(move || {
-        let username = username.clone();
-        async move {
-            if let Ok(mut list) = TotpTokenList::load_local(username.as_bytes()).await {
-                // Background pull from DHT
-                if let Some(user_guard) = USER.read().as_ref()
-                    && !user_guard.dht_key().is_empty()
-                    && let Ok(dht_key) = RecordKey::from_str(user_guard.dht_key())
-                    && let Some(secret) = user::dht_secret_for_username(&username).await
-                    && let Some(ref kp) = user_guard.keypair
-                    && let Ok(child_key) = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
-                    && let Ok(remote_list) = TotpTokenList::load_from_dht(child_key, &secret).await
-                {
-                    list.merge(&remote_list);
-                    let _ = list.save_local(username.as_bytes()).await;
-                }
-                tokens.set(list.tokens.iter().map(|t| (t.clone(), "------".to_string(), u64::MAX)).collect());
-            }
-        }
-    });
+	// Load tokens initially
+	use_resource(move || {
+		let username = username.clone();
+		async move {
+			if let Ok(mut list) = TotpTokenList::load_local(username.as_bytes()).await {
+				// Background pull from DHT
+				if let Some(user_guard) = USER.read().as_ref()
+				&& !user_guard.dht_key().is_empty()
+				&& let Ok(dht_key) = RecordKey::from_str(user_guard.dht_key())
+				&& let Some(secret) = user::dht_secret_for_username(&username).await
+				&& let Some(ref kp) = user_guard.keypair
+				&& let Ok(child_key) = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
+				&& let Ok(remote_list) = TotpTokenList::load_from_dht(child_key, &secret).await
+				{
+					list.merge(&remote_list);
+					let _ = list.save_local(username.as_bytes()).await;
+				}
+				token_data.set(list.tokens.iter().cloned().collect());
+				display_values.set(list.tokens.iter().map(|_| ("------".to_string(), u64::MAX)).collect());
+			}
+		}
+	});
 
-    // Background loop to calculate codes and remaining time
-    use_future(move || async move {
-        loop {
-            let current_tokens = tokens.peek().iter().map(|(t, _, _)| t.clone()).collect::<Vec<_>>();
-            let mut updated = Vec::with_capacity(current_tokens.len());
-            
-            for token in current_tokens {
-                let code = token.calculate_token().unwrap_or_else(|_| "ERR".to_string());
-                let remaining = token.seconds_remaining();
-                updated.push((token, code, remaining));
-            }
-            
-            tokens.set(updated);
-            sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
-        }
-    });
+	// Background loop to calculate codes and remaining time (only updates display_values)
+	use_future(move || async move {
+		loop {
+			let tokens = token_data.read();
+			let mut updated = Vec::with_capacity(tokens.len());
 
-    let add_token = move |uri: String| async move {
-        let username = USER.read().as_ref().map(|u| u.username().to_string()).unwrap_or_default();
-        let mut list = TotpTokenList::load_local(username.as_bytes()).await.unwrap_or_default();
-        let data = list.add_from_uri(&uri).map_err(|e| e.to_string())?;
-        list.persist_and_sync(&username).await.map_err(|e| e.to_string())?;
-        
-        // Refresh local state
-        let mut current = tokens.read().clone();
-        current.push((data, "------".to_string(), u64::MAX));
-        tokens.set(current);
-        Ok::<(), String>(())
-    };
+			for token in tokens.iter() {
+				let code = token.calculate_token().unwrap_or_else(|_| "ERR".to_string());
+				let remaining = token.seconds_remaining();
+				updated.push((code, remaining));
+			}
 
-    let remove_token = move |issuer: String, account: String| async move {
-        let username = USER.read().as_ref().map(|u| u.username().to_string()).unwrap_or_default();
-        let mut list = TotpTokenList::load_local(username.as_bytes()).await.unwrap_or_default();
-        if list.remove_token(&issuer, &account) {
-            let _ = list.persist_and_sync(&username).await;
-            
-            // Refresh local state
-            let updated = tokens.read().iter()
-                .filter(|(t, _, _)| t.issuer != issuer || t.account_name != account)
-                .cloned()
-                .collect();
-            tokens.set(updated);
-        }
-    };
+			display_values.set(updated);
+			sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
+		}
+	});
+
+	let add_token = move |uri: String| async move {
+		let username = USER.read().as_ref().map(|u| u.username().to_string()).unwrap_or_default();
+		let mut list = TotpTokenList::load_local(username.as_bytes()).await.unwrap_or_default();
+		let data = list.add_from_uri(&uri).map_err(|e| e.to_string())?;
+		list.persist_and_sync(&username).await.map_err(|e| e.to_string())?;
+
+		// Refresh local state
+		token_data.write().push(data.clone());
+		display_values.write().push(("------".to_string(), u64::MAX));
+		Ok::<(), String>(())
+	};
+
+	let remove_token = move |issuer: String, account: String| async move {
+		let username = USER.read().as_ref().map(|u| u.username().to_string()).unwrap_or_default();
+		let mut list = TotpTokenList::load_local(username.as_bytes()).await.unwrap_or_default();
+		if list.remove_token(&issuer, &account) {
+			let _ = list.persist_and_sync(&username).await;
+
+			// Refresh local state
+			let indices_to_remove: Vec<usize> = token_data
+				.read()
+				.iter()
+				.enumerate()
+				.filter(|(_, t)| t.issuer == issuer && t.account_name == account)
+				.map(|(i, _)| i)
+				.collect();
+
+			let mut tokens = token_data.write();
+			let mut displays = display_values.write();
+			for idx in indices_to_remove.into_iter().rev() {
+				tokens.remove(idx);
+				displays.remove(idx);
+			}
+		}
+	};
 
     rsx! {
         CenteredPage {
@@ -164,38 +174,39 @@ pub fn Totp() -> Element {
                     }
                 }
 
-                if tokens.read().is_empty() {
-                    div { class: "text-center py-8 text-base-content/50",
-                        p { "No TOTP tokens added yet." }
-                        p { class: "text-sm mt-2", "Scan a QR code to get started." }
-                    }
-                } else {
-                    div { class: "space-y-4",
-                        h2 { class: "text-sm font-semibold", "Your Tokens" }
-                        div { class: "space-y-3",
-                            for (token , code , seconds_remaining) in tokens.read().clone() {
-                                {
-                                    let issuer = token.issuer.clone();
-                                    let account_name = token.account_name.clone();
-                                    rsx! {
-                                        TokenCard {
-                                            token,
-                                            code,
-                                            seconds_remaining,
-                                            on_remove: move |()| {
-                                                let issuer = issuer.clone();
-                                                let account_name = account_name.clone();
-                                                spawn(async move {
-                                                    remove_token(issuer, account_name).await;
-                                                });
-                                            },
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+		if token_data.read().is_empty() {
+			div { class: "text-center py-8 text-base-content/50", 
+				p { "No TOTP tokens added yet." } 
+				p { class: "text-sm mt-2", "Scan a QR code to get started." } 
+			}
+		} else {
+			div { class: "space-y-4", 
+				h2 { class: "text-sm font-semibold", "Your Tokens" } 
+				div { class: "space-y-3", 
+					for (idx, token) in token_data.read().iter().enumerate() {
+						{
+							let (code, seconds_remaining) = display_values.read().get(idx).cloned().unwrap_or(("------".to_string(), u64::MAX));
+							let issuer = token.issuer.clone();
+							let account_name = token.account_name.clone();
+							rsx! {
+								TokenCard {
+									token: token.clone(),
+									code,
+									seconds_remaining,
+									on_remove: move |()| {
+										let issuer = issuer.clone();
+										let account_name = account_name.clone();
+										spawn(async move {
+											remove_token(issuer, account_name).await;
+										});
+									},
+								}
+							}
+						}
+					}
+				}
+			}
+		}
             }
         }
     }

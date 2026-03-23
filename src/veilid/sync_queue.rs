@@ -151,13 +151,13 @@ impl SyncQueue {
         dht_sync::create_directory_entry(&op.username, &identity_key).await
     }
 
-    async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let ctx = DhtContext::for_user(&op.username).await?;
-        let existing = ctx.fetch_bytes(4, Some(crate::veilid::compression::CompressionDomain::Structured)).await?;
-        let pointers = from_automerge::<SyncPointers>(&op.payload)?;
-        let bytes = crate::helpers::automerge::reconcile_to_automerge(existing.as_deref(), &pointers)?;
-        ctx.store_bytes(4, &bytes, Some(crate::veilid::compression::CompressionDomain::Structured)).await
-    }
+async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
+	let ctx = DhtContext::for_user(&op.username).await?;
+	let existing = ctx.fetch_bytes(4, Some(crate::veilid::compression::CompressionDomain::Structured), true).await?;
+	let pointers = from_automerge::<SyncPointers>(&op.payload)?;
+	let bytes = crate::helpers::automerge::reconcile_to_automerge(existing.as_deref(), &pointers)?;
+	ctx.store_bytes(4, &bytes, Some(crate::veilid::compression::CompressionDomain::Structured)).await
+}
 
     async fn sync_child<T: DhtSyncableChild>(
         &self,

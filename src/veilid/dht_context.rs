@@ -54,12 +54,22 @@ impl DhtContext {
         Ok(Self { user, key, keypair, secret })
     }
 
-    /// Fetches, decrypts, and decompresses data from a DHT subkey.
-    pub async fn fetch_bytes(&self, subkey: u32, domain: Option<CompressionDomain>) -> Result<Option<bytes::Bytes>> {
-        let domain_val = domain.unwrap_or(CompressionDomain::Structured);
-        let data = dht_store::load_opt(&self.key, subkey, &self.secret, true, domain_val).await?;
-        Ok(data.map(bytes::Bytes::from))
-    }
+	/// Fetches, decrypts, and decompresses data from a DHT subkey.
+	///
+	/// # Parameters
+	/// - `subkey`: The subkey index to read
+	/// - `domain`: Compression domain (defaults to Structured)
+	/// - `force_refresh`: If true, forces a network refresh before reading
+	pub async fn fetch_bytes(
+		&self,
+		subkey: u32,
+		domain: Option<CompressionDomain>,
+		force_refresh: bool,
+	) -> Result<Option<bytes::Bytes>> {
+		let domain_val = domain.unwrap_or(CompressionDomain::Structured);
+		let data = dht_store::load_opt(&self.key, subkey, &self.secret, force_refresh, domain_val).await?;
+		Ok(data.map(bytes::Bytes::from))
+	}
 
     /// Stores data to a DHT subkey. `dht_store::store` handles compression + encryption.
     pub async fn store_bytes(&self, subkey: u32, data: &[u8], domain: Option<CompressionDomain>) -> Result<()> {
