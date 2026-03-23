@@ -16,11 +16,11 @@ pub use {
     features::chat::Chat,
     features::chat::ChatConversation,
     features::totp::Totp,
+    overlays::activity_line::ActivityLine,
     overlays::error_toast::ErrorToast,
     overlays::network_status_bar::NetworkStatusBar,
     overlays::post_register::{PostRegister, PostRegisterCatchAll},
     overlays::sync_status::SyncStatusModal,
-    overlays::sync_toast::SyncToast,
     settings::account::Account,
     settings::profile::Profile,
     settings::security::Security,
@@ -28,6 +28,3 @@ pub use {
     shared::page_not_found::PageNotFound,
     shared::CenteredPage,
 };
-
-// Re-export sync_toast module publicly for external access (e.g. dht_watcher).
-pub use overlays::sync_toast;

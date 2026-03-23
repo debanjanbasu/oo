@@ -2,11 +2,11 @@
 
 use dioxus::prelude::*;
 
+pub mod activity_line;
 pub mod error_toast;
 pub mod network_status_bar;
 pub mod post_register;
 pub mod sync_status;
-pub mod sync_toast;
 
 static SHOW_SYNC_MODAL: GlobalSignal<bool> = Signal::global(|| false);
 
