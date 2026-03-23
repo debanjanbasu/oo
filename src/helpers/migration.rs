@@ -47,7 +47,6 @@ impl MigrationRegistry {
     }
 
     /// Register a migration from one version to the next.
-    #[allow(dead_code)]
     pub fn register(
         &mut self,
         type_name: &'static str,
@@ -177,6 +176,10 @@ fn register_migrations(registry: &mut MigrationRegistry) {
     registry.set_current_version("AppState", 1);
     registry.set_current_version("ContactList", 1);
     registry.set_current_version("ConversationIndex", 1);
-    registry.set_current_version("ChatMessageList", 1);
+    registry.set_current_version("ChatMessageList", 2);
     registry.set_current_version("PendingOperation", 1);
+
+    // ChatMessageList v1→v2: added readAt field.
+    // Cap'n Proto handles missing fields natively (default 0), so passthrough.
+    registry.register("ChatMessageList", 1, 2, |data| Ok(data.to_vec()));
 }

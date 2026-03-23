@@ -190,9 +190,10 @@ fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
             entry.message_type().set(msg.message_type.into());
             entry.timestamp().set(msg.timestamp);
             entry.delivered().set(msg.delivered);
+            entry.read_at().set(msg.read_at);
         }
     })?;
-    let mut result = 1u32.to_le_bytes().to_vec();
+    let mut result = 2u32.to_le_bytes().to_vec();
     result.extend(payload);
     Ok(result)
 }
@@ -212,7 +213,7 @@ fn unpack_message_list(bytes: &[u8]) -> Result<ChatMessageList> {
                 message_type: msg.message_type()?.into(),
                 timestamp: msg.timestamp(),
                 delivered: msg.delivered(),
-                read_at: 0, // Not stored in Cap'n Proto, will be set by recipient
+                read_at: msg.read_at(),
             });
         }
         Ok(ChatMessageList {

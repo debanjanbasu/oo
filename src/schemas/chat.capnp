@@ -12,6 +12,7 @@ struct ChatMessage {
     messageType @3 :MessageType;
     timestamp @4 :UInt64;
     delivered @5 :Bool;
+    readAt @6 :UInt64;
 }
 
 struct ChatMessageList {
