@@ -7,6 +7,7 @@ use crate::{
         async_utils::now_epoch_millis,
         automerge::from_automerge,
         capnp::{pack, unpack},
+        migration::MIGRATION_REGISTRY,
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType, sync::SyncPointers},
@@ -196,7 +197,7 @@ impl ConversationMeta {
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────
 
 fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
-    pack::<chat_capnp::ConversationIndex>(|mut root| {
+    let payload = pack::<chat_capnp::ConversationIndex>(|mut root| {
         root.last_updated().set(index.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = index.conversations.len() as u32;
@@ -215,11 +216,16 @@ fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
             e.last_message_at().set(entry.last_message_at);
             e.unread_count().set(entry.unread_count);
         }
-    })
+    })?;
+    let mut result = 1u32.to_le_bytes().to_vec();
+    result.extend(payload);
+    Ok(result)
 }
 
 fn unpack_conversation_index(bytes: &[u8]) -> Result<ConversationIndex> {
-    unpack::<chat_capnp::ConversationIndex, _>(bytes, |root| {
+    let (migrated, _) = MIGRATION_REGISTRY.migrate_to_current("ConversationIndex", bytes)?;
+    let payload = &migrated[4..];
+    unpack::<chat_capnp::ConversationIndex, _>(payload, |root| {
         let entries = root.conversations().get();
         let mut conversations = Vec::with_capacity(entries.len() as usize);
         for i in 0..entries.len() {

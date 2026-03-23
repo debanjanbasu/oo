@@ -4,8 +4,10 @@
 //! hash is then used to derive a shared secret that encrypts/decrypts the
 //! user's Veilid `KeyPair` using AEAD.
 
+use std::sync::Arc;
+
 use crate::{
-    helpers::capnp::{pack, unpack},
+    helpers::{capnp::{pack, unpack}, migration::MIGRATION_REGISTRY},
     models::{generated::user_capnp, sync::SyncPointers},
 };
 use anyhow::Result;
@@ -39,9 +41,10 @@ use bytes::Bytes;
 /// Local user profile, stored as packed Cap'n Proto in Veilid's table store.
 ///
 /// The `keypair` field is only populated after a successful login (decryption).
+/// `username` uses `Arc<str>` for cheap cloning across async boundaries.
 #[derive(Clone, Debug, Default)]
 pub struct User {
-    username: String,
+    username: Arc<str>,
     keypair_encrypted: Bytes,
     nonce: Bytes,
     dht_key: String,
@@ -60,13 +63,16 @@ impl User {
     pub fn username(&self) -> &str {
         &self.username
     }
+
+    /// Clone username cheaply (Arc increment, ~1ns vs ~50ns for String clone).
+    #[must_use]
+    pub fn username_arc(&self) -> Arc<str> {
+        Arc::clone(&self.username)
+    }
+
     #[must_use]
     pub fn dht_key(&self) -> &str {
         &self.dht_key
-    }
-    #[must_use]
-    pub const fn sync_pointers(&self) -> Option<&SyncPointers> {
-        self.sync_pointers.as_ref()
     }
     #[must_use]
     pub const fn terms_accepted(&self) -> bool {
@@ -122,7 +128,7 @@ impl User {
     }
 
     pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {
-        pack::<user_capnp::User>(|mut root| {
+        let payload = pack::<user_capnp::User>(|mut root| {
             root.username().set_str(&self.username);
             let mut key_pair = root.key_pair().init();
             key_pair.ciphertext().set_slice(&self.keypair_encrypted);
@@ -132,14 +138,19 @@ impl User {
             root.pin_hash().set_str(&self.pin_hash);
             root.terms_accepted().set(self.terms_accepted);
             root.biometrics_enabled().set(self.biometrics_enabled);
-        })
+        })?;
+        let mut result = 1u32.to_le_bytes().to_vec();
+        result.extend(payload);
+        Ok(result)
     }
 
     fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
-        unpack::<user_capnp::User, _>(bytes, |root| {
+        let (migrated, _) = MIGRATION_REGISTRY.migrate_to_current("User", bytes)?;
+        let payload = &migrated[4..];
+        unpack::<user_capnp::User, _>(payload, |root| {
             let key_pair = root.key_pair().get();
             Ok(Self {
-                username: root.username().get().as_str()?.to_string(),
+                username: root.username().get().as_str()?.into(),
                 keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
                 nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
                 dht_key: root.dht_key().get().as_str()?.to_string(),

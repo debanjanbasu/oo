@@ -169,8 +169,12 @@ pub trait Migratable: Sized {
 }
 
 /// Register all type migrations.
-const fn register_migrations(_registry: &mut MigrationRegistry) {
-    // Example: register_user_migrations(registry);
-    // Example: register_sync_migrations(registry);
-    // Add registration calls as types are migrated.
+fn register_migrations(registry: &mut MigrationRegistry) {
+    registry.set_current_version("User", 1);
+    registry.set_current_version("TotpTokenList", 1);
+    registry.set_current_version("AppState", 1);
+    registry.set_current_version("ContactList", 1);
+    registry.set_current_version("ConversationIndex", 1);
+    registry.set_current_version("ChatMessageList", 1);
+    registry.set_current_version("PendingOperation", 1);
 }
