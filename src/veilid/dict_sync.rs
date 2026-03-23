@@ -10,6 +10,7 @@ use super::{
     compression::{self, CompressionDomain},
     sync_manager,
 };
+use crate::helpers::sync::upgrade_status::{clear_upgrade_status, set_upgrade_status, UpgradeDomain};
 use crate::models::sync::SyncPointers;
 
 /// DHT subkey for dictionary metadata in identity record.
@@ -99,11 +100,15 @@ pub async fn check_and_sync(
         return Ok(());
     }
 
+    set_upgrade_status(UpgradeDomain::Chat, 2);
+
     debug!("Remote dictionary v{} > local v{}, syncing...", remote_version, local_version);
 
     sync_one(&identity_key, secret, CompressionDomain::Chat, SUBKEY_CHAT_DICT, remote_version).await?;
     sync_one(&identity_key, secret, CompressionDomain::Structured, SUBKEY_STRUCT_DICT, remote_version).await?;
     compression::set_current_version(remote_version).await?;
+
+    clear_upgrade_status();
 
     Ok(())
 }

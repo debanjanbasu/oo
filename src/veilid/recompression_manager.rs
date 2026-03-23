@@ -14,6 +14,9 @@ use tokio::sync::Notify;
 
 use super::compression::{self, CompressionDomain, VERSION_HEADER_BYTES};
 use crate::helpers::async_utils::sleep_ms;
+use crate::helpers::sync::upgrade_status::{
+    clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
+};
 use crate::veilid::table_store;
 
 /// Fallback check interval (1 hour).
@@ -82,6 +85,8 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    set_upgrade_status(UpgradeDomain::Structured, old_count);
+
     debug!(
         "Recompression cycle: {} items using old dictionaries",
         old_count
@@ -92,6 +97,8 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
     if total_migrated > 0 {
         cleanup_old_dictionaries(current_version).await?;
     }
+
+    clear_upgrade_status();
 
     Ok(())
 }
@@ -144,6 +151,7 @@ async fn migrate_table(
                 if let Some(recompressed) = maybe_recompress_raw(&raw, CompressionDomain::Structured).await? {
                     db.store(col, &key, &recompressed).await?;
                     migrated += 1;
+                    increment_upgrade_progress(1);
                 }
                 continue;
             }
@@ -154,10 +162,11 @@ async fn migrate_table(
             let version = u64::from_le_bytes(bytes);
 
             if version < current_version
-                && let Some(recompressed) = maybe_recompress_raw(&raw, CompressionDomain::Structured).await?
+            && let Some(recompressed) = maybe_recompress_raw(&raw, CompressionDomain::Structured).await?
             {
                 db.store(col, &key, &recompressed).await?;
                 migrated += 1;
+                increment_upgrade_progress(1);
             }
         }
     }
