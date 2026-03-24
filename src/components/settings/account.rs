@@ -1,11 +1,11 @@
-//! Account page — profile overview, settings sections, and logout.
+//! Account page — profile overview, settings sections, logout, and account deletion.
 
 use crate::{
-    helpers::{auth::log_out, biometric},
+    helpers::{auth::{delete_current_account, log_out}, biometric},
     router::Route,
     USER,
 };
-use dioxus::prelude::*;
+use dioxus::{document::eval, prelude::*};
 
 /// Account & settings page.
 #[component]
@@ -104,6 +104,53 @@ pub fn Account() -> Element {
             button { class: "btn btn-error btn-sm btn-block", onclick: move |_| log_out(),
                 span { class: "icon-[line-md--log-out]", "aria-hidden": "true" }
                 "Log out"
+            }
+
+            // ── Danger zone: Delete account ──
+            div { class: "collapse collapse-arrow border border-error/30 bg-base-100 rounded-box",
+                input { r#type: "checkbox", class: "peer" }
+                div { class: "collapse-title text-error font-semibold",
+                    "Danger Zone"
+                }
+                div { class: "collapse-content space-y-3",
+                    p { class: "text-base-content/70",
+                        "Permanently delete your account and all local data. "
+                        "This cannot be undone."
+                    }
+                    // Use a DaisyUI modal for confirmation
+                    button {
+                        class: "btn btn-error btn-sm btn-outline btn-block",
+                        onclick: move |_| {
+                            eval(r"document.getElementById('delete-confirm-modal')?.showModal()");
+                        },
+                        span { class: "icon-[line-md--close-circle-twotone]", "aria-hidden": "true" }
+                        "Delete Account"
+                    }
+                }
+            }
+        }
+
+        // ── Delete confirmation modal (CSS dialog) ──
+        dialog { id: "delete-confirm-modal", class: "modal",
+            div { class: "modal-box text-xs",
+                h3 { class: "text-base font-bold text-error", "Delete your account?" }
+                p { class: "py-4",
+                    "All local data will be permanently erased. "
+                    "Your identity on the network will remain but you will lose access to it from this device."
+                }
+                div { class: "modal-action",
+                    form { method: "dialog", class: "flex gap-2",
+                        button { class: "btn btn-sm", "Cancel" }
+                        button {
+                            class: "btn btn-error btn-sm",
+                            onclick: move |_| delete_current_account(),
+                            "Delete permanently"
+                        }
+                    }
+                }
+            }
+            form { method: "dialog", class: "modal-backdrop",
+                button { "close" }
             }
         }
     }

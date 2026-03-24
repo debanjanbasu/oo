@@ -39,7 +39,7 @@ pub mod store;
 mod sync;
 
 // Re-export public API
-pub use auth::{check_credentials, hydrate_remembered_user, logout, signup, verify_password, CredentialCheck};
+pub use auth::{check_credentials, delete_account, hydrate_remembered_user, logout, signup, verify_password, CredentialCheck};
 pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_security};
 pub use pairing::new_device_login;
 pub use password::{verify_pin, verify_pin_hash};
@@ -127,8 +127,8 @@ impl User {
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
-        let security_satisfied = self.biometrics_enabled || !self.pin_hash.is_empty();
-        !self.terms_accepted || !security_satisfied || self.dob == 0
+        // PIN is always required as the security fallback; biometrics are optional.
+        !self.terms_accepted || self.pin_hash.is_empty() || self.dob == 0
     }
 
     pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {

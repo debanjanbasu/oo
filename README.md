@@ -6,7 +6,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 ### Prerequisites
 
-- [Rust](https://rustup.rs) (stable)
+- [Rust](https://rustup.rs) (nightly 1.96.0+)
 - [dotenvx](https://dotenvx.com) for secure build-time pepper injection
 
 ```bash

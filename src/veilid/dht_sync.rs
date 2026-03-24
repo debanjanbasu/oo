@@ -323,11 +323,45 @@ pub async fn derive_dht_secret(password_hash: &[u8]) -> Result<SharedSecret> {
     Ok(crypto.derive_shared_secret(password_hash, pepper)?)
 }
 
-async fn write_keypair_blob(key: &RecordKey, user: &User) -> Result<()> {
+pub async fn write_keypair_blob(key: &RecordKey, user: &User) -> Result<()> {
     let nonce_len = u32::try_from(user.nonce().len()).context("nonce length overflow")?;
     let mut blob = Vec::with_capacity(4 + user.nonce().len() + user.keypair_encrypted().len());
     blob.extend_from_slice(&nonce_len.to_le_bytes());
     blob.extend_from_slice(user.nonce());
     blob.extend_from_slice(user.keypair_encrypted());
     dht_store::store_unencrypted(key, SUBKEY_KEYPAIR, &blob).await
+}
+
+/// Re-encrypts all AEAD-encrypted DHT subkeys after a password change.
+///
+/// Subkeys 0 (Profile), 1 (Security), 2 (App State), and 4 (Pointers) are
+/// read with `old_secret`, decrypted, then re-encrypted with `new_secret`.
+/// Subkey 3 (keypair blob) is handled separately via [`write_keypair_blob`].
+pub async fn reencrypt_subkeys(
+    dht_key: &RecordKey,
+    old_secret: &SharedSecret,
+    new_secret: &SharedSecret,
+    user: &User,
+) -> Result<()> {
+    let encrypted_subkeys: &[(u32, CompressionDomain)] = &[
+        (SUBKEY_PROFILE, CompressionDomain::Structured),
+        (SUBKEY_SECURITY, CompressionDomain::Structured),
+        (SUBKEY_APP_STATE, CompressionDomain::Structured),
+        (SUBKEY_POINTERS, CompressionDomain::Structured),
+    ];
+
+    for &(subkey, domain) in encrypted_subkeys {
+        // Read raw automerge bytes decrypted with old secret
+        let Some(raw_bytes) = dht_store::load_opt(dht_key, subkey, old_secret, true, domain).await?
+        else {
+            continue;
+        };
+        // Re-store with new secret (compress + encrypt happens inside dht_store::store)
+        dht_store::store(dht_key, subkey, &raw_bytes, new_secret, domain).await?;
+    }
+
+    // Subkey 3: re-write keypair blob (already password-encrypted, stored unencrypted)
+    write_keypair_blob(dht_key, user).await?;
+
+    Ok(())
 }

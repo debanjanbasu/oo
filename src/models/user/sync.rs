@@ -21,7 +21,7 @@ use crate::{
 /// available for the given username.
 pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
     if let Some(session) = get_session_crypto(username) {
-        return Some(session.dht_secret);
+        return Some(session.dht_secret.clone());
     }
     let hash = store::load_password_hash_opt(username).await.ok()??;
     crate::veilid::dht_sync::derive_dht_secret(&hash).await.ok()

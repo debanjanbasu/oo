@@ -36,7 +36,7 @@ pub fn Security() -> Element {
             password_change::PasswordChange { username }
             if is_bio_available {
                 biometric_toggle::BiometricToggle {
-                    username: username().clone(),
+                    username: username(),
                     bio_enabled,
                 }
             }

@@ -5,7 +5,7 @@ use crate::{
     components::shared::CenteredPage,
     helpers::{
         biometric,
-        post_register::{input_to_yyyymmdd, validate_pin, yyyymmdd_to_input},
+        post_register::{input_to_yyyymmdd, validate_dob, validate_pin, yyyymmdd_to_input},
     },
     models::user,
     router::Route,
@@ -57,15 +57,19 @@ pub fn PostRegister() -> Element {
     let mut draft = use_signal(|| initial_draft);
 
     let is_pin_valid = use_memo(move || has_existing_pin || validate_pin(&draft.read().pin));
+    let dob_error = use_memo(move || {
+        let dob_str = &draft.read().dob;
+        input_to_yyyymmdd(dob_str).and_then(validate_dob)
+    });
     let is_security_satisfied = use_memo(move || {
-        if is_bio_available {
-            draft.read().biometric_verified
-        } else {
-            is_pin_valid()
-        }
+        // PIN is always required as fallback; biometric is optional on top.
+        is_pin_valid()
     });
     let can_continue = use_memo(move || {
-        draft.read().terms && draft.read().dob_confirmed && is_security_satisfied()
+        draft.read().terms
+            && draft.read().dob_confirmed
+            && dob_error().is_none()
+            && is_security_satisfied()
     });
 
     let mut active_step = use_signal(|| {
@@ -82,6 +86,9 @@ pub fn PostRegister() -> Element {
             Step::Terms
         }
     });
+
+    let mut save_error = use_signal(|| None::<String>);
+    let mut submitting = use_signal(|| false);
 
     rsx! {
             CenteredPage {
@@ -148,7 +155,11 @@ pub fn PostRegister() -> Element {
                                     },
                                 }
                             }
-                            p { class: "validator-hint", "Required" }
+                            if let Some(err) = dob_error() {
+                                p { class: "text-error mt-1", "{err}" }
+                            } else {
+                                p { class: "validator-hint", "Required" }
+                            }
                             div {
                                 label { class: "label cursor-pointer gap-4 mt-3 validator",
                                     input {
@@ -156,7 +167,7 @@ pub fn PostRegister() -> Element {
                                         class: "checkbox checkbox-sm checkbox-primary",
                                         required: true,
                                         checked: draft.read().dob_confirmed,
-                                        disabled: input_to_yyyymmdd(&draft.read().dob).is_none(),
+                                        disabled: input_to_yyyymmdd(&draft.read().dob).is_none() || dob_error().is_some(),
                                         oninput: move |ev| {
                                             draft.write().dob_confirmed = ev.checked();
                                             if ev.checked() {
@@ -233,10 +244,11 @@ pub fn PostRegister() -> Element {
 
                     button {
                         class: "btn btn-secondary btn-sm w-full mt-6",
-                        disabled: !can_continue(),
+                        disabled: !can_continue() || submitting(),
                         onclick: move |_| {
                             let name = username.clone();
                             async move {
+                                submitting.set(true);
                                 let d = draft.read();
                                 let dob_val = input_to_yyyymmdd(&d.dob).unwrap_or_default();
                                 let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
@@ -259,14 +271,19 @@ pub fn PostRegister() -> Element {
                                         if !needs {
                                             nav.replace(Route::default());
                                         }
+                                        save_error.set(None);
                                     }
                                     Err(e) => {
-                                        dioxus::core::throw_error(e);
+                                        save_error.set(Some(e.to_string()));
                                     }
                                 }
+                                submitting.set(false);
                             }
                         },
                         "Complete Setup"
+                    }
+                    if let Some(ref err) = *save_error.read() {
+                        p { class: "text-error text-center mt-2", "{err}" }
                     }
                 }
             }

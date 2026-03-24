@@ -62,6 +62,8 @@ All data is automatically compressed with zstd at level 22 before encryption and
 ## Key Components
 
 * `veilid/veilid_core.rs` - Veilid initialization and lifecycle management
+* `veilid/config.rs` - Platform-specific Veilid data directory
+* `veilid/startup.rs` - Pre-network initialization (compression + samples)
 * `veilid/dht_store.rs` - Generic DHT CRUD (compress + encrypt internally)
 * `veilid/dht_sync.rs` - Identity-specific layer with automerge
 * `veilid/dht_watcher.rs` - DHT ValueChange watcher for remote updates
@@ -103,7 +105,7 @@ Identity records use DFLT(16) with subkey isolation:
 
 ```
 src/
-├── main.rs                    # App entry, global signals (USER, NAV_BAR_ITEMS, LAST_ACTIVE_ROUTE)
+├── main.rs                    # App entry, global signals (USER, PENDING_USER, NAV_BAR_ITEMS, LAST_ACTIVE_ROUTE, NETWORK_STATUS, CONVERSATION_META)
 ├── router/                    # Routing, navigation layout, routes
 │   ├── mod.rs
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route
@@ -142,12 +144,12 @@ src/
 │   │   ├── placeholder.rs
 │   │   ├── glitch_text.rs
 │   │   └── mod.rs
-│   └── overlays/              # Modals (sync status, post-register)
+│   └── overlays/              # Modals, status indicators, toasts
+│       ├── activity_line.rs
 │       ├── error_toast.rs
-│       ├── offline_banner.rs
+│       ├── network_status_bar.rs
 │       ├── post_register.rs
 │       ├── sync_status.rs
-│       ├── sync_toast.rs
 │       └── mod.rs
 ├── helpers/
 │   ├── crypto/                # Encryption, pairing, auth
@@ -165,6 +167,7 @@ src/
 │   ├── sync/                  # Store traits, sync status, automerge helpers
 │   │   ├── store_trait.rs
 │   │   ├── sync_status.rs
+│   │   ├── upgrade_status.rs
 │   │   ├── automerge.rs
 │   │   └── mod.rs
 │   ├── validation/            # Login/signup validation
@@ -173,6 +176,10 @@ src/
 │   │   └── mod.rs
 │   ├── async_utils.rs         # Cross-platform sleep, timeout, time helpers
 │   ├── capnp.rs               # Generic pack/unpack for Cap'n Proto
+│   ├── chat.rs                # Chat helper utilities (add contact flow)
+│   ├── chat_hooks.rs          # Chat-related hooks (use_chat_store)
+│   ├── hooks.rs               # General hooks (use_countdown)
+│   ├── migration.rs           # Central migration registry for schema versioning
 │   ├── network.rs             # Network status helpers
 │   ├── totp.rs                # TOTP helper utilities
 │   └── mod.rs
@@ -199,11 +206,13 @@ src/
 ├── veilid/                    # Veilid integration
 │   ├── veilid_core.rs         # Initialization and lifecycle
 │   ├── compression.rs         # Versioned zstd compression with trained dictionaries
+│   ├── config.rs              # Platform-specific Veilid data directory
 │   ├── dht_store.rs           # Generic DHT CRUD
 │   ├── dht_sync.rs            # Identity-specific DHT sync with automerge
 │   ├── dht_watcher.rs         # DHT ValueChange watcher
 │   ├── dht_context.rs         # DHT operation context
 │   ├── table_store.rs         # Local key-value storage
+│   ├── startup.rs             # Pre-network initialization (compression + samples)
 │   ├── sync_manager.rs        # Background sync orchestrator
 │   ├── sync_queue.rs          # Sync queue with tokio::sync::Notify
 │   ├── pending_ops.rs         # Pending operations queue
@@ -399,7 +408,7 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
         bumblebee --prefersdark;
 }
 @plugin "@iconify/tailwind4" {
-    prefixes: "line-md";
+    prefixes: "line-md", "heroicons";
     scale: 1.2;
 }
 @plugin "tailwindcss-motion";
@@ -594,9 +603,10 @@ All of these are `GlobalSignal`s that **cannot** be accessed from `tokio::spawn`
 | `NAV_BAR_ITEMS` | `main.rs` | Reordered nav bar items |
 | `LAST_ACTIVE_ROUTE` | `main.rs` | Last viewed route for restore |
 | `NETWORK_STATUS` | `main.rs` | Veilid attachment state |
+| `CONVERSATION_META` | `main.rs` | Latest ConversationMeta for watched conversations |
 | `SYNC_STATUS` | `helpers/sync/sync_status.rs` | Pending sync count, in-progress flag |
 | `SHOW_SYNC_MODAL` | `components/overlays/mod.rs` | Sync modal visibility |
-| `SYNC_TOAST` | `components/overlays/sync_toast.rs` | Sync toast message |
+| `UPGRADE_STATUS` | `helpers/sync/upgrade_status.rs` | Background upgrade/recompression progress |
 
 # Logging
 

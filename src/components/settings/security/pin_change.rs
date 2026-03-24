@@ -10,6 +10,7 @@ struct PinDraft {
     confirm: String,
     saved: bool,
     cur_invalid: bool,
+    submitting: bool,
 }
 
 #[component]
@@ -18,6 +19,10 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
     let mismatch = use_memo(move || {
         let d = draft.read();
         !d.confirm.is_empty() && d.confirm != d.next
+    });
+    let can_submit = use_memo(move || {
+        let d = draft.read();
+        !d.submitting && validate_pin(&d.cur) && validate_pin(&d.next) && !d.confirm.is_empty() && d.confirm == d.next
     });
 
     rsx! {
@@ -91,36 +96,6 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                                         oninput: move |ev| {
                                             draft.write().confirm = ev.value();
                                         },
-                                        onblur: move |_| {
-                                        async move {
-                                            let (cur, next, confirm) = {
-                                                let d = draft.read();
-                                                (d.cur.clone(), d.next.clone(), d.confirm.clone())
-                                            };
-                                            let bio = bio_enabled();
-                                            if !validate_pin(&cur) || !validate_pin(&next) || confirm != next {
-                                                return Ok(());
-                                            }
-                                            if !user::verify_pin(&username(), &cur).await? {
-                                                draft.write().cur_invalid = true;
-                                                return Ok(());
-                                            }
-                                            let updated = user::update_security(&username(), &confirm, bio).await?;
-                                            USER.with_mut(|u| {
-                                                if let Some(current) = u.as_mut() {
-                                                    current.set_pin_hash(updated.pin_hash());
-                                                    current.set_biometrics_enabled(updated.biometrics_enabled());
-                                                }
-                                            });
-                                            let mut d = draft.write();
-                                            d.cur.clear();
-                                            d.next.clear();
-                                            d.confirm.clear();
-                                            d.saved = true;
-                                            d.cur_invalid = false;
-                                            Ok(())
-                                        }
-                                    }
                                     }
                                 }
                                 p { class: "validator-hint",
@@ -133,10 +108,47 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                             }
                         }
                     }
+                    button {
+                        class: "btn btn-primary btn-sm w-full",
+                        disabled: !can_submit(),
+                        onclick: move |_| {
+                            let name = username();
+                            async move {
+                                let (cur, next) = {
+                                    let d = draft.read();
+                                    (d.cur.clone(), d.next.clone())
+                                };
+                                let bio = bio_enabled();
+                                draft.write().submitting = true;
+                                if !user::verify_pin(&name, &cur).await? {
+                                    let mut d = draft.write();
+                                    d.cur_invalid = true;
+                                    d.submitting = false;
+                                    return Ok(());
+                                }
+                                let updated = user::update_security(&name, &next, bio).await?;
+                                USER.with_mut(|u| {
+                                    if let Some(current) = u.as_mut() {
+                                        current.set_pin_hash(updated.pin_hash());
+                                        current.set_biometrics_enabled(updated.biometrics_enabled());
+                                    }
+                                });
+                                let mut d = draft.write();
+                                d.cur.clear();
+                                d.next.clear();
+                                d.confirm.clear();
+                                d.saved = true;
+                                d.cur_invalid = false;
+                                d.submitting = false;
+                                Ok(())
+                            }
+                        },
+                        "Update PIN"
+                    }
                 }
             }
             if draft.read().saved {
-                li { class: "p-4 text-success text-center", "PIN updated ✓" }
+                li { class: "p-4 text-success text-center", "PIN updated" }
             }
         }
     }

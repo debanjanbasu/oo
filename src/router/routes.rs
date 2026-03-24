@@ -68,7 +68,6 @@ pub enum Route {
         Calendar,
         #[route("/calls")]
         Calls,
-    #[end_layout]
-    #[route("/:..route")]
-    PageNotFound { route: Vec<String> },
+        #[route("/:..route")]
+        PageNotFound { route: Vec<String> },
 }

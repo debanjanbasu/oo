@@ -10,17 +10,19 @@ enum OpType {
 	chat @6;
 	chatContacts @7;
 	createIdentity @8;
+	keypair @9;
+	reencryptSubkeys @10;
 }
 
 struct PendingOperation {
-	id @0 :UInt64;
-	username @1 :Text;
-	opType @2 :OpType;
-	payload @3 :Data;
-	createdAt @4 :Int64;
-	sequenceNumber @5 :UInt64;
-	attempts @6 :UInt32;
-	lastError @7 :Text;
-	scheduledAt @8 :UInt64;
-	schemaVersion @9 :UInt32 = 1;
+	schemaVersion @0 :UInt32 = 1;
+	id @1 :UInt64;
+	username @2 :Text;
+	opType @3 :OpType;
+	payload @4 :Data;
+	createdAt @5 :Int64;
+	sequenceNumber @6 :UInt64;
+	attempts @7 :UInt32;
+	lastError @8 :Text;
+	scheduledAt @9 :UInt64;
 }

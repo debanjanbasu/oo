@@ -33,6 +33,8 @@ pub fn LoginSignup() -> Element {
     let mut password = use_signal(String::new);
     let mut remember_me = use_signal(|| true);
     let mut status = use_signal(|| None::<AuthStatus>);
+    let mut submitting = use_signal(|| false);
+    let mut signup_error = use_signal(|| None::<String>);
 
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
@@ -43,7 +45,7 @@ pub fn LoginSignup() -> Element {
     // valid), spawn a credential check. Stale results are discarded by comparing
     // current signal values against the captured snapshot.
     use_effect(move || {
-        if !is_valid() {
+        if !is_valid() || submitting() {
             status.set(None);
             return;
         }
@@ -116,14 +118,23 @@ pub fn LoginSignup() -> Element {
                         button {
                             class: "btn btn-secondary btn-sm btn-square join-item",
                             "aria-label": "Create local user",
+                            disabled: submitting(),
                             onclick: move |_| {
                                 let u = username();
                                 let p = password();
                                 let remember = remember_me();
                                 async move {
-                                    let user = user::signup(&u, &p, remember).await?;
-                                    admit_user(user).await;
-                                    Ok(())
+                                    submitting.set(true);
+                                    signup_error.set(None);
+                                    match user::signup(&u, &p, remember).await {
+                                        Ok(user) => admit_user(user).await,
+                                        Err(e) => {
+                                            submitting.set(false);
+                                            signup_error.set(Some(e.to_string()));
+                                            return;
+                                        }
+                                    }
+                                    submitting.set(false);
                                 }
                             },
                             span {
@@ -153,6 +164,9 @@ pub fn LoginSignup() -> Element {
                     Some(AuthStatus::Error(err)) => rsx! {
                         span { class: "text-error", "{err}" }
                     },
+                }
+                if let Some(ref err) = *signup_error.read() {
+                    p { class: "text-error mt-1", "{err}" }
                 }
             }
                 OrDividerLink {

@@ -10,6 +10,9 @@ read_only: false
 - `cargo check` / `cargo clippy` — quick build verification
 - `npx @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css` — manual CSS
 
+## Rust Toolchain
+- **Nightly required** (1.96.0+) for `#![feature(random, try_blocks, let_chains, slice_as_chunks, btree_extract_if)]`
+
 ## Veilid API (commit 9fee92be)
 - `hash_password(Bytes, Bytes)` / `verify_password(Bytes, &str)` — takes `Bytes`
 - `derive_shared_secret(Bytes, Bytes)` — takes `Bytes`
@@ -23,10 +26,24 @@ read_only: false
 - **`spawn_blocking`** — CPU-bound tasks only (Argon2, Zstd level 22)
 - **Avoid** `tokio::spawn` — use unified `spawn` abstraction
 
+## Global Signals (require Dioxus runtime)
+| Signal | File | Description |
+|--------|------|-------------|
+| `USER` | `main.rs` | Current authenticated user |
+| `PENDING_USER` | `main.rs` | User awaiting PIN verification |
+| `NAV_BAR_ITEMS` | `main.rs` | Reordered nav bar items |
+| `LAST_ACTIVE_ROUTE` | `main.rs` | Last viewed route for restore |
+| `NETWORK_STATUS` | `main.rs` | Veilid attachment state |
+| `CONVERSATION_META` | `main.rs` | Latest ConversationMeta for watched conversations |
+| `SYNC_STATUS` | `helpers/sync/sync_status.rs` | Pending sync count, in-progress flag |
+| `SHOW_SYNC_MODAL` | `components/overlays/mod.rs` | Sync modal visibility |
+| `UPGRADE_STATUS` | `helpers/sync/upgrade_status.rs` | Background upgrade/recompression progress |
+
 ## Storage Architecture
-- **Top-level identity**: DFLT(16) DHT record with subkeys
+- **Top-level identity**: DFLT(16) DHT record with subkeys 0-7 (8-15 reserved)
 - **Subkey 4 (Registry)**: Automerge Map of `feature_id -> record_key` for infinite growth
 - **Child records**: Resolve via `resolve_child_key_for::<T>()`
+- **Schema versioning**: All serialized data includes a 4-byte version header; migrations run automatically via `helpers/migration.rs`
 
 ## Clone Avoidance
 - `User.username` is `Arc<str>` — cheap clones (atomic increment)
@@ -41,6 +58,11 @@ read_only: false
 
 ## Key Files
 - `helpers/migration.rs` — Central migration registry for schema versioning
+- `helpers/hooks.rs` — Reusable hooks (`use_countdown`)
+- `helpers/chat.rs` — Chat helper utilities (add contact flow)
+- `helpers/chat_hooks.rs` — Chat-related hooks (`use_chat_store`)
 - `models/user/mod.rs` — User model with `Arc<str>` username
 - `helpers/totp.rs` — Simple `otpauth://` parser (no `url` crate)
 - `components/shared/glitch_text.rs` — Uses Veilid `random_bytes()`
+- `veilid/compression.rs` — Versioned zstd compression with trained dictionaries
+- `veilid/recompression_manager.rs` — Migrate old-version compressed data

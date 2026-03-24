@@ -3,7 +3,7 @@
 use crate::{
     helpers::{biometric, spawn},
     models::user::{self, User},
-    veilid::sync_queue::get_sync_queue,
+    veilid::{sync_queue::get_sync_queue, veilid_core::cancel_all_watches},
     NETWORK_STATUS,
     PENDING_USER, USER,
 };
@@ -43,11 +43,25 @@ pub async fn admit_user(user: User) {
     }
 }
 
-/// Logs out the current user: clears signals and removes the remembered session.
+/// Logs out the current user: clears signals, cancels DHT watches, and
+/// removes the remembered session.
 pub fn log_out() {
     if let Some(user) = USER.with_mut(Option::take) {
         spawn(async move {
+            cancel_all_watches().await;
             user::logout(user.username()).await;
+        });
+    }
+    PENDING_USER.with_mut(|p| *p = None);
+}
+
+/// Permanently deletes the current user's account and all local data.
+/// Clears all global signals, cancels DHT watches, and returns to the login screen.
+pub fn delete_current_account() {
+    if let Some(user) = USER.with_mut(Option::take) {
+        spawn(async move {
+            cancel_all_watches().await;
+            user::delete_account(user.username()).await;
         });
     }
     PENDING_USER.with_mut(|p| *p = None);

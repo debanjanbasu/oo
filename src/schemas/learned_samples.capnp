@@ -4,10 +4,10 @@
 # Synced across devices via DHT as a child record of the identity.
 
 struct LearnedSamples {
-	chatPatterns @0 :ChatPatterns;
-	structuredPatterns @1 :StructuredPatterns;
-	lastTraining @2 :UInt64;
-	schemaVersion @3 :UInt32 = 1;
+	schemaVersion @0 :UInt32 = 1;
+	chatPatterns @1 :ChatPatterns;
+	structuredPatterns @2 :StructuredPatterns;
+	lastTraining @3 :UInt64;
 }
 
 struct ChatPatterns {

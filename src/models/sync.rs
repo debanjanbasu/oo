@@ -139,7 +139,7 @@ impl SyncPointers {
 
     /// Returns a reference to the child pointer for the given feature.
     #[must_use]
-    pub fn pointer_for(&self, id: FeatureId) -> Option<&ChildPointer> {
+    pub const fn pointer_for(&self, id: FeatureId) -> Option<&ChildPointer> {
         match id {
             FeatureId::Totp => self.totp.as_ref(),
             FeatureId::Contacts => self.contacts.as_ref(),

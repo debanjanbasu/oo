@@ -118,6 +118,18 @@ pub async fn logout(username: &str) {
     let _ = store::clear_last_active().await;
 }
 
+/// Permanently deletes all local data for a user and attempts to close DHT records.
+///
+/// This does NOT delete DHT records from the network (they are immutable once published).
+/// It removes all local table store entries and clears session crypto.
+pub async fn delete_account(username: &str) {
+    // Clear session crypto (with zeroization via Drop)
+    super::session_crypto::clear_all_sessions();
+
+    // Delete all local table store data
+    store::delete_all_user_data(username).await;
+}
+
 pub(super) async fn login_with_password_hash(
     username: &str,
     password_hash: &[u8],

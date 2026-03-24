@@ -52,13 +52,13 @@ fn create_config() -> VeilidConfig {
 }
 
 fn update_callback(update: VeilidUpdate) {
-    if let Some(sender) = UPDATE_SENDER.get() {
-        if let Err(mpsc::error::TrySendError::Full(dropped)) = sender.try_send(update) {
-            warn!(
-                "Veilid update channel full (capacity 100) — dropped {:?}",
-                mem::discriminant(&dropped)
-            );
-        }
+    if let Some(sender) = UPDATE_SENDER.get()
+        && let Err(mpsc::error::TrySendError::Full(dropped)) = sender.try_send(update)
+    {
+        warn!(
+            "Veilid update channel full (capacity 100) — dropped {:?}",
+            mem::discriminant(&dropped)
+        );
     }
 }
 
@@ -103,6 +103,7 @@ async fn handle_attachment(attachment: veilid_core::VeilidStateAttachment) {
 
     if attachment.state.is_attached() && attachment.public_internet_ready {
         sync_queue::get_sync_queue().await.notify_enqueue();
+        reestablish_watches().await;
     }
 
     debug!(
@@ -177,4 +178,62 @@ pub fn is_watched_conversation(key: &str) -> bool {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .contains(&key.to_string())
+}
+
+/// Re-establish DHT watches for all tracked conversations after network reattach.
+///
+/// Veilid drops active watches when the network detaches. This function
+/// iterates `WATCHED_CONVERSATIONS` and re-issues `watch_dht_values` for each.
+async fn reestablish_watches() {
+    let keys: Vec<String> = crate::WATCHED_CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+
+    if keys.is_empty() {
+        return;
+    }
+
+    let Ok(api) = get_veilid_api().await else {
+        return;
+    };
+    let Ok(ctx) = api.routing_context() else {
+        return;
+    };
+
+    let subkeys = ValueSubkeyRangeSet::single(0);
+    for key_str in &keys {
+        if let Ok(record_key) = RecordKey::from_str(key_str) {
+            let _ = ctx.watch_dht_values(record_key, Some(subkeys.clone()), None, None).await;
+        }
+    }
+
+    debug!("Re-established {} DHT watches after network reattach", keys.len());
+}
+
+/// Cancel all active DHT watches and clear the tracked set.
+/// Called on logout to stop receiving updates for the previous user's conversations.
+pub async fn cancel_all_watches() {
+    let keys: Vec<String> = crate::WATCHED_CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .drain(..)
+        .collect();
+
+    if keys.is_empty() {
+        return;
+    }
+
+    if let Ok(api) = get_veilid_api().await
+        && let Ok(ctx) = api.routing_context()
+    {
+        let subkeys = ValueSubkeyRangeSet::single(0);
+        for key_str in &keys {
+            if let Ok(record_key) = RecordKey::from_str(key_str) {
+                let _ = ctx.cancel_dht_watch(record_key, Some(subkeys.clone())).await;
+            }
+        }
+    }
+
+    debug!("Cancelled {} DHT watches on logout", keys.len());
 }

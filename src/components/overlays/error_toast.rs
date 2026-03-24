@@ -8,7 +8,7 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
     rsx! {
         // Top-center on mobile, top-right on sm+; slides down with a motion preset animation.
         div {
-            class: "toast toast-top toast-center sm:toast-end z-100 max-w-md p-4",
+            class: "toast toast-top toast-center sm:toast-end z-[1100] max-w-md p-4",
             role: "alert",
             "aria-live": "assertive",
             div { class: "alert alert-error alert-horizontal shadow-lg",

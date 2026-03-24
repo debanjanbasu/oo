@@ -1,5 +1,7 @@
 //! Date and PIN helpers for the post-registration onboarding wizard.
 
+use crate::helpers::async_utils::now_epoch_secs;
+
 /// Convert a YYYYMMDD integer to an HTML date input string (`YYYY-MM-DD`).
 pub fn yyyymmdd_to_input(value: i32) -> String {
     if value <= 0 {
@@ -26,6 +28,53 @@ pub fn input_to_yyyymmdd(value: &str) -> Option<i32> {
         return None;
     }
     Some(n)
+}
+
+/// Validate that a DOB is not in the future and represents an age between
+/// 1 and 150 years. Returns a human-readable error if invalid, `None` if ok.
+pub fn validate_dob(yyyymmdd: i32) -> Option<&'static str> {
+    if yyyymmdd <= 0 {
+        return Some("Date of birth is required");
+    }
+    // Derive today's date from epoch seconds (cross-platform safe).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    let epoch_days = (now_epoch_secs() / 86400) as i64;
+    // Approximate today as YYYYMMDD via civil date from epoch days.
+    let (y, m, d) = civil_from_days(epoch_days);
+    #[allow(clippy::cast_possible_truncation)]
+    let today = y * 10_000 + i32::from(m) * 100 + i32::from(d);
+
+    if yyyymmdd > today {
+        return Some("Date of birth cannot be in the future");
+    }
+    let age = (today - yyyymmdd) / 10_000; // rough year diff
+    if age < 1 {
+        return Some("Must be at least 1 year old");
+    }
+    if age > 150 {
+        return Some("Please enter a valid date of birth");
+    }
+    None
+}
+
+/// Convert days since Unix epoch to (year, month, day).
+/// Algorithm from Howard Hinnant's `chrono`-compatible civil date conversion.
+const fn civil_from_days(days: i64) -> (i32, u8, u8) {
+    let z = days + 719_468;
+    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    #[allow(clippy::cast_possible_truncation)]
+    let y = (yoe + era * 400) as i32;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let m = m as u8;
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
 }
 
 /// Validate that a PIN is 6 or more ASCII digits.

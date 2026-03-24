@@ -44,6 +44,7 @@ impl MigrationRegistry {
     }
 
     /// Register a breaking migration from one version to the next.
+    #[allow(dead_code)]
     pub fn register(
         &mut self,
         type_name: &'static str,
@@ -157,7 +158,7 @@ impl Default for MigrationRegistry {
 ///
 /// Non-breaking changes (add/remove fields with defaults) are handled by
 /// Cap'n Proto natively — no registration needed.
-fn register_migrations(_registry: &mut MigrationRegistry) {
+const fn register_migrations(_registry: &mut MigrationRegistry) {
     // No breaking migrations yet. Example of a future breaking migration:
     //
     // registry.register("ChatMessageList", 2, 3, |data| {

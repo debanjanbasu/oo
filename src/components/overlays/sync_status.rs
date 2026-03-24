@@ -43,9 +43,19 @@ pub fn SyncStatusModal() -> Element {
     };
 
     rsx! {
-        div { class: "modal modal-open", onclick: move |_| hide_sync_modal(),
+        div { class: "modal modal-open",
+            onclick: move |_| hide_sync_modal(),
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    hide_sync_modal();
+                }
+            },
+            tabindex: "0",
 
             div { class: "modal-box max-w-lg", onclick: |e| e.stop_propagation(),
+                role: "dialog",
+                "aria-modal": "true",
+                "aria-label": "Sync status",
 
                 button {
                     class: "btn btn-sm btn-circle btn-ghost absolute right-2 top-2",
@@ -197,6 +207,8 @@ const fn op_type_name(op_type: OpType) -> &'static str {
         OpType::Chat => "Chat",
         OpType::ChatContacts => "Contacts",
         OpType::CreateIdentity => "Identity",
+        OpType::Keypair => "Keypair",
+        OpType::ReencryptSubkeys => "Re-encrypt",
     }
 }
 

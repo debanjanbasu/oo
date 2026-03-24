@@ -133,8 +133,7 @@ pub async fn next_sequence_number() -> Result<u64> {
     let key = b"last_seq";
     let current = table.load(COL_PENDING, key).await?.map_or(0, |b| {
         <[u8; 8]>::try_from(b.as_slice())
-            .map(u64::from_le_bytes)
-            .unwrap_or(0)
+            .map_or(0, u64::from_le_bytes)
     });
     
     let next = current + 1;

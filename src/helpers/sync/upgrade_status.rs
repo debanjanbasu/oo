@@ -6,6 +6,7 @@ pub enum UpgradeDomain {
     None,
     Chat,
     Structured,
+    #[allow(dead_code)]
     Schema,
 }
 

@@ -191,73 +191,61 @@ async fn update_local_user(
 /// Handle `ValueChange` for a watched conversation record.
 /// Pulls `ConversationMeta` and updates the `CONVERSATION_META` signal.
 async fn handle_conversation_change(conv_key_str: String) {
-    let (username, keypair, dht_key_str) = {
+    let username = {
         let user_guard = USER.read();
         let Some(user) = user_guard.as_ref() else {
             return;
         };
-        let Some(kp) = user.keypair.clone() else {
-            return;
-        };
-        (user.username().to_string(), kp, user.dht_key().to_string())
+        user.username().to_string()
     };
 
     let Some(secret) = user::dht_secret_for_username(&username).await else {
         return;
     };
 
-    let Ok(dht_key) = RecordKey::from_str(&dht_key_str) else {
+    // Parse the actual conversation record key — this IS the record that changed,
+    // not the ConversationIndex parent record.
+    let Ok(conv_key) = RecordKey::from_str(&conv_key_str) else {
         return;
     };
-
-    let Ok(resolved) = dht_sync::resolve_child_key_for::<ConversationIndex>(
-        dht_key, &secret, &keypair,
-    ).await else {
-        return;
-    };
-
-    let resolved_str = resolved.to_string();
-    if resolved_str != conv_key_str {
-        return;
-    }
 
     // 1. Update typing status / read receipts (Meta)
-    if let Ok(meta) = ConversationMeta::load_from_dht(resolved.clone(), &secret).await {
+    if let Ok(meta) = ConversationMeta::load_from_dht(conv_key.clone(), &secret).await {
         let mut map = CONVERSATION_META.write();
         map.insert(conv_key_str.clone(), (meta.is_typing(), meta.read_up_to));
     }
 
     // 2. Update Inbox Preview (ConversationIndex)
-    if let Ok(remote_msgs) = ChatMessageList::load_from_dht(resolved, &secret).await
+    if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_key, &secret).await
         && let Some(last_msg) = remote_msgs.messages.last()
         && let Ok(mut conv_index) = ConversationIndex::load_local(username.as_bytes()).await
     {
-                let mut changed = false;
-                if let Some(entry) = conv_index
-                    .conversations
-                    .iter_mut()
-                    .find(|c| c.conversation_record_key == conv_key_str)
-                {
-                    // Only update if this message is newer than what we have
-                    if last_msg.timestamp > entry.last_message_at {
-                        entry.last_message_at = last_msg.timestamp;
-                        let truncated: String = last_msg.content
-                        .char_indices()
-                        .take_while(|(i, _)| *i < 50)
-                        .map(|(_, c)| c)
-                        .collect();
-                    entry.last_message_preview = truncated;
-                        if last_msg.sender_username != username {
-                            entry.unread_count += 1;
-                        }
-                        changed = true;
-                    }
+        let mut changed = false;
+        if let Some(entry) = conv_index
+            .conversations
+            .iter_mut()
+            .find(|c| c.conversation_record_key == conv_key_str)
+        {
+            // Only update if this message is newer than what we have
+            if last_msg.timestamp > entry.last_message_at {
+                entry.last_message_at = last_msg.timestamp;
+                let truncated: String = last_msg.content
+                    .char_indices()
+                    .take_while(|(i, _)| *i < 50)
+                    .map(|(_, c)| c)
+                    .collect();
+                entry.last_message_preview = truncated;
+                if last_msg.sender_username != username {
+                    entry.unread_count += 1;
                 }
+                changed = true;
+            }
+        }
 
-                if changed {
-                    conv_index.last_updated = crate::helpers::async_utils::now_epoch_millis();
-                    conv_index.conversations.sort_by_key(|c| std::cmp::Reverse(c.last_message_at));
-                    let _ = conv_index.save_local(username.as_bytes()).await;
-                }
+        if changed {
+            conv_index.last_updated = crate::helpers::async_utils::now_epoch_millis();
+            conv_index.conversations.sort_by_key(|c| std::cmp::Reverse(c.last_message_at));
+            let _ = conv_index.save_local(username.as_bytes()).await;
+        }
     }
 }

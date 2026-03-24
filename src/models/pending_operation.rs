@@ -38,6 +38,8 @@ pub enum OpType {
     Chat,
     ChatContacts,
     CreateIdentity,
+    Keypair,
+    ReencryptSubkeys,
 }
 
 use veilid_core::bytes::Bytes;
@@ -127,4 +129,6 @@ capnp_enum_convert!(OpType => pending_operation_capnp::OpType {
     Chat,
     ChatContacts,
     CreateIdentity,
+    Keypair,
+    ReencryptSubkeys,
 });

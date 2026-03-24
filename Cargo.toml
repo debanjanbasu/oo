@@ -30,7 +30,7 @@ png = "0.18"
 base64 = "0.22"
 anyhow = "1"
 totp-rs = "5.7"
-bytes = "1.11.1"
+bytes = "1"
 
 [build-dependencies]
 anyhow = "1"

@@ -16,9 +16,9 @@ struct ChatMessage {
 }
 
 struct ChatMessageList {
-    messages @0 :List(ChatMessage);
-    lastUpdated @1 :UInt64;
-    schemaVersion @2 :UInt32 = 1;
+    schemaVersion @0 :UInt32 = 1;
+    messages @1 :List(ChatMessage);
+    lastUpdated @2 :UInt64;
 }
 
 enum ContactStatus {
@@ -38,9 +38,9 @@ struct ChatContact {
 }
 
 struct ChatContactList {
-    contacts @0 :List(ChatContact);
-    lastUpdated @1 :UInt64;
-    schemaVersion @2 :UInt32 = 1;
+    schemaVersion @0 :UInt32 = 1;
+    contacts @1 :List(ChatContact);
+    lastUpdated @2 :UInt64;
 }
 
 enum ConversationType {
@@ -76,9 +76,9 @@ struct GroupMembership {
 }
 
 struct ConversationIndex {
-    conversations @0 :List(ConversationEntry);
-    lastUpdated @1 :UInt64;
-    schemaVersion @2 :UInt32 = 1;
+    schemaVersion @0 :UInt32 = 1;
+    conversations @1 :List(ConversationEntry);
+    lastUpdated @2 :UInt64;
 }
 
 struct ConversationEntry {

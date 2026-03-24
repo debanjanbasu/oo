@@ -6,12 +6,12 @@ struct EncryptedBlob {
 }
 
 struct User {
-  username @0 :Text;
-  keyPair @1 :EncryptedBlob;
-  dhtKey @2 :Text;
-  dob @3 :Int32;           # YYYYMMDD integer
-  pinHash @4 :Text;        # Argon2 PHC string
-  termsAccepted @5 :Bool;
-  biometricsEnabled @6 :Bool;
-  schemaVersion @7 :UInt32 = 1;
+  schemaVersion @0 :UInt32 = 1;
+  username @1 :Text;
+  keyPair @2 :EncryptedBlob;
+  dhtKey @3 :Text;
+  dob @4 :Int32;           # YYYYMMDD integer
+  pinHash @5 :Text;        # Argon2 PHC string
+  termsAccepted @6 :Bool;
+  biometricsEnabled @7 :Bool;
 }

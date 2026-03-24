@@ -1,16 +1,25 @@
 use super::{
     load_user, store, store_user,
     session_crypto::set_session_crypto,
+    sync::dht_secret_for_username,
 };
-use crate::helpers::{
-    encryption::{app_pepper, hash_password_with_pepper},
-    login_signup::validate_password,
+use crate::{
+    helpers::{
+        encryption::{app_pepper, hash_password_with_pepper},
+        login_signup::validate_password,
+    },
+    models::pending_operation::{OpType, PendingOperation},
+    veilid::{pending_ops, sync_queue},
 };
 use anyhow::{Context, Result, bail};
 use std::{str, str::FromStr};
 use veilid_core::{KeyPair, Nonce, bytes::Bytes};
 
 /// Changes the user's password by re-encrypting the keypair.
+///
+/// After local update, enqueues:
+/// 1. `Keypair` — sync re-encrypted blob to DHT subkey 3
+/// 2. `ReencryptSubkeys` — re-encrypt subkeys 0–2, 4 from old→new secret
 pub async fn change_password(username: &str, old_password: &str, new_password: &str) -> Result<()> {
     if !validate_password(new_password) {
         bail!("Invalid new password");
@@ -18,6 +27,9 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     crypto!(crypto);
     let pepper = app_pepper()?;
     let mut user = load_user(username).await?.context("user not found")?;
+
+    // Capture the old DHT secret BEFORE updating session crypto
+    let old_dht_secret = dht_secret_for_username(username).await;
 
     // Decrypt keypair with old password
     let encrypted = user.keypair_encrypted.clone();
@@ -55,6 +67,27 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
         store::store_password_hash(username, new_hash.as_bytes()).await?;
     }
     set_session_crypto(username, keypair, new_secret);
+
+    // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
+    if !user.dht_key().is_empty() {
+        let seq = pending_ops::next_sequence_number().await?;
+
+        // Sync the re-encrypted keypair blob to DHT subkey 3
+        pending_ops::enqueue(PendingOperation::new(
+            username, OpType::Keypair, Vec::new(), seq,
+        )).await?;
+
+        // Re-encrypt AEAD subkeys 0-2, 4 with new secret
+        // Payload carries the old secret so the sync handler can decrypt existing data
+        if let Some(old_secret) = old_dht_secret {
+            pending_ops::enqueue(PendingOperation::new(
+                username, OpType::ReencryptSubkeys, old_secret.value().bytes().to_vec(), seq + 1,
+            )).await?;
+        }
+
+        sync_queue::notify_sync();
+    }
+
     Ok(())
 }
 

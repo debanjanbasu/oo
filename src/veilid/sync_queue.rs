@@ -16,7 +16,7 @@ use std::{
 use anyhow::{anyhow, Context};
 use dioxus::logger::tracing::{debug, warn};
 use tokio::sync::{Notify, OnceCell};
-use veilid_core::RecordKey;
+use veilid_core::{BareSharedSecret, RecordKey, SharedSecret, VALID_CRYPTO_KINDS};
 
 use crate::{
     helpers::{
@@ -64,7 +64,7 @@ impl SyncQueue {
 
         while let Ok(Some(mut op)) = pending_ops::next_op().await {
             if op.scheduled_at > now {
-                break;
+                continue;
             }
 
             if let Err(e) = self.execute_operation(&op).await {
@@ -139,6 +139,8 @@ impl SyncQueue {
             OpType::Chat => self.sync_child::<ConversationIndex>(op).await,
             OpType::ChatContacts => self.sync_child::<ContactList>(op).await,
             OpType::CreateIdentity => self.create_identity(op).await,
+            OpType::Keypair => self.sync_keypair(op).await,
+            OpType::ReencryptSubkeys => self.reencrypt_subkeys(op).await,
         }
     }
 
@@ -179,6 +181,23 @@ async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
             .sync_to_dht(child_key, ctx.keypair, &ctx.secret).await
     }
 
+    /// Syncs the re-encrypted keypair blob (subkey 3) to DHT after a password change.
+    async fn sync_keypair(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        let ctx = DhtContext::for_user(&op.username).await?;
+        dht_sync::write_keypair_blob(&ctx.key, &ctx.user).await
+    }
+
+    /// Re-encrypts all AEAD-encrypted subkeys with the new password-derived secret.
+    /// The payload contains the old secret bytes so we can read existing subkeys.
+    async fn reencrypt_subkeys(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        if op.payload.len() != 32 {
+            return Err(anyhow!("Invalid old secret payload length"));
+        }
+        let old_secret = SharedSecret::new(VALID_CRYPTO_KINDS[0], BareSharedSecret::new(&op.payload));
+        let ctx = DhtContext::for_user(&op.username).await?;
+        dht_sync::reencrypt_subkeys(&ctx.key, &old_secret, &ctx.secret, &ctx.user).await
+    }
+
     /// Creates the DHT identity record for a user with no `dht_key` yet.
     /// This is the first operation after onboarding — everything else depends on it.
     /// Idempotent: if `dht_key` is already set (e.g. from a partial prior run), skips creation.
@@ -199,7 +218,7 @@ async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
         // Keypair isn't persisted — get it from session crypto (set during signup)
         let mut user = user;
         if let Some(session) = get_session_crypto(&op.username) {
-            user.keypair = Some(session.keypair);
+            user.keypair = Some(session.keypair.clone());
         }
         if user.keypair.is_none() {
             return Err(anyhow!("No keypair available for identity creation"));

@@ -3,7 +3,7 @@
 
 use crate::{
     components::{ActivityLine, ErrorToast, NetworkStatusBar, SyncStatusModal},
-    helpers::spawn,
+    helpers::{async_utils, spawn},
     models::app_state::AppState,
     router::nav_item::NavItemData,
     router::Route,
@@ -178,14 +178,48 @@ pub fn NavLayout() -> Element {
     let dragging = use_signal(NavItemData::default);
     let is_dragging = use_signal(bool::default);
     let mut dock_rect: Signal<Option<DockRect>> = use_signal(|| None);
+    let nav = use_navigator();
 
-    // Persist last active route whenever navigation changes.
+    // One-time route restoration: navigate to the last active route from the
+    // previous session. The flag prevents re-triggering on subsequent renders.
+    let mut restored = use_signal(|| false);
+    use_effect(move || {
+        if restored() {
+            return;
+        }
+        let last = LAST_ACTIVE_ROUTE.read().clone();
+        if last.is_empty() || last == "/" {
+            return;
+        }
+        restored.set(true);
+        let route = match last.as_str() {
+            "/totp" => Route::Totp,
+            "/chat" => Route::Chat,
+            "/ai" => Route::Ai,
+            "/calendar" => Route::Calendar,
+            "/calls" => Route::Calls,
+            "/account" | "/account/" => Route::Account,
+            "/account/profile" => Route::Profile,
+            "/account/security" => Route::Security,
+            "/account/pair" => Route::Pairing,
+            other if other.starts_with("/chat/") => Route::ChatConversation {
+                conversation_key: other.trim_start_matches("/chat/").to_string(),
+            },
+            _ => return,
+        };
+        nav.replace(route);
+    });
+
+    // Persist last active route whenever navigation changes (debounced).
     let current_route: Route = use_route();
     use_effect(move || {
         let path = current_route.to_string();
         if *LAST_ACTIVE_ROUTE.peek() != path {
             *LAST_ACTIVE_ROUTE.write() = path;
-            persist_nav_order();
+            spawn(async move {
+                async_utils::sleep_ms(300).await;
+                persist_nav_order();
+            });
         }
     });
 
@@ -266,7 +300,7 @@ pub fn NavLayout() -> Element {
                         })}
                     div { class: "hidden landscape:block landscape:flex-1" }
                 }
-                div { class: "flex-1 overflow-y-auto landscape:pl-16 pt-[env(safe-area-inset-top)]",
+                div { class: "flex-1 overflow-y-auto landscape:pl-16 pt-[env(safe-area-inset-top)] pb-16 landscape:pb-0",
                     main {
                         ErrorBoundary {
                             handle_error: move |error: ErrorContext| rsx! {

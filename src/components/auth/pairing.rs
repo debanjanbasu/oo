@@ -44,6 +44,7 @@ pub fn Pairing() -> Element {
     let mut share_data = use_signal(|| None::<ShareData>);
     let mut share_password = use_signal(String::new);
     let mut share_pw_error = use_signal(|| false);
+    let mut share_gen_error = use_signal(|| None::<String>);
     let mut remaining_secs = use_countdown(0);
 
     // Clear share data when countdown expires
@@ -112,7 +113,7 @@ pub fn Pairing() -> Element {
                 }
                 .await
                 {
-                    dioxus::core::throw_error(e);
+                    share_gen_error.set(Some(e.to_string()));
                 }
             });
         }
@@ -222,7 +223,10 @@ pub fn Pairing() -> Element {
                                 minlength: 8,
                                 maxlength: 256,
                                 value: share_password,
-                                oninput: move |ev| share_password.set(ev.value()),
+                                oninput: move |ev| {
+                                    share_gen_error.set(None);
+                                    share_password.set(ev.value());
+                                },
                             }
                             p { class: "validator-hint",
                                 if share_pw_error() {
@@ -231,6 +235,9 @@ pub fn Pairing() -> Element {
                                     "Required to encrypt pairing payload"
                                 }
                             }
+                        }
+                        if let Some(ref err) = *share_gen_error.read() {
+                            p { class: "text-error text-center", "{err}" }
                         }
                     }
                 } else {

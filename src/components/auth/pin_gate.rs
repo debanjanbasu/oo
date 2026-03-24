@@ -1,14 +1,16 @@
 //! PIN verification gate. Shown after successful credential check when
 //! biometric authentication is unavailable or not enabled.
 //!
-//! Includes brute-force protection:
+//! Includes brute-force protection with **persisted** attempt counts:
 //! - After 5 failures: 30-second cooldown
 //! - After 10 failures: session wiped, must re-enter password
+//!
+//! Attempt counts survive app restarts via `oo_session` table store.
 
 use crate::{
     components::shared::CenteredPage,
-    helpers::{async_utils::now_epoch_secs, biometric},
-    models::user,
+    helpers::{async_utils::now_epoch_secs, biometric, spawn},
+    models::user::{self, store},
     PENDING_USER, USER,
 };
 use dioxus::prelude::*;
@@ -36,6 +38,26 @@ pub fn PinGate() -> Element {
         .as_ref()
         .map(|u| u.username().to_string())
         .unwrap_or_default();
+
+    // Load persisted attempt count on mount so brute-force tracking
+    // survives app restarts.
+    {
+        let name = username.clone();
+        use_resource(move || {
+            let name = name.clone();
+            async move {
+                if let Ok(count) = store::load_pin_attempts(&name).await
+                    && count > 0
+                {
+                    attempts.set(count);
+                    // Re-apply lockout if we were already past the threshold
+                    if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
+                        locked_until.set(now_epoch_secs() + COOLDOWN_SECS);
+                    }
+                }
+            }
+        });
+    }
 
     // Countdown timer for lockout display
     use_effect(move || {
@@ -69,6 +91,7 @@ pub fn PinGate() -> Element {
             return;
         };
         let pin_hash = pending.pin_hash().to_string();
+        let name = pending.username().to_string();
         error.set(false);
         spawn(async move {
             let ok = user::verify_pin_hash(&attempt, &pin_hash).await.unwrap_or(false);
@@ -76,14 +99,17 @@ pub fn PinGate() -> Element {
                 return;
             }
             if ok {
+                let _ = store::clear_pin_attempts(&name).await;
                 PENDING_USER.with_mut(|p| *p = None);
                 USER.with_mut(|u| *u = Some(pending));
             } else {
                 let count = attempts() + 1;
                 attempts.set(count);
+                let _ = store::store_pin_attempts(&name, count).await;
                 error.set(true);
 
                 if count >= WIPE_THRESHOLD {
+                    let _ = store::clear_pin_attempts(&name).await;
                     // Wipe session — force full password re-entry
                     PENDING_USER.with_mut(|p| *p = None);
                 } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
@@ -104,6 +130,7 @@ pub fn PinGate() -> Element {
         }
         let success = biometric::authenticate_async("Verify your identity").await;
         if success {
+            let _ = store::clear_pin_attempts(user.username()).await;
             PENDING_USER.with_mut(|p| *p = None);
             USER.with_mut(|u| *u = Some(user));
         }
@@ -111,6 +138,7 @@ pub fn PinGate() -> Element {
 
     let remaining = lock_remaining();
     let is_locked = remaining > 0;
+    let current_attempts = attempts();
 
     rsx! {
         CenteredPage {
@@ -145,6 +173,12 @@ pub fn PinGate() -> Element {
                         } else {
                             "6 or more digits"
                         }
+                    }
+                }
+                // Wipe warning when approaching the threshold
+                if (LOCKOUT_THRESHOLD..WIPE_THRESHOLD).contains(&current_attempts) {
+                    p { class: "text-warning text-center mt-1",
+                        "{WIPE_THRESHOLD - current_attempts} attempts remaining before session wipe"
                     }
                 }
                 button {

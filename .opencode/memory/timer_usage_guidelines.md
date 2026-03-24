@@ -18,25 +18,25 @@ Use `sleep_ms(ms: u64)` from `helpers/async_utils.rs` for all async delays:
 - Direct `tokio::time::sleep()` - use `sleep_ms()` for consistency
 
 ### Countdown Timer Pattern
+Use the `use_countdown` hook from `helpers/hooks.rs` instead of manual `use_future` loops:
 ```rust
-use_future(move || async move {
-    loop {
-        let secs = remaining_secs();
-        if secs > 0 {
-            let new_secs = secs.saturating_sub(1);
-            remaining_secs.set(new_secs);
-            if new_secs == 0 {
-                // Timer expired
-            }
-        }
-        sleep_ms(1000).await;
-    }
-});
+use crate::helpers::hooks::use_countdown;
+
+let mut remaining_secs = use_countdown(0); // starts paused at 0
+remaining_secs.set(120); // starts counting down from 120
+// reads as remaining_secs() -> u64
 ```
 
 ### Icons
-Always use iconify icons (line-md) for consistency:
+Always use iconify icons for consistency. Two prefixes are available:
+- **`line-md`**: Animated/general icons (loading, account, security, alerts)
+- **`heroicons`**: Solid UI icons (arrows, links, trash, signals, etc.)
+
+Examples:
 - Loading/spinner: `icon-[line-md--loading-twotone-loop]`
 - Account: `icon-[line-md--account-add]`
 - Security: `icon-[line-md--security-twotone]`
 - Alert: `icon-[line-md--alert-circle-twotone-loop]`
+- Back arrow: `icon-[heroicons--arrow-left]`
+- Network: `icon-[heroicons--wifi]` / `icon-[heroicons--signal-slash]`
+- Delete: `icon-[heroicons--trash]`

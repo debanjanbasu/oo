@@ -10,11 +10,21 @@ struct PwDraft {
     confirm: String,
     saved: bool,
     cur_invalid: bool,
+    submitting: bool,
 }
 
 #[component]
 pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
     let mut draft = use_signal(PwDraft::default);
+
+    let can_submit = use_memo(move || {
+        let d = draft.read();
+        !d.submitting
+            && !d.cur.is_empty()
+            && validate_password(&d.new_pw)
+            && !d.confirm.is_empty()
+            && d.confirm == d.new_pw
+    });
 
     rsx! {
         ul { class: "list bg-base-100 rounded-box shadow-md",
@@ -81,31 +91,6 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                         oninput: move |ev| {
                                             draft.write().confirm = ev.value();
                                         },
-                                        onblur: move |_| {
-                                        spawn(async move {
-                                            let (cur, new_v, confirm) = {
-                                                let d = draft.read();
-                                                (d.cur.clone(), d.new_pw.clone(), d.confirm.clone())
-                                            };
-                                            if cur.is_empty() || !validate_password(&new_v) || confirm != new_v {
-                                                return;
-                                            }
-                                            match user::change_password(&username(), &cur, &new_v).await {
-                                                Ok(()) => {
-                                                    let mut d = draft.write();
-                                                    d.cur.clear();
-                                                    d.new_pw.clear();
-                                                    d.confirm.clear();
-                                                    d.saved = true;
-                                                    d.cur_invalid = false;
-                                                }
-                                                Err(e) if e.to_string().contains("Incorrect password") => {
-                                                    draft.write().cur_invalid = true;
-                                                }
-                                                Err(e) => dioxus::core::throw_error(e),
-                                            }
-                                        });
-                                    }
                                     }
                                 }
                                 p { class: "validator-hint",
@@ -118,10 +103,45 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                             }
                         }
                     }
+                    button {
+                        class: "btn btn-primary btn-sm w-full",
+                        disabled: !can_submit(),
+                        onclick: move |_| {
+                            let name = username();
+                            async move {
+                                let (cur, new_v) = {
+                                    let d = draft.read();
+                                    (d.cur.clone(), d.new_pw.clone())
+                                };
+                                draft.write().submitting = true;
+                                match user::change_password(&name, &cur, &new_v).await {
+                                    Ok(()) => {
+                                        let mut d = draft.write();
+                                        d.cur.clear();
+                                        d.new_pw.clear();
+                                        d.confirm.clear();
+                                        d.saved = true;
+                                        d.cur_invalid = false;
+                                        d.submitting = false;
+                                    }
+                                    Err(e) if e.to_string().contains("Incorrect password") => {
+                                        let mut d = draft.write();
+                                        d.cur_invalid = true;
+                                        d.submitting = false;
+                                    }
+                                    Err(e) => {
+                                        draft.write().submitting = false;
+                                        dioxus::core::throw_error(e);
+                                    }
+                                }
+                            }
+                        },
+                        "Update Password"
+                    }
                 }
             }
             if draft.read().saved {
-                li { class: "p-4 text-success text-center", "Password updated ✓" }
+                li { class: "p-4 text-success text-center", "Password updated" }
             }
         }
     }

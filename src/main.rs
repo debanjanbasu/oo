@@ -151,7 +151,11 @@ fn App() -> Element {
                 ErrorToast { error }
             },
             match hydration.read().as_ref() {
-                None => rsx! {},
+                None => rsx! {
+                    CenteredPage {
+                        p { class: "text-base-content/40 text-sm tracking-widest", "oo" }
+                    }
+                },
                 Some(Err(err)) => {
                     let msg = err.to_string();
                     rsx! {
