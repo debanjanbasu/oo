@@ -1,10 +1,12 @@
 //! Conversation view with `DaisyUI` chat bubbles.
 
-use std::borrow::Cow;
-
 use dioxus::prelude::*;
 
-use crate::{components::shared::CenteredPage, helpers::chat_hooks::use_chat_store, USER};
+use crate::{
+    components::shared::CenteredPage,
+    helpers::{async_utils::format_relative_time, chat_hooks::use_chat_store},
+    USER,
+};
 
 /// Conversation view showing messages with `DaisyUI` chat bubbles.
 #[component]
@@ -65,7 +67,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                 } else {
                                     "chat-bubble chat-bubble-primary"
                                 };
-                                let time_str = format_timestamp(msg.timestamp);
+                                let time_str = format_relative_time(msg.timestamp);
                                 let sender = &msg.sender_username;
                                 let content = &msg.content;
                                 let msg_id = &msg.id;
@@ -135,25 +137,5 @@ pub fn ConversationView(conversation_key: String) -> Element {
                 }
             }
         }
-    }
-}
-
-fn format_timestamp(millis: u64) -> Cow<'static, str> {
-    if millis == 0 {
-        return Cow::Borrowed("");
-    }
-    let elapsed = crate::helpers::async_utils::now_epoch_millis().saturating_sub(millis);
-    let mins = elapsed / 60_000;
-    let hours = mins / 60;
-    let days = hours / 24;
-
-    if days > 0 {
-        Cow::Owned(format!("{days}d ago"))
-    } else if hours > 0 {
-        Cow::Owned(format!("{hours}h ago"))
-    } else if mins > 0 {
-        Cow::Owned(format!("{mins}m ago"))
-    } else {
-        Cow::Borrowed("Just now")
     }
 }

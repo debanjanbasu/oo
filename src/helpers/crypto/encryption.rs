@@ -68,3 +68,15 @@ macro_rules! crypto_system {
 }
 
 pub(crate) use crypto_system;
+
+/// Derives a `SharedSecret` directly from a plaintext password.
+///
+/// Convenience wrapper combining `hash_password_with_pepper` + `derive_shared_secret`.
+pub async fn derive_dht_secret_from_password(password: &str) -> Result<veilid_core::SharedSecret> {
+    let cs = get_cached_crypto_system().await?.as_async();
+    let pepper = app_pepper()?;
+    let hash = cs
+        .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
+        .await?;
+    Ok(cs.derive_shared_secret(Bytes::copy_from_slice(hash.as_bytes()), pepper.into()).await?)
+}

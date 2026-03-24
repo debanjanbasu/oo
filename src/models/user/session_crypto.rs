@@ -6,6 +6,21 @@ use std::{
 };
 use veilid_core::{KeyPair, SharedSecret};
 
+/// Zeroizes the memory backing a value by writing zeros to all its bytes.
+///
+/// # Safety
+/// Overwrites the value's memory with zeros before deallocation.
+/// The value must not be used after this call.
+#[allow(unsafe_code)]
+#[allow(clippy::missing_const_for_fn)]
+unsafe fn zeroize_value<T>(val: &mut T) {
+    let ptr: *mut u8 = std::ptr::from_mut(val).cast();
+    // SAFETY: caller guarantees val is valid and not aliased.
+    unsafe {
+        std::ptr::write_bytes(ptr, 0, size_of::<T>());
+    }
+}
+
 /// In-memory crypto context for the active user session.
 ///
 /// Sensitive key material is zeroized on `Drop` to prevent leaking secrets
@@ -20,22 +35,11 @@ pub struct SessionCrypto {
 
 impl Drop for SessionCrypto {
     fn drop(&mut self) {
-        // KeyPair and SharedSecret are fixed-size byte wrappers.
-        // Zeroize their backing storage via raw pointer write.
-        let kp_ptr: *mut u8 = std::ptr::from_mut(&mut self.keypair).cast();
-        let kp_len = size_of::<KeyPair>();
-        // SAFETY: we are overwriting our own struct field bytes with zeros
-        // before deallocation. No unsafe trait impls, just raw byte zeroing.
+        // SAFETY: zeroizing our own fields before deallocation.
         #[allow(unsafe_code)]
         unsafe {
-            std::ptr::write_bytes(kp_ptr, 0, kp_len);
-        }
-
-        let secret_ptr: *mut u8 = std::ptr::from_mut(&mut self.dht_secret).cast();
-        let secret_len = size_of::<SharedSecret>();
-        #[allow(unsafe_code)]
-        unsafe {
-            std::ptr::write_bytes(secret_ptr, 0, secret_len);
+            zeroize_value(&mut self.keypair);
+            zeroize_value(&mut self.dht_secret);
         }
     }
 }
@@ -49,18 +53,10 @@ pub struct SessionSnapshot {
 
 impl Drop for SessionSnapshot {
     fn drop(&mut self) {
-        let kp_ptr: *mut u8 = std::ptr::from_mut(&mut self.keypair).cast();
-        let kp_len = size_of::<KeyPair>();
         #[allow(unsafe_code)]
         unsafe {
-            std::ptr::write_bytes(kp_ptr, 0, kp_len);
-        }
-
-        let secret_ptr: *mut u8 = std::ptr::from_mut(&mut self.dht_secret).cast();
-        let secret_len = size_of::<SharedSecret>();
-        #[allow(unsafe_code)]
-        unsafe {
-            std::ptr::write_bytes(secret_ptr, 0, secret_len);
+            zeroize_value(&mut self.keypair);
+            zeroize_value(&mut self.dht_secret);
         }
     }
 }

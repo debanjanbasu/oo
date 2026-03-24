@@ -9,10 +9,7 @@ use crate::{
         sync::store_trait::{DhtSyncable, Mergeable},
     },
     models::{
-        chat::{
-            conversation::ConversationIndex,
-            message::{ChatMessage, ChatMessageList},
-        },
+        chat::message::{ChatMessage, ChatMessageList},
         user,
     },
     veilid::{dht_sync, veilid_core::{watch_conversation, unwatch_conversation}},
@@ -45,13 +42,11 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
         };
 
         // Try to fetch remote messages (sync)
-        if let Some((username, Some(ref keypair), ref dht_key_str)) = identity_memo()
-            && !dht_key_str.is_empty()
-            && let Ok(dht_key) = RecordKey::from_str(dht_key_str)
+        if let Some((username, _, _)) = identity_memo()
+            && let Ok(conv_dht_key) = RecordKey::from_str(&ck)
             && let Some(secret) = user::dht_secret_for_username(&username).await
-            && let Ok(conv_key) = dht_sync::resolve_child_key_for::<ConversationIndex>(dht_key, &secret, keypair).await
         {
-             if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_key.clone(), &secret).await
+             if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_dht_key.clone(), &secret).await
                 && msg_list.merge(&remote_msgs)
              {
                  let _ = msg_list.save_local(ck.as_bytes()).await;
@@ -61,7 +56,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
              if let Some(last) = msg_list.messages.last()
                 && last.timestamp > 0
              {
-                 let _ = dht_sync::mark_messages_read(conv_key, &secret, last.timestamp).await;
+                 let _ = dht_sync::mark_messages_read(conv_dht_key, &secret, last.timestamp).await;
              }
         }
         
@@ -97,17 +92,15 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
         let identity = identity_memo();
 
         spawn(async move {
-            let Some((username, keypair, dht_key_str)) = identity else { return };
+            let Some((username, keypair, _)) = identity else { return };
             
             // Re-load to ensure we append to latest
             let mut msg_list = ChatMessageList::load_local(ck.as_bytes()).await.unwrap_or_default();
 
-            // Resolve DHT context
+            // Resolve DHT context — ck IS the conversation DHT record key
             let dht_ctx = if let Some(ref kp) = keypair
-                && !dht_key_str.is_empty()
-                && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
+                && let Ok(conv_dht_key) = RecordKey::from_str(&ck)
                 && let Some(secret) = user::dht_secret_for_username(&username).await
-                && let Ok(conv_dht_key) = dht_sync::resolve_child_key_for::<ConversationIndex>(dht_key, &secret, kp).await
             {
                 Some((conv_dht_key, kp.clone(), secret))
             } else {
@@ -131,15 +124,14 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
     });
 
     let send_typing = Callback::new(move |()| {
+        let ck = key_memo();
         let identity = identity_memo();
         spawn(async move {
-            if let Some((username, Some(ref kp), ref dht_str)) = identity
-                && !dht_str.is_empty()
-                && let Ok(dht_key) = RecordKey::from_str(dht_str)
+            if let Some((username, _, _)) = identity
+                && let Ok(conv_dht_key) = RecordKey::from_str(&ck)
                 && let Some(secret) = user::dht_secret_for_username(&username).await
-                && let Ok(conv_key) = dht_sync::resolve_child_key_for::<ConversationIndex>(dht_key, &secret, kp).await
             {
-                let _ = dht_sync::set_typing_indicator(conv_key, &secret).await;
+                let _ = dht_sync::set_typing_indicator(conv_dht_key, &secret).await;
             }
         });
     });

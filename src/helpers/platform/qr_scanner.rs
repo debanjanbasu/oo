@@ -389,3 +389,22 @@ pub async fn decode_image_file() -> String {
 pub async fn decode_image_file() -> String {
     String::new()
 }
+
+/// Scans a QR code (camera or image upload) and returns the decoded string.
+///
+/// Tries camera scan first if available, falls back to image file upload.
+/// Returns `Err(message)` if no QR code is detected.
+pub async fn scan_any(error_msg: &str) -> Result<String, String> {
+    let result = if can_scan() {
+        scan_async().await
+    } else if can_decode_image_file() {
+        decode_image_file().await
+    } else {
+        String::new()
+    };
+    if result.is_empty() {
+        Err(error_msg.to_string())
+    } else {
+        Ok(result)
+    }
+}

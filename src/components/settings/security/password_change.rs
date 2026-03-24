@@ -3,27 +3,19 @@
 use crate::{helpers::login_signup::validate_password, models::user};
 use dioxus::prelude::*;
 
-#[derive(Default)]
-struct PwDraft {
-    cur: String,
-    new_pw: String,
-    confirm: String,
-    saved: bool,
-    cur_invalid: bool,
-    submitting: bool,
-}
+use super::CredentialDraft;
 
 #[component]
 pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
-    let mut draft = use_signal(PwDraft::default);
+    let mut draft = use_signal(CredentialDraft::default);
 
     let can_submit = use_memo(move || {
         let d = draft.read();
         !d.submitting
             && !d.cur.is_empty()
-            && validate_password(&d.new_pw)
+            && validate_password(&d.next)
             && !d.confirm.is_empty()
-            && d.confirm == d.new_pw
+            && d.confirm == d.next
     });
 
     rsx! {
@@ -69,15 +61,15 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 required: true,
                                 minlength: 8,
                                 pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
-                                value: draft.read().new_pw.clone(),
-                                oninput: move |ev| draft.write().new_pw = ev.value()
+                                value: draft.read().next.clone(),
+                                oninput: move |ev| draft.write().next = ev.value()
                             }
                         }
                         p { class: "validator-hint", "8+ chars, with digit, lower, upper & special" }
                     }
                     {
                         let d = draft.read();
-                        let pw_mismatch = !d.confirm.is_empty() && d.confirm != d.new_pw;
+                        let pw_mismatch = !d.confirm.is_empty() && d.confirm != d.next;
                         rsx! {
                             div { class: "w-full",
                                 label {
@@ -111,14 +103,14 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                             async move {
                                 let (cur, new_v) = {
                                     let d = draft.read();
-                                    (d.cur.clone(), d.new_pw.clone())
+                                    (d.cur.clone(), d.next.clone())
                                 };
                                 draft.write().submitting = true;
                                 match user::change_password(&name, &cur, &new_v).await {
                                     Ok(()) => {
                                         let mut d = draft.write();
                                         d.cur.clear();
-                                        d.new_pw.clear();
+                                        d.next.clear();
                                         d.confirm.clear();
                                         d.saved = true;
                                         d.cur_invalid = false;

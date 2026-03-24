@@ -56,18 +56,18 @@ pub async fn publish_to_dht(
     let struct_len = struct_dict.len();
 
     sync_manager::with_record(identity_key, Some(keypair), |key| async move {
-        // Read current pointers, update dict_version
-        let pointers: SyncPointers = dht_store::load_opt(
+        // Read current metadata, update dict_version, reconcile
+        let existing = dht_store::load_opt(
             &key, SUBKEY_DICT_META, secret, true, CompressionDomain::Structured,
-        )
-            .await?
-            .map(|bytes| from_automerge(&bytes).unwrap_or_default())
+        ).await?;
+
+        let mut pointers: SyncPointers = existing
+            .as_deref()
+            .map(|b| from_automerge(b).unwrap_or_default())
             .unwrap_or_default();
+        pointers.dict_version = version;
 
-        let mut updated = pointers;
-        updated.dict_version = version;
-
-        let meta_bytes = reconcile_to_automerge(None, &updated)?;
+        let meta_bytes = reconcile_to_automerge(existing.as_deref(), &pointers)?;
         dht_store::store(&key, SUBKEY_DICT_META, &meta_bytes, secret, CompressionDomain::Structured).await?;
         dht_store::store(&key, SUBKEY_CHAT_DICT, &chat_dict, secret, CompressionDomain::Structured).await?;
         dht_store::store(&key, SUBKEY_STRUCT_DICT, &struct_dict, secret, CompressionDomain::Structured).await?;

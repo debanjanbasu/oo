@@ -3,12 +3,12 @@ use super::{
     session_crypto::set_session_crypto,
 };
 use crate::helpers::{
-    encryption::{app_pepper, hash_password_with_pepper},
+    encryption::{app_pepper, derive_dht_secret_from_password, hash_password_with_pepper},
     login_signup::{validate_password, validate_username},
 };
 use anyhow::{Result, bail};
 use std::{str, str::FromStr};
-use veilid_core::{KeyPair, Nonce, bytes::Bytes};
+use veilid_core::{KeyPair, Nonce, SharedSecret, bytes::Bytes};
 
 use super::User;
 
@@ -37,12 +37,9 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     }
     let password_hash = hash_password_with_pepper(password).await?;
     crypto!(crypto);
-    let pepper = app_pepper()?;
     let keypair = crypto.generate_keypair().await;
     let nonce = crypto.random_nonce().await;
-    let dht_secret = crypto
-        .derive_shared_secret(Bytes::copy_from_slice(password_hash.as_bytes()), pepper.into())
-        .await?;
+    let dht_secret = derive_dht_secret_from_password(password).await?;
     let keypair_encrypted = crypto
         .encrypt_aead(
             Bytes::from(keypair.to_string().into_bytes()),
@@ -164,6 +161,28 @@ impl From<veilid_core::VeilidAPIError> for LoginResult {
     }
 }
 
+/// Decrypts a keypair from encrypted AEAD data using a password hash.
+///
+/// Shared helper used by login, password change, and pairing flows.
+pub(super) async fn decrypt_keypair(
+    password_hash: &[u8],
+    encrypted: &Bytes,
+    nonce_bytes: &[u8],
+) -> Result<(KeyPair, SharedSecret)> {
+    crypto!(crypto);
+    let pepper = app_pepper()?;
+    let shared_secret = crypto
+        .derive_shared_secret(Bytes::copy_from_slice(password_hash), pepper.into())
+        .await?;
+    let nonce = Nonce::new(nonce_bytes);
+    let decrypted = crypto
+        .decrypt_aead(encrypted.clone(), &nonce, &shared_secret, None)
+        .await
+        .map_err(|_| anyhow::anyhow!("decryption failed"))?;
+    let keypair = KeyPair::from_str(str::from_utf8(&decrypted)?)?;
+    Ok((keypair, shared_secret))
+}
+
 /// Decrypts the stored keypair using the password hash and AEAD.
 async fn try_login(
     username: &str,
@@ -172,25 +191,13 @@ async fn try_login(
 ) -> std::result::Result<User, LoginResult> {
     let mut user = load_user(username).await?
         .ok_or(LoginResult::NotFound)?;
-    
+
     let encrypted = user.keypair_encrypted.clone();
     let nonce_bytes = user.nonce.clone();
     crypto!(crypto);
-    let pepper = app_pepper()?;
-    let shared_secret = crypto
-        .derive_shared_secret(Bytes::copy_from_slice(password_hash), pepper.into())
-        .await?;
-    let nonce = Nonce::new(nonce_bytes.as_ref());
 
-    let decrypted = crypto
-        .decrypt_aead(encrypted, &nonce, &shared_secret, None)
+    let (keypair, shared_secret) = decrypt_keypair(password_hash, &encrypted, &nonce_bytes)
         .await
-        .map_err(|_| LoginResult::Incorrect)?;
-
-    let keypair_str = str::from_utf8(&decrypted)
-        .map_err(|_| LoginResult::Incorrect)?;
-        
-    let keypair = KeyPair::from_str(keypair_str)
         .map_err(|_| LoginResult::Incorrect)?;
 
     if !crypto
@@ -199,7 +206,7 @@ async fn try_login(
     {
         return Err(LoginResult::Incorrect);
     }
-    
+
     set_session_crypto(username, keypair.clone(), shared_secret);
     if let Some(remember_me) = remember_me {
         if remember_me {

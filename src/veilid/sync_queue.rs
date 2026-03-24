@@ -33,7 +33,7 @@ use crate::{
         totp::TotpTokenList,
         user::{self, get_session_crypto},
     },
-    veilid::{dht_context::DhtContext, dht_sync, pending_ops},
+    veilid::{dht_context::DhtContext, dht_sync, pending_ops, sync_manager},
 };
 
 #[derive(Debug, Clone)]
@@ -64,7 +64,8 @@ impl SyncQueue {
 
         while let Ok(Some(mut op)) = pending_ops::next_op().await {
             if op.scheduled_at > now {
-                continue;
+                // All remaining ops are also in the future (sorted by scheduled_at)
+                break;
             }
 
             if let Err(e) = self.execute_operation(&op).await {
@@ -163,10 +164,17 @@ impl SyncQueue {
 
 async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
 	let ctx = DhtContext::for_user(&op.username).await?;
-	let existing = ctx.fetch_bytes(4, Some(crate::veilid::compression::CompressionDomain::Structured), true).await?;
 	let pointers = from_automerge::<SyncPointers>(&op.payload)?;
-	let bytes = crate::helpers::automerge::reconcile_to_automerge(existing.as_deref(), &pointers)?;
-	ctx.store_bytes(4, &bytes, Some(crate::veilid::compression::CompressionDomain::Structured)).await
+	let secret = ctx.secret.clone();
+	sync_manager::with_record(ctx.key, Some(ctx.keypair), |key| async move {
+		let existing = crate::veilid::dht_store::load_opt(
+			&key, 4, &secret, true, crate::veilid::compression::CompressionDomain::Structured,
+		).await?;
+		let bytes = crate::helpers::automerge::reconcile_to_automerge(existing.as_deref(), &pointers)?;
+		crate::veilid::dht_store::store(
+			&key, 4, &bytes, &secret, crate::veilid::compression::CompressionDomain::Structured,
+		).await
+	}).await
 }
 
     async fn sync_child<T: DhtSyncableChild>(
@@ -274,10 +282,9 @@ pub async fn get_sync_queue() -> &'static SyncQueue {
     SYNC_QUEUE.get_or_init(|| async { SyncQueue::new() }).await
 }
 
+/// Notifies the background sync processor that new work is available.
 pub fn notify_sync() {
-    spawn(async move {
-        if let Some(queue) = SYNC_QUEUE.get() {
-            queue.notify_enqueue();
-        }
-    });
+    if let Some(queue) = SYNC_QUEUE.get() {
+        queue.notify_enqueue();
+    }
 }

@@ -1,7 +1,7 @@
 //! Sync status modal: overview, pending queue, and dead-letter queue.
 
 use crate::{
-    helpers::{async_utils::now_epoch_millis, network::AttachmentQuality, sync_status::SYNC_STATUS},
+    helpers::{async_utils::{format_relative_time, now_epoch_millis}, network::AttachmentQuality, sync_status::SYNC_STATUS},
     models::pending_operation::OpType,
     veilid::pending_ops,
     NETWORK_STATUS,
@@ -213,23 +213,8 @@ const fn op_type_name(op_type: OpType) -> &'static str {
 }
 
 fn format_time(timestamp: i64) -> String {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-    let now = now_epoch_millis() as i64;
-    let diff_ms = now - timestamp;
-    let diff_secs = diff_ms / 1000;
-    let diff_mins = diff_secs / 60;
-    let diff_hours = diff_mins / 60;
-    let diff_days = diff_hours / 24;
-
-    if diff_days > 0 {
-        format!("{diff_days}d ago")
-    } else if diff_hours > 0 {
-        format!("{diff_hours}h ago")
-    } else if diff_mins > 0 {
-        format!("{diff_mins}m ago")
-    } else {
-        "just now".to_string()
-    }
+    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    format_relative_time(timestamp.max(0) as u64).into_owned()
 }
 
 fn format_scheduled(scheduled_at: u64) -> String {

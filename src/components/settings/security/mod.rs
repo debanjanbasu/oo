@@ -7,6 +7,17 @@ mod pin_change;
 use crate::{helpers::biometric, USER};
 use dioxus::prelude::*;
 
+/// Shared draft state for credential-change forms (password, PIN).
+#[derive(Default)]
+pub(super) struct CredentialDraft {
+    pub cur: String,
+    pub next: String,
+    pub confirm: String,
+    pub saved: bool,
+    pub cur_invalid: bool,
+    pub submitting: bool,
+}
+
 #[component]
 pub fn Security() -> Element {
     let user_guard = USER.read();

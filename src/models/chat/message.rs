@@ -89,6 +89,14 @@ impl ChatMessageList {
         }
     }
 
+    /// Creates a new text message, collects a chat sample, and adds it to the list.
+    fn prepare_text_message(&mut self, sender: &str, content: &str) -> ChatMessage {
+        collect_chat_sample(sender, content);
+        let msg = ChatMessage::new_text(sender, content);
+        self.add_message(msg.clone());
+        msg
+    }
+
     /// Appends a new text message and persists locally.
     pub async fn send_text_message(
         &mut self,
@@ -96,9 +104,7 @@ impl ChatMessageList {
         sender: &str,
         content: &str,
     ) -> Result<ChatMessage> {
-        collect_chat_sample(sender, content);
-        let msg = ChatMessage::new_text(sender, content);
-        self.add_message(msg.clone());
+        let msg = self.prepare_text_message(sender, content);
         self.save_local(conversation_key).await?;
         Ok(msg)
     }
@@ -113,9 +119,7 @@ impl ChatMessageList {
         keypair: KeyPair,
         secret: &SharedSecret,
     ) -> Result<ChatMessage> {
-        collect_chat_sample(sender, content);
-        let msg = ChatMessage::new_text(sender, content);
-        self.add_message(msg.clone());
+        let msg = self.prepare_text_message(sender, content);
         self.save_local_then_sync(conversation_key, sender, conv_dht_key, keypair, secret).await?;
         Ok(msg)
     }

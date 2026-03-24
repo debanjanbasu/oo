@@ -1,7 +1,7 @@
 use super::{store, store_user, session_crypto::set_session_crypto, User};
 use crate::{
     helpers::{
-        encryption::{app_pepper, hash_password_with_pepper},
+        encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
         login_signup::validate_password,
         sync::store_trait::{DhtSyncable, Mergeable},
     },
@@ -26,11 +26,8 @@ pub async fn new_device_login(
         bail!("Invalid password");
     }
     let password_hash = hash_password_with_pepper(password).await?;
+    let dht_secret = derive_dht_secret_from_password(password).await?;
     crypto!(crypto);
-    let pepper = app_pepper()?;
-    let dht_secret = crypto
-        .derive_shared_secret(Bytes::copy_from_slice(password_hash.as_bytes()), pepper.into())
-        .await?;
 
     // Pull identity from DHT
     let (profile, security, _app_state, _pointers) =

@@ -3,26 +3,22 @@
 use crate::{helpers::post_register::validate_pin, models::user, USER};
 use dioxus::prelude::*;
 
-#[derive(Default)]
-struct PinDraft {
-    cur: String,
-    next: String,
-    confirm: String,
-    saved: bool,
-    cur_invalid: bool,
-    submitting: bool,
-}
+use super::CredentialDraft;
 
 #[component]
 pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>) -> Element {
-    let mut draft = use_signal(PinDraft::default);
+    let mut draft = use_signal(CredentialDraft::default);
     let mismatch = use_memo(move || {
         let d = draft.read();
         !d.confirm.is_empty() && d.confirm != d.next
     });
     let can_submit = use_memo(move || {
         let d = draft.read();
-        !d.submitting && validate_pin(&d.cur) && validate_pin(&d.next) && !d.confirm.is_empty() && d.confirm == d.next
+        !d.submitting
+            && validate_pin(&d.cur)
+            && validate_pin(&d.next)
+            && !d.confirm.is_empty()
+            && d.confirm == d.next
     });
 
     rsx! {

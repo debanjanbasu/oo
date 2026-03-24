@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use std::{
+    borrow::Cow,
     future::Future,
     io::{Error as IoError, ErrorKind},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -119,5 +120,28 @@ where
     #[cfg(target_arch = "wasm32")]
     {
         Ok(f())
+    }
+}
+
+/// Formats a millisecond timestamp as a relative time string (e.g. "5m ago", "2h ago").
+///
+/// Returns an empty string for timestamp 0, or "Just now" for sub-minute elapsed.
+pub fn format_relative_time(millis: u64) -> Cow<'static, str> {
+    if millis == 0 {
+        return Cow::Borrowed("");
+    }
+    let elapsed = now_epoch_millis().saturating_sub(millis);
+    let mins = elapsed / 60_000;
+    let hours = mins / 60;
+    let days = hours / 24;
+
+    if days > 0 {
+        Cow::Owned(format!("{days}d ago"))
+    } else if hours > 0 {
+        Cow::Owned(format!("{hours}h ago"))
+    } else if mins > 0 {
+        Cow::Owned(format!("{mins}m ago"))
+    } else {
+        Cow::Borrowed("Just now")
     }
 }

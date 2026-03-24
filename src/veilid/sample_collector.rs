@@ -86,14 +86,16 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
     }
 
     fn push(&mut self, key: K, value: V) {
-        if self.entries.len() >= self.capacity.get()
-            && let Some(old_key) = self.order.pop_front()
-        {
-            self.entries.remove(&old_key);
+        if self.entries.contains_key(&key) {
+            // Existing key: move to back (most recently used)
+            self.order.retain(|k| k != &key);
+        } else if self.entries.len() >= self.capacity.get() {
+            // New key at capacity: evict oldest
+            if let Some(old_key) = self.order.pop_front() {
+                self.entries.remove(&old_key);
+            }
         }
-        if !self.entries.contains_key(&key) {
-            self.order.push_back(key.clone());
-        }
+        self.order.push_back(key.clone());
         self.entries.insert(key, value);
     }
 
@@ -161,11 +163,11 @@ pub fn init() -> Result<()> {
     Ok(())
 }
 
-/// Collect a chat pattern. Triggers auto-flush at threshold.
-pub fn collect_chat(pattern: ChatPattern) -> Result<()> {
+/// Apply a function to the collector and auto-flush at threshold.
+fn with_collector(f: impl FnOnce(&mut SampleCollector)) -> Result<()> {
     let mut guard = lock_collector()?;
     if let Some(collector) = guard.as_mut() {
-        collector.collect_chat(pattern);
+        f(collector);
         if collector.pending_count() >= FLUSH_THRESHOLD {
             drop(guard);
             spawn(async {
@@ -178,21 +180,14 @@ pub fn collect_chat(pattern: ChatPattern) -> Result<()> {
     Ok(())
 }
 
+/// Collect a chat pattern. Triggers auto-flush at threshold.
+pub fn collect_chat(pattern: ChatPattern) -> Result<()> {
+    with_collector(|c| c.collect_chat(pattern))
+}
+
 /// Collect a structured pattern. Triggers auto-flush at threshold.
 pub fn collect_structured(pattern: StructuredPattern) -> Result<()> {
-    let mut guard = lock_collector()?;
-    if let Some(collector) = guard.as_mut() {
-        collector.collect_structured(pattern);
-        if collector.pending_count() >= FLUSH_THRESHOLD {
-            drop(guard);
-            spawn(async {
-                if let Err(e) = flush().await {
-                    dioxus::logger::tracing::debug!("failed to flush samples: {:?}", e);
-                }
-            });
-        }
-    }
-    Ok(())
+    with_collector(|c| c.collect_structured(pattern))
 }
 
 /// Flush all collected samples to the training queue and notify the trainer.

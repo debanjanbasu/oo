@@ -43,26 +43,30 @@ pub async fn admit_user(user: User) {
     }
 }
 
-/// Logs out the current user: clears signals, cancels DHT watches, and
-/// removes the remembered session.
-pub fn log_out() {
+/// Clears the current user from signals, cancels DHT watches, and runs cleanup.
+fn clear_user(delete: bool) {
     if let Some(user) = USER.with_mut(Option::take) {
+        let username = user.username().to_string();
         spawn(async move {
             cancel_all_watches().await;
-            user::logout(user.username()).await;
+            if delete {
+                user::delete_account(&username).await;
+            } else {
+                user::logout(&username).await;
+            }
         });
     }
     PENDING_USER.with_mut(|p| *p = None);
 }
 
+/// Logs out the current user: clears signals, cancels DHT watches, and
+/// removes the remembered session.
+pub fn log_out() {
+    clear_user(false);
+}
+
 /// Permanently deletes the current user's account and all local data.
 /// Clears all global signals, cancels DHT watches, and returns to the login screen.
 pub fn delete_current_account() {
-    if let Some(user) = USER.with_mut(Option::take) {
-        spawn(async move {
-            cancel_all_watches().await;
-            user::delete_account(user.username()).await;
-        });
-    }
-    PENDING_USER.with_mut(|p| *p = None);
+    clear_user(true);
 }

@@ -254,48 +254,25 @@ pub fn Pairing() -> Element {
                                 payload_input.set(ev.value());
                             },
                         }
-                        if can_scan {
+                        if can_scan || can_upload {
                             button {
                                 class: "btn btn-secondary btn-sm btn-square join-item",
-                                "aria-label": "Scan QR from camera",
+                                "aria-label": "Scan QR code",
                                 onclick: move |_| async move {
                                     scan_error.set(None);
-                                    let result = qr_scanner::scan_async().await;
-                                    if result.is_empty() {
-                                        scan_error.set(Some("No QR code detected".into()));
-                                        return;
+                                    match qr_scanner::scan_any("No QR code detected").await {
+                                        Ok(result) => {
+                                            payload_input.set(
+                                                parse_pairing_url(&result)
+                                                    .map(String::from)
+                                                    .unwrap_or(result),
+                                            );
+                                        }
+                                        Err(e) => scan_error.set(Some(Cow::Owned(e))),
                                     }
-                                    payload_input.set(
-                                        parse_pairing_url(&result)
-                                            .map(String::from)
-                                            .unwrap_or(result),
-                                    );
                                 },
                                 span {
                                     class: "icon-[heroicons--qr-code] size-5",
-                                    "aria-hidden": "true",
-                                }
-                            }
-                        }
-                        if can_upload {
-                            button {
-                                class: "btn btn-secondary btn-sm btn-square join-item",
-                                "aria-label": "Upload QR image",
-                                onclick: move |_| async move {
-                                    scan_error.set(None);
-                                    let result = qr_scanner::decode_image_file().await;
-                                    if result.is_empty() {
-                                        scan_error.set(Some("No QR code found in the selected image".into()));
-                                        return;
-                                    }
-                                    payload_input.set(
-                                        parse_pairing_url(&result)
-                                            .map(String::from)
-                                            .unwrap_or(result),
-                                    );
-                                },
-                                span {
-                                    class: "icon-[line-md--image-twotone] size-5",
                                     "aria-hidden": "true",
                                 }
                             }
@@ -305,12 +282,8 @@ pub fn Pairing() -> Element {
                         div { class: "text-error text-xs", "aria-live": "polite", "{err}" }
                     } else {
                         p { class: "validator-hint",
-                            if can_scan && can_upload {
-                                "Paste a link, scan from camera, or upload a QR image"
-                            } else if can_scan {
-                                "Paste a link or scan from camera"
-                            } else if can_upload {
-                                "Paste a link or upload a QR image"
+                            if can_scan || can_upload {
+                                "Paste a link or scan a QR code"
                             } else {
                                 "Paste a pairing link from your other device"
                             }

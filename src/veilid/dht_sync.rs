@@ -288,18 +288,27 @@ pub async fn sync_from_dht(
     .await
 }
 
+/// Syncs a DHT subkey derived from the user to DHT with proper record management.
+async fn sync_user_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
+    dht_key: RecordKey,
+    user: &User,
+    password_secret: &SharedSecret,
+) -> Result<()> {
+    let keypair = user.keypair.clone();
+    let data = T::from(user);
+    sync_manager::with_record(dht_key, keypair, |key| async move {
+        data.write_to(key, None, password_secret).await
+    })
+    .await
+}
+
 /// Syncs only the profile subkey to DHT with proper record management.
 pub async fn sync_profile(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    let keypair = user.keypair.clone();
-    let profile = SyncProfile::from(user);
-    sync_manager::with_record(dht_key, keypair, |key| async move {
-        profile.write_to(key, None, password_secret).await
-    })
-    .await
+    sync_user_subkey::<SyncProfile>(dht_key, user, password_secret).await
 }
 
 /// Syncs only the security subkey to DHT with proper record management.
@@ -308,12 +317,7 @@ pub async fn sync_security(
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    let keypair = user.keypair.clone();
-    let security = SyncSecurity::from(user);
-    sync_manager::with_record(dht_key, keypair, |key| async move {
-        security.write_to(key, None, password_secret).await
-    })
-    .await
+    sync_user_subkey::<SyncSecurity>(dht_key, user, password_secret).await
 }
 
 /// Derives a `SharedSecret` from a password hash for DHT encryption.

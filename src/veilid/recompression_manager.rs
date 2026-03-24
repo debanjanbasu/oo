@@ -203,7 +203,7 @@ async fn maybe_recompress_raw(data: &[u8], domain: CompressionDomain) -> anyhow:
     }
 
     let decompressed = compression::decompress(data.to_vec(), Some(domain)).await?;
-    let recompressed = compression::compress(decompressed.to_vec(), Some(domain)).await?;
+    let recompressed = compression::compress(decompressed, Some(domain)).await?;
     Ok(Some(recompressed.to_vec()))
 }
 
@@ -212,8 +212,7 @@ async fn recompress_legacy(data: &[u8], domain: CompressionDomain) -> anyhow::Re
     let mut legacy_with_header = 1u64.to_le_bytes().to_vec();
     legacy_with_header.extend_from_slice(data);
     let decompressed = compression::decompress(legacy_with_header, Some(domain)).await?;
-
-    let recompressed = compression::compress(decompressed.to_vec(), Some(domain)).await?;
+    let recompressed = compression::compress(decompressed, Some(domain)).await?;
     Ok(recompressed.to_vec())
 }
 

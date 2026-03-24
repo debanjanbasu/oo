@@ -3,12 +3,11 @@
 use std::str::FromStr;
 
 use anyhow::{anyhow, Context, Result};
-use veilid_core::{KeyPair, RecordKey, SharedSecret, bytes};
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     models::user::User,
     user::{dht_secret_for_username, get_session_crypto, load_user},
-    veilid::{dht_store, compression::CompressionDomain},
 };
 
 /// Bundles every value DHT operations need: record key, writer keypair,
@@ -56,28 +55,5 @@ impl DhtContext {
         user.keypair = Some(keypair.clone());
 
         Ok(Self { user, key, keypair, secret })
-    }
-
-	/// Fetches, decrypts, and decompresses data from a DHT subkey.
-	///
-	/// # Parameters
-	/// - `subkey`: The subkey index to read
-	/// - `domain`: Compression domain (defaults to Structured)
-	/// - `force_refresh`: If true, forces a network refresh before reading
-	pub async fn fetch_bytes(
-		&self,
-		subkey: u32,
-		domain: Option<CompressionDomain>,
-		force_refresh: bool,
-	) -> Result<Option<bytes::Bytes>> {
-		let domain_val = domain.unwrap_or(CompressionDomain::Structured);
-		let data = dht_store::load_opt(&self.key, subkey, &self.secret, force_refresh, domain_val).await?;
-		Ok(data.map(bytes::Bytes::from))
-	}
-
-    /// Stores data to a DHT subkey. `dht_store::store` handles compression + encryption.
-    pub async fn store_bytes(&self, subkey: u32, data: &[u8], domain: Option<CompressionDomain>) -> Result<()> {
-        let domain_val = domain.unwrap_or(CompressionDomain::Structured);
-        dht_store::store(&self.key, subkey, data, &self.secret, domain_val).await
     }
 }
