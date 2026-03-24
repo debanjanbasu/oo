@@ -5,7 +5,7 @@
 //! status changes. CPU-heavy work (zstd training, validation) runs in
 //! `spawn_blocking` to avoid blocking the Dioxus runtime.
 
-use dioxus::logger::tracing::debug;
+use dioxus::logger::tracing::{debug, warn};
 use dioxus::prelude::ReadableExt;
 use std::str::FromStr;
 use tokio::sync::Notify;
@@ -13,7 +13,7 @@ use zstd::bulk::Compressor;
 
 use crate::helpers::{
     async_utils::{now_epoch_secs, sleep_ms},
-    spawn,
+    spawn, spawn_blocking,
 };
 use super::{
     compression::{self, train_dictionary, CompressionDomain},
@@ -132,7 +132,7 @@ async fn train_and_swap(
     let chat_patterns = chat_patterns.clone();
     let structured_patterns = structured_patterns.clone();
 
-    let (chat_dict, struct_dict, improvement) = tokio::task::spawn_blocking(move || {
+    let (chat_dict, struct_dict, improvement) = spawn_blocking(move || {
         let base_chat = load_base_samples(BASE_CHAT_SAMPLES);
         let base_structured = load_base_samples(BASE_STRUCTURED_SAMPLES);
 
@@ -162,11 +162,13 @@ async fn train_and_swap(
         return Ok(());
     }
 
-    compression::swap_both_dicts(next_version, chat_dict.clone(), struct_dict.clone()).await?;
+    let chat_len = chat_dict.len();
+    let struct_len = struct_dict.len();
+    compression::swap_both_dicts(next_version, chat_dict, struct_dict).await?;
 
     debug!(
         "Dictionary v{} trained and swapped: {:.1}% improvement, {} chat bytes, {} structured bytes",
-        next_version, improvement, chat_dict.len(), struct_dict.len()
+        next_version, improvement, chat_len, struct_len
     );
 
     Ok(())
@@ -273,7 +275,7 @@ fn publish_dict_to_dht() {
         };
 
         if let Err(e) = dict_sync::publish_to_dht(user_key, keypair, &secret).await {
-            debug!("Failed to publish dicts to DHT: {:?}", e);
+            warn!("Failed to publish dicts to DHT: {:?}", e);
         }
     });
 }

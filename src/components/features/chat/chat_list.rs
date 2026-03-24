@@ -23,8 +23,13 @@ pub fn ChatList() -> Element {
         USER.read().as_ref().map(|u| u.username().to_string())
     });
 
-    // Load contacts when identity changes
+    // Load contacts when identity changes or after add-contact dialog closes
     use_resource(move || async move {
+        // Subscribe to show_add so contacts reload when the dialog closes
+        let adding = show_add();
+        if adding {
+            return;
+        }
         let Some(username) = username_memo() else {
             return;
         };

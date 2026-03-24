@@ -6,7 +6,7 @@
 //! via [`dict_trainer::TRAIN_NOTIFY`] to wake reactively.
 
 use std::{
-    collections::hash_map::DefaultHasher,
+    collections::{hash_map::DefaultHasher, VecDeque},
     hash::{Hash, Hasher},
     num::NonZeroUsize,
     sync::{
@@ -72,7 +72,7 @@ impl PatternHash {
 /// Simple LRU cache implementation.
 struct LruCache<K, V> {
     entries: HashMap<K, V>,
-    order: Vec<K>,
+    order: VecDeque<K>,
     capacity: NonZeroUsize,
 }
 
@@ -80,20 +80,19 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
     fn new(capacity: NonZeroUsize) -> Self {
         Self {
             entries: HashMap::new(),
-            order: Vec::new(),
+            order: VecDeque::new(),
             capacity,
         }
     }
 
     fn push(&mut self, key: K, value: V) {
         if self.entries.len() >= self.capacity.get()
-            && let Some(old_key) = self.order.first().cloned()
+            && let Some(old_key) = self.order.pop_front()
         {
             self.entries.remove(&old_key);
-            self.order.remove(0);
         }
         if !self.entries.contains_key(&key) {
-            self.order.push(key.clone());
+            self.order.push_back(key.clone());
         }
         self.entries.insert(key, value);
     }

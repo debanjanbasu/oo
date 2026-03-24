@@ -39,6 +39,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct SyncQueue {
     is_processing: Arc<AtomicBool>,
+    recheck: Arc<AtomicBool>,
     notify: Arc<Notify>,
 }
 
@@ -46,6 +47,7 @@ impl SyncQueue {
     pub fn new() -> Self {
         Self {
             is_processing: Arc::new(AtomicBool::new(false)),
+            recheck: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(Notify::new()),
         }
     }
@@ -70,7 +72,7 @@ impl SyncQueue {
 
                 // If this op was squashed while executing, don't persist stale error state
                 if !pending_ops::is_current(op.id, &op.username, op.op_type).await {
-                    break;
+                    continue;
                 }
 
                 op.attempts += 1;
@@ -78,15 +80,14 @@ impl SyncQueue {
 
                 if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
                     let _ = pending_ops::move_to_dead_letter(op).await;
-                    break;
+                } else {
+                    let delay = (2u64.pow(op.attempts.min(10)) * 1000).min(3_600_000);
+                    op.scheduled_at = now + delay;
+                    if let Err(e) = pending_ops::update_op(op).await {
+                        warn!("Failed to update op backoff: {e}");
+                    }
                 }
-
-                let delay = (2u64.pow(op.attempts.min(10)) * 1000).min(3_600_000);
-                op.scheduled_at = now + delay;
-                if let Err(e) = pending_ops::update_op(op).await {
-                    warn!("Failed to update op backoff: {e}");
-                }
-                break;
+                continue;
             }
 
             if let Err(e) = pending_ops::remove(op.id).await {
@@ -101,6 +102,7 @@ impl SyncQueue {
     }
 
     pub fn notify_enqueue(&self) {
+        self.recheck.store(true, Ordering::SeqCst);
         self.notify.notify_one();
     }
 
@@ -113,7 +115,15 @@ impl SyncQueue {
         spawn(async move {
             loop {
                 queue.notify.notified().await;
-                queue.process_queue().await;
+                // Drain loop: keep processing while new work arrived during the last run.
+                // The `recheck` flag is set by `notify_enqueue` when we're mid-drain.
+                loop {
+                    queue.recheck.store(false, Ordering::SeqCst);
+                    queue.process_queue().await;
+                    if !queue.recheck.load(Ordering::SeqCst) {
+                        break;
+                    }
+                }
             }
         });
     }
@@ -133,14 +143,12 @@ impl SyncQueue {
     }
 
     async fn sync_profile(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let mut ctx = DhtContext::for_user(&op.username).await?;
-        ctx.user.keypair = Some(ctx.keypair.clone());
+        let ctx = DhtContext::for_user(&op.username).await?;
         dht_sync::sync_profile(ctx.key, &ctx.user, &ctx.secret).await
     }
 
     async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let mut ctx = DhtContext::for_user(&op.username).await?;
-        ctx.user.keypair = Some(ctx.keypair.clone());
+        let ctx = DhtContext::for_user(&op.username).await?;
         dht_sync::sync_security(ctx.key, &ctx.user, &ctx.secret).await
     }
 

@@ -1,17 +1,27 @@
 //! Dictionary synchronization across devices via DHT.
 //!
-//! Dictionary blobs are stored as raw zstd dictionary bytes. The `write_subkey`
-//! and `read_subkey` functions handle compression/decompression with the
-//! structured dictionary domain, avoiding double compression.
+//! Dictionary blobs are stored as raw zstd dictionary bytes in subkeys 6-7
+//! of the identity record. Subkey 5 holds version metadata (automerge CRDT).
+//!
+//! Both `publish_to_dht` and `check_and_sync` batch all DHT operations into
+//! a single `with_record` call to avoid redundant open/close cycles.
 
+use anyhow::Context;
 use dioxus::logger::tracing::debug;
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
+use crate::{
+    helpers::{
+        automerge::{from_automerge, reconcile_to_automerge},
+        sync::upgrade_status::{clear_upgrade_status, set_upgrade_status, UpgradeDomain},
+    },
+    models::sync::SyncPointers,
+};
 use super::{
     compression::{self, CompressionDomain},
+    dht_store,
     sync_manager,
 };
-use crate::helpers::sync::upgrade_status::{clear_upgrade_status, set_upgrade_status, UpgradeDomain};
-use crate::models::sync::SyncPointers;
 
 /// DHT subkey for dictionary metadata in identity record.
 pub const SUBKEY_DICT_META: u32 = 5;
@@ -24,110 +34,109 @@ pub const SUBKEY_STRUCT_DICT: u32 = 7;
 
 // ── Publishing ───────────────────────────────────────────────────────────────
 
-/// Publish dictionary version metadata and blob data to DHT atomically.
+/// Publish dictionary version metadata and blob data to DHT.
 ///
-/// Writes both the version pointer (subkey 5) and dictionary blobs
-/// (subkeys 6-7). Raw dictionary bytes are passed directly to `write_subkey`,
-/// which handles compression with the structured dictionary.
+/// Batches the metadata read/write and both dictionary blob writes into a
+/// single `with_record` call, avoiding 3 extra open/close round-trips.
 pub async fn publish_to_dht(
-    identity_key: veilid_core::RecordKey,
-    keypair: veilid_core::KeyPair,
-    secret: &veilid_core::SharedSecret,
+    identity_key: RecordKey,
+    keypair: KeyPair,
+    secret: &SharedSecret,
 ) -> anyhow::Result<()> {
     let version = compression::current_version();
 
-    // ── Publish version metadata ──
-    let pointers: SyncPointers = sync_manager::read_subkey(
-        identity_key.clone(), SUBKEY_DICT_META, secret, CompressionDomain::Structured,
-    )
-        .await
-        .map(|bytes| crate::helpers::automerge::from_automerge(&bytes).unwrap_or_default())
-        .unwrap_or_default();
+    let Some(chat_dict) = compression::get_dict_bytes(CompressionDomain::Chat, version) else {
+        anyhow::bail!("chat dictionary v{version} not found");
+    };
+    let Some(struct_dict) = compression::get_dict_bytes(CompressionDomain::Structured, version) else {
+        anyhow::bail!("structured dictionary v{version} not found");
+    };
 
-    let mut updated = pointers;
-    updated.dict_version = version;
+    let chat_len = chat_dict.len();
+    let struct_len = struct_dict.len();
 
-    let bytes = crate::helpers::automerge::reconcile_to_automerge(None, &updated)?;
-    sync_manager::write_subkey(
-        identity_key.clone(), Some(keypair.clone()), SUBKEY_DICT_META,
-        &bytes, secret, CompressionDomain::Structured,
-    ).await?;
+    sync_manager::with_record(identity_key, Some(keypair), |key| async move {
+        // Read current pointers, update dict_version
+        let pointers: SyncPointers = dht_store::load_opt(
+            &key, SUBKEY_DICT_META, secret, true, CompressionDomain::Structured,
+        )
+            .await?
+            .map(|bytes| from_automerge(&bytes).unwrap_or_default())
+            .unwrap_or_default();
 
-// ── Publish dictionary blobs ──
-	let Some(chat_dict) = compression::get_dict_bytes(CompressionDomain::Chat, version) else {
-		anyhow::bail!("chat dictionary v{version} not found");
-	};
-	let Some(struct_dict) = compression::get_dict_bytes(CompressionDomain::Structured, version) else {
-		anyhow::bail!("structured dictionary v{version} not found");
-	};
+        let mut updated = pointers;
+        updated.dict_version = version;
 
-	// Pass raw dictionary bytes directly — write_subkey handles compression
-	sync_manager::write_subkey(
-		identity_key.clone(), Some(keypair.clone()), SUBKEY_CHAT_DICT,
-		&chat_dict, secret, CompressionDomain::Structured,
-	).await?;
-	sync_manager::write_subkey(
-		identity_key, Some(keypair), SUBKEY_STRUCT_DICT,
-		&struct_dict, secret, CompressionDomain::Structured,
-	).await?;
+        let meta_bytes = reconcile_to_automerge(None, &updated)?;
+        dht_store::store(&key, SUBKEY_DICT_META, &meta_bytes, secret, CompressionDomain::Structured).await?;
+        dht_store::store(&key, SUBKEY_CHAT_DICT, &chat_dict, secret, CompressionDomain::Structured).await?;
+        dht_store::store(&key, SUBKEY_STRUCT_DICT, &struct_dict, secret, CompressionDomain::Structured).await?;
 
-	debug!("Published dictionary v{} to DHT ({} + {} bytes)",
-		version, chat_dict.len(), struct_dict.len());
+        Ok(())
+    }).await?;
+
+    debug!(
+        "Published dictionary v{} to DHT ({} + {} bytes)",
+        version, chat_len, struct_len
+    );
 
     Ok(())
 }
 
 // ── Receiving ────────────────────────────────────────────────────────────────
 
-/// Check if we need to sync dictionaries from DHT.
+/// Check if remote dictionaries are newer and sync them locally.
 ///
-/// Called by DHT watcher when identity record changes.
+/// Batches the metadata read and both dictionary blob reads into a single
+/// `with_record` call, avoiding 2 extra open/close round-trips.
+/// Called by the DHT watcher when the identity record changes.
 pub async fn check_and_sync(
-    identity_key: veilid_core::RecordKey,
-    secret: &veilid_core::SharedSecret,
+    identity_key: RecordKey,
+    secret: &SharedSecret,
 ) -> anyhow::Result<()> {
-    let Ok(bytes) = sync_manager::read_subkey(
-        identity_key.clone(), SUBKEY_DICT_META, secret, CompressionDomain::Structured,
-    ).await else {
-        return Ok(());
-    };
+    sync_manager::with_record(identity_key, None, |key| async move {
+        let Some(meta_bytes) = dht_store::load_opt(
+            &key, SUBKEY_DICT_META, secret, true, CompressionDomain::Structured,
+        ).await? else {
+            return Ok(());
+        };
 
-    let remote_pointers: SyncPointers = crate::helpers::automerge::from_automerge(&bytes)?;
-    let remote_version = remote_pointers.dict_version;
-    let local_version = compression::current_version();
+        let remote_pointers: SyncPointers = from_automerge(&meta_bytes)?;
+        let remote_version = remote_pointers.dict_version;
+        let local_version = compression::current_version();
 
-    if remote_version <= local_version {
-        return Ok(());
-    }
+        if remote_version <= local_version {
+            return Ok(());
+        }
 
-    set_upgrade_status(UpgradeDomain::Chat, 2);
+        set_upgrade_status(UpgradeDomain::Chat, 2);
 
-    debug!("Remote dictionary v{} > local v{}, syncing...", remote_version, local_version);
+        debug!("Remote dictionary v{} > local v{}, syncing...", remote_version, local_version);
 
-    sync_one(&identity_key, secret, CompressionDomain::Chat, SUBKEY_CHAT_DICT, remote_version).await?;
-    sync_one(&identity_key, secret, CompressionDomain::Structured, SUBKEY_STRUCT_DICT, remote_version).await?;
-    compression::set_current_version(remote_version).await?;
+        if !compression::has_version(CompressionDomain::Chat, remote_version) {
+            let dict = dht_store::load_opt(
+                &key, SUBKEY_CHAT_DICT, secret, true, CompressionDomain::Structured,
+            )
+                .await?
+                .context("Chat dict not found on DHT")?;
+            compression::add_dict_version(CompressionDomain::Chat, remote_version, dict).await?;
+            debug!("Synced chat dictionary v{} from DHT", remote_version);
+        }
 
-    clear_upgrade_status();
+        if !compression::has_version(CompressionDomain::Structured, remote_version) {
+            let dict = dht_store::load_opt(
+                &key, SUBKEY_STRUCT_DICT, secret, true, CompressionDomain::Structured,
+            )
+                .await?
+                .context("Structured dict not found on DHT")?;
+            compression::add_dict_version(CompressionDomain::Structured, remote_version, dict).await?;
+            debug!("Synced structured dictionary v{} from DHT", remote_version);
+        }
 
-    Ok(())
-}
+        compression::set_current_version(remote_version).await?;
 
-/// Sync a single dictionary from DHT for a specific version.
-async fn sync_one(
-	identity_key: &veilid_core::RecordKey,
-	secret: &veilid_core::SharedSecret,
-	domain: CompressionDomain,
-	subkey: u32,
-	version: u64,
-) -> anyhow::Result<()> {
-	if !compression::has_version(domain, version) {
-		// read_subkey already decompresses — pass bytes directly
-		let dict = sync_manager::read_subkey(
-			identity_key.clone(), subkey, secret, CompressionDomain::Structured,
-		).await?;
-		compression::add_dict_version(domain, version, dict).await?;
-		debug!("Synced {} dictionary v{} from DHT", domain.prefix(), version);
-	}
-	Ok(())
+        clear_upgrade_status();
+
+        Ok(())
+    }).await
 }

@@ -62,8 +62,8 @@ impl Default for TaskOrchestrator {
 static TASK_ORCHESTRATOR: OnceCell<Arc<TaskOrchestrator>> = OnceCell::const_new();
 
 /// Get the global task orchestrator instance
-pub async fn get_task_orchestrator() -> Arc<TaskOrchestrator> {
+pub async fn get_task_orchestrator() -> &'static Arc<TaskOrchestrator> {
     TASK_ORCHESTRATOR.get_or_init(|| async {
         Arc::new(TaskOrchestrator::new())
-    }).await.clone()
+    }).await
 }

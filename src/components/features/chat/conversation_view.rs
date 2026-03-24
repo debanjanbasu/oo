@@ -142,7 +142,8 @@ fn format_timestamp(millis: u64) -> Cow<'static, str> {
     if millis == 0 {
         return Cow::Borrowed("");
     }
-    let mins = millis / 60_000;
+    let elapsed = crate::helpers::async_utils::now_epoch_millis().saturating_sub(millis);
+    let mins = elapsed / 60_000;
     let hours = mins / 60;
     let days = hours / 24;
 

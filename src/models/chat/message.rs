@@ -3,7 +3,7 @@
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
-        capnp::{pack, unpack},
+        capnp::{capnp_enum_convert, pack, unpack},
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
@@ -11,7 +11,7 @@ use crate::{
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{fmt, sync::atomic::{AtomicU64, Ordering}};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 /// Subkey index for local messages in conversation record.
@@ -23,6 +23,9 @@ pub const SUBKEY_REMOTE_POINTER: u32 = 2;
 /// Expected subkey count for direct conversation records.
 pub const CONVERSATION_EXPECTED_SUBKEYS: u16 = 4;
 
+/// Current schema version for the `ChatMessageList` Cap'n Proto struct.
+const SCHEMA_VERSION: u32 = 1;
+
 /// Message type discriminator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
 pub enum MessageType {
@@ -30,21 +33,17 @@ pub enum MessageType {
     System,
 }
 
-impl From<chat_capnp::MessageType> for MessageType {
-    fn from(s: chat_capnp::MessageType) -> Self {
-        match s {
-            chat_capnp::MessageType::Text => Self::Text,
-            chat_capnp::MessageType::System => Self::System,
-        }
-    }
-}
+capnp_enum_convert!(MessageType => chat_capnp::MessageType {
+    Text,
+    System,
+});
 
-impl From<MessageType> for chat_capnp::MessageType {
-    fn from(s: MessageType) -> Self {
-        match s {
-            MessageType::Text => Self::Text,
-            MessageType::System => Self::System,
-        }
+impl fmt::Display for MessageType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Text => "text",
+            Self::System => "system",
+        })
     }
 }
 
@@ -132,7 +131,7 @@ impl Mergeable for ChatMessageList {
             |messages| messages.sort_by_key(|m| m.timestamp),
         );
         if changed {
-            self.last_updated = now_epoch_millis();
+            self.last_updated = self.last_updated.max(remote.last_updated);
         }
         changed
     }
@@ -147,6 +146,8 @@ impl_dht_syncable!(ChatMessageList {
     subkey: 1, // Subkey 1 for messages in conversation record
     domain: CompressionDomain::Chat,
     op_type: OpType::Chat,
+    schema_version: SCHEMA_VERSION,
+    type_name: "ChatMessageList",
     pack: pack_message_list,
     unpack: unpack_message_list,
 });
@@ -154,7 +155,7 @@ impl_dht_syncable!(ChatMessageList {
 // ── Sample collection ──────────────────────────────────────────────────
 
 fn collect_chat_sample(sender: &str, content: &str) {
-    let pattern = crate::veilid::pattern_extractor::extract_chat_pattern(sender, content, "text");
+    let pattern = crate::veilid::pattern_extractor::extract_chat_pattern(sender, content, MessageType::Text);
     if let Err(e) = crate::veilid::sample_collector::collect_chat(pattern) {
         dioxus::logger::tracing::debug!("failed to collect chat pattern: {:?}", e);
     }
@@ -175,6 +176,7 @@ fn generate_id() -> String {
 
 fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
     pack::<chat_capnp::ChatMessageList>(|mut root| {
+        root.schema_version().set(SCHEMA_VERSION);
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.messages.len() as u32;

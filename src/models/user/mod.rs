@@ -7,12 +7,21 @@
 use std::sync::Arc;
 
 use crate::{
-    helpers::capnp::{pack, unpack},
+    helpers::{
+        capnp::{pack, unpack},
+        migration::MIGRATION_REGISTRY,
+        spawn,
+    },
     models::{generated::user_capnp, sync::SyncPointers},
 };
 
 use anyhow::Result;
 use veilid_core::KeyPair;
+
+/// Current schema version for the `User` Cap'n Proto struct.
+const USER_SCHEMA_VERSION: u32 = 1;
+/// Type name for migration registry lookups.
+const USER_TYPE_NAME: &str = "User";
 
 /// Obtains the cached async crypto system guard.
 macro_rules! crypto {
@@ -124,6 +133,7 @@ impl User {
 
     pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {
         pack::<user_capnp::User>(|mut root| {
+            root.schema_version().set(USER_SCHEMA_VERSION);
             root.username().set_str(&self.username);
             let mut key_pair = root.key_pair().init();
             key_pair.ciphertext().set_slice(&self.keypair_encrypted);
@@ -159,11 +169,34 @@ impl User {
 }
 
 /// Loads a user from local storage by username.
+///
+/// On stale data (`version < USER_SCHEMA_VERSION`):
+/// - Breaking migrations run synchronously before returning.
+/// - Non-breaking staleness spawns a background re-write to clean deprecated bytes.
 pub async fn load_user(username: &str) -> Result<Option<User>> {
     let Some(bytes) = store::load_user_bytes_opt(username).await? else {
         return Ok(None);
     };
-    let (user, _version) = User::from_packed_capnp(&bytes)?;
+
+    // Apply breaking migrations (if any registered) before deserialization.
+    let data_bytes = MIGRATION_REGISTRY.maybe_migrate(
+        USER_TYPE_NAME,
+        USER_SCHEMA_VERSION,
+        bytes,
+        |b| Ok(User::from_packed_capnp(b)?.1),
+    )?;
+
+    let (user, version) = User::from_packed_capnp(&data_bytes)?;
+
+    // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
+    if version < USER_SCHEMA_VERSION {
+        let cleaned = user.to_packed_capnp()?;
+        let name = username.to_string();
+        spawn(async move {
+            let _ = store::store_user_bytes(&name, &cleaned).await;
+        });
+    }
+
     Ok(Some(user))
 }
 

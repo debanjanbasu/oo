@@ -5,11 +5,11 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 use anyhow::Result;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use veilid_core::TableDB;
 
 use crate::{
@@ -50,7 +50,7 @@ struct Indexes {
     pending: BTreeSet<(u64, u64)>,
     dead_letter: BTreeSet<u64>,
     /// Maps (username, `OpType`) → id for dedup on enqueue.
-    dedup: HashMap<(String, OpType), u64>,
+    dedup: HashMap<(Arc<str>, OpType), u64>,
 }
 
 fn indexes() -> &'static RwLock<Indexes> {
@@ -121,13 +121,20 @@ async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<PendingOperation>>
 // Public API
 // ---------------------------------------------------------------------------
 
+/// Mutex protecting the read-modify-write of the sequence counter.
+fn seq_mutex() -> &'static Mutex<()> {
+    static INSTANCE: OnceLock<Mutex<()>> = OnceLock::new();
+    INSTANCE.get_or_init(|| Mutex::new(()))
+}
+
 pub async fn next_sequence_number() -> Result<u64> {
+    let _guard = seq_mutex().lock().await;
     let table = open_table().await?;
     let key = b"last_seq";
     let current = table.load(COL_PENDING, key).await?.map_or(0, |b| {
-        let mut buf = [0u8; 8];
-        buf.copy_from_slice(&b);
-        u64::from_le_bytes(buf)
+        <[u8; 8]>::try_from(b.as_slice())
+            .map(u64::from_le_bytes)
+            .unwrap_or(0)
     });
     
     let next = current + 1;
@@ -136,7 +143,7 @@ pub async fn next_sequence_number() -> Result<u64> {
 }
 
 pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
-    let dedup_key = (op.username.clone(), op.op_type);
+    let dedup_key = (op.username.clone(), op.op_type); // Arc clone — O(1)
     let should_squash = op.op_type != OpType::Chat;
 
     // Replace existing op with same (username, op_type) to avoid redundant syncs (squashing)
@@ -288,5 +295,6 @@ pub async fn list_pending() -> Result<Vec<PendingOperation>> {
 /// If another op was enqueued (squashing replaced this one), returns `false`.
 pub async fn is_current(id: u64, username: &str, op_type: OpType) -> bool {
     let idx = indexes().read().await;
-    idx.dedup.get(&(username.to_string(), op_type)) == Some(&id)
+    let key: Arc<str> = Arc::from(username);
+    idx.dedup.get(&(key, op_type)) == Some(&id)
 }

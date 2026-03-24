@@ -3,10 +3,10 @@
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
-        capnp::{pack, unpack},
+        capnp::{capnp_enum_convert, pack, unpack},
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
     },
-    models::{generated::chat_capnp, pending_operation::OpType, sync::SyncPointers},
+    models::{generated::chat_capnp, pending_operation::OpType, sync::FeatureId},
     veilid::compression::CompressionDomain,
 };
 use anyhow::Result;
@@ -18,6 +18,9 @@ pub const CONTACTS_SUBKEY: u32 = 0;
 /// Expected subkeys for the contacts child DHT record.
 pub const CONTACTS_EXPECTED_SUBKEYS: u16 = 1;
 
+/// Current schema version for the `ChatContactList` Cap'n Proto struct.
+const SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
 pub enum ContactStatus {
     Pending,
@@ -25,25 +28,11 @@ pub enum ContactStatus {
     Blocked,
 }
 
-impl From<chat_capnp::ContactStatus> for ContactStatus {
-    fn from(s: chat_capnp::ContactStatus) -> Self {
-        match s {
-            chat_capnp::ContactStatus::Active => Self::Active,
-            chat_capnp::ContactStatus::Blocked => Self::Blocked,
-            chat_capnp::ContactStatus::Pending => Self::Pending,
-        }
-    }
-}
-
-impl From<ContactStatus> for chat_capnp::ContactStatus {
-    fn from(s: ContactStatus) -> Self {
-        match s {
-            ContactStatus::Active => Self::Active,
-            ContactStatus::Blocked => Self::Blocked,
-            ContactStatus::Pending => Self::Pending,
-        }
-    }
-}
+capnp_enum_convert!(ContactStatus => chat_capnp::ContactStatus {
+    Pending,
+    Active,
+    Blocked,
+});
 
 /// A chat contact entry.
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
@@ -106,16 +95,8 @@ impl Mergeable for ContactList {
 }
 
 impl DhtSyncableChild for ContactList {
-    const FEATURE_ID: &'static str = "contacts";
+    const FEATURE_ID: FeatureId = FeatureId::Contacts;
     const CHILD_SUBKEYS: u16 = CONTACTS_EXPECTED_SUBKEYS;
-
-    fn child_pointer(pointers: &SyncPointers) -> Option<&crate::models::sync::ChildPointer> {
-        pointers.contacts.as_ref()
-    }
-
-    fn set_child_pointer(pointers: &mut SyncPointers, cp: crate::models::sync::ChildPointer) {
-        pointers.contacts = Some(cp);
-    }
 }
 
 // ── DhtSyncable via macro ───────────────────────────────────────────────
@@ -127,6 +108,8 @@ impl_dht_syncable!(ContactList {
     subkey: CONTACTS_SUBKEY,
     domain: CompressionDomain::Chat,
     op_type: OpType::ChatContacts,
+    schema_version: SCHEMA_VERSION,
+    type_name: "ChatContactList",
     pack: pack_contact_list,
     unpack: unpack_contact_list,
 });
@@ -135,6 +118,7 @@ impl_dht_syncable!(ContactList {
 
 fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
     pack::<chat_capnp::ChatContactList>(|mut root| {
+        root.schema_version().set(SCHEMA_VERSION);
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.contacts.len() as u32;

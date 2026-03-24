@@ -7,7 +7,7 @@ use crate::{
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, DhtSyncableChild, Mergeable},
         totp::TotpToken,
     },
-    models::{generated::totp_capnp, pending_operation::OpType, sync::SyncPointers},
+    models::{generated::totp_capnp, pending_operation::OpType, sync::FeatureId},
     veilid::compression::CompressionDomain,
 };
 use anyhow::Result;
@@ -17,9 +17,65 @@ use totp_rs::{Algorithm, Secret, TOTP};
 /// Subkey index within the TOTP child DHT record.
 const CHILD_SUBKEY: u32 = 0;
 
+/// Current schema version for the `TotpTokenList` Cap'n Proto struct.
+const SCHEMA_VERSION: u32 = 1;
+
 /// Expected number of subkeys for the TOTP child record.
 /// Bump this to trigger auto-migration via `ensure_child_record`.
 pub const TOTP_EXPECTED_SUBKEYS: u16 = 1;
+
+/// Hash algorithm for TOTP token generation.
+///
+/// Variant names match the strings stored in Cap'n Proto and automerge,
+/// preserving backward compatibility with existing data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
+pub enum TotpAlgorithm {
+    SHA1,
+    SHA256,
+    SHA512,
+}
+
+impl TotpAlgorithm {
+    /// String representation matching Cap'n Proto `Text` field values.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SHA1 => "SHA1",
+            Self::SHA256 => "SHA256",
+            Self::SHA512 => "SHA512",
+        }
+    }
+
+    /// Parse from a stored string, defaulting to SHA1 for unknown values.
+    #[must_use]
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s {
+            "SHA256" => Self::SHA256,
+            "SHA512" => Self::SHA512,
+            _ => Self::SHA1,
+        }
+    }
+}
+
+impl From<Algorithm> for TotpAlgorithm {
+    fn from(a: Algorithm) -> Self {
+        match a {
+            Algorithm::SHA1 => Self::SHA1,
+            Algorithm::SHA256 => Self::SHA256,
+            Algorithm::SHA512 => Self::SHA512,
+        }
+    }
+}
+
+impl From<TotpAlgorithm> for Algorithm {
+    fn from(a: TotpAlgorithm) -> Self {
+        match a {
+            TotpAlgorithm::SHA1 => Self::SHA1,
+            TotpAlgorithm::SHA256 => Self::SHA256,
+            TotpAlgorithm::SHA512 => Self::SHA512,
+        }
+    }
+}
 
 /// A TOTP token with full metadata.
 /// Used for both local storage and DHT sync (unified struct).
@@ -28,7 +84,7 @@ pub struct TotpTokenData {
     pub issuer: String,
     pub account_name: String,
     pub secret: String,
-    pub algorithm: String,
+    pub algorithm: TotpAlgorithm,
     pub digits: u32,
     pub period: u32,
     pub created_at: u64,
@@ -48,24 +104,10 @@ impl TotpTokenData {
             issuer,
             account_name,
             secret,
-            algorithm: match algorithm {
-                Algorithm::SHA1 => "SHA1",
-                Algorithm::SHA256 => "SHA256",
-                Algorithm::SHA512 => "SHA512",
-            }
-            .to_string(),
+            algorithm: algorithm.into(),
             digits,
             period,
             created_at: now_epoch_secs(),
-        }
-    }
-
-    /// Converts stored algorithm string to totp-rs enum.
-    pub fn to_algorithm(&self) -> Algorithm {
-        match self.algorithm.as_str() {
-            "SHA256" => Algorithm::SHA256,
-            "SHA512" => Algorithm::SHA512,
-            _ => Algorithm::SHA1,
         }
     }
 
@@ -75,7 +117,7 @@ impl TotpTokenData {
             .to_bytes()
             .map_err(|e| anyhow::anyhow!("invalid secret: {e}"))?;
         TOTP::new(
-            self.to_algorithm(),
+            self.algorithm.into(),
             self.digits as usize,
             0,
             u64::from(self.period),
@@ -157,16 +199,8 @@ impl Mergeable for TotpTokenList {
 }
 
 impl DhtSyncableChild for TotpTokenList {
-    const FEATURE_ID: &'static str = "totp";
+    const FEATURE_ID: FeatureId = FeatureId::Totp;
     const CHILD_SUBKEYS: u16 = TOTP_EXPECTED_SUBKEYS;
-
-    fn child_pointer(pointers: &SyncPointers) -> Option<&crate::models::sync::ChildPointer> {
-        pointers.totp.as_ref()
-    }
-
-    fn set_child_pointer(pointers: &mut SyncPointers, cp: crate::models::sync::ChildPointer) {
-        pointers.totp = Some(cp);
-    }
 }
 
 // ── DhtSyncable via macro ───────────────────────────────────────────────
@@ -178,6 +212,8 @@ impl_dht_syncable!(TotpTokenList {
     subkey: CHILD_SUBKEY,
     domain: CompressionDomain::Structured,
     op_type: OpType::Totp,
+    schema_version: SCHEMA_VERSION,
+    type_name: "TotpTokenList",
     pack: pack_totp_list,
     unpack: unpack_totp_list,
 });
@@ -186,6 +222,7 @@ impl_dht_syncable!(TotpTokenList {
 
 fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
     pack::<totp_capnp::TotpTokenList>(|mut root| {
+        root.schema_version().set(SCHEMA_VERSION);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.tokens.len() as u32;
         let mut tokens = root.tokens().init(len);
@@ -197,7 +234,7 @@ fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
             entry.issuer().set_str(&token.issuer);
             entry.account_name().set_str(&token.account_name);
             entry.secret().set_str(&token.secret);
-            entry.algorithm().set_str(&token.algorithm);
+            entry.algorithm().set_str(token.algorithm.as_str());
             entry.digits().set(token.digits);
             entry.period().set(token.period);
             entry.created_at().set(token.created_at);
@@ -216,7 +253,7 @@ fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
                 issuer: token.issuer().get().as_str()?.to_string(),
                 account_name: token.account_name().get().as_str()?.to_string(),
                 secret: token.secret().get().as_str()?.to_string(),
-                algorithm: token.algorithm().get().as_str()?.to_string(),
+                algorithm: TotpAlgorithm::from_str_lossy(token.algorithm().get().as_str()?),
                 digits: token.digits(),
                 period: token.period(),
                 created_at: token.created_at(),

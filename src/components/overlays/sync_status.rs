@@ -95,7 +95,7 @@ pub fn SyncStatusModal() -> Element {
                         h4 { class: "text-xs font-semibold mb-2 text-base-content/70", "Pending" }
                         ul { class: "space-y-2",
                             for op in &pending_items {
-                                li { class: "flex items-center justify-between bg-base-200 rounded-field px-3 py-2 text-xs",
+                                li { key: "{op.id}", class: "flex items-center justify-between bg-base-200 rounded-field px-3 py-2 text-xs",
                                     div { class: "flex items-center gap-2",
                                         span { class: "icon-[heroicons--clock] size-3 text-base-content/40" }
                                         span { class: "font-medium", "{op_type_name(op.op_type)}" }
@@ -122,7 +122,7 @@ pub fn SyncStatusModal() -> Element {
                         h4 { class: "text-xs font-semibold mb-2 text-error", "Failed" }
                         ul { class: "space-y-2",
                             for op in &dl_items {
-                                li { class: "bg-error/5 border border-error/20 rounded-field px-3 py-2 text-xs",
+                                li { key: "{op.id}", class: "bg-error/5 border border-error/20 rounded-field px-3 py-2 text-xs",
                                     div { class: "flex justify-between items-start",
                                         div { class: "flex-1 min-w-0",
                                             div { class: "flex items-center gap-2",

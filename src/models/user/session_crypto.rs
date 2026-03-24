@@ -38,17 +38,18 @@ pub(super) fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: S
     }
 }
 
-/// Get session crypto for a username.
+/// Get session crypto for a username. Refreshes TTL on each access.
 pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
-    let map = session_crypto_map().read().ok()?;
-    let session = map.get(username)?;
+    let mut map = session_crypto_map().write().ok()?;
+    let session = map.get_mut(username)?;
 
     if now_epoch_millis().saturating_sub(session.created_at) > SESSION_TTL_MS {
-        drop(map);
-        clear_session_crypto(username);
+        map.remove(username);
         return None;
     }
 
+    // Refresh TTL on activity
+    session.created_at = now_epoch_millis();
     Some(session.clone())
 }
 

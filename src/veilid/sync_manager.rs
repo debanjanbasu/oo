@@ -55,18 +55,6 @@ where
     result.map_err(anyhow::Error::from)?
 }
 
-/// Writes data to a subkey with automatic record management.
-pub async fn write_subkey(
-    key: RecordKey,
-    keypair: Option<KeyPair>,
-    subkey: u32,
-    data: &[u8],
-    secret: &SharedSecret,
-    domain: CompressionDomain,
-) -> Result<()> {
-    with_record(key, keypair, |k| async move { dht_store::store(&k, subkey, data, secret, domain).await }).await
-}
-
 /// Reads data from a subkey with automatic record management.
 pub async fn read_subkey(
     key: RecordKey,

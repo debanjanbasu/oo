@@ -4,7 +4,7 @@
 //! Patterns include n-grams, templates, and frequency maps that improve
 //! compression without compromising privacy.
 
-use std::{collections::HashMap, str};
+use std::{collections::HashMap, fmt::Display, str};
 
 /// Maximum n-gram length for word sequences.
 const MAX_NGRAM_LEN: usize = 3;
@@ -38,7 +38,7 @@ pub struct StructuredPattern {
 /// - Collects emoji frequencies
 /// - Records message type distribution
 /// - Never stores raw message content
-pub fn extract_chat_pattern(sender: &str, content: &str, msg_type: &str) -> ChatPattern {
+pub fn extract_chat_pattern(sender: &str, content: &str, msg_type: impl Display) -> ChatPattern {
     let mut pattern = ChatPattern::default();
 
     // Extract word n-grams

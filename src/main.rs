@@ -79,9 +79,9 @@ fn active_router() -> Element {
 #[component]
 fn App() -> Element {
     // Spawn persistent background tasks inside the Dioxus runtime context.
-    // In Dioxus 0.7, a no-dependency use_hook or use_effect is the correct
-    // place for app-lifecycle tasks.
-    use_effect(move || {
+    // use_hook runs during init (not after first paint), which is appropriate
+    // for fire-and-forget tasks that don't depend on rendered state.
+    use_hook(|| {
         veilid::dict_trainer::spawn_trainer();
         veilid::recompression_manager::spawn_recompressor();
     });

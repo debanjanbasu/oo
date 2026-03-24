@@ -3,15 +3,28 @@
 //! Operations are persisted to `TableDB` when offline and processed when network
 //! becomes available.
 
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+
 use anyhow::{anyhow, Result};
 
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
-        capnp::{pack, unpack},
+        capnp::{capnp_enum_convert, pack, unpack},
     },
     models::generated::pending_operation_capnp,
 };
+
+/// Current schema version for the `PendingOperation` Cap'n Proto struct.
+/// Write-only: stamped on serialization but not checked on read (transient queue data).
+const PENDING_OP_SCHEMA_VERSION: u32 = 1;
+
+/// Monotonic counter to guarantee unique IDs even when multiple operations
+/// are created within the same millisecond.
+static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Type of sync operation to execute against the DHT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -32,7 +45,7 @@ use veilid_core::bytes::Bytes;
 #[derive(Debug, Clone)]
 pub struct PendingOperation {
     pub id: u64,
-    pub username: String,
+    pub username: Arc<str>,
     pub op_type: OpType,
     pub payload: Bytes,
     pub created_at: i64,
@@ -50,9 +63,13 @@ impl PendingOperation {
         sequence_number: u64,
     ) -> Self {
         let millis = now_epoch_millis();
+        let counter = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+        // Combine timestamp with counter: upper 48 bits = millis, lower 16 bits = counter.
+        // This preserves temporal ordering while guaranteeing uniqueness.
+        let id = (millis << 16) | (counter & 0xFFFF);
         Self {
-            id: millis,
-            username: username.to_string(),
+            id,
+            username: Arc::from(username),
             op_type,
             payload: payload.into(),
             #[allow(clippy::cast_possible_wrap)]
@@ -66,6 +83,7 @@ impl PendingOperation {
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         pack::<pending_operation_capnp::PendingOperation>(|mut root| {
+            root.schema_version().set(PENDING_OP_SCHEMA_VERSION);
             root.id().set(self.id);
             root.username().set_str(&self.username);
             root.op_type().set(self.op_type.into());
@@ -86,7 +104,7 @@ impl PendingOperation {
             );
             Ok(Self {
                 id: root.id(),
-                username: root.username().get().as_str()?.to_string(),
+                username: root.username().get().as_str()?.into(),
                 op_type,
                 payload: Bytes::copy_from_slice(root.payload().get().as_slice()),
                 created_at: root.created_at(),
@@ -99,34 +117,14 @@ impl PendingOperation {
     }
 }
 
-impl From<OpType> for pending_operation_capnp::OpType {
-    fn from(op: OpType) -> Self {
-        match op {
-            OpType::Profile => Self::Profile,
-            OpType::Security => Self::Security,
-            OpType::AppState => Self::AppState,
-            OpType::Directory => Self::Directory,
-            OpType::Totp => Self::Totp,
-            OpType::Pointers => Self::Pointers,
-            OpType::Chat => Self::Chat,
-            OpType::ChatContacts => Self::ChatContacts,
-            OpType::CreateIdentity => Self::CreateIdentity,
-        }
-    }
-}
-
-impl From<pending_operation_capnp::OpType> for OpType {
-    fn from(op: pending_operation_capnp::OpType) -> Self {
-        match op {
-            pending_operation_capnp::OpType::Profile => Self::Profile,
-            pending_operation_capnp::OpType::Security => Self::Security,
-            pending_operation_capnp::OpType::AppState => Self::AppState,
-            pending_operation_capnp::OpType::Directory => Self::Directory,
-            pending_operation_capnp::OpType::Totp => Self::Totp,
-            pending_operation_capnp::OpType::Pointers => Self::Pointers,
-            pending_operation_capnp::OpType::Chat => Self::Chat,
-            pending_operation_capnp::OpType::ChatContacts => Self::ChatContacts,
-            pending_operation_capnp::OpType::CreateIdentity => Self::CreateIdentity,
-        }
-    }
-}
+capnp_enum_convert!(OpType => pending_operation_capnp::OpType {
+    Profile,
+    Security,
+    AppState,
+    Directory,
+    Totp,
+    Pointers,
+    Chat,
+    ChatContacts,
+    CreateIdentity,
+});

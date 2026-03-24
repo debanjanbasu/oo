@@ -1,8 +1,9 @@
 //! Veilid API lifecycle: singleton initialisation, platform-branched config,
 //! and update callback processing.
 
-use dioxus::logger::tracing::{debug, trace};
+use dioxus::logger::tracing::{debug, trace, warn};
 use std::{
+    mem,
     str::FromStr,
     sync::{Arc, OnceLock},
 };
@@ -52,7 +53,12 @@ fn create_config() -> VeilidConfig {
 
 fn update_callback(update: VeilidUpdate) {
     if let Some(sender) = UPDATE_SENDER.get() {
-        let _ = sender.try_send(update);
+        if let Err(mpsc::error::TrySendError::Full(dropped)) = sender.try_send(update) {
+            warn!(
+                "Veilid update channel full (capacity 100) — dropped {:?}",
+                mem::discriminant(&dropped)
+            );
+        }
     }
 }
 

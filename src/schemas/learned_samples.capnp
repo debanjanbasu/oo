@@ -7,6 +7,7 @@ struct LearnedSamples {
 	chatPatterns @0 :ChatPatterns;
 	structuredPatterns @1 :StructuredPatterns;
 	lastTraining @2 :UInt64;
+	schemaVersion @3 :UInt32 = 1;
 }
 
 struct ChatPatterns {

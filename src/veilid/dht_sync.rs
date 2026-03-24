@@ -221,8 +221,8 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     if migrated {
         // Update local cache if we modified pointers
         let mut updated = pointers;
-        T::set_child_pointer(&mut updated, new_cp.clone());
         updated.set_feature_record(T::FEATURE_ID, &new_cp.key);
+        T::set_child_pointer(&mut updated, new_cp);
         
         updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
 

@@ -16,10 +16,10 @@ use crate::{
 };
 
 /// Table name for learned samples.
-const SAMPLES_TABLE: &str = "oo_learned_samples";
+pub const SAMPLES_TABLE: &str = "oo_learned_samples";
 
 /// Number of columns in the samples table.
-const SAMPLES_TABLE_COLS: u32 = 3;
+pub const SAMPLES_TABLE_COLS: u32 = 3;
 
 /// Column indices.
 const COL_CHAT_PATTERNS: u32 = 0;
@@ -119,7 +119,7 @@ pub async fn get_last_training() -> Result<u64> {
 pub async fn reset_after_training() -> Result<()> {
     // Update timestamp
     let metadata = TrainingMetadata {
-        last_training: now_epoch_millis(),
+        last_training: crate::helpers::async_utils::now_epoch_secs(),
     };
     let bytes = serialize_metadata(&metadata);
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_METADATA, KEY_METADATA, &bytes).await?;
@@ -201,20 +201,20 @@ pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<
     weighted_words.sort_by(|a, b| b.1.cmp(a.1));
 
     for (word, count) in weighted_words.iter().take(5000) {
-        samples.push(word.as_bytes().to_vec());
+        let bytes = word.as_bytes().to_vec();
         let count_val: u64 = **count;
-        let repetitions = if count_val > 10 { 10 } else { count_val as usize };
+        let repetitions = count_val.min(10) as usize;
         for _ in 0..repetitions {
-            samples.push(word.as_bytes().to_vec());
+            samples.push(bytes.clone());
         }
     }
 
     for (emoji, count) in aggregated.emoji_freq.iter().take(1000) {
-        samples.push(emoji.as_bytes().to_vec());
+        let bytes = emoji.as_bytes().to_vec();
         let count_val: u64 = *count;
-        let repetitions = if count_val > 5 { 5 } else { count_val as usize };
+        let repetitions = count_val.min(5) as usize;
         for _ in 0..repetitions {
-            samples.push(emoji.as_bytes().to_vec());
+            samples.push(bytes.clone());
         }
     }
 

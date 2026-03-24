@@ -9,8 +9,7 @@
 //! is checked; if stale, `load_local` triggers background cleanup. Breaking
 //! migrations are registered here and applied during deserialization.
 
-use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 use anyhow::Result;
 
@@ -56,20 +55,68 @@ impl MigrationRegistry {
             .insert((type_name, from_version, to_version), migration_fn);
     }
 
-    /// Check if a breaking migration exists for the given type and version.
+    /// Returns `true` if any breaking migrations are registered for `type_name`
+    /// in the range `[from_version, to_version)` (step-wise: checks each
+    /// `v → v+1` step from `from_version` up to but not including `to_version`).
     #[must_use]
-    pub fn has_migration(&self, type_name: &str, from_version: u32, to_version: u32) -> bool {
-        self.migrations
-            .contains_key(&(type_name, from_version, to_version))
+    pub fn has_breaking_migrations(
+        &self,
+        type_name: &str,
+        from_version: u32,
+        to_version: u32,
+    ) -> bool {
+        (from_version..to_version)
+            .any(|v| self.migrations.contains_key(&(type_name, v, v + 1)))
+    }
+
+    /// Conditionally applies breaking migrations to raw bytes.
+    ///
+    /// 1. Checks whether any breaking migrations exist in `[1, current_version)`.
+    /// 2. If so, calls `peek_version` to read the embedded version from the bytes.
+    /// 3. Runs the migration chain if the data version is stale.
+    /// 4. Returns the (possibly migrated) bytes, ready for deserialization.
+    ///
+    /// This eliminates the duplicated check-then-apply pattern across load sites.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `peek_version` or a registered migration function fails.
+    pub fn maybe_migrate(
+        &self,
+        type_name: &str,
+        current_version: u32,
+        bytes: Vec<u8>,
+        peek_version: impl FnOnce(&[u8]) -> Result<u32>,
+    ) -> Result<Vec<u8>> {
+        // Fast path: no breaking migrations registered at all for this type.
+        if !self.has_breaking_migrations(type_name, 1, current_version) {
+            return Ok(bytes);
+        }
+
+        let version = peek_version(&bytes)?;
+        if version < current_version
+            && self.has_breaking_migrations(type_name, version, current_version)
+        {
+            Ok(self
+                .migrate(type_name, version, current_version, &bytes)?
+                .unwrap_or(bytes))
+        } else {
+            Ok(bytes)
+        }
     }
 
     /// Run breaking migration chain from `from_version` to `to_version`.
     ///
-    /// Returns migrated bytes. Returns `None` if no migrations needed.
+    /// Only applies registered breaking migration steps. Steps without a
+    /// registered migration are assumed non-breaking (Cap'n Proto handles them
+    /// natively) and pass the data through unchanged.
+    ///
+    /// Returns `Some(migrated_bytes)` if any breaking migration was applied,
+    /// `None` if no breaking migrations exist in the range.
     ///
     /// # Errors
     ///
-    /// Returns an error if a required migration step is missing.
+    /// Returns an error if a registered migration function fails.
     pub fn migrate(
         &self,
         type_name: &str,
@@ -81,22 +128,22 @@ impl MigrationRegistry {
             return Ok(None);
         }
 
-        let mut data = data.to_vec();
+        let mut current = None::<Vec<u8>>;
         let mut version = from_version;
 
         while version < to_version {
             let next_version = version + 1;
             let key = (type_name, version, next_version);
 
-            let migration_fn = self.migrations.get(&key).ok_or_else(|| {
-                anyhow::anyhow!("No migration from v{version} to v{next_version} for {type_name}")
-            })?;
+            if let Some(migration_fn) = self.migrations.get(&key) {
+                let input = current.as_deref().unwrap_or(data);
+                current = Some(migration_fn(input)?);
+            }
 
-            data = migration_fn(&data)?;
             version = next_version;
         }
 
-        Ok(Some(data))
+        Ok(current)
     }
 }
 
@@ -110,12 +157,13 @@ impl Default for MigrationRegistry {
 ///
 /// Non-breaking changes (add/remove fields with defaults) are handled by
 /// Cap'n Proto natively — no registration needed.
-const fn register_migrations(_registry: &mut MigrationRegistry) {
+fn register_migrations(_registry: &mut MigrationRegistry) {
     // No breaking migrations yet. Example of a future breaking migration:
     //
     // registry.register("ChatMessageList", 2, 3, |data| {
     //     let old = unpack::<v2_schema::ChatMessageList, _>(data, |root| { ... })?;
-    //     pack_versioned::<v3_schema::ChatMessageList>(3, |mut root| {
+    //     pack::<v3_schema::ChatMessageList>(|mut root| {
+    //         root.schema_version().set(3);
     //         // transform old → new (dropping deprecated fields, changing types)
     //     })
     // });

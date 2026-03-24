@@ -9,15 +9,24 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::logger::tracing::debug;
-use crate::helpers::spawn;
 use tokio::sync::Notify;
 
 use super::compression::{self, CompressionDomain, VERSION_HEADER_BYTES};
-use crate::helpers::async_utils::sleep_ms;
-use crate::helpers::sync::upgrade_status::{
-    clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
+use crate::helpers::{
+    async_utils::sleep_ms,
+    spawn,
+    sync::{
+        store_trait::DhtSyncable,
+        upgrade_status::{
+            clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
+        },
+    },
 };
-use crate::veilid::table_store;
+use crate::models::{
+    chat::message::ChatMessageList,
+    user::store::{USER_TABLE, USER_TABLE_COLS},
+};
+use crate::veilid::{pending_ops, table_store, training_queue};
 
 /// Fallback check interval (1 hour).
 const CHECK_INTERVAL_MS: u64 = 3_600_000;
@@ -107,11 +116,11 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
 
 /// Recompress data in `TableStore` tables. Returns the number of items migrated.
 async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
-    let tables_to_migrate = [
-        ("oo_learned_samples", 3u32),
-        ("oo_user", 3),
-        ("oo_chat_msgs", 4),
-        ("oo_pending_ops", 3),
+    let tables_to_migrate: [(&str, u32); 4] = [
+        (training_queue::SAMPLES_TABLE, training_queue::SAMPLES_TABLE_COLS),
+        (USER_TABLE, USER_TABLE_COLS),
+        (ChatMessageList::TABLE, ChatMessageList::TABLE_COLS),
+        (pending_ops::PENDING_OPS_TABLE, pending_ops::PENDING_OPS_COLS),
     ];
 
     let mut total_migrated = 0u64;
@@ -122,7 +131,10 @@ async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
     }
 
     if total_migrated > 0 {
-        OLD_VERSION_COUNT.fetch_sub(total_migrated, Ordering::Relaxed);
+        // Use fetch_update to clamp at zero instead of wrapping on underflow
+        let _ = OLD_VERSION_COUNT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            Some(current.saturating_sub(total_migrated))
+        });
         debug!(
             "Recompressed {total_migrated} items to dictionary v{current_version}"
         );

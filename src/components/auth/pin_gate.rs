@@ -1,14 +1,35 @@
 //! PIN verification gate. Shown after successful credential check when
 //! biometric authentication is unavailable or not enabled.
+//!
+//! Includes brute-force protection:
+//! - After 5 failures: 30-second cooldown
+//! - After 10 failures: session wiped, must re-enter password
 
-use crate::{components::shared::CenteredPage, helpers::biometric, models::user, PENDING_USER, USER};
+use crate::{
+    components::shared::CenteredPage,
+    helpers::{async_utils::now_epoch_secs, biometric},
+    models::user,
+    PENDING_USER, USER,
+};
 use dioxus::prelude::*;
+
+/// Maximum failures before a cooldown is applied.
+const LOCKOUT_THRESHOLD: u32 = 5;
+
+/// Maximum failures before the session is wiped entirely.
+const WIPE_THRESHOLD: u32 = 10;
+
+/// Cooldown duration in seconds after hitting the lockout threshold.
+const COOLDOWN_SECS: u64 = 30;
 
 /// Prompts the user for their PIN before granting full access.
 #[component]
 pub fn PinGate() -> Element {
     let mut pin = use_signal(String::new);
     let mut error = use_signal(|| false);
+    let mut attempts = use_signal(|| 0u32);
+    let mut locked_until = use_signal(|| 0u64);
+    let mut lock_remaining = use_signal(|| 0u64);
 
     let username = PENDING_USER
         .read()
@@ -16,10 +37,31 @@ pub fn PinGate() -> Element {
         .map(|u| u.username().to_string())
         .unwrap_or_default();
 
+    // Countdown timer for lockout display
+    use_effect(move || {
+        let until = locked_until();
+        if until == 0 {
+            lock_remaining.set(0);
+            return;
+        }
+        spawn(async move {
+            loop {
+                let now = now_epoch_secs();
+                if now >= until {
+                    locked_until.set(0);
+                    lock_remaining.set(0);
+                    break;
+                }
+                lock_remaining.set(until - now);
+                crate::helpers::async_utils::sleep_ms(1000).await;
+            }
+        });
+    });
+
     // Reactive: verify PIN as the user types, just like login auto-checks credentials.
     use_effect(move || {
         let attempt = pin();
-        if attempt.len() < 6 {
+        if attempt.len() < 6 || locked_until() > 0 {
             error.set(false);
             return;
         }
@@ -37,7 +79,17 @@ pub fn PinGate() -> Element {
                 PENDING_USER.with_mut(|p| *p = None);
                 USER.with_mut(|u| *u = Some(pending));
             } else {
+                let count = attempts() + 1;
+                attempts.set(count);
                 error.set(true);
+
+                if count >= WIPE_THRESHOLD {
+                    // Wipe session — force full password re-entry
+                    PENDING_USER.with_mut(|p| *p = None);
+                } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
+                    locked_until.set(now_epoch_secs() + COOLDOWN_SECS);
+                    pin.set(String::new());
+                }
             }
         });
     });
@@ -56,6 +108,9 @@ pub fn PinGate() -> Element {
             USER.with_mut(|u| *u = Some(user));
         }
     });
+
+    let remaining = lock_remaining();
+    let is_locked = remaining > 0;
 
     rsx! {
         CenteredPage {
@@ -76,13 +131,16 @@ pub fn PinGate() -> Element {
                             placeholder: "PIN",
                             value: pin,
                             required: true,
+                            disabled: is_locked,
                             pattern: "[0-9]{{6,}}",
                             autofocus: true,
                             oninput: move |ev| pin.set(ev.value()),
                         }
                     }
                     p { class: "validator-hint",
-                        if error() {
+                        if is_locked {
+                            "Too many attempts. Try again in {remaining}s"
+                        } else if error() {
                             "Incorrect PIN"
                         } else {
                             "6 or more digits"

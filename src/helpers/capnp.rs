@@ -34,3 +34,37 @@ pub fn unpack<T: recapn::ty::Struct, R>(
     let root = reader.read_as_struct::<T>();
     read(root)
 }
+
+/// Generates bidirectional `From` impls between a Rust enum and its Cap'n Proto
+/// counterpart. Both enums must have identically-named variants.
+///
+/// # Example
+///
+/// ```ignore
+/// capnp_enum_convert!(ContactStatus => chat_capnp::ContactStatus {
+///     Pending,
+///     Active,
+///     Blocked,
+/// });
+/// ```
+macro_rules! capnp_enum_convert {
+    ($rust:ty => $capnp:ty { $($variant:ident),+ $(,)? }) => {
+        impl From<$capnp> for $rust {
+            fn from(v: $capnp) -> Self {
+                match v {
+                    $( <$capnp>::$variant => Self::$variant, )+
+                }
+            }
+        }
+
+        impl From<$rust> for $capnp {
+            fn from(v: $rust) -> Self {
+                match v {
+                    $( <$rust>::$variant => Self::$variant, )+
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use capnp_enum_convert;

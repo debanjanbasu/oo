@@ -31,6 +31,7 @@ const TOAST_AUTO_DISMISS_MS: u64 = 3000;
 pub fn Totp() -> Element {
 	let mut scanned_uri = use_signal(String::new);
 	let mut error_message = use_signal(|| None::<String>);
+	let mut success_message = use_signal(|| None::<String>);
 	let mut token_data: Signal<Vec<TotpTokenData>> = use_signal(Vec::new);
 	let mut display_values: Signal<Vec<(String, u64)>> = use_signal(Vec::new);
 	let can_scan = qr_scanner::can_scan();
@@ -84,33 +85,21 @@ pub fn Totp() -> Element {
 		list.persist_and_sync(&username).await.map_err(|e| e.to_string())?;
 
 		// Refresh local state
-		token_data.write().push(data.clone());
+		token_data.write().push(data);
 		display_values.write().push(("------".to_string(), u64::MAX));
 		Ok::<(), String>(())
 	};
 
-	let remove_token = move |issuer: String, account: String| async move {
+	let remove_token = move |idx: usize| async move {
 		let username = USER.read().as_ref().map(|u| u.username().to_string()).unwrap_or_default();
 		let mut list = TotpTokenList::load_local(username.as_bytes()).await.unwrap_or_default();
-		if list.remove_token(&issuer, &account) {
+		let Some(token) = token_data.read().get(idx).cloned() else {
+			return;
+		};
+		if list.remove_token(&token.issuer, &token.account_name) {
 			let _ = list.persist_and_sync(&username).await;
-
-			// Refresh local state — collect needed to drop read guard before write locks
-			#[allow(clippy::needless_collect)]
-			let indices_to_remove: Vec<usize> = token_data
-				.read()
-				.iter()
-				.enumerate()
-				.filter(|(_, t)| t.issuer == issuer && t.account_name == account)
-				.map(|(i, _)| i)
-				.collect();
-
-			let mut tokens = token_data.write();
-			let mut displays = display_values.write();
-			for idx in indices_to_remove.into_iter().rev() {
-				tokens.remove(idx);
-				displays.remove(idx);
-			}
+			token_data.write().remove(idx);
+			display_values.write().remove(idx);
 		}
 	};
 
@@ -124,6 +113,9 @@ pub fn Totp() -> Element {
                     div { class: "card-body p-4 gap-4",
                         if let Some(ref err) = *error_message.read() {
                             div { class: "alert alert-error text-xs p-2", "{err}" }
+                        }
+                        if let Some(ref msg) = *success_message.read() {
+                            div { class: "alert alert-success text-xs p-2", "{msg}" }
                         }
                         
                         div { class: "join w-full",
@@ -160,12 +152,11 @@ pub fn Totp() -> Element {
                                         error_message.set(Some(e));
                                     } else {
                                         scanned_uri.set(String::new());
-                                        error_message.set(Some("Token added successfully!".to_string()));
+                                        error_message.set(None);
+                                        success_message.set(Some("Token added successfully!".to_string()));
                                         spawn(async move {
                                             sleep_ms(TOAST_AUTO_DISMISS_MS).await;
-                                            if error_message() == Some("Token added successfully!".to_string()) {
-                                                error_message.set(None);
-                                            }
+                                            success_message.set(None);
                                         });
                                     }
                                 });
@@ -184,27 +175,23 @@ pub fn Totp() -> Element {
 			div { class: "space-y-4", 
 				h2 { class: "text-sm font-semibold", "Your Tokens" } 
 				div { class: "space-y-3", 
-					for (idx, token) in token_data.read().iter().enumerate() {
-						{
-							let (code, seconds_remaining) = display_values.read().get(idx).cloned().unwrap_or_else(|| ("------".to_string(), u64::MAX));
-							let issuer = token.issuer.clone();
-							let account_name = token.account_name.clone();
-							rsx! {
-								TokenCard {
-									token: token.clone(),
-									code,
-									seconds_remaining,
-									on_remove: move |()| {
-										let issuer = issuer.clone();
-										let account_name = account_name.clone();
-										spawn(async move {
-											remove_token(issuer, account_name).await;
-										});
-									},
-								}
+				for (idx, token) in token_data.read().iter().enumerate() {
+					{
+						let (code, seconds_remaining) = display_values.read().get(idx).cloned().unwrap_or_else(|| ("------".to_string(), u64::MAX));
+						rsx! {
+							TokenCard {
+								token: token.clone(),
+								code,
+								seconds_remaining,
+								on_remove: move |()| {
+									spawn(async move {
+										remove_token(idx).await;
+									});
+								},
 							}
 						}
 					}
+				}
 				}
 			}
 		}

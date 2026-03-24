@@ -9,10 +9,11 @@ struct PwDraft {
     new_pw: String,
     confirm: String,
     saved: bool,
+    cur_invalid: bool,
 }
 
 #[component]
-pub(super) fn PasswordChange(username: String) -> Element {
+pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
     let mut draft = use_signal(PwDraft::default);
 
     rsx! {
@@ -20,21 +21,35 @@ pub(super) fn PasswordChange(username: String) -> Element {
             li { class: "p-4 pb-0 tracking-wide", "Account Password" }
             li { class: "list-row",
                 fieldset { class: "fieldset list-col-grow gap-2",
-                    div { class: "w-full",
-                        label { class: "input input-sm validator w-full",
-                            input {
-                                r#type: "password",
-                                placeholder: "Current Password",
-                                required: true,
-                                value: draft.read().cur.clone(),
-                                oninput: move |ev| {
-                                    let mut d = draft.write();
-                                    d.cur = ev.value();
-                                    d.saved = false;
+                    {
+                        let d = draft.read();
+                        rsx! {
+                            div { class: "w-full",
+                                label {
+                                    class: "input input-sm validator w-full",
+                                    class: if d.cur_invalid { "validator-error" },
+                                    input {
+                                        r#type: "password",
+                                        placeholder: "Current Password",
+                                        required: true,
+                                        value: d.cur.clone(),
+                                        oninput: move |ev| {
+                                            let mut d = draft.write();
+                                            d.cur = ev.value();
+                                            d.saved = false;
+                                            d.cur_invalid = false;
+                                        }
+                                    }
+                                }
+                                p { class: "validator-hint",
+                                    if d.cur_invalid {
+                                        "Incorrect current password"
+                                    } else {
+                                        "Required"
+                                    }
                                 }
                             }
                         }
-                        p { class: "validator-hint", "Required" }
                     }
                     div { class: "w-full",
                         label { class: "input input-sm validator w-full",
@@ -63,28 +78,34 @@ pub(super) fn PasswordChange(username: String) -> Element {
                                         placeholder: "Confirm Password",
                                         required: true,
                                         value: d.confirm.clone(),
-                                        oninput: {
-                                            move |ev| {
-                                                draft.write().confirm = ev.value();
-                                                let val = ev.value();
-                                                let name = username.clone();
-                                                async move {
-                                                    let (cur, new_v) = {
-                                                        let d = draft.read();
-                                                        (d.cur.clone(), d.new_pw.clone())
-                                                    };
-                                                    if !cur.is_empty() && validate_password(&new_v) && val == new_v {
-                                                        user::change_password(&name, &cur, &new_v).await?;
-                                                        let mut d = draft.write();
-                                                        d.cur.clear();
-                                                        d.new_pw.clear();
-                                                        d.confirm.clear();
-                                                        d.saved = true;
-                                                    }
-                                                    Ok(())
-                                                }
+                                        oninput: move |ev| {
+                                            draft.write().confirm = ev.value();
+                                        },
+                                        onblur: move |_| {
+                                        spawn(async move {
+                                            let (cur, new_v, confirm) = {
+                                                let d = draft.read();
+                                                (d.cur.clone(), d.new_pw.clone(), d.confirm.clone())
+                                            };
+                                            if cur.is_empty() || !validate_password(&new_v) || confirm != new_v {
+                                                return;
                                             }
-                                        }
+                                            match user::change_password(&username(), &cur, &new_v).await {
+                                                Ok(()) => {
+                                                    let mut d = draft.write();
+                                                    d.cur.clear();
+                                                    d.new_pw.clear();
+                                                    d.confirm.clear();
+                                                    d.saved = true;
+                                                    d.cur_invalid = false;
+                                                }
+                                                Err(e) if e.to_string().contains("Incorrect password") => {
+                                                    draft.write().cur_invalid = true;
+                                                }
+                                                Err(e) => dioxus::core::throw_error(e),
+                                            }
+                                        });
+                                    }
                                     }
                                 }
                                 p { class: "validator-hint",

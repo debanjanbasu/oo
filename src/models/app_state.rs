@@ -2,13 +2,12 @@
 //! Veilid's table store via Cap'n Proto.
 
 use crate::{
-    helpers::{capnp::{pack, unpack}, spawn},
+    helpers::{capnp::{pack, unpack}, migration::MIGRATION_REGISTRY, spawn},
     models::generated::app_state_capnp,
     router::nav_item::NavItemData,
     veilid::table_store,
 };
 
-/// Current schema version for `AppState`.
 use anyhow::Result;
 use std::{
     collections::HashSet,
@@ -19,6 +18,10 @@ use tokio::sync::mpsc;
 const APP_STATE_TABLE: &str = "oo_app_state";
 const APP_STATE_COLS: u32 = 1;
 const COL_STATE: u32 = 0;
+/// Current schema version for the `AppState` Cap'n Proto struct.
+const APP_STATE_SCHEMA_VERSION: u32 = 1;
+/// Type name for migration registry lookups.
+const APP_STATE_TYPE_NAME: &str = "AppState";
 
 struct PersistRequest {
     username: String,
@@ -53,6 +56,10 @@ impl AppState {
     ///
     /// Reconciliation preserves the user's saved order while ensuring any newly
     /// added canonical items are appended (and duplicates are removed).
+    ///
+    /// On stale data (`version < APP_STATE_SCHEMA_VERSION`):
+    /// - Breaking migrations run synchronously before returning.
+    /// - Non-breaking staleness spawns a background re-write to clean deprecated bytes.
     pub async fn hydrate(username: &str, canonical_items: &[NavItemData]) -> Result<Self> {
         let bytes = table_store::load_opt(
             APP_STATE_TABLE,
@@ -67,8 +74,17 @@ impl AppState {
                 last_active_route: String::new(),
             });
         };
-        let (stored_labels, last_active_route) =
-            unpack::<app_state_capnp::AppState, _>(&bytes, |root| {
+
+        // Apply breaking migrations (if any registered) before deserialization.
+        let data_bytes = MIGRATION_REGISTRY.maybe_migrate(
+            APP_STATE_TYPE_NAME,
+            APP_STATE_SCHEMA_VERSION,
+            bytes,
+            |b| unpack::<app_state_capnp::AppState, _>(b, |root| Ok(root.schema_version())),
+        )?;
+
+        let (stored_labels, last_active_route, version) =
+            unpack::<app_state_capnp::AppState, _>(&data_bytes, |root| {
                 let items = root.nav_bar_items().get();
                 let labels: Vec<String> = (0..items.len())
                     .filter_map(|i| items.at(i).label().get().as_str().ok().map(str::to_string))
@@ -79,7 +95,7 @@ impl AppState {
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
-                Ok((labels, last_active_route))
+                Ok((labels, last_active_route, root.schema_version()))
             })?;
         // Reconcile: keep saved order, de-duplicate, then append any new canonical items.
         let mut seen = HashSet::new();
@@ -95,10 +111,28 @@ impl AppState {
                 reconciled.push(canonical);
             }
         }
-        Ok(Self {
+        let state = Self {
             nav_bar_items: reconciled,
             last_active_route,
-        })
+        };
+
+        // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
+        if version < APP_STATE_SCHEMA_VERSION {
+            let cleaned = state.to_capnp()?;
+            let name = username.to_string();
+            spawn(async move {
+                let _ = table_store::store(
+                    APP_STATE_TABLE,
+                    APP_STATE_COLS,
+                    COL_STATE,
+                    name.as_bytes(),
+                    &cleaned,
+                )
+                .await;
+            });
+        }
+
+        Ok(state)
     }
 
     /// Serializes and writes the current state to the Veilid table store.
@@ -120,7 +154,7 @@ impl AppState {
         Ok(())
     }
 
-/// Enqueues this state for serialized background persistence.
+    /// Enqueues this state for serialized background persistence.
     pub fn enqueue_persist(&self, username: String) {
         let _ = persist_queue().send(PersistRequest {
             username,
@@ -130,6 +164,7 @@ impl AppState {
 
     fn to_capnp(&self) -> Result<Vec<u8>> {
         pack::<app_state_capnp::AppState>(|mut root| {
+            root.schema_version().set(APP_STATE_SCHEMA_VERSION);
             let len = u32::try_from(self.nav_bar_items.len()).unwrap_or(u32::MAX);
             let mut items_builder = root.nav_bar_items().init(len);
             for (i, item) in self.nav_bar_items.iter().enumerate() {

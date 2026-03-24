@@ -4,16 +4,22 @@
 //! models. [`Mergeable`] standardises conflict-free merge for the DHT watcher.
 //! Use [`impl_dht_syncable!`] to implement `DhtSyncable` in one line.
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
-    helpers::automerge::{from_automerge, reconcile_to_automerge},
+    helpers::{
+        automerge::{from_automerge, reconcile_to_automerge},
+        migration::MIGRATION_REGISTRY,
+        spawn,
+    },
     models::{
         pending_operation::{OpType, PendingOperation},
-        sync::{ChildPointer, SyncPointers},
+        sync::{ChildPointer, FeatureId, SyncPointers},
     },
     veilid::{compression::CompressionDomain, pending_ops, sync_manager, table_store},
 };
@@ -36,9 +42,13 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     const DOMAIN: CompressionDomain;
     /// Pending operation type for queue-based sync.
     const OP_TYPE: OpType;
+    /// Current schema version stamped on write. Old data reads as default `1`.
+    const SCHEMA_VERSION: u32;
+    /// Type name for migration registry lookups.
+    const TYPE_NAME: &'static str;
 
     /// Serialize to Cap'n Proto packed bytes.
-    /// The `schemaVersion` field is handled by the Cap'n Proto schema default.
+    /// Must set the embedded `schemaVersion` field to [`Self::SCHEMA_VERSION`].
     fn pack_capnp(&self) -> Result<Vec<u8>>;
 
     /// Deserialize from Cap'n Proto packed bytes, returning `(data, schema_version)`.
@@ -46,13 +56,38 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     fn unpack_capnp(bytes: &[u8]) -> Result<(Self, u32)>;
 
     /// Load from local `TableDB`. Returns `Default` if no entry exists.
+    ///
+    /// On stale data (`version < SCHEMA_VERSION`):
+    /// - Breaking migrations (registered in `MIGRATION_REGISTRY`) run synchronously.
+    /// - Non-breaking staleness spawns a background re-write to clean deprecated bytes.
     async fn load_local(key: &[u8]) -> Result<Self> {
         let Some(bytes) =
             table_store::load_opt(Self::TABLE, Self::TABLE_COLS, Self::COL, key).await?
         else {
             return Ok(Self::default());
         };
-        let (data, _version) = Self::unpack_capnp(&bytes)?;
+
+        // Apply breaking migrations (if any registered) before deserialization.
+        let data_bytes = MIGRATION_REGISTRY.maybe_migrate(
+            Self::TYPE_NAME,
+            Self::SCHEMA_VERSION,
+            bytes,
+            |b| Ok(Self::unpack_capnp(b)?.1),
+        )?;
+
+        let (data, version) = Self::unpack_capnp(&data_bytes)?;
+
+        // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
+        if version < Self::SCHEMA_VERSION {
+            let cleaned = data.pack_capnp()?;
+            let key = key.to_vec();
+            spawn(async move {
+                let _ =
+                    table_store::store(Self::TABLE, Self::TABLE_COLS, Self::COL, &key, &cleaned)
+                        .await;
+            });
+        }
+
         Ok(data)
     }
 
@@ -152,7 +187,6 @@ where
     T: Clone,
     K: Eq + std::hash::Hash,
 {
-    use std::collections::HashMap;
     if remote.is_empty() {
         return false;
     }
@@ -181,16 +215,20 @@ where
 /// Implementing this trait enables generic `resolve → load_local → sync_to_dht`
 /// flows in the sync queue and DHT watcher, eliminating per-type boilerplate.
 pub trait DhtSyncableChild: DhtSyncable {
-    /// Unique identifier for this feature (used in Registry).
-    const FEATURE_ID: &'static str;
+    /// Typed identifier for this feature (used in Registry).
+    const FEATURE_ID: FeatureId;
     /// Expected subkey count for the child DHT record.
     const CHILD_SUBKEYS: u16;
 
     /// Extract this child's pointer from the parent's `SyncPointers`.
-    fn child_pointer(pointers: &SyncPointers) -> Option<&ChildPointer>;
+    fn child_pointer(pointers: &SyncPointers) -> Option<&ChildPointer> {
+        pointers.pointer_for(Self::FEATURE_ID)
+    }
 
     /// Set this child's pointer in the parent's `SyncPointers`.
-    fn set_child_pointer(pointers: &mut SyncPointers, cp: ChildPointer);
+    fn set_child_pointer(pointers: &mut SyncPointers, cp: ChildPointer) {
+        pointers.set_pointer_for(Self::FEATURE_ID, cp);
+    }
 }
 
 /// A type that can be read from / written to a specific DHT subkey.
@@ -247,6 +285,8 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
 ///     subkey: CONTACTS_SUBKEY,
 ///     domain: CompressionDomain::Chat,
 ///     op_type: OpType::ChatContacts,
+///     schema_version: 1,
+///     type_name: "ChatContactList",
 ///     pack: pack_contact_list,
 ///     unpack: unpack_contact_list,
 /// });
@@ -259,6 +299,8 @@ macro_rules! impl_dht_syncable {
         subkey: $subkey:expr,
         domain: $domain:expr,
         op_type: $op_type:expr,
+        schema_version: $version:expr,
+        type_name: $type_name:expr,
         pack: $pack:expr,
         unpack: $unpack:expr $(,)?
     }) => {
@@ -269,6 +311,8 @@ macro_rules! impl_dht_syncable {
             const SUBKEY: u32 = $subkey;
             const DOMAIN: $crate::veilid::compression::CompressionDomain = $domain;
             const OP_TYPE: $crate::models::pending_operation::OpType = $op_type;
+            const SCHEMA_VERSION: u32 = $version;
+            const TYPE_NAME: &'static str = $type_name;
 
             fn pack_capnp(&self) -> ::anyhow::Result<Vec<u8>> {
                 $pack(self)

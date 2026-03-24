@@ -1,9 +1,15 @@
 //! Client-side validation rules for the login/signup form.
 
-/// Returns `true` if `username` is between 3 and 256 characters.
+/// Returns `true` if `username` is 3-256 characters and contains only
+/// printable non-whitespace ASCII: alphanumerics, underscores, hyphens,
+/// and periods.  Rejects control characters, spaces, and empty-looking
+/// names.
 #[must_use]
 pub fn validate_username(username: &str) -> bool {
     (3..=256).contains(&username.len())
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
 }
 
 /// Returns `true` if `password` is 8-256 chars and contains at least one

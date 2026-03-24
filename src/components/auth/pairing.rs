@@ -353,11 +353,3 @@ pub fn Pairing() -> Element {
         }
     }
 }
-
-/// Catch-all for the auth pairing route.
-#[component]
-pub fn PairingCatchAll(route: Vec<String>) -> Element {
-    rsx! {
-        Pairing {}
-    }
-}

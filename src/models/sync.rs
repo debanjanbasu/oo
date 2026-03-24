@@ -4,12 +4,37 @@
 //! automatic CRDT-based merging when the same identity is modified on
 //! multiple devices.
 
+use std::collections::HashMap;
+
 use autosurgeon::{Hydrate, Reconcile};
 
 use crate::{
     helpers::sync::store_trait::DhtSubkey, models::user::User,
     veilid::compression::CompressionDomain,
 };
+
+/// Identifies a feature stored in a child DHT record.
+///
+/// Used as the key for `SyncPointers` feature registry lookups and as the
+/// `FEATURE_ID` constant on [`DhtSyncableChild`](crate::helpers::sync::store_trait::DhtSyncableChild).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FeatureId {
+    Totp,
+    Contacts,
+    Conversations,
+}
+
+impl FeatureId {
+    /// String representation matching the DHT registry key format.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Totp => "totp",
+            Self::Contacts => "contacts",
+            Self::Conversations => "conversations",
+        }
+    }
+}
 
 /// Profile data synced across devices (DHT subkey 0).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
@@ -86,27 +111,49 @@ pub struct SyncPointers {
     /// All devices must have this version to decompress messages correctly.
     pub dict_version: u64,
     /// Dynamic feature mapping for infinite growth.
-    pub features: std::collections::HashMap<String, String>,
+    pub features: HashMap<String, String>,
 }
 
 impl SyncPointers {
-    pub fn get_feature_record(&self, feature_id: &str) -> Option<String> {
+    /// Look up the DHT record key for a feature by its typed identifier.
+    pub fn get_feature_record(&self, id: FeatureId) -> Option<String> {
+        let key = id.as_str();
         // Check dynamic features first
-        if let Some(record_key) = self.features.get(feature_id) {
+        if let Some(record_key) = self.features.get(key) {
             return Some(record_key.clone());
         }
         // Fallback to legacy fields
-        match feature_id {
-            "totp" => self.totp.as_ref().map(|cp| cp.key.clone()),
-            "contacts" => self.contacts.as_ref().map(|cp| cp.key.clone()),
-            "conversations" => self.conversations.as_ref().map(|cp| cp.key.clone()),
-            _ => None,
+        self.pointer_for(id).map(|cp| cp.key.clone())
+    }
+
+    /// Set the DHT record key for a feature, keeping legacy fields in sync.
+    pub fn set_feature_record(&mut self, id: FeatureId, record_key: &str) {
+        self.features
+            .insert(id.as_str().to_string(), record_key.to_string());
+        // Keep legacy fields in sync to avoid divergence after CRDT merge
+        self.set_pointer_for(id, ChildPointer {
+            key: record_key.to_string(),
+            subkey_count: 1,
+        });
+    }
+
+    /// Returns a reference to the child pointer for the given feature.
+    #[must_use]
+    pub fn pointer_for(&self, id: FeatureId) -> Option<&ChildPointer> {
+        match id {
+            FeatureId::Totp => self.totp.as_ref(),
+            FeatureId::Contacts => self.contacts.as_ref(),
+            FeatureId::Conversations => self.conversations.as_ref(),
         }
     }
 
-    pub fn set_feature_record(&mut self, feature_id: &str, record_key: &str) {
-        self.features
-            .insert(feature_id.to_string(), record_key.to_string());
+    /// Sets the child pointer for the given feature.
+    pub fn set_pointer_for(&mut self, id: FeatureId, cp: ChildPointer) {
+        match id {
+            FeatureId::Totp => self.totp = Some(cp),
+            FeatureId::Contacts => self.contacts = Some(cp),
+            FeatureId::Conversations => self.conversations = Some(cp),
+        }
     }
 }
 

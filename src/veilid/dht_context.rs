@@ -24,8 +24,10 @@ pub struct DhtContext {
 
 impl DhtContext {
     /// Resolve context from a stored user record.
+    ///
+    /// Pre-populates `user.keypair` so callers don't need to manually set it.
     pub async fn for_user(username: &str) -> Result<Self> {
-        let user = load_user(username)
+        let mut user = load_user(username)
             .await?
             .ok_or_else(|| anyhow!("User not found: {username}"))?;
 
@@ -50,6 +52,8 @@ impl DhtContext {
                 .await
                 .context("No DHT secret available")?
         };
+
+        user.keypair = Some(keypair.clone());
 
         Ok(Self { user, key, keypair, secret })
     }

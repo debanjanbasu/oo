@@ -1,8 +1,8 @@
 use crate::veilid::table_store;
 use anyhow::Result;
 
-const USER_TABLE: &str = "oo_users";
-const USER_TABLE_COLS: u32 = 2;
+pub const USER_TABLE: &str = "oo_users";
+pub const USER_TABLE_COLS: u32 = 2;
 const COL_USER: u32 = 0;
 const COL_PASSWORD_HASH: u32 = 1;
 

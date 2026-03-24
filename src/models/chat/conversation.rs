@@ -6,10 +6,10 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         automerge::from_automerge,
-        capnp::{pack, unpack},
+        capnp::{capnp_enum_convert, pack, unpack},
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
     },
-    models::{generated::chat_capnp, pending_operation::OpType, sync::SyncPointers},
+    models::{generated::chat_capnp, pending_operation::OpType, sync::FeatureId},
     veilid::{compression::CompressionDomain, sync_manager},
 };
 use anyhow::Result;
@@ -22,29 +22,19 @@ pub const SUBKEY_CONVERSATION_META: u32 = 0;
 /// Expected subkeys for a conversation DHT record.
 pub const CONVERSATION_SUBKEY_COUNT: u16 = 4;
 
+/// Current schema version for the `ConversationIndex` Cap'n Proto struct.
+const SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
 pub enum ConversationType {
     Direct,
     Group,
 }
 
-impl From<chat_capnp::ConversationType> for ConversationType {
-    fn from(s: chat_capnp::ConversationType) -> Self {
-        match s {
-            chat_capnp::ConversationType::Direct => Self::Direct,
-            chat_capnp::ConversationType::Group => Self::Group,
-        }
-    }
-}
-
-impl From<ConversationType> for chat_capnp::ConversationType {
-    fn from(s: ConversationType) -> Self {
-        match s {
-            ConversationType::Direct => Self::Direct,
-            ConversationType::Group => Self::Group,
-        }
-    }
-}
+capnp_enum_convert!(ConversationType => chat_capnp::ConversationType {
+    Direct,
+    Group,
+});
 
 /// Metadata for a conversation (stored in subkey 0 of the conversation record).
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
@@ -155,16 +145,8 @@ impl Mergeable for ConversationIndex {
 }
 
 impl DhtSyncableChild for ConversationIndex {
-    const FEATURE_ID: &'static str = "conversations";
+    const FEATURE_ID: FeatureId = FeatureId::Conversations;
     const CHILD_SUBKEYS: u16 = CONVERSATION_SUBKEY_COUNT;
-
-    fn child_pointer(pointers: &SyncPointers) -> Option<&crate::models::sync::ChildPointer> {
-        pointers.conversations.as_ref()
-    }
-
-    fn set_child_pointer(pointers: &mut SyncPointers, cp: crate::models::sync::ChildPointer) {
-        pointers.conversations = Some(cp);
-    }
 }
 
 // ── DhtSyncable via macro ───────────────────────────────────────────────
@@ -176,6 +158,8 @@ impl_dht_syncable!(ConversationIndex {
     subkey: 0,
     domain: CompressionDomain::Chat,
     op_type: OpType::Chat,
+    schema_version: SCHEMA_VERSION,
+    type_name: "ConversationIndex",
     pack: pack_conversation_index,
     unpack: unpack_conversation_index,
 });
@@ -197,6 +181,7 @@ impl ConversationMeta {
 
 fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
     pack::<chat_capnp::ConversationIndex>(|mut root| {
+        root.schema_version().set(SCHEMA_VERSION);
         root.last_updated().set(index.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = index.conversations.len() as u32;

@@ -83,7 +83,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             );
 
             // Check and sync dictionaries from DHT if remote has a newer version
-            if let Err(e) = dict_sync::check_and_sync(user_key.clone(), &secret).await {
+            if let Err(e) = dict_sync::check_and_sync(user_key, &secret).await {
                 debug!("Dictionary sync check failed: {e}");
             }
 
