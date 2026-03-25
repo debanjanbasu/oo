@@ -49,6 +49,7 @@ pub struct ChatContact {
 
 impl ChatContact {
     pub fn new(username: &str, dht_key: &str, display_name: &str) -> Self {
+        let now = now_epoch_millis();
         Self {
             id: format!("{username}:{dht_key}"),
             username: username.to_string(),
@@ -56,8 +57,8 @@ impl ChatContact {
             display_name: display_name.to_string(),
             conversation_record_key: String::new(),
             status: ContactStatus::Pending,
-            added_at: now_epoch_millis(),
-            updated_at: now_epoch_millis(),
+            added_at: now,
+            updated_at: now,
         }
     }
 }

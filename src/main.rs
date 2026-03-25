@@ -92,17 +92,13 @@ fn App() -> Element {
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
         get_veilid_api().await?;
-        // Parallelize loading of dictionaries, indexes, and user hydration
-        tokio::try_join!(
-            veilid::compression::reload_from_tablestore(),
-            pending_ops::init_indexes(),
-            async {
-                if let Some(user) = user::hydrate_remembered_user().await? {
-                    admit_user(user).await;
-                }
-                Ok(())
-            }
-        )?;
+        // Load dictionaries, indexes, and hydrate user sequentially
+        // (sequential to avoid tokio::try_join! which panics on WASM)
+        veilid::compression::reload_from_tablestore().await?;
+        pending_ops::init_indexes().await?;
+        if let Some(user) = user::hydrate_remembered_user().await? {
+            admit_user(user).await;
+        }
         Ok::<(), anyhow::Error>(())
     });
 

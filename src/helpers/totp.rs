@@ -1,6 +1,8 @@
 //! TOTP (Time-based One-Time Password) helpers: QR code parsing, token generation,
 //! and encryption/decryption utilities.
 
+use std::str;
+
 use anyhow::{Context, Result};
 use totp_rs::Algorithm;
 
@@ -17,34 +19,34 @@ pub struct TotpToken {
 
 /// Decodes percent-encoded (URL-encoded) strings.
 ///
-/// Handles `%XX` hex sequences and `+` as space.
+/// Handles `%XX` hex sequences, `+` as space, and multi-byte UTF-8.
 fn percent_decode(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
+    let mut bytes = Vec::with_capacity(s.len());
     let mut chars = s.as_bytes().iter();
     while let Some(&b) = chars.next() {
         if b == b'%' {
             if let (Some(&h), Some(&l)) = (chars.next(), chars.next()) {
                 let hex = [h, l];
-                if let Ok(s) = std::str::from_utf8(&hex)
-                    && let Ok(byte) = u8::from_str_radix(s, 16)
+                if let Ok(hex_str) = str::from_utf8(&hex)
+                    && let Ok(byte) = u8::from_str_radix(hex_str, 16)
                 {
-                    result.push(char::from(byte));
+                    bytes.push(byte);
                     continue;
                 }
                 // Invalid hex sequence — push all consumed bytes
-                result.push('%');
-                result.push(char::from(h));
-                result.push(char::from(l));
+                bytes.push(b'%');
+                bytes.push(h);
+                bytes.push(l);
                 continue;
             }
-            result.push('%');
+            bytes.push(b'%');
         } else if b == b'+' {
-            result.push(' ');
+            bytes.push(b' ');
         } else {
-            result.push(char::from(b));
+            bytes.push(b);
         }
     }
-    result
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Parses a TOTP QR code URI (otpauth://) into a structured token.

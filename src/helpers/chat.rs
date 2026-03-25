@@ -33,6 +33,11 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
         return Err("Username and DHT key are required".to_string());
     }
 
+    // Validate DHT key format early before any expensive operations
+    if RecordKey::from_str(dht_key_str).is_err() {
+        return Err("Invalid DHT key format".to_string());
+    }
+
     // Get current user context
     let (current_username, keypair, my_dht_key_str) = {
         let guard = USER.read();
@@ -40,7 +45,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
         (
             user.username().to_string(),
             user.keypair.clone(),
-            user.dht_key().to_string(),
+            user.dht_key_arc(),
         )
     };
 
@@ -72,7 +77,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
                 let conversation_key = conv_key.to_string();
 
                 // Write remote pointer
-                let _ = dht_sync::write_remote_pointer(conv_key.clone(), dht_key_str.to_string(), &secret).await;
+                let _ = dht_sync::write_remote_pointer(conv_key.clone(), dht_key_str.to_string(), keypair.clone(), &secret).await;
 
                 // Add conversation to our conversations child record
                 if let Ok(conv_child_key) =

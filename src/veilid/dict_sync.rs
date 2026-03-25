@@ -69,8 +69,10 @@ pub async fn publish_to_dht(
 
         let meta_bytes = reconcile_to_automerge(existing.as_deref(), &pointers)?;
         dht_store::store(&key, SUBKEY_DICT_META, &meta_bytes, secret, CompressionDomain::Structured).await?;
-        dht_store::store(&key, SUBKEY_CHAT_DICT, &chat_dict, secret, CompressionDomain::Structured).await?;
-        dht_store::store(&key, SUBKEY_STRUCT_DICT, &struct_dict, secret, CompressionDomain::Structured).await?;
+        // Dictionary blobs use encrypted-only storage (no dictionary compression)
+        // to avoid circular dependency — they can't require themselves to decompress.
+        dht_store::store_encrypted_no_dict(&key, SUBKEY_CHAT_DICT, &chat_dict, secret).await?;
+        dht_store::store_encrypted_no_dict(&key, SUBKEY_STRUCT_DICT, &struct_dict, secret).await?;
 
         Ok(())
     }).await?;
@@ -115,8 +117,8 @@ pub async fn check_and_sync(
 
         let result: anyhow::Result<()> = async {
             if !compression::has_version(CompressionDomain::Chat, remote_version) {
-                let dict = dht_store::load_opt(
-                    &key, SUBKEY_CHAT_DICT, secret, true, CompressionDomain::Structured,
+                let dict = dht_store::load_opt_no_dict(
+                    &key, SUBKEY_CHAT_DICT, secret, true,
                 )
                     .await?
                     .context("Chat dict not found on DHT")?;
@@ -125,8 +127,8 @@ pub async fn check_and_sync(
             }
 
             if !compression::has_version(CompressionDomain::Structured, remote_version) {
-                let dict = dht_store::load_opt(
-                    &key, SUBKEY_STRUCT_DICT, secret, true, CompressionDomain::Structured,
+                let dict = dht_store::load_opt_no_dict(
+                    &key, SUBKEY_STRUCT_DICT, secret, true,
                 )
                     .await?
                     .context("Structured dict not found on DHT")?;

@@ -51,13 +51,13 @@ use bytes::Bytes;
 /// Local user profile, stored as packed Cap'n Proto in Veilid's table store.
 ///
 /// The `keypair` field is only populated after a successful login (decryption).
-/// `username` uses `Arc<str>` for cheap cloning across async boundaries.
+/// `username` and `dht_key` use `Arc<str>` for cheap cloning across async boundaries.
 #[derive(Clone, Debug, Default)]
 pub struct User {
     username: Arc<str>,
     keypair_encrypted: Bytes,
     nonce: Bytes,
-    dht_key: String,
+    dht_key: Arc<str>,
     dob: i32,
     pin_hash: String,
     terms_accepted: bool,
@@ -77,6 +77,10 @@ impl User {
     #[must_use]
     pub fn dht_key(&self) -> &str {
         &self.dht_key
+    }
+    #[must_use]
+    pub fn dht_key_arc(&self) -> Arc<str> {
+        Arc::clone(&self.dht_key)
     }
     #[must_use]
     pub const fn terms_accepted(&self) -> bool {
@@ -116,7 +120,7 @@ impl User {
         self.biometrics_enabled = enabled;
     }
     pub fn set_dht_key(&mut self, key: &str) {
-        self.dht_key = key.to_string();
+        self.dht_key = key.into();
     }
     pub const fn set_terms_accepted(&mut self, accepted: bool) {
         self.terms_accepted = accepted;
@@ -154,7 +158,7 @@ impl User {
                     username: root.username().get().as_str()?.into(),
                     keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
                     nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
-                    dht_key: root.dht_key().get().as_str()?.to_string(),
+                    dht_key: Arc::from(root.dht_key().get().as_str()?),
                     dob: root.dob(),
                     pin_hash: root.pin_hash().get().as_str()?.to_string(),
                     terms_accepted: root.terms_accepted(),

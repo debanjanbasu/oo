@@ -123,6 +123,9 @@ pub struct ConversationIndex {
 
 impl ConversationIndex {
     pub fn add_entry(&mut self, entry: ConversationEntry) {
+        if self.conversations.iter().any(|e| e.conversation_record_key == entry.conversation_record_key) {
+            return;
+        }
         self.last_updated = now_epoch_millis();
         self.conversations.push(entry);
     }

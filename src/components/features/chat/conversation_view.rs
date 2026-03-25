@@ -126,7 +126,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                 send_typing.call(());
                             }
                         },
-                        onkeypress: move |ev| {
+                        onkeydown: move |ev| {
                             if ev.key() == Key::Enter && !ev.modifiers().shift() {
                                 ev.prevent_default();
                                 do_send.call(());

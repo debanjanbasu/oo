@@ -36,7 +36,7 @@ pub fn GlitchText(
         // Get random bytes from Veilid's crypto for the entire animation
         let crypto = crate::helpers::encryption::get_cached_async_crypto_system().await;
         let Ok(crypto) = crypto else { return };
-        let bytes_needed = (len * cycles + 1) * GLITCH.len();
+        let bytes_needed = (len * cycles + 1) * len;
         let random_bytes: Bytes = crypto.random_bytes(bytes_needed).await;
 
         // Total iterations = len * cycles; every `cycles` ticks one more char is "revealed".

@@ -97,6 +97,9 @@ pub fn PinGate() -> Element {
                 return;
             }
             if ok {
+                if PENDING_USER.read().is_none() {
+                    return; // Already admitted by the other path
+                }
                 let _ = store::clear_pin_attempts(&name).await;
                 PENDING_USER.with_mut(|p| *p = None);
                 USER.with_mut(|u| *u = Some(pending));
@@ -129,6 +132,9 @@ pub fn PinGate() -> Element {
         }
         let success = biometric::authenticate_async("Verify your identity").await;
         if success {
+            if PENDING_USER.read().is_none() {
+                return; // Already admitted by the other path
+            }
             let _ = store::clear_pin_attempts(user.username()).await;
             PENDING_USER.with_mut(|p| *p = None);
             USER.with_mut(|u| *u = Some(user));

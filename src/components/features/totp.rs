@@ -45,7 +45,7 @@ pub fn Totp() -> Element {
 			if let Ok(mut list) = TotpTokenList::load_local(username.as_bytes()).await {
 				// Background pull from DHT
 				let dht_info = USER.read().as_ref().map(|u| {
-				(u.dht_key().to_string(), u.keypair.clone())
+				(u.dht_key_arc(), u.keypair.clone())
 			});
 
 			if let Some((dht_key_str, keypair)) = dht_info

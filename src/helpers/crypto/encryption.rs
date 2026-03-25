@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 use tokio::sync::OnceCell;
 use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidComponentGuard, bytes::Bytes};
 
+use crate::veilid::veilid_core::get_veilid_api;
+
 /// Returns the application pepper bytes, or an error if `OO_APP_PEPPER` was not set at build time.
 /// The pepper is expected to be base64-encoded in the environment variable.
 pub fn app_pepper() -> Result<&'static [u8]> {
@@ -30,8 +32,6 @@ pub async fn hash_password_with_pepper(password: &str) -> Result<String> {
         .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
         .await?)
 }
-
-use crate::veilid::veilid_core::get_veilid_api;
 
 /// Lazily initialized compile-time pepper for Veilid's `hash_password`.
 /// The pepper is stored base64-encoded in the environment and decoded at runtime.

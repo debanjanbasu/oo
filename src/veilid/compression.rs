@@ -8,9 +8,10 @@
 use crate::helpers::spawn_blocking;
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use dioxus::logger::tracing::debug;
+use dioxus::logger::tracing::{debug, warn};
 use std::{
     collections::HashMap,
+    mem::size_of,
     sync::{Arc, OnceLock, RwLock},
 };
 use zstd::{
@@ -30,7 +31,7 @@ mod embedded {
 pub const ZSTD_LEVEL: i32 = 22;
 
 /// Number of bytes used for dictionary version header.
-pub const VERSION_HEADER_BYTES: usize = 8;
+pub const VERSION_HEADER_BYTES: usize = size_of::<u64>();
 
 /// Maximum number of dictionary versions to keep in memory.
 const MAX_DICT_VERSIONS: usize = 5;
@@ -295,6 +296,7 @@ fn decompress_with_version_blocking(
     if version != registry.current_version
         && let Some(dict) = registry.get_current_dict(domain)
     {
+        warn!("compression: requested dict version {version} not found, falling back to current");
         let mut decoder = Decompressor::with_dictionary(&dict)?;
         return decoder
             .decompress(data, MAX_DECOMPRESSED_BYTES)
@@ -305,6 +307,7 @@ fn decompress_with_version_blocking(
     drop(registry);
 
     // Last resort: try plain decompression (no dictionary)
+    warn!("compression: all dictionary decompression failed, attempting plain decompression — data may be pre-versioning");
     decompress_plain_blocking(data)
 }
 

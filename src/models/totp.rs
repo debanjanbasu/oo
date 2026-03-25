@@ -101,6 +101,7 @@ impl TotpTokenData {
         digits: u32,
         period: u32,
     ) -> Self {
+        let now = now_epoch_secs();
         Self {
             issuer,
             account_name,
@@ -108,8 +109,8 @@ impl TotpTokenData {
             algorithm: algorithm.into(),
             digits,
             period,
-            created_at: now_epoch_secs(),
-            updated_at: now_epoch_secs(),
+            created_at: now,
+            updated_at: now,
         }
     }
 
@@ -132,6 +133,8 @@ impl TotpTokenData {
         Ok(self.to_totp()?.generate(now_epoch_secs()))
     }
 
+    /// Returns seconds remaining in current TOTP window.
+    /// When exactly on a period boundary, returns `period` (full window remaining).
     pub fn seconds_remaining(&self) -> u64 {
         if self.period == 0 {
             return 0;

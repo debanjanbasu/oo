@@ -7,7 +7,7 @@ use crate::helpers::{
     login_signup::{validate_password, validate_username},
 };
 use anyhow::{Result, bail};
-use std::{str, str::FromStr};
+use std::{str, str::FromStr, sync::Arc};
 use veilid_core::{KeyPair, Nonce, SharedSecret, bytes::Bytes};
 
 use super::User;
@@ -53,7 +53,7 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         username: username.into(),
         keypair_encrypted: keypair_encrypted.into(),
         nonce: nonce.bytes(),
-        dht_key: String::new(),
+        dht_key: Arc::from(""),
         dob: 0,
         pin_hash: String::new(),
         terms_accepted: false,

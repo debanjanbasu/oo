@@ -34,11 +34,7 @@ pub const fn id_to_key(id: u64) -> [u8; 8] {
 }
 
 pub fn key_to_id(key: &[u8]) -> Option<u64> {
-    if key.len() == 8 {
-        Some(u64::from_le_bytes([key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7]]))
-    } else {
-        None
-    }
+    key.try_into().ok().map(u64::from_le_bytes)
 }
 
 // ---------------------------------------------------------------------------
@@ -148,10 +144,9 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     let should_squash = op.op_type != OpType::Chat;
 
     // Replace existing op with same (username, op_type) to avoid redundant syncs (squashing)
-    if should_squash {
+    let old_id_to_delete = if should_squash {
         let mut idx = indexes().write().await;
         if let Some(old_id) = idx.dedup.remove(&dedup_key) {
-            // Find the existing entry by id and remove it
             let old_entry = idx.pending.iter()
                 .find(|(_, _, id)| *id == old_id)
                 .copied();
@@ -160,8 +155,18 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
                 idx.pending.remove(&entry);
             }
             drop(idx);
-            table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(old_id)).await?;
+            Some(old_id)
+        } else {
+            drop(idx);
+            None
         }
+    } else {
+        None
+    };
+
+    // Perform table store I/O outside the lock
+    if let Some(old_id) = old_id_to_delete {
+        table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(old_id)).await?;
     }
 
     let key = id_to_key(op.id);
@@ -169,10 +174,16 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
 
     {
+        // Re-acquire lock and check dedup freshness before inserting
         let mut idx = indexes().write().await;
-        idx.pending.insert((op.scheduled_at, op.sequence_number, op.id));
         if should_squash {
-            idx.dedup.insert(dedup_key, op.id);
+            // Only insert if no one else has already inserted for this dedup key
+            if !idx.dedup.contains_key(&dedup_key) {
+                idx.pending.insert((op.scheduled_at, op.sequence_number, op.id));
+                idx.dedup.insert(dedup_key, op.id);
+            }
+        } else {
+            idx.pending.insert((op.scheduled_at, op.sequence_number, op.id));
         }
     }
 

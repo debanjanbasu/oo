@@ -28,8 +28,8 @@ async fn table_cache() -> &'static RwLock<HashMap<String, TableDB>> {
 }
 
 pub async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
-    let cache = table_cache().await;
-    if let Some(db) = cache.read().await.get(table_name) {
+    let mut cache = table_cache().await.write().await;
+    if let Some(db) = cache.get(table_name) {
         return Ok(db.clone());
     }
     let api = get_veilid_api().await?;
@@ -38,7 +38,8 @@ pub async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> 
         .open(table_name, column_count)
         .await
         .context("failed to open table")?;
-    cache.write().await.insert(table_name.to_string(), db.clone());
+    cache.insert(table_name.to_string(), db.clone());
+    drop(cache);
     Ok(db)
 }
 

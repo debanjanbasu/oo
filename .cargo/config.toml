@@ -21,6 +21,10 @@ rustflags = [
 build-std = ["std", "panic_abort", "core", "alloc"]
 profile-rustflags = true
 
+# VFE requires LTO + nightly; applied only in release via profile-rustflags.
+[profile.release]
+rustflags = ["-Zvirtual-function-elimination"]
+
 # Per-target WASM features.
 # Cannot use +atomics: veilid doesn't support them yet (requires COEP).
 # Cannot use +wide-arithmetic: walrus/wasm-bindgen can't parse the opcodes yet.

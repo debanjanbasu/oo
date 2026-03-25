@@ -132,11 +132,11 @@ impl SampleCollector {
         PENDING_COUNT.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn drain_chat(&self) -> Vec<ChatPattern> {
+    fn snapshot_chat(&self) -> Vec<ChatPattern> {
         self.chat_cache.iter().cloned().collect()
     }
 
-    fn drain_structured(&self) -> Vec<StructuredPattern> {
+    fn snapshot_structured(&self) -> Vec<StructuredPattern> {
         self.structured_cache.iter().cloned().collect()
     }
 
@@ -198,8 +198,8 @@ pub async fn flush() -> Result<()> {
     let (chat, structured) = {
         let mut guard = lock_collector()?;
         if let Some(collector) = guard.as_mut() {
-            let chat = collector.drain_chat();
-            let structured = collector.drain_structured();
+            let chat = collector.snapshot_chat();
+            let structured = collector.snapshot_structured();
             collector.clear();
             (chat, structured)
         } else {

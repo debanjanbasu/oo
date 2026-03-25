@@ -22,11 +22,10 @@ pub fn validate_password(password: &str) -> bool {
     (8..=256).contains(&password.len())
         && password.chars().any(|c| {
             flags |= match c {
-                '0'..='9' => 1,
-                'a'..='z' => 2,
-                'A'..='Z' => 4,
-                c if !c.is_alphanumeric() => 8,
-                _ => 0,
+                c if c.is_numeric() => 1,
+                c if c.is_lowercase() => 2,
+                c if c.is_uppercase() => 4,
+                _ => 8, // Everything else (including non-alphanumeric Unicode) is special
             };
             flags == 0xF
         })

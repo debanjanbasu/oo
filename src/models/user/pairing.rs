@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{store, store_user, session_crypto::set_session_crypto, User};
 use crate::{
     helpers::{
@@ -48,7 +50,7 @@ pub async fn new_device_login(
         username: profile.username.into(),
         keypair_encrypted,
         nonce: nonce.bytes(),
-        dht_key: dht_key.to_string(),
+        dht_key: Arc::from(dht_key.to_string().as_str()),
         dob: profile.dob,
         pin_hash: security.pin_hash,
         terms_accepted: profile.terms_accepted,

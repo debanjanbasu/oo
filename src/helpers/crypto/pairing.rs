@@ -95,7 +95,9 @@ pub async fn generate_pairing_payload(
 
     // Derive encryption key from account password + pairing PIN.
     let pepper = app_pepper()?;
-    let pin_secret = crypto.derive_shared_secret(&pairing_key_material(password, &pin_str), pepper)?;
+    let mut material = pairing_key_material(password, &pin_str);
+    let pin_secret = crypto.derive_shared_secret(&material, pepper)?;
+    material.fill(0);
 
     // Build plaintext with metadata (version + expiry + lengths + fields).
     let expires_at = now_epoch_secs().saturating_add(PAIRING_TTL_SECS);
@@ -138,12 +140,15 @@ pub async fn decrypt_pairing_payload(
     crypto_system!(crypto);
 
     let pepper = app_pepper()?;
-    let pin_secret = crypto.derive_shared_secret(&pairing_key_material(password, pin), pepper)?;
-    let plaintext = crypto
+    let mut material = pairing_key_material(password, pin);
+    let pin_secret = crypto.derive_shared_secret(&material, pepper)?;
+    material.fill(0);
+    let mut plaintext = crypto
         .decrypt_aead(&data[nonce_len..], &nonce, &pin_secret, None)
         .map_err(|_| anyhow::anyhow!("incorrect pairing PIN or account password"))?;
 
     let (dht_key, keypair, expires_at) = decode_plaintext(&plaintext)?;
+    plaintext.fill(0);
     if now_epoch_secs() > expires_at {
         bail!("pairing code expired");
     }

@@ -195,7 +195,7 @@ where
     let mut changed = false;
     for remote_item in remote {
         if let Some(&idx) = key_to_idx.get(&key(remote_item)) {
-            if timestamp(remote_item) >= timestamp(&local[idx]) {
+            if timestamp(remote_item) > timestamp(&local[idx]) {
                 local[idx] = remote_item.clone();
                 changed = true;
             }

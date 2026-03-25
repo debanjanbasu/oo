@@ -82,9 +82,11 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
     aggregated_chat.last_updated = now_epoch_millis();
     aggregated_structured.last_updated = now_epoch_millis();
 
-    // Serialize and persist
-    let chat_bytes = serialize_patterns(&aggregated_chat)?;
-    let struct_bytes = serialize_patterns(&aggregated_structured)?;
+    // Serialize and persist — pass existing doc bytes for CRDT merge
+    let existing_chat = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT).await?.unwrap_or_default();
+    let existing_struct = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED).await?.unwrap_or_default();
+    let chat_bytes = serialize_patterns(&aggregated_chat, if existing_chat.is_empty() { None } else { Some(&existing_chat) })?;
+    let struct_bytes = serialize_patterns(&aggregated_structured, if existing_struct.is_empty() { None } else { Some(&existing_struct) })?;
 
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT, &chat_bytes).await?;
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED, &struct_bytes).await?;
@@ -124,9 +126,9 @@ pub async fn reset_after_training() -> Result<()> {
     let bytes = serialize_metadata(&metadata);
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_METADATA, KEY_METADATA, &bytes).await?;
 
-    // Clear patterns
+    // Clear patterns — start fresh doc
     let empty = AggregatedPatterns::default();
-    let empty_bytes = serialize_patterns(&empty)?;
+    let empty_bytes = serialize_patterns(&empty, None)?;
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT, &empty_bytes).await?;
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED, &empty_bytes).await?;
 
@@ -166,9 +168,9 @@ fn merge_structured_pattern(aggregated: &mut AggregatedPatterns, pattern: &Struc
 
 // ── Serialization ────────────────────────────────────────────────────────────
 
-/// Serialize patterns to bytes.
-fn serialize_patterns(patterns: &AggregatedPatterns) -> Result<Vec<u8>> {
-    reconcile_to_automerge(None, patterns)
+/// Serialize patterns to bytes, merging with existing doc if available.
+fn serialize_patterns(patterns: &AggregatedPatterns, existing: Option<&[u8]>) -> Result<Vec<u8>> {
+    reconcile_to_automerge(existing, patterns)
 }
 
 /// Deserialize patterns from bytes.

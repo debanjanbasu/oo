@@ -157,12 +157,12 @@ pub fn Pairing() -> Element {
         });
     });
 
-    let is_logged_in = USER.read().is_some();
+    let is_logged_in = use_memo(move || USER.read().is_some());
 
     rsx! {
         CenteredPage {
             fieldset { class: "fieldset w-full max-w-md gap-2 text-xs",
-                if is_logged_in {
+                if is_logged_in() {
                     if let Some(sd) = share_data.read().clone() {
                         div {
                             key: "{generation}",
@@ -325,7 +325,7 @@ pub fn Pairing() -> Element {
                         div { class: "text-center text-error", "{err}" }
                     }
                 }
-                if is_logged_in {
+                if is_logged_in() {
                     OrDividerLink { href: "/account", label: "Back to account" }
                 } else {
                     OrDividerLink { href: "/login", label: "Back to login" }

@@ -46,10 +46,19 @@ read_only: false
 - **Schema versioning**: All serialized data includes a 4-byte version header; migrations run automatically via `helpers/migration.rs`
 
 ## Clone Avoidance
-- `User.username` is `Arc<str>` — cheap clones (atomic increment)
-- Use `username()` for `&str`, `username_arc()` for `Arc<str>`
+- `User.username` and `User.dht_key` are `Arc<str>` — cheap clones (atomic increment)
+- Use `username()` / `dht_key()` for `&str`, `username_arc()` / `dht_key_arc()` for `Arc<str>`
 - Prefer references over clones unless ownership transfer required
 - `bytes::Bytes` required by Veilid API — cannot be removed
+
+## DHT Store Variants
+- `store_encrypted` / `load_opt` — standard path: dict-compress + encrypt
+- `store_encrypted_no_dict` / `load_opt_no_dict` — encrypt only (for dictionary blobs that must not be dict-compressed)
+
+## Build Config
+- `overflow-checks = true` in release profile (Cargo.toml)
+- Rustflags in `.cargo/config.toml` (VFE linker flags)
+- `wasm-opt` uses specific features instead of `--all-features`
 
 ## Removed Dependencies (~180KB WASM savings)
 - `rand` — replaced with Veilid's `random_bytes()`

@@ -98,9 +98,8 @@ fn download_blob(blob: &Blob, filename: &str, window: &web_sys::Window) {
         let _ = anchor.set_attribute("href", &url);
         let _ = anchor.set_attribute("download", filename);
         anchor.click();
-        let url_clone = url.clone();
         let closure = wasm_bindgen::closure::Closure::once(move || {
-            let _ = Url::revoke_object_url(&url_clone);
+            let _ = Url::revoke_object_url(&url);
         });
         let _ = web_sys::window()
             .expect_throw("no global window")

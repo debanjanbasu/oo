@@ -81,15 +81,19 @@ pub async fn create_conversation_record(
 pub async fn write_remote_pointer(
     conversation_key: RecordKey,
     remote_identity_key: String,
+    keypair: Option<KeyPair>,
     secret: &SharedSecret,
 ) -> Result<()> {
-    dht_store::store(
-        &conversation_key,
-        SUBKEY_REMOTE_POINTER,
-        remote_identity_key.as_bytes(),
-        secret,
-        CompressionDomain::Chat,
-    )
+    sync_manager::with_record(conversation_key, keypair, |key| async move {
+        dht_store::store(
+            &key,
+            SUBKEY_REMOTE_POINTER,
+            remote_identity_key.as_bytes(),
+            secret,
+            CompressionDomain::Chat,
+        )
+        .await
+    })
     .await
 }
 

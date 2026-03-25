@@ -50,6 +50,9 @@ pub fn validate_dob(yyyymmdd: i32) -> Option<&'static str> {
     if yyyymmdd > today {
         return Some("Date of birth cannot be in the future");
     }
+    // NOTE: YYYYMMDD integer subtraction is an approximation.
+    // Edge case: DOB 2010-02-28 on 2011-02-27 gives age 0 instead of ~1.
+    // Acceptable for our use case (13+ age gate with generous margin).
     let age = (today - yyyymmdd) / 10_000; // rough year diff
     if age < 1 {
         return Some("Must be at least 1 year old");

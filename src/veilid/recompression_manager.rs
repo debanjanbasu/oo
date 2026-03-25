@@ -116,17 +116,17 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
 
 /// Recompress data in `TableStore` tables. Returns the number of items migrated.
 async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
-    let tables_to_migrate: [(&str, u32); 4] = [
-        (training_queue::SAMPLES_TABLE, training_queue::SAMPLES_TABLE_COLS),
-        (USER_TABLE, USER_TABLE_COLS),
-        (ChatMessageList::TABLE, ChatMessageList::TABLE_COLS),
-        (pending_ops::PENDING_OPS_TABLE, pending_ops::PENDING_OPS_COLS),
+    let tables_to_migrate: [(&str, u32, CompressionDomain); 4] = [
+        (training_queue::SAMPLES_TABLE, training_queue::SAMPLES_TABLE_COLS, CompressionDomain::Structured),
+        (USER_TABLE, USER_TABLE_COLS, CompressionDomain::Structured),
+        (ChatMessageList::TABLE, ChatMessageList::TABLE_COLS, CompressionDomain::Chat),
+        (pending_ops::PENDING_OPS_TABLE, pending_ops::PENDING_OPS_COLS, CompressionDomain::Structured),
     ];
 
     let mut total_migrated = 0u64;
 
-    for (table_name, col_count) in &tables_to_migrate {
-        let migrated = migrate_table(table_name, *col_count, current_version).await?;
+    for (table_name, col_count, domain) in &tables_to_migrate {
+        let migrated = migrate_table(table_name, *col_count, current_version, *domain).await?;
         total_migrated += migrated;
     }
 
@@ -148,6 +148,7 @@ async fn migrate_table(
     table_name: &str,
     column_count: u32,
     current_version: u64,
+    domain: CompressionDomain,
 ) -> anyhow::Result<u64> {
     let db = table_store::open_raw(table_name, column_count).await?;
     let mut migrated = 0u64;
@@ -174,7 +175,7 @@ async fn migrate_table(
             let version = u64::from_le_bytes(bytes);
 
             if version < current_version
-            && let Some(recompressed) = maybe_recompress_raw(&raw, CompressionDomain::Structured).await?
+            && let Some(recompressed) = maybe_recompress_raw(&raw, domain).await?
             {
                 db.store(col, &key, &recompressed).await?;
                 migrated += 1;

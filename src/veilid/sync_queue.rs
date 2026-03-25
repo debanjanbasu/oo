@@ -16,11 +16,13 @@ use std::{
 use anyhow::{anyhow, Context};
 use dioxus::logger::tracing::{debug, warn};
 use tokio::sync::{Notify, OnceCell};
-use veilid_core::{BareSharedSecret, RecordKey, SharedSecret, VALID_CRYPTO_KINDS};
+use veilid_core::{BareSharedSecret, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS};
 
 use crate::{
     helpers::{
+        async_utils::{now_epoch_millis, sleep_ms},
         automerge::from_automerge,
+        encryption::crypto_system,
         spawn,
         sync::store_trait::DhtSyncableChild,
         sync_status::{refresh_sync_status, set_sync_in_progress},
@@ -62,9 +64,16 @@ impl SyncQueue {
 
         let ops = pending_ops::list_pending().await.unwrap_or_default();
         for mut op in ops {
-            let now = crate::helpers::async_utils::now_epoch_millis();
+            let now = now_epoch_millis();
             if op.scheduled_at > now {
-                // All remaining ops are also in the future (sorted by scheduled_at)
+                // All remaining ops are also in the future (sorted by scheduled_at).
+                // Schedule a wake for the earliest future op so it isn't forgotten.
+                let delay = op.scheduled_at.saturating_sub(now);
+                let notifier = self.notify.clone();
+                spawn(async move {
+                    sleep_ms(delay).await;
+                    notifier.notify_one();
+                });
                 break;
             }
 
@@ -79,7 +88,7 @@ impl SyncQueue {
                 op.attempts += 1;
                 op.last_error = e.to_string();
 
-                let now = crate::helpers::async_utils::now_epoch_millis();
+                let now = now_epoch_millis();
                 if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
                     let _ = pending_ops::move_to_dead_letter(op).await;
                 } else {
@@ -197,13 +206,24 @@ async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
     }
 
     /// Re-encrypts all AEAD-encrypted subkeys with the new password-derived secret.
-    /// The payload contains the old secret bytes so we can read existing subkeys.
+    /// The payload contains the old secret encrypted with the new secret (nonce + ciphertext)
+    /// to avoid storing key material in plaintext in the persistent queue.
     async fn reencrypt_subkeys(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        if op.payload.len() != 32 {
-            return Err(anyhow!("Invalid old secret payload length"));
+        let nonce_len = Nonce::default().bytes().len();
+        if op.payload.len() <= nonce_len {
+            return Err(anyhow!("Invalid encrypted old secret payload length"));
         }
-        let old_secret = SharedSecret::new(VALID_CRYPTO_KINDS[0], BareSharedSecret::new(&op.payload));
         let ctx = DhtContext::for_user(&op.username).await?;
+        // Decrypt the old secret: payload = nonce || encrypt_aead(old_secret_bytes)
+        let nonce = Nonce::new(&op.payload[..nonce_len]);
+        crypto_system!(crypto);
+        let old_secret_bytes = crypto
+            .decrypt_aead(&op.payload[nonce_len..], &nonce, &ctx.secret, None)
+            .map_err(|e| anyhow!("Failed to decrypt old secret from payload: {e}"))?;
+        if old_secret_bytes.len() != 32 {
+            return Err(anyhow!("Decrypted old secret has invalid length"));
+        }
+        let old_secret = SharedSecret::new(VALID_CRYPTO_KINDS[0], BareSharedSecret::new(&old_secret_bytes));
         dht_sync::reencrypt_subkeys(&ctx.key, &old_secret, &ctx.secret, &ctx.user).await
     }
 

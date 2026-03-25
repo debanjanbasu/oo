@@ -188,10 +188,10 @@ pub fn NavLayout() -> Element {
             return;
         }
         let last = LAST_ACTIVE_ROUTE.read().clone();
+        restored.set(true); // Always mark as restored, even if route doesn't match
         if last.is_empty() || last == "/" {
             return;
         }
-        restored.set(true);
         let route = match last.as_str() {
             "/totp" => Route::Totp,
             "/chat" => Route::Chat,
@@ -212,13 +212,18 @@ pub fn NavLayout() -> Element {
 
     // Persist last active route whenever navigation changes (debounced).
     let current_route: Route = use_route();
+    let mut persist_gen = use_signal(|| 0u64);
     use_effect(move || {
         let path = current_route.to_string();
         if *LAST_ACTIVE_ROUTE.peek() != path {
             *LAST_ACTIVE_ROUTE.write() = path;
+            persist_gen += 1;
+            let generation = *persist_gen.peek();
             spawn(async move {
                 async_utils::sleep_ms(300).await;
-                persist_nav_order();
+                if *persist_gen.peek() == generation {
+                    persist_nav_order();
+                }
             });
         }
     });

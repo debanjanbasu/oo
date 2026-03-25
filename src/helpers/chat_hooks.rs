@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 
 use dioxus::prelude::*;
 use veilid_core::RecordKey;
@@ -27,7 +27,7 @@ pub struct ChatStore {
 /// Loads messages from local + DHT, merges, and optionally marks as read.
 async fn fetch_and_merge(
     ck: &str,
-    identity: Option<&(String, Option<veilid_core::KeyPair>, String)>,
+    identity: Option<&(String, Option<veilid_core::KeyPair>, Arc<str>)>,
     mark_read: bool,
 ) -> Vec<ChatMessage> {
     let Ok(mut msg_list) = ChatMessageList::load_local(ck.as_bytes()).await else {
@@ -61,7 +61,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
 
     let identity_memo = use_memo(move || {
         USER.read().as_ref().map(|u| {
-            (u.username().to_string(), u.keypair.clone(), u.dht_key().to_string())
+            (u.username().to_string(), u.keypair.clone(), u.dht_key_arc())
         })
     });
 

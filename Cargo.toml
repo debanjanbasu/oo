@@ -128,5 +128,4 @@ codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
 incremental = false
-overflow-checks = false
-rustflags = ["-Zvirtual-function-elimination"]
+overflow-checks = true

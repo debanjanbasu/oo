@@ -139,3 +139,42 @@ pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: &[u8]) -> Res
         .context("failed to write unencrypted DHT subkey")?;
     Ok(())
 }
+
+/// Writes `data` to the given subkey after encrypting with AEAD but **without**
+/// dictionary compression. Used for dictionary blobs that must not be
+/// dictionary-compressed (to avoid circular dependency).
+pub async fn store_encrypted_no_dict(
+    key: &RecordKey,
+    subkey: u32,
+    data: &[u8],
+    secret: &SharedSecret,
+) -> Result<()> {
+    let compressed = compression::compress(data.to_vec(), None).await?;
+    let encrypted = encrypt(&compressed, secret).await?;
+    let rc = routing_context().await?;
+    rc.set_dht_value(key.clone(), subkey, encrypted, None)
+        .await
+        .context("failed to write DHT subkey (no dict)")?;
+    Ok(())
+}
+
+/// Reads a subkey value, decrypts, and decompresses it **without** dictionary
+/// decompression. Used for dictionary blobs stored via [`store_encrypted_no_dict`].
+pub async fn load_opt_no_dict(
+    key: &RecordKey,
+    subkey: u32,
+    secret: &SharedSecret,
+    force_refresh: bool,
+) -> Result<Option<Vec<u8>>> {
+    let rc = routing_context().await?;
+    let Some(value) = rc
+        .get_dht_value(key.clone(), subkey, force_refresh)
+        .await
+        .context("failed to read DHT subkey")?
+    else {
+        return Ok(None);
+    };
+    let decrypted = decrypt(value.data(), secret).await?;
+    let decompressed = compression::decompress(decrypted, None).await?;
+    Ok(Some(decompressed.to_vec()))
+}

@@ -8,7 +8,7 @@ use crate::{
     helpers::{
         chat::add_contact_from_input,
         qr::{render_png, render_svg},
-        qr_scanner, share, spawn,
+        qr_scanner, share, spawn, spawn_blocking,
     },
     USER,
 };
@@ -21,18 +21,24 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
     let can_scan = qr_scanner::can_scan();
 
     // Generate shareable QR from current user identity
-    let share_data = use_memo(move || {
+    let share_data = use_resource(move || async move {
         let user_guard = USER.read();
         let user = user_guard.as_ref()?;
-        let dht_key = user.dht_key().to_string();
+        let dht_key = user.dht_key_arc();
         let username = user.username().to_string();
+        drop(user_guard);
         if dht_key.is_empty() {
             return None;
         }
         let payload = format!("{username}|{dht_key}");
-        let svg = render_svg(&payload).ok()?;
-        let png = Bytes::from(render_png(&payload, 8).ok()?);
         let link = format!("oo://chat?dht={dht_key}&user={username}");
+        let (svg, png) = spawn_blocking(move || {
+            let svg = render_svg(&payload).ok()?;
+            let png = Bytes::from(render_png(&payload, 8).ok()?);
+            Some((svg, png))
+        })
+        .await
+        .ok()??;
         Some((svg, png, link, username))
     });
 
@@ -53,7 +59,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                     }
 
             // Share your QR
-            if let Some((svg, png, link, username)) = share_data.read().clone() {
+            if let Some(Some((svg, png, link, username))) = share_data.read().clone() {
                 div { class: "mb-6",
                     h3 { class: "text-sm font-semibold mb-2", "Your Contact QR" }
                     p { class: "text-base-content/50 mb-3",

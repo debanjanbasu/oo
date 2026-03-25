@@ -185,11 +185,11 @@ fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.messages.len() as u32;
-        let mut tokens = root.messages().init(len);
+        let mut messages = root.messages().init(len);
         for (i, msg) in list.messages.iter().enumerate() {
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
-            let mut entry = tokens.at(idx).get();
+            let mut entry = messages.at(idx).get();
             entry.id().set_str(&msg.id);
             entry.sender_username().set_str(&msg.sender_username);
             entry.content().set_str(&msg.content);

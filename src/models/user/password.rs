@@ -83,9 +83,23 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
             // Try immediate re-encryption; fall back to queue on failure
             if let Err(e) = dht_sync::reencrypt_subkeys(&dht_key, &old_secret, &new_secret, &user).await {
                 warn!("Immediate re-encryption failed, queueing: {e}");
+                // Encrypt the old secret with the new secret before persisting
+                // to avoid storing key material in plaintext in the queue.
+                let nonce = crypto.random_nonce().await;
+                let encrypted_old_secret = crypto
+                    .encrypt_aead(
+                        Bytes::from(old_secret.value().bytes().to_vec()),
+                        &nonce,
+                        &new_secret,
+                        None,
+                    )
+                    .await?;
+                let mut payload = Vec::with_capacity(nonce.bytes().len() + encrypted_old_secret.len());
+                payload.extend_from_slice(&nonce.bytes());
+                payload.extend(encrypted_old_secret);
                 let seq2 = pending_ops::next_sequence_number().await?;
                 pending_ops::enqueue(PendingOperation::new(
-                    username, OpType::ReencryptSubkeys, old_secret.value().bytes().to_vec(), seq2,
+                    username, OpType::ReencryptSubkeys, payload, seq2,
                 )).await?;
             }
         }

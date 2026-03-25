@@ -13,14 +13,15 @@ pub fn use_countdown(initial_secs: u64) -> Signal<u64> {
     let mut remaining = use_signal(|| initial_secs);
     use_future(move || async move {
         loop {
-            sleep_ms(1000).await;
-            let secs = remaining.read();
-            if *secs > 0 {
-                let new_secs = secs.saturating_sub(1);
-                drop(secs);
-                remaining.set(new_secs);
+            let val = *remaining.read();
+            if val > 0 {
+                sleep_ms(1000).await;
+                let current = *remaining.read();
+                if current > 0 {
+                    remaining.set(current - 1);
+                }
             } else {
-                drop(secs);
+                sleep_ms(100).await; // Idle poll — lightweight
             }
         }
     });

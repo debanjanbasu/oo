@@ -50,8 +50,8 @@ Each user identity is stored in a DFLT(16) record with the following subkeys:
 * **Subkey 3**: Encrypted keypair blob (already password-encrypted, stored compressed)
 * **Subkey 4**: Feature Registry (TOTP, Chat, future features) - automerge CRDT map
 * **Subkey 5**: Dictionary metadata (automerge CRDT with `dict_version`)
-* **Subkey 6**: Chat dictionary blob (compressed zstd)
-* **Subkey 7**: Structured dictionary blob (compressed zstd)
+* **Subkey 6**: Chat dictionary blob (encrypt-only, no dict-compression)
+* **Subkey 7**: Structured dictionary blob (encrypt-only, no dict-compression)
 * **Subkeys 8–15**: Reserved for future use
 
 ### Feature Resolution
@@ -64,7 +64,7 @@ All data is automatically compressed with zstd at level 22 before encryption and
 * `veilid/veilid_core.rs` - Veilid initialization and lifecycle management
 * `veilid/config.rs` - Platform-specific Veilid data directory
 * `veilid/startup.rs` - Pre-network initialization (compression + samples)
-* `veilid/dht_store.rs` - Generic DHT CRUD (compress + encrypt internally)
+* `veilid/dht_store.rs` - Generic DHT CRUD (compress + encrypt internally; encrypt-only variants for dictionary blobs)
 * `veilid/dht_sync.rs` - Identity-specific layer with automerge
 * `veilid/dht_watcher.rs` - DHT ValueChange watcher for remote updates
 * `veilid/table_store.rs` - Local key-value storage with compression and handle caching
@@ -207,7 +207,7 @@ src/
 │   ├── veilid_core.rs         # Initialization and lifecycle
 │   ├── compression.rs         # Versioned zstd compression with trained dictionaries
 │   ├── config.rs              # Platform-specific Veilid data directory
-│   ├── dht_store.rs           # Generic DHT CRUD
+│   ├── dht_store.rs           # Generic DHT CRUD (compress + encrypt internally; encrypt-only variants for dictionary blobs)
 │   ├── dht_sync.rs            # Identity-specific DHT sync with automerge
 │   ├── dht_watcher.rs         # DHT ValueChange watcher
 │   ├── dht_context.rs         # DHT operation context
@@ -365,10 +365,10 @@ fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
     unpack::<user_capnp::User, _>(bytes, |root| {
         let key_pair = root.key_pair().get();
         Ok(Self {
-            username: root.username().get().as_str()?.to_string(),
+            username: Arc::from(root.username().get().as_str()?),
             keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
             nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
-            dht_key: root.dht_key().get().as_str()?.to_string(),
+            dht_key: Arc::from(root.dht_key().get().as_str()?),
             dob: root.dob(),
             pin_hash: root.pin_hash().get().as_str()?.to_string(),
             terms_accepted: root.terms_accepted(),
@@ -566,7 +566,7 @@ rsx! {
 # DHT Sync & Device Pairing
 
 * Identity stored as a DFLT(16) DHT record: subkeys 0–2 and 4 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (already password-encrypted, stored compressed).
-* `dht_store.rs` — generic DHT CRUD (compress + encrypt internally). `dht_sync.rs` — identity-specific layer with automerge.
+* `dht_store.rs` — generic DHT CRUD (compress + encrypt internally; encrypt-only variants for dictionary blobs). `dht_sync.rs` — identity-specific layer with automerge.
 * `sync.rs` models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging.
 * Background sync fires after local mutations (`update_onboarding`, `update_security`, `update_dob`).
 * Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
