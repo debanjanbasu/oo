@@ -181,15 +181,19 @@ pub fn NavLayout() -> Element {
     let nav = use_navigator();
 
     // One-time route restoration: navigate to the last active route from the
-    // previous session. The flag prevents re-triggering on subsequent renders.
+    // previous session. Uses peek() to avoid subscribing to LAST_ACTIVE_ROUTE
+    // (prevents reactive re-runs on every route change).
     let mut restored = use_signal(|| false);
     use_effect(move || {
         if restored() {
             return;
         }
-        let last = LAST_ACTIVE_ROUTE.read().clone();
-        restored.set(true); // Always mark as restored, even if route doesn't match
-        if last.is_empty() || last == "/" {
+        let last = LAST_ACTIVE_ROUTE.peek().clone();
+        if last.is_empty() {
+            return; // Not hydrated yet — check again below after hydration
+        }
+        restored.set(true);
+        if last == "/" {
             return;
         }
         let route = match last.as_str() {
@@ -210,22 +214,53 @@ pub fn NavLayout() -> Element {
         nav.replace(route);
     });
 
-    // Persist last active route whenever navigation changes (debounced).
+    // Second-chance: after hydration completes, LAST_ACTIVE_ROUTE will be set.
+    // Re-check once by subscribing to USER (already subscribed for hydration).
+    use_effect(move || {
+        if restored() {
+            return;
+        }
+        if USER.read().is_none() {
+            return;
+        }
+        // User is hydrated — trigger the restoration effect by forcing a re-run.
+        // Toggle restored twice to force the first effect to re-check.
+        // Actually, just do the navigation here directly.
+        let last = LAST_ACTIVE_ROUTE.peek().clone();
+        if last.is_empty() || last == "/" {
+            restored.set(true);
+            return;
+        }
+        restored.set(true);
+        let route = match last.as_str() {
+            "/totp" => Route::Totp,
+            "/chat" => Route::Chat,
+            "/ai" => Route::Ai,
+            "/calendar" => Route::Calendar,
+            "/calls" => Route::Calls,
+            "/account" | "/account/" => Route::Account,
+            "/account/profile" => Route::Profile,
+            "/account/security" => Route::Security,
+            "/account/pair" => Route::Pairing,
+            other if other.starts_with("/chat/") => Route::ChatConversation {
+                conversation_key: other.trim_start_matches("/chat/").to_string(),
+            },
+            _ => return,
+        };
+        nav.replace(route);
+    });
+
+    // Persist last active route whenever navigation changes.
     let current_route: Route = use_route();
-    let mut persist_gen = use_signal(|| 0u64);
+    let mut last_persisted = use_signal(String::new);
     use_effect(move || {
         let path = current_route.to_string();
-        if *LAST_ACTIVE_ROUTE.peek() != path {
-            *LAST_ACTIVE_ROUTE.write() = path;
-            persist_gen += 1;
-            let generation = *persist_gen.peek();
-            spawn(async move {
-                async_utils::sleep_ms(300).await;
-                if *persist_gen.peek() == generation {
-                    persist_nav_order();
-                }
-            });
+        if *last_persisted.peek() == path {
+            return;
         }
+        last_persisted.set(path.clone());
+        *LAST_ACTIVE_ROUTE.write() = path;
+        persist_nav_order();
     });
 
     let nav_bar_items = &*NAV_BAR_ITEMS.read();

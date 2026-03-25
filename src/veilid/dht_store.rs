@@ -69,6 +69,17 @@ pub async fn create_record(schema: DHTSchema) -> Result<(RecordKey, KeyPair)> {
     Ok((key, owner))
 }
 
+/// Creates a new DHT record with a specific owner keypair.
+/// The record is owned by `keypair`, so all writes with this keypair are authorized.
+pub async fn create_record_with_keypair(schema: DHTSchema, keypair: KeyPair) -> Result<RecordKey> {
+    let rc = routing_context().await?;
+    let descriptor = rc
+        .create_dht_record(VALID_CRYPTO_KINDS[0], schema, Some(keypair))
+        .await
+        .context("failed to create DHT record")?;
+    Ok(descriptor.key())
+}
+
 /// Opens an existing DHT record for reading (or writing if `writer` is provided).
 pub async fn open_record(
     key: RecordKey,

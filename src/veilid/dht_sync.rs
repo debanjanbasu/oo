@@ -150,7 +150,9 @@ pub async fn create_identity_record(
     app_state: &AppState,
     password_secret: &SharedSecret,
 ) -> Result<RecordKey> {
-    let (key, _owner) = dht_store::create_record(DHTSchema::dflt(16)?).await?;
+    let keypair = user.keypair.as_ref()
+        .context("No keypair available for identity creation")?;
+    let key = dht_store::create_record_with_keypair(DHTSchema::dflt(16)?, keypair.clone()).await?;
 
     let profile = SyncProfile::from(user);
     let security = SyncSecurity::from(user);
