@@ -6,7 +6,8 @@ use std::{
 };
 use veilid_core::{KeyPair, SharedSecret};
 
-/// Zeroizes the memory backing a value by writing zeros to all its bytes.
+/// Zeroizes the memory backing a value by writing zeros to every byte
+/// using volatile writes that cannot be optimized away by the compiler.
 ///
 /// # Safety
 /// Overwrites the value's memory with zeros before deallocation.
@@ -15,9 +16,13 @@ use veilid_core::{KeyPair, SharedSecret};
 #[allow(clippy::missing_const_for_fn)]
 unsafe fn zeroize_value<T>(val: &mut T) {
     let ptr: *mut u8 = std::ptr::from_mut(val).cast();
+    let len = size_of::<T>();
     // SAFETY: caller guarantees val is valid and not aliased.
+    // Volatile writes prevent dead-store elimination.
     unsafe {
-        std::ptr::write_bytes(ptr, 0, size_of::<T>());
+        for i in 0..len {
+            std::ptr::write_volatile(ptr.add(i), 0u8);
+        }
     }
 }
 

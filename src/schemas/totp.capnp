@@ -8,6 +8,7 @@ struct TotpToken {
   digits @4 :UInt32;
   period @5 :UInt32;
   createdAt @6 :UInt64;
+  updatedAt @7 :UInt64;
 }
 
 struct TotpTokenList {

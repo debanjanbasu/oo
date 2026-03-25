@@ -127,13 +127,13 @@ impl SyncPointers {
     }
 
     /// Set the DHT record key for a feature, keeping legacy fields in sync.
-    pub fn set_feature_record(&mut self, id: FeatureId, record_key: &str) {
+    pub fn set_feature_record(&mut self, id: FeatureId, record_key: &str, subkey_count: u16) {
         self.features
             .insert(id.as_str().to_string(), record_key.to_string());
         // Keep legacy fields in sync to avoid divergence after CRDT merge
         self.set_pointer_for(id, ChildPointer {
             key: record_key.to_string(),
-            subkey_count: 1,
+            subkey_count,
         });
     }
 

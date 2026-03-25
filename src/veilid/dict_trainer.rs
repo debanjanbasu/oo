@@ -221,7 +221,9 @@ fn compare_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<f
         count += n;
     }
 
-    Ok(if count > 0 { total / count as f64 } else { 0.0 })
+    // When no existing dictionaries exist (count == 0), treat new dicts as
+    // a significant improvement so the first training is not skipped.
+    Ok(if count > 0 { total / count as f64 } else { MIN_IMPROVEMENT_PERCENT + 1.0 })
 }
 
 /// Measure compression improvement for a set of test data.

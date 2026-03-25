@@ -93,10 +93,11 @@ pub async fn write_remote_pointer(
 /// Helper for CRDT reconciliation of conversation metadata.
 async fn update_conversation_meta(
     key: RecordKey,
+    keypair: Option<KeyPair>,
     secret: &SharedSecret,
     transform: impl FnOnce(&mut ConversationMeta),
 ) -> Result<()> {
-    sync_manager::with_record(key.clone(), None, |key| async move {
+    sync_manager::with_record(key.clone(), keypair, |key| async move {
         let existing = dht_store::load_opt(
             &key, SUBKEY_CONVERSATION_META, secret, false, CompressionDomain::Chat,
         ).await?;
@@ -113,24 +114,27 @@ async fn update_conversation_meta(
 
 pub async fn set_typing_indicator(
     conversation_key: RecordKey,
+    keypair: Option<KeyPair>,
     secret: &SharedSecret,
 ) -> Result<()> {
-    update_conversation_meta(conversation_key, secret, ConversationMeta::set_typing).await
+    update_conversation_meta(conversation_key, keypair, secret, ConversationMeta::set_typing).await
 }
 
 pub async fn clear_typing_indicator(
     conversation_key: RecordKey,
+    keypair: Option<KeyPair>,
     secret: &SharedSecret,
 ) -> Result<()> {
-    update_conversation_meta(conversation_key, secret, ConversationMeta::clear_typing).await
+    update_conversation_meta(conversation_key, keypair, secret, ConversationMeta::clear_typing).await
 }
 
 pub async fn mark_messages_read(
     conversation_key: RecordKey,
+    keypair: Option<KeyPair>,
     secret: &SharedSecret,
     timestamp: u64,
 ) -> Result<()> {
-    update_conversation_meta(conversation_key, secret, |meta| meta.mark_read(timestamp)).await
+    update_conversation_meta(conversation_key, keypair, secret, |meta| meta.mark_read(timestamp)).await
 }
 
 /// Creates the initial DFLT(16) identity record for a new user.
@@ -155,14 +159,14 @@ pub async fn create_identity_record(
     let mut pointers = SyncPointers {
         totp: Some(ChildPointer {
             key: totp_key.to_string(),
-            subkey_count: 1,
+            subkey_count: TotpTokenList::CHILD_SUBKEYS,
         }),
         contacts: None,
         conversations: None,
         dict_version: 1,
         features: HashMap::new(),
     };
-    pointers.set_feature_record(TotpTokenList::FEATURE_ID, &totp_key.to_string());
+    pointers.set_feature_record(TotpTokenList::FEATURE_ID, &totp_key.to_string(), TotpTokenList::CHILD_SUBKEYS);
 
     tokio::try_join!(
         write_initial(&key, SUBKEY_PROFILE, &profile, password_secret, CompressionDomain::Structured),
@@ -221,7 +225,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     if migrated {
         // Update local cache if we modified pointers
         let mut updated = pointers;
-        updated.set_feature_record(T::FEATURE_ID, &new_cp.key);
+        updated.set_feature_record(T::FEATURE_ID, &new_cp.key, T::CHILD_SUBKEYS);
         T::set_child_pointer(&mut updated, new_cp);
         
         updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
@@ -288,36 +292,48 @@ pub async fn sync_from_dht(
     .await
 }
 
-/// Syncs a DHT subkey derived from the user to DHT with proper record management.
-async fn sync_user_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
-    dht_key: RecordKey,
-    user: &User,
-    password_secret: &SharedSecret,
-) -> Result<()> {
-    let keypair = user.keypair.clone();
-    let data = T::from(user);
-    sync_manager::with_record(dht_key, keypair, |key| async move {
-        data.write_to(key, None, password_secret).await
-    })
-    .await
-}
-
 /// Syncs only the profile subkey to DHT with proper record management.
+///
+/// Inlines load+reconcile+store to avoid nested `with_record` (since
+/// `DhtSubkey::write_to` calls `with_record` internally).
 pub async fn sync_profile(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    sync_user_subkey::<SyncProfile>(dht_key, user, password_secret).await
+    let keypair = user.keypair.clone();
+    let profile = SyncProfile::from(user);
+    let secret = password_secret.clone();
+    sync_manager::with_record(dht_key, keypair, |key| async move {
+        let existing = dht_store::load_opt(
+            &key, SyncProfile::SUBKEY, &secret, true, SyncProfile::DOMAIN,
+        ).await.ok().flatten();
+        let bytes = reconcile_to_automerge(existing.as_deref(), &profile)?;
+        dht_store::store(&key, SyncProfile::SUBKEY, &bytes, &secret, SyncProfile::DOMAIN).await
+    })
+    .await
 }
 
 /// Syncs only the security subkey to DHT with proper record management.
+///
+/// Inlines load+reconcile+store to avoid nested `with_record` (since
+/// `DhtSubkey::write_to` calls `with_record` internally).
 pub async fn sync_security(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    sync_user_subkey::<SyncSecurity>(dht_key, user, password_secret).await
+    let keypair = user.keypair.clone();
+    let security = SyncSecurity::from(user);
+    let secret = password_secret.clone();
+    sync_manager::with_record(dht_key, keypair, |key| async move {
+        let existing = dht_store::load_opt(
+            &key, SyncSecurity::SUBKEY, &secret, true, SyncSecurity::DOMAIN,
+        ).await.ok().flatten();
+        let bytes = reconcile_to_automerge(existing.as_deref(), &security)?;
+        dht_store::store(&key, SyncSecurity::SUBKEY, &bytes, &secret, SyncSecurity::DOMAIN).await
+    })
+    .await
 }
 
 /// Derives a `SharedSecret` from a password hash for DHT encryption.
@@ -347,25 +363,28 @@ pub async fn reencrypt_subkeys(
     new_secret: &SharedSecret,
     user: &User,
 ) -> Result<()> {
-    let encrypted_subkeys: &[(u32, CompressionDomain)] = &[
-        (SUBKEY_PROFILE, CompressionDomain::Structured),
-        (SUBKEY_SECURITY, CompressionDomain::Structured),
-        (SUBKEY_APP_STATE, CompressionDomain::Structured),
-        (SUBKEY_POINTERS, CompressionDomain::Structured),
-    ];
+    let old_secret = old_secret.clone();
+    let new_secret = new_secret.clone();
+    let user = user.clone();
+    sync_manager::with_record(dht_key.clone(), user.keypair.clone(), |key| async move {
+        let encrypted_subkeys: &[(u32, CompressionDomain)] = &[
+            (SUBKEY_PROFILE, CompressionDomain::Structured),
+            (SUBKEY_SECURITY, CompressionDomain::Structured),
+            (SUBKEY_APP_STATE, CompressionDomain::Structured),
+            (SUBKEY_POINTERS, CompressionDomain::Structured),
+        ];
 
-    for &(subkey, domain) in encrypted_subkeys {
-        // Read raw automerge bytes decrypted with old secret
-        let Some(raw_bytes) = dht_store::load_opt(dht_key, subkey, old_secret, true, domain).await?
-        else {
-            continue;
-        };
-        // Re-store with new secret (compress + encrypt happens inside dht_store::store)
-        dht_store::store(dht_key, subkey, &raw_bytes, new_secret, domain).await?;
-    }
+        for &(subkey, domain) in encrypted_subkeys {
+            let Some(raw_bytes) = dht_store::load_opt(&key, subkey, &old_secret, true, domain).await?
+            else {
+                continue;
+            };
+            dht_store::store(&key, subkey, &raw_bytes, &new_secret, domain).await?;
+        }
 
-    // Subkey 3: re-write keypair blob (already password-encrypted, stored unencrypted)
-    write_keypair_blob(dht_key, user).await?;
+        write_keypair_blob(&key, &user).await?;
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }

@@ -24,7 +24,7 @@ pub fn ActivityLine() -> Element {
     let upgrade = UPGRADE_STATUS.read();
 
     let offline = !is_connected(network.attachment_quality);
-    let is_active = !offline || sync.in_progress || sync.pending_count > 0 || upgrade.is_upgrading;
+    let is_active = sync.in_progress || sync.pending_count > 0 || upgrade.is_upgrading;
 
     let progress = if upgrade.is_upgrading && upgrade.items_total > 0 {
         Some((upgrade.items_completed, upgrade.items_total))

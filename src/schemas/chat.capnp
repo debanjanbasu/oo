@@ -35,6 +35,7 @@ struct ChatContact {
     conversationRecordKey @4 :Text;
     status @5 :ContactStatus;
     addedAt @6 :UInt64;
+    updatedAt @7 :UInt64;
 }
 
 struct ChatContactList {

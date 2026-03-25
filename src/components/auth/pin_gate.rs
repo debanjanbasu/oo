@@ -110,6 +110,7 @@ pub fn PinGate() -> Element {
 
                 if count >= WIPE_THRESHOLD {
                     let _ = store::clear_pin_attempts(&name).await;
+                    let _ = store::clear_last_active().await;
                     // Wipe session — force full password re-entry
                     PENDING_USER.with_mut(|p| *p = None);
                 } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {

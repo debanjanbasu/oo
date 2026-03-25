@@ -88,6 +88,7 @@ pub struct TotpTokenData {
     pub digits: u32,
     pub period: u32,
     pub created_at: u64,
+    pub updated_at: u64,
 }
 
 impl TotpTokenData {
@@ -108,6 +109,7 @@ impl TotpTokenData {
             digits,
             period,
             created_at: now_epoch_secs(),
+            updated_at: now_epoch_secs(),
         }
     }
 
@@ -131,6 +133,9 @@ impl TotpTokenData {
     }
 
     pub fn seconds_remaining(&self) -> u64 {
+        if self.period == 0 {
+            return 0;
+        }
         let now = now_epoch_secs();
         let period = u64::from(self.period);
         period - (now % period)
@@ -188,7 +193,7 @@ impl Mergeable for TotpTokenList {
             &mut self.tokens,
             &remote.tokens,
             |t| (t.issuer.clone(), t.account_name.clone()),
-            |t| t.created_at,
+            |t| t.updated_at.max(t.created_at),
             |tokens| {
                 tokens.sort_by(|a, b| {
                     (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name))
@@ -238,6 +243,7 @@ fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
             entry.digits().set(token.digits);
             entry.period().set(token.period);
             entry.created_at().set(token.created_at);
+            entry.updated_at().set(token.updated_at);
         }
     })
 }
@@ -257,6 +263,7 @@ fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
                 digits: token.digits(),
                 period: token.period(),
                 created_at: token.created_at(),
+                updated_at: token.updated_at(),
             });
         }
 

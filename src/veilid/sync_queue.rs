@@ -60,9 +60,9 @@ impl SyncQueue {
         set_sync_in_progress(true);
         refresh_sync_status().await;
 
-        let now = crate::helpers::async_utils::now_epoch_millis();
-
-        while let Ok(Some(mut op)) = pending_ops::next_op().await {
+        let ops = pending_ops::list_pending().await.unwrap_or_default();
+        for mut op in ops {
+            let now = crate::helpers::async_utils::now_epoch_millis();
             if op.scheduled_at > now {
                 // All remaining ops are also in the future (sorted by scheduled_at)
                 break;
@@ -79,6 +79,7 @@ impl SyncQueue {
                 op.attempts += 1;
                 op.last_error = e.to_string();
 
+                let now = crate::helpers::async_utils::now_epoch_millis();
                 if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
                     let _ = pending_ops::move_to_dead_letter(op).await;
                 } else {

@@ -179,21 +179,6 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     Ok(())
 }
 
-pub async fn next_op() -> Result<Option<PendingOperation>> {
-    let id = {
-        let idx = indexes().read().await;
-        idx.pending.iter().next().map(|(_, _, id)| *id)
-    };
-    
-    if let Some(id) = id {
-        let key = id_to_key(id);
-        if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await? {
-            return Ok(Some(PendingOperation::from_bytes(&bytes)?));
-        }
-    }
-    Ok(None)
-}
-
 pub async fn update_op(op: PendingOperation) -> Result<()> {
     let key = id_to_key(op.id);
     let value = op.to_bytes()?;

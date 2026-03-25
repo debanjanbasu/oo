@@ -249,16 +249,23 @@ pub fn PostRegister() -> Element {
                             let name = username.clone();
                             async move {
                                 submitting.set(true);
-                                let d = draft.read();
-                                let dob_val = input_to_yyyymmdd(&d.dob).unwrap_or_default();
+                                let (dob_val, pin_val, terms, bio) = {
+                                    let d = draft.read();
+                                    (
+                                        input_to_yyyymmdd(&d.dob).unwrap_or_default(),
+                                        d.pin.clone(),
+                                        d.terms,
+                                        d.biometric_verified,
+                                    )
+                                };
                                 let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
 
                                 match user::update_onboarding(
                                         &name,
                                         dob_val,
-                                        &d.pin,
-                                        d.terms,
-                                        d.biometric_verified,
+                                        &pin_val,
+                                        terms,
+                                        bio,
                                     )
                                     .await
                                 {

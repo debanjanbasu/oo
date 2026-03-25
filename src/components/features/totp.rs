@@ -44,11 +44,15 @@ pub fn Totp() -> Element {
 		async move {
 			if let Ok(mut list) = TotpTokenList::load_local(username.as_bytes()).await {
 				// Background pull from DHT
-				if let Some(user_guard) = USER.read().as_ref()
-				&& !user_guard.dht_key().is_empty()
-				&& let Ok(dht_key) = RecordKey::from_str(user_guard.dht_key())
+				let dht_info = USER.read().as_ref().map(|u| {
+				(u.dht_key().to_string(), u.keypair.clone())
+			});
+
+			if let Some((dht_key_str, keypair)) = dht_info
+				&& !dht_key_str.is_empty()
+				&& let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
 				&& let Some(secret) = user::dht_secret_for_username(&username).await
-				&& let Some(ref kp) = user_guard.keypair
+				&& let Some(ref kp) = keypair
 				&& let Ok(child_key) = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
 				&& let Ok(remote_list) = TotpTokenList::load_from_dht(child_key, &secret).await
 				{
@@ -209,7 +213,7 @@ fn TokenCard(
 ) -> Element {
     // Handle initial u64::MAX state - show as 0% until first update
     let display_remaining = if seconds_remaining == u64::MAX { 0 } else { seconds_remaining };
-    let percentage = display_remaining * 100 / u64::from(token.period);
+    let percentage = if token.period > 0 { display_remaining * 100 / u64::from(token.period) } else { 0 };
 
     rsx! {
         div { class: "card bg-base-100 shadow",

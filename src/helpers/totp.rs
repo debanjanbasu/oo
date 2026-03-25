@@ -15,9 +15,37 @@ pub struct TotpToken {
     pub period: u64,
 }
 
+/// Decodes percent-encoded (URL-encoded) strings.
+///
+/// Handles `%XX` hex sequences and `+` as space.
+fn percent_decode(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    let mut chars = s.as_bytes().iter();
+    while let Some(&b) = chars.next() {
+        if b == b'%' {
+            if let (Some(&h), Some(&l)) = (chars.next(), chars.next()) {
+                let hex = [h, l];
+                if let Ok(s) = std::str::from_utf8(&hex)
+                    && let Ok(byte) = u8::from_str_radix(s, 16)
+                {
+                    result.push(char::from(byte));
+                    continue;
+                }
+            }
+            result.push('%');
+        } else if b == b'+' {
+            result.push(' ');
+        } else {
+            result.push(char::from(b));
+        }
+    }
+    result
+}
+
 /// Parses a TOTP QR code URI (otpauth://) into a structured token.
 ///
-/// Format: `otpauth://totp/issuer:account_name?secret=...&algorithm=...&digits=...&period=...`
+/// Supports both `otpauth://totp/issuer:account` and `otpauth://totp/account?issuer=...` formats.
+/// Percent-encoded characters in issuer and account name are decoded.
 pub fn parse_totp_uri(uri: &str) -> Result<TotpToken> {
     let uri = uri
         .strip_prefix("otpauth://")
@@ -29,9 +57,12 @@ pub fn parse_totp_uri(uri: &str) -> Result<TotpToken> {
 
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
 
-    let (issuer, account_name) = path
-        .split_once(':')
-        .context("Invalid URI path format: expected 'issuer:account_name'")?;
+    // Parse path: either "issuer:account" or just "account"
+    let (mut issuer, account_name) = if let Some((i, a)) = path.split_once(':') {
+        (i.to_string(), a.to_string())
+    } else {
+        (String::new(), path.to_string())
+    };
 
     let mut secret = None;
     let mut algorithm = Algorithm::SHA1;
@@ -59,15 +90,20 @@ pub fn parse_totp_uri(uri: &str) -> Result<TotpToken> {
                 digits = value.parse().unwrap_or(6);
             }
             "period" => {
-                period = value.parse().unwrap_or(30);
+                period = value.parse().unwrap_or(30).max(1);
+            }
+            "issuer"
+                // Only use query issuer if path didn't provide one
+                if issuer.is_empty() => {
+                issuer = value.to_string();
             }
             _ => {}
         }
     }
 
     Ok(TotpToken {
-        issuer: issuer.to_string(),
-        account_name: account_name.to_string(),
+        issuer: percent_decode(&issuer),
+        account_name: percent_decode(&account_name),
         secret: secret.context("Missing secret parameter")?,
         algorithm,
         digits,

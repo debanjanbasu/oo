@@ -104,16 +104,17 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
         keypair: KeyPair,
         secret: &SharedSecret,
     ) -> Result<()> {
-        let existing =
-            crate::veilid::dht_store::load_opt(&record_key, Self::SUBKEY, secret, false, Self::DOMAIN)
-                .await
-                .ok()
-                .flatten();
-        let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
         let subkey = Self::SUBKEY;
         let domain = Self::DOMAIN;
         let secret = secret.clone();
         sync_manager::with_record(record_key, Some(keypair), |k| async move {
+            let existing = crate::veilid::dht_store::load_opt(
+                &k, subkey, &secret, false, domain,
+            )
+            .await
+            .ok()
+            .flatten();
+            let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
             crate::veilid::dht_store::store(&k, subkey, &bytes, &secret, domain).await
         })
         .await
@@ -259,12 +260,17 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         let domain = Self::DOMAIN;
         let secret = secret.clone();
         sync_manager::with_record(record_key, keypair, |k| async move {
-            let existing = crate::veilid::dht_store::load_opt(
+            let existing = match crate::veilid::dht_store::load_opt(
                 &k, subkey, &secret, true, domain,
             )
             .await
-            .ok()
-            .flatten();
+            {
+                Ok(data) => data,
+                Err(e) => {
+                    debug!("DHT read during write_to failed, proceeding without merge: {e}");
+                    None
+                }
+            };
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
             crate::veilid::dht_store::store(&k, subkey, &bytes, &secret, domain).await
         })

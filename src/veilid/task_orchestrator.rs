@@ -16,7 +16,6 @@ pub struct SystemState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkStatus {
     Excellent,
-    Good,
     Poor,
     Offline,
 }
@@ -30,7 +29,7 @@ pub struct TaskOrchestrator {
 impl TaskOrchestrator {
     pub fn new() -> Self {
         let (state_tx, state_rx) = watch::channel(SystemState {
-            network_status: NetworkStatus::Good,
+            network_status: NetworkStatus::Offline,
         });
         Self { state_tx, state_rx }
     }

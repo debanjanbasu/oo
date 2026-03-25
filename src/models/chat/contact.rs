@@ -44,6 +44,7 @@ pub struct ChatContact {
     pub conversation_record_key: String,
     pub status: ContactStatus,
     pub added_at: u64,
+    pub updated_at: u64,
 }
 
 impl ChatContact {
@@ -56,6 +57,7 @@ impl ChatContact {
             conversation_record_key: String::new(),
             status: ContactStatus::Pending,
             added_at: now_epoch_millis(),
+            updated_at: now_epoch_millis(),
         }
     }
 }
@@ -84,7 +86,7 @@ impl Mergeable for ContactList {
             &mut self.contacts,
             &remote.contacts,
             |c| c.id.clone(),
-            |c| c.added_at,
+            |c| c.updated_at.max(c.added_at),
             |contacts| contacts.sort_by_key(|c| c.added_at),
         );
         if changed {
@@ -136,6 +138,7 @@ fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
                 .set_str(&contact.conversation_record_key);
             entry.status().set(contact.status.into());
             entry.added_at().set(contact.added_at);
+            entry.updated_at().set(contact.updated_at);
         }
     })
 }
@@ -154,6 +157,7 @@ fn unpack_contact_list(bytes: &[u8]) -> Result<(ContactList, u32)> {
                 conversation_record_key: c.conversation_record_key().get().as_str()?.to_string(),
                 status: c.status()?.into(),
                 added_at: c.added_at(),
+                updated_at: c.updated_at(),
             });
         }
         Ok((

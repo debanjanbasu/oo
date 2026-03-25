@@ -126,8 +126,10 @@ pub async fn delete_all_user_data(username: &str) {
     let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_USER, key).await;
     let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, key).await;
 
-    // Session
+    // Session: last active + PIN attempts
     let _ = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await;
+    let pin_key: Vec<u8> = [PIN_ATTEMPTS_PREFIX, key].concat();
+    let _ = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pin_key).await;
 
     // App state
     let _ = table_store::delete("oo_app_state", 1, 0, key).await;
@@ -145,4 +147,11 @@ pub async fn delete_all_user_data(username: &str) {
 
     // Directory entry
     let _ = table_store::delete("oo_directory", 1, 0, key).await;
+
+    // Pending operations: keyed by u64 op ID, not username — cannot
+    // selectively delete per-user without scanning.  The queue drains
+    // naturally once the identity record is gone, so skip here.
+
+    // Compression dictionaries (user-scoped keys)
+    let _ = table_store::delete("oo_dicts", 1, 0, key).await;
 }

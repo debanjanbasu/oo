@@ -122,20 +122,27 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                                     d.submitting = false;
                                     return Ok(());
                                 }
-                                let updated = user::update_security(&name, &next, bio).await?;
-                                USER.with_mut(|u| {
-                                    if let Some(current) = u.as_mut() {
-                                        current.set_pin_hash(updated.pin_hash());
-                                        current.set_biometrics_enabled(updated.biometrics_enabled());
+                                match user::update_security(&name, &next, bio).await {
+                                    Ok(updated) => {
+                                        USER.with_mut(|u| {
+                                            if let Some(current) = u.as_mut() {
+                                                current.set_pin_hash(updated.pin_hash());
+                                                current.set_biometrics_enabled(updated.biometrics_enabled());
+                                            }
+                                        });
+                                        let mut d = draft.write();
+                                        d.cur.clear();
+                                        d.next.clear();
+                                        d.confirm.clear();
+                                        d.saved = true;
+                                        d.cur_invalid = false;
+                                        d.submitting = false;
                                     }
-                                });
-                                let mut d = draft.write();
-                                d.cur.clear();
-                                d.next.clear();
-                                d.confirm.clear();
-                                d.saved = true;
-                                d.cur_invalid = false;
-                                d.submitting = false;
+                                    Err(e) => {
+                                        draft.write().submitting = false;
+                                        return Err(e.into());
+                                    }
+                                }
                                 Ok(())
                             }
                         },

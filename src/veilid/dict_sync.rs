@@ -113,30 +113,33 @@ pub async fn check_and_sync(
 
         debug!("Remote dictionary v{} > local v{}, syncing...", remote_version, local_version);
 
-        if !compression::has_version(CompressionDomain::Chat, remote_version) {
-            let dict = dht_store::load_opt(
-                &key, SUBKEY_CHAT_DICT, secret, true, CompressionDomain::Structured,
-            )
-                .await?
-                .context("Chat dict not found on DHT")?;
-            compression::add_dict_version(CompressionDomain::Chat, remote_version, dict).await?;
-            debug!("Synced chat dictionary v{} from DHT", remote_version);
-        }
+        let result: anyhow::Result<()> = async {
+            if !compression::has_version(CompressionDomain::Chat, remote_version) {
+                let dict = dht_store::load_opt(
+                    &key, SUBKEY_CHAT_DICT, secret, true, CompressionDomain::Structured,
+                )
+                    .await?
+                    .context("Chat dict not found on DHT")?;
+                compression::add_dict_version(CompressionDomain::Chat, remote_version, dict).await?;
+                debug!("Synced chat dictionary v{} from DHT", remote_version);
+            }
 
-        if !compression::has_version(CompressionDomain::Structured, remote_version) {
-            let dict = dht_store::load_opt(
-                &key, SUBKEY_STRUCT_DICT, secret, true, CompressionDomain::Structured,
-            )
-                .await?
-                .context("Structured dict not found on DHT")?;
-            compression::add_dict_version(CompressionDomain::Structured, remote_version, dict).await?;
-            debug!("Synced structured dictionary v{} from DHT", remote_version);
-        }
+            if !compression::has_version(CompressionDomain::Structured, remote_version) {
+                let dict = dht_store::load_opt(
+                    &key, SUBKEY_STRUCT_DICT, secret, true, CompressionDomain::Structured,
+                )
+                    .await?
+                    .context("Structured dict not found on DHT")?;
+                compression::add_dict_version(CompressionDomain::Structured, remote_version, dict).await?;
+                debug!("Synced structured dictionary v{} from DHT", remote_version);
+            }
 
-        compression::set_current_version(remote_version).await?;
+            compression::set_current_version(remote_version).await?;
+            Ok(())
+        }.await;
 
         clear_upgrade_status();
 
-        Ok(())
+        result
     }).await
 }

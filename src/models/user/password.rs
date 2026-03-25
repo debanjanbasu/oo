@@ -13,6 +13,7 @@ use crate::{
     veilid::{pending_ops, sync_queue},
 };
 use anyhow::{Context, Result, bail};
+use dioxus::logger::tracing::warn;
 use veilid_core::bytes::Bytes;
 
 /// Changes the user's password by re-encrypting the keypair.
@@ -49,12 +50,20 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     user.nonce = new_nonce.bytes();
     store_user(&user).await?;
 
-    // Update stored hash if the user has "remember me" active
+    // Update stored hash if the user has "remember me" active (non-fatal — user
+    // is already re-encrypted, failing to update the hash just means next auto-login
+    // will prompt for the password again)
     if let Some(hash) = store::load_password_hash_opt(username).await?
         && !hash.is_empty()
     {
-        let new_hash = hash_password_with_pepper(new_password).await?;
-        store::store_password_hash(username, new_hash.as_bytes()).await?;
+        match hash_password_with_pepper(new_password).await {
+            Ok(new_hash) => {
+                if let Err(e) = store::store_password_hash(username, new_hash.as_bytes()).await {
+                    warn!("Failed to update stored password hash: {e}");
+                }
+            }
+            Err(e) => warn!("Failed to hash new password for remember-me: {e}"),
+        }
     }
     set_session_crypto(username, keypair, new_secret);
 

@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use dioxus::prelude::*;
-use veilid_core::RecordKey;
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     helpers::{
@@ -41,8 +41,8 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
             return;
         };
 
-        // Try to fetch remote messages (sync)
-        if let Some((username, _, _)) = identity_memo()
+        // Try to fetch remote messages (sync) — ck IS the conversation DHT record key
+        if let Some((username, Some(ref keypair), _)) = identity_memo()
             && let Ok(conv_dht_key) = RecordKey::from_str(&ck)
             && let Some(secret) = user::dht_secret_for_username(&username).await
         {
@@ -56,26 +56,32 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
              if let Some(last) = msg_list.messages.last()
                 && last.timestamp > 0
              {
-                 let _ = dht_sync::mark_messages_read(conv_dht_key, &secret, last.timestamp).await;
+                 let _ = dht_sync::mark_messages_read(conv_dht_key, Some(keypair.clone()), &secret, last.timestamp).await;
              }
         }
         
         messages.set(msg_list.messages);
     });
 
-    // 2. Watch/Unwatch conversation
+    // 2. Watch/Unwatch conversation — track previous key to unwatch old before watching new
+    let mut prev_watched_key = use_signal(|| Option::<String>::None);
     use_effect(move || {
         let key = key_memo();
+        let old_key = prev_watched_key.replace(Some(key.clone()));
         spawn(async move {
+            if let Some(ref old) = old_key {
+                unwatch_conversation(old).await;
+            }
             watch_conversation(&key).await;
         });
     });
 
     use_drop(move || {
-        let key = key_memo();
-        spawn(async move {
-            unwatch_conversation(&key).await;
-        });
+        if let Some(key) = prev_watched_key.peek().clone() {
+            spawn(async move {
+                unwatch_conversation(&key).await;
+            });
+        }
     });
 
     // 3. Typing status
@@ -109,10 +115,10 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
 
             let new_msg = if let Some((conv_dht_key, kp, secret)) = dht_ctx {
                  let msg = msg_list.send_and_sync_text(
-                    ck.as_bytes(), &username, &text, conv_dht_key.clone(), kp, &secret
+                    ck.as_bytes(), &username, &text, conv_dht_key.clone(), kp.clone(), &secret
                 ).await;
-                let _ = dht_sync::clear_typing_indicator(conv_dht_key, &secret).await;
-                msg
+                let _ = dht_sync::clear_typing_indicator(conv_dht_key, Some(kp), &secret).await;
+                 msg
             } else {
                 msg_list.send_text_message(ck.as_bytes(), &username, &text).await
             };
@@ -127,11 +133,11 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
         let ck = key_memo();
         let identity = identity_memo();
         spawn(async move {
-            if let Some((username, _, _)) = identity
+            if let Some((username, Some(ref kp), _)) = identity
                 && let Ok(conv_dht_key) = RecordKey::from_str(&ck)
                 && let Some(secret) = user::dht_secret_for_username(&username).await
             {
-                let _ = dht_sync::set_typing_indicator(conv_dht_key, &secret).await;
+                let _ = dht_sync::set_typing_indicator(conv_dht_key, Some(kp.clone()), &secret).await;
             }
         });
     });

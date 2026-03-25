@@ -1,10 +1,13 @@
 //! Authentication helpers: second-factor routing, session signals, and logout.
 
 use crate::{
-    helpers::{biometric, spawn},
+    helpers::{
+        biometric, spawn,
+        sync::{sync_status::{SyncStatus, SYNC_STATUS}, upgrade_status::clear_upgrade_status},
+    },
     models::user::{self, User},
     veilid::{sync_queue::get_sync_queue, veilid_core::cancel_all_watches},
-    NETWORK_STATUS,
+    CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS,
     PENDING_USER, USER,
 };
 use dioxus::prelude::*;
@@ -57,6 +60,11 @@ fn clear_user(delete: bool) {
         });
     }
     PENDING_USER.with_mut(|p| *p = None);
+    NAV_BAR_ITEMS.write().clear();
+    *LAST_ACTIVE_ROUTE.write() = String::new();
+    CONVERSATION_META.write().clear();
+    *SYNC_STATUS.write() = SyncStatus::default();
+    clear_upgrade_status();
 }
 
 /// Logs out the current user: clears signals, cancels DHT watches, and
