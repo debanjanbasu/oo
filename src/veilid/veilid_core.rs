@@ -142,10 +142,15 @@ pub async fn veilid_shutdown() -> VeilidAPIResult<()> {
 
 /// Watch a conversation record's subkey 0 for `ValueChange` notifications.
 pub async fn watch_conversation(key: &str) {
-    crate::WATCHED_CONVERSATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(key.to_string());
+    {
+        let mut watched = crate::WATCHED_CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if watched.iter().any(|k| k == key) {
+            return; // Already watching
+        }
+        watched.push(key.to_string());
+    }
 
     if let Ok(api) = get_veilid_api().await
         && let Ok(ctx) = api.routing_context()

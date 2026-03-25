@@ -31,6 +31,11 @@ fn percent_decode(s: &str) -> String {
                     result.push(char::from(byte));
                     continue;
                 }
+                // Invalid hex sequence — push all consumed bytes
+                result.push('%');
+                result.push(char::from(h));
+                result.push(char::from(l));
+                continue;
             }
             result.push('%');
         } else if b == b'+' {

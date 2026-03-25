@@ -88,7 +88,10 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
     fn push(&mut self, key: K, value: V) {
         if self.entries.contains_key(&key) {
             // Existing key: move to back (most recently used)
-            self.order.retain(|k| k != &key);
+            // Search from back since recently used items are near the end
+            if let Some(pos) = self.order.iter().rposition(|k2| k2 == &key) {
+                self.order.remove(pos);
+            }
         } else if self.entries.len() >= self.capacity.get() {
             // New key at capacity: evict oldest
             if let Some(old_key) = self.order.pop_front() {

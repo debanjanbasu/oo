@@ -102,8 +102,12 @@ pub fn Totp() -> Element {
 		};
 		if list.remove_token(&token.issuer, &token.account_name) {
 			let _ = list.persist_and_sync(&username).await;
-			token_data.write().remove(idx);
-			display_values.write().remove(idx);
+			let issuer = token.issuer.clone();
+			let account = token.account_name.clone();
+			token_data.write().retain(|t| !(t.issuer == issuer && t.account_name == account));
+			// Rebuild display_values to match new token_data length
+			let new_len = token_data.read().len();
+			display_values.set(vec![("------".to_string(), u64::MAX); new_len]);
 		}
 	};
 

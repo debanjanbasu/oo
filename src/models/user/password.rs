@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use super::{
     load_user, store, store_user,
     auth::decrypt_keypair,
@@ -10,11 +12,11 @@ use crate::{
         login_signup::validate_password,
     },
     models::pending_operation::{OpType, PendingOperation},
-    veilid::{pending_ops, sync_queue},
+    veilid::{dht_sync, pending_ops, sync_queue},
 };
 use anyhow::{Context, Result, bail};
 use dioxus::logger::tracing::warn;
-use veilid_core::bytes::Bytes;
+use veilid_core::{RecordKey, bytes::Bytes};
 
 /// Changes the user's password by re-encrypting the keypair.
 ///
@@ -65,8 +67,6 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
             Err(e) => warn!("Failed to hash new password for remember-me: {e}"),
         }
     }
-    set_session_crypto(username, keypair, new_secret);
-
     // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
     if !user.dht_key().is_empty() {
         let seq1 = pending_ops::next_sequence_number().await?;
@@ -77,16 +77,22 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
         )).await?;
 
         // Re-encrypt AEAD subkeys 0-2, 4 with new secret
-        // Payload carries the old secret so the sync handler can decrypt existing data
-        if let Some(old_secret) = old_dht_secret {
-            let seq2 = pending_ops::next_sequence_number().await?;
-            pending_ops::enqueue(PendingOperation::new(
-                username, OpType::ReencryptSubkeys, old_secret.value().bytes().to_vec(), seq2,
-            )).await?;
+        if let Some(old_secret) = old_dht_secret
+            && let Ok(dht_key) = RecordKey::from_str(user.dht_key())
+        {
+            // Try immediate re-encryption; fall back to queue on failure
+            if let Err(e) = dht_sync::reencrypt_subkeys(&dht_key, &old_secret, &new_secret, &user).await {
+                warn!("Immediate re-encryption failed, queueing: {e}");
+                let seq2 = pending_ops::next_sequence_number().await?;
+                pending_ops::enqueue(PendingOperation::new(
+                    username, OpType::ReencryptSubkeys, old_secret.value().bytes().to_vec(), seq2,
+                )).await?;
+            }
         }
 
         sync_queue::notify_sync();
     }
+    set_session_crypto(username, keypair, new_secret);
 
     Ok(())
 }

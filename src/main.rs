@@ -12,7 +12,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use crate::{
     components::{CenteredPage, ErrorToast, PinGate},
-    helpers::{auth::admit_user, network::NetworkStatus, spawn},
+    helpers::{auth::admit_user, network::NetworkStatus},
     models::{app_state::AppState, user, user::User},
     router::nav_item::{NavItemData, NAV_ITEMS},
     router::{AuthRoute, OnboardingRoute, Route},
@@ -21,6 +21,8 @@ use crate::{
         veilid_core::{get_veilid_api, veilid_shutdown},
     },
 };
+#[cfg(target_arch = "wasm32")]
+use crate::helpers::spawn;
 use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
@@ -117,9 +119,18 @@ fn App() -> Element {
     });
 
     use_drop(|| {
-        spawn(async {
-            let _ = veilid_shutdown().await;
-        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            tokio::spawn(async {
+                let _ = veilid_shutdown().await;
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            spawn(async {
+                let _ = veilid_shutdown().await;
+            });
+        }
     });
 
     rsx! {

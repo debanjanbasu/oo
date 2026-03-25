@@ -71,6 +71,9 @@ pub async fn create_conversation_record(
     let msg_bytes = reconcile_to_automerge(None, &empty_msgs)?;
     dht_store::store(&key, SUBKEY_LOCAL_MESSAGES, &msg_bytes, secret, CompressionDomain::Chat).await?;
 
+    // Close the record — create_record leaves it open
+    get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
+
     Ok(key)
 }
 
@@ -176,6 +179,9 @@ pub async fn create_identity_record(
         write_initial(&key, SUBKEY_POINTERS, &pointers, password_secret, CompressionDomain::Structured),
     )?;
 
+    // Close the record — create_record leaves it open
+    get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
+
     Ok(key)
 }
 
@@ -203,7 +209,9 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
         p
     } else {
         let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
-        if is_current_user && let Some(user) = USER.write().as_mut() {
+        if is_current_user && let Some(user) = USER.write().as_mut()
+            && user.sync_pointers.is_none()
+        {
              user.set_sync_pointers(p.clone());
         }
         p
@@ -225,13 +233,24 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     if migrated {
         // Update local cache if we modified pointers
         let mut updated = pointers;
+        let child_cp = ChildPointer {
+            key: new_cp.key.clone(),
+            subkey_count: new_cp.subkey_count,
+        };
         updated.set_feature_record(T::FEATURE_ID, &new_cp.key, T::CHILD_SUBKEYS);
         T::set_child_pointer(&mut updated, new_cp);
         
         updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
 
-        if is_current_user && let Some(user) = USER.write().as_mut() {
-            user.set_sync_pointers(updated);
+        if is_current_user {
+            // Re-read USER to avoid overwriting concurrent updates (TOCTOU).
+            // SyncPointers is additive — only merge our new child pointer.
+            if let Some(user) = USER.write().as_mut() {
+                let mut current = user.sync_pointers.clone().unwrap_or(updated);
+                current.set_feature_record(T::FEATURE_ID, &child_cp.key, T::CHILD_SUBKEYS);
+                T::set_child_pointer(&mut current, child_cp);
+                user.set_sync_pointers(current);
+            }
         }
     }
 
@@ -257,6 +276,9 @@ pub async fn ensure_child_record(
         key: key.to_string(),
         subkey_count: expected_count,
     };
+
+    // Close the record — create_record leaves it open
+    get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
 
     Ok((key, cp, true))
 }
