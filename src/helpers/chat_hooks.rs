@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use dioxus::prelude::*;
-use veilid_core::{KeyPair, RecordKey, SharedSecret};
+use veilid_core::RecordKey;
 
 use crate::{
     helpers::{
@@ -24,6 +24,37 @@ pub struct ChatStore {
     pub send_typing: Callback<()>,
 }
 
+/// Loads messages from local + DHT, merges, and optionally marks as read.
+async fn fetch_and_merge(
+    ck: &str,
+    identity: Option<&(String, Option<veilid_core::KeyPair>, String)>,
+    mark_read: bool,
+) -> Vec<ChatMessage> {
+    let Ok(mut msg_list) = ChatMessageList::load_local(ck.as_bytes()).await else {
+        return Vec::new();
+    };
+
+    if let Some((username, Some(keypair), _)) = identity
+        && let Ok(conv_dht_key) = RecordKey::from_str(ck)
+        && let Some(secret) = user::dht_secret_for_username(username).await
+    {
+        if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_dht_key.clone(), &secret).await
+            && msg_list.merge(&remote_msgs)
+        {
+            let _ = msg_list.save_local(ck.as_bytes()).await;
+        }
+
+        if mark_read
+            && let Some(last) = msg_list.messages.last()
+            && last.timestamp > 0
+        {
+            let _ = dht_sync::mark_messages_read(conv_dht_key, Some(keypair.clone()), &secret, last.timestamp).await;
+        }
+    }
+
+    msg_list.messages
+}
+
 pub fn use_chat_store(conversation_key: String) -> ChatStore {
     let mut messages = use_signal(Vec::<ChatMessage>::new);
     let key_memo = use_memo(move || conversation_key.clone());
@@ -37,30 +68,19 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
     // 1. Load messages and mark as read
     use_resource(move || async move {
         let ck = key_memo();
-        let Ok(mut msg_list) = ChatMessageList::load_local(ck.as_bytes()).await else {
-            return;
-        };
+        let identity = identity_memo();
+        messages.set(fetch_and_merge(&ck, identity.as_ref(), true).await);
+    });
 
-        // Try to fetch remote messages (sync) — ck IS the conversation DHT record key
-        if let Some((username, Some(ref keypair), _)) = identity_memo()
-            && let Ok(conv_dht_key) = RecordKey::from_str(&ck)
-            && let Some(secret) = user::dht_secret_for_username(&username).await
-        {
-             if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_dht_key.clone(), &secret).await
-                && msg_list.merge(&remote_msgs)
-             {
-                 let _ = msg_list.save_local(ck.as_bytes()).await;
-             }
-
-             // Mark as read
-             if let Some(last) = msg_list.messages.last()
-                && last.timestamp > 0
-             {
-                 let _ = dht_sync::mark_messages_read(conv_dht_key, Some(keypair.clone()), &secret, last.timestamp).await;
-             }
-        }
-        
-        messages.set(msg_list.messages);
+    // Reload messages when CONVERSATION_META changes (indicates DHT push)
+    use_effect(move || {
+        let meta = CONVERSATION_META.read().get(&key_memo()).copied();
+        if meta.is_none() { return; }
+        let ck = key_memo();
+        let identity = identity_memo();
+        spawn(async move {
+            messages.set(fetch_and_merge(&ck, identity.as_ref(), false).await);
+        });
     });
 
     // 2. Watch/Unwatch conversation — track previous key to unwatch old before watching new

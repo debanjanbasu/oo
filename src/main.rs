@@ -107,8 +107,9 @@ fn App() -> Element {
     // Reactive: hydrate nav signals whenever USER changes (covers auto-login,
     // manual login, and post-registration paths).
     use_resource(move || async move {
-        if let Some(ref user) = *USER.read() {
-            let state = AppState::hydrate(user.username(), &NAV_ITEMS).await?;
+        let username = USER.read().as_ref().map(|u| u.username().to_string());
+        if let Some(username) = username {
+            let state = AppState::hydrate(&username, &NAV_ITEMS).await?;
             *NAV_BAR_ITEMS.write() = state.nav_bar_items;
             *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
         }

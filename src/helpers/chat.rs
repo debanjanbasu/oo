@@ -23,12 +23,11 @@ use crate::{
 /// Creates a conversation DHT record, adds the contact to the local list,
 /// and enqueues sync operations.
 pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
-    let parts: Vec<&str> = input.splitn(2, '|').collect();
-    if parts.len() != 2 {
+    let Some((username, dht_key_str)) = input.split_once('|') else {
         return Err("Invalid format. Expected: username|dht_key".to_string());
-    }
-    let username = parts[0].trim();
-    let dht_key_str = parts[1].trim();
+    };
+    let username = username.trim();
+    let dht_key_str = dht_key_str.trim();
 
     if username.is_empty() || dht_key_str.is_empty() {
         return Err("Username and DHT key are required".to_string());

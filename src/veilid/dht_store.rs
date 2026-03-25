@@ -124,21 +124,9 @@ pub async fn load_opt(
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
+    recompression_manager::track_version(&decrypted);
     let decompressed = compression::decompress(decrypted, Some(domain)).await?;
-    recompression_manager::track_version(value.data());
     Ok(Some(decompressed.to_vec()))
-}
-
-/// Helper for `load_opt` that fails if the subkey is missing.
-pub async fn load(
-    key: &RecordKey,
-    subkey: u32,
-    secret: &SharedSecret,
-    domain: CompressionDomain,
-) -> Result<Vec<u8>> {
-    load_opt(key, subkey, secret, false, domain)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("subkey {subkey} not found on record {key}"))
 }
 
 /// Writes raw bytes to a subkey **without** encryption (only zstd + dictionary compressed).

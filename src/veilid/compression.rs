@@ -224,10 +224,9 @@ pub async fn compress(data: impl Into<Bytes>, domain: Option<CompressionDomain>)
             .get_current_dict(domain)
             .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
 
-        let data_vec = data.to_vec();
         let compressed = spawn_blocking(move || {
             let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)?;
-            compressor.compress(&data_vec).context("compression failed")
+            compressor.compress(&data).context("compression failed")
         })
         .await??;
 
@@ -236,8 +235,7 @@ pub async fn compress(data: impl Into<Bytes>, domain: Option<CompressionDomain>)
         output.extend(compressed);
         Ok(Bytes::from(output))
     } else {
-        let data_vec = data.to_vec();
-        let compressed = spawn_blocking(move || compress_plain_blocking(&data_vec)).await??;
+        let compressed = spawn_blocking(move || compress_plain_blocking(&data)).await??;
         let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
         output.extend_from_slice(&version.to_le_bytes());
         output.extend(compressed);
@@ -255,11 +253,10 @@ pub async fn decompress(
     }
 
     if data.len() < VERSION_HEADER_BYTES {
-        let data_vec = data.to_vec();
         let decompressed = spawn_blocking(move || {
             domain.map_or_else(
-                || decompress_plain_blocking(&data_vec),
-                |domain_val| decompress_with_version_blocking(&data_vec, domain_val, 1),
+                || decompress_plain_blocking(&data),
+                |domain_val| decompress_with_version_blocking(&data, domain_val, 1),
             )
         })
         .await??;
@@ -267,7 +264,7 @@ pub async fn decompress(
     }
 
     let version = u64::from_le_bytes(data[..VERSION_HEADER_BYTES].try_into()?);
-    let compressed = data[VERSION_HEADER_BYTES..].to_vec();
+    let compressed = data.slice(VERSION_HEADER_BYTES..);
 
     let decompressed = spawn_blocking(move || {
         domain.map_or_else(

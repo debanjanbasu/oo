@@ -163,6 +163,9 @@ pub struct TotpTokenList {
 
 impl TotpTokenList {
     pub fn add_token(&mut self, token: TotpTokenData) {
+        if self.tokens.iter().any(|t| t.issuer == token.issuer && t.account_name == token.account_name) {
+            return;
+        }
         self.tokens.push(token);
     }
 

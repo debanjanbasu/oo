@@ -211,7 +211,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     
     // Check registry first
     if let Some(record_key_str) = pointers.get_feature_record(T::FEATURE_ID)
-        && let Ok(key) = RecordKey::from_str(&record_key_str)
+        && let Ok(key) = RecordKey::from_str(record_key_str)
     {
         return Ok(key);
     }
@@ -281,12 +281,16 @@ pub async fn sync_from_dht(
     password_secret: &SharedSecret,
 ) -> Result<(SyncProfile, SyncSecurity, SyncAppState, SyncPointers)> {
     sync_manager::with_record(dht_key, None, |key| async move {
-        let (profile, security, app_state, pointers) = tokio::try_join!(
-            SyncProfile::read_from(key.clone(), password_secret),
-            SyncSecurity::read_from(key.clone(), password_secret),
-            SyncAppState::read_from(key.clone(), password_secret),
-            SyncPointers::read_from(key, password_secret),
+        let (profile_bytes, security_bytes, app_state_bytes, pointers_bytes) = tokio::try_join!(
+            async { dht_store::load_opt(&key, SUBKEY_PROFILE, password_secret, true, CompressionDomain::Structured).await },
+            async { dht_store::load_opt(&key, SUBKEY_SECURITY, password_secret, true, CompressionDomain::Structured).await },
+            async { dht_store::load_opt(&key, SUBKEY_APP_STATE, password_secret, true, CompressionDomain::Structured).await },
+            async { dht_store::load_opt(&key, SUBKEY_POINTERS, password_secret, true, CompressionDomain::Structured).await },
         )?;
+        let profile: SyncProfile = profile_bytes.as_deref().map_or_else(|| Ok(SyncProfile::default()), from_automerge)?;
+        let security: SyncSecurity = security_bytes.as_deref().map_or_else(|| Ok(SyncSecurity::default()), from_automerge)?;
+        let app_state: SyncAppState = app_state_bytes.as_deref().map_or_else(|| Ok(SyncAppState::default()), from_automerge)?;
+        let pointers: SyncPointers = pointers_bytes.as_deref().map_or_else(|| Ok(SyncPointers::default()), from_automerge)?;
         Ok((profile, security, app_state, pointers))
     })
     .await

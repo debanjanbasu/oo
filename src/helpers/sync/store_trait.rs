@@ -123,7 +123,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     /// Load from DHT via automerge hydration.
     async fn load_from_dht(record_key: RecordKey, secret: &SharedSecret) -> Result<Self> {
         let bytes =
-            crate::veilid::dht_store::load(&record_key, Self::SUBKEY, secret, Self::DOMAIN).await?;
+            sync_manager::read_subkey(record_key, Self::SUBKEY, secret, Self::DOMAIN).await?;
         from_automerge(&bytes)
     }
 
@@ -195,7 +195,7 @@ where
     let mut changed = false;
     for remote_item in remote {
         if let Some(&idx) = key_to_idx.get(&key(remote_item)) {
-            if timestamp(remote_item) > timestamp(&local[idx]) {
+            if timestamp(remote_item) >= timestamp(&local[idx]) {
                 local[idx] = remote_item.clone();
                 changed = true;
             }

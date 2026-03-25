@@ -60,24 +60,22 @@ pub fn PinGate() -> Element {
     }
 
     // Countdown timer for lockout display
-    use_effect(move || {
+    use_future(move || async move {
         let until = locked_until();
         if until == 0 {
             lock_remaining.set(0);
             return;
         }
-        spawn(async move {
-            loop {
-                let now = now_epoch_secs();
-                if now >= until {
-                    locked_until.set(0);
-                    lock_remaining.set(0);
-                    break;
-                }
-                lock_remaining.set(until - now);
-                crate::helpers::async_utils::sleep_ms(1000).await;
+        loop {
+            let now = now_epoch_secs();
+            if now >= until {
+                locked_until.set(0);
+                lock_remaining.set(0);
+                break;
             }
-        });
+            lock_remaining.set(until - now);
+            crate::helpers::async_utils::sleep_ms(1000).await;
+        }
     });
 
     // Reactive: verify PIN as the user types, just like login auto-checks credentials.
@@ -103,8 +101,8 @@ pub fn PinGate() -> Element {
                 PENDING_USER.with_mut(|p| *p = None);
                 USER.with_mut(|u| *u = Some(pending));
             } else {
-                let count = attempts() + 1;
-                attempts.set(count);
+                attempts.with_mut(|a| *a += 1);
+                let count = attempts();
                 let _ = store::store_pin_attempts(&name, count).await;
                 error.set(true);
 

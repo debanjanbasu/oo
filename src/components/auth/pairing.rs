@@ -51,6 +51,7 @@ pub fn Pairing() -> Element {
     use_effect(move || {
         if remaining_secs() == 0 {
             share_data.set(None);
+            share_password.set(String::new());
         }
     });
     let mut generation = use_signal(|| 0u32);

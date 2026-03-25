@@ -171,7 +171,9 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     {
         let mut idx = indexes().write().await;
         idx.pending.insert((op.scheduled_at, op.sequence_number, op.id));
-        idx.dedup.insert(dedup_key, op.id);
+        if should_squash {
+            idx.dedup.insert(dedup_key, op.id);
+        }
     }
 
     sync_queue::get_sync_queue().await.notify_enqueue();

@@ -2,6 +2,8 @@
 
 use dioxus::prelude::*;
 
+use veilid_core::bytes::Bytes;
+
 use crate::{
     helpers::{
         chat::add_contact_from_input,
@@ -29,7 +31,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         }
         let payload = format!("{username}|{dht_key}");
         let svg = render_svg(&payload).ok()?;
-        let png = render_png(&payload, 8).ok()?;
+        let png = Bytes::from(render_png(&payload, 8).ok()?);
         let link = format!("oo://chat?dht={dht_key}&user={username}");
         Some((svg, png, link, username))
     });

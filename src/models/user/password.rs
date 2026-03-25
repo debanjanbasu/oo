@@ -69,18 +69,19 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
 
     // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
     if !user.dht_key().is_empty() {
-        let seq = pending_ops::next_sequence_number().await?;
+        let seq1 = pending_ops::next_sequence_number().await?;
 
         // Sync the re-encrypted keypair blob to DHT subkey 3
         pending_ops::enqueue(PendingOperation::new(
-            username, OpType::Keypair, Vec::new(), seq,
+            username, OpType::Keypair, Vec::new(), seq1,
         )).await?;
 
         // Re-encrypt AEAD subkeys 0-2, 4 with new secret
         // Payload carries the old secret so the sync handler can decrypt existing data
         if let Some(old_secret) = old_dht_secret {
+            let seq2 = pending_ops::next_sequence_number().await?;
             pending_ops::enqueue(PendingOperation::new(
-                username, OpType::ReencryptSubkeys, old_secret.value().bytes().to_vec(), seq + 1,
+                username, OpType::ReencryptSubkeys, old_secret.value().bytes().to_vec(), seq2,
             )).await?;
         }
 

@@ -1,5 +1,7 @@
 //! Sync status modal: overview, pending queue, and dead-letter queue.
 
+use std::borrow::Cow;
+
 use crate::{
     helpers::{async_utils::{format_relative_time, now_epoch_millis}, network::AttachmentQuality, sync_status::SYNC_STATUS},
     models::pending_operation::OpType,
@@ -212,22 +214,22 @@ const fn op_type_name(op_type: OpType) -> &'static str {
     }
 }
 
-fn format_time(timestamp: i64) -> String {
+fn format_time(timestamp: i64) -> Cow<'static, str> {
     #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    format_relative_time(timestamp.max(0) as u64).into_owned()
+    format_relative_time(timestamp.max(0) as u64)
 }
 
-fn format_scheduled(scheduled_at: u64) -> String {
+fn format_scheduled(scheduled_at: u64) -> Cow<'static, str> {
     let now = now_epoch_millis();
     if scheduled_at <= now {
-        return "ready".to_string();
+        return Cow::Borrowed("ready");
     }
     let diff_ms = scheduled_at - now;
     let diff_secs = diff_ms / 1000;
     if diff_secs < 60 {
-        format!("retry in {diff_secs}s")
+        Cow::Owned(format!("retry in {diff_secs}s"))
     } else {
         let diff_mins = diff_secs / 60;
-        format!("retry in {diff_mins}m")
+        Cow::Owned(format!("retry in {diff_mins}m"))
     }
 }

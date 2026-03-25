@@ -17,17 +17,20 @@ pub fn yyyymmdd_to_input(value: i32) -> String {
 /// Basic sanity check only — the HTML `<input type="date">` handles full
 /// calendar validation on the browser side.
 pub fn input_to_yyyymmdd(value: &str) -> Option<i32> {
-    let digits: String = value.chars().filter(|c| *c != '-').collect();
-    if digits.len() != 8 || !digits.chars().all(|c| c.is_ascii_digit()) {
+    // Expected format: "YYYY-MM-DD" (exactly 10 chars)
+    if value.len() != 10
+        || value.as_bytes().get(4).copied() != Some(b'-')
+        || value.as_bytes().get(7).copied() != Some(b'-')
+    {
         return None;
     }
-    let n = digits.parse::<i32>().ok()?;
-    let month = (n / 100) % 100;
-    let day = n % 100;
+    let year: i32 = value.get(..4)?.parse().ok()?;
+    let month: i32 = value.get(5..7)?.parse().ok()?;
+    let day: i32 = value.get(8..10)?.parse().ok()?;
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    Some(n)
+    Some(year * 10_000 + month * 100 + day)
 }
 
 /// Validate that a DOB is not in the future and represents an age between

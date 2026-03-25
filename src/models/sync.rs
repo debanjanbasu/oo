@@ -116,23 +116,24 @@ pub struct SyncPointers {
 
 impl SyncPointers {
     /// Look up the DHT record key for a feature by its typed identifier.
-    pub fn get_feature_record(&self, id: FeatureId) -> Option<String> {
+    pub fn get_feature_record(&self, id: FeatureId) -> Option<&str> {
         let key = id.as_str();
         // Check dynamic features first
         if let Some(record_key) = self.features.get(key) {
-            return Some(record_key.clone());
+            return Some(record_key);
         }
         // Fallback to legacy fields
-        self.pointer_for(id).map(|cp| cp.key.clone())
+        self.pointer_for(id).map(|cp| cp.key.as_str())
     }
 
     /// Set the DHT record key for a feature, keeping legacy fields in sync.
     pub fn set_feature_record(&mut self, id: FeatureId, record_key: &str, subkey_count: u16) {
+        let key_string = record_key.to_string();
         self.features
-            .insert(id.as_str().to_string(), record_key.to_string());
+            .insert(id.as_str().to_string(), key_string.clone());
         // Keep legacy fields in sync to avoid divergence after CRDT merge
         self.set_pointer_for(id, ChildPointer {
-            key: record_key.to_string(),
+            key: key_string,
             subkey_count,
         });
     }

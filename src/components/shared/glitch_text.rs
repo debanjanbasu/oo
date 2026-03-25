@@ -38,7 +38,6 @@ pub fn GlitchText(
         let Ok(crypto) = crypto else { return };
         let bytes_needed = (len * cycles + 1) * GLITCH.len();
         let random_bytes: Bytes = crypto.random_bytes(bytes_needed).await;
-        let random_bytes: Vec<u8> = random_bytes.to_vec();
 
         // Total iterations = len * cycles; every `cycles` ticks one more char is "revealed".
         for i in 0..=(len * cycles) {

@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 
 use crate::{
     components::shared::CenteredPage,
-    helpers::{async_utils::format_relative_time, chat_hooks::use_chat_store},
+    helpers::{async_utils::{format_relative_time, now_epoch_millis}, chat_hooks::use_chat_store},
     USER,
 };
 
@@ -12,6 +12,7 @@ use crate::{
 #[component]
 pub fn ConversationView(conversation_key: String) -> Element {
     let mut input_text = use_signal(String::new);
+    let mut last_typing_sent = use_signal(|| 0u64);
 
     // Initialize chat store
     let chat_store = use_chat_store(conversation_key);
@@ -119,7 +120,11 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         value: input_text,
                         oninput: move |ev| {
                             input_text.set(ev.value());
-                            send_typing.call(());
+                            let now = now_epoch_millis();
+                            if now - last_typing_sent() > 3000 {
+                                last_typing_sent.set(now);
+                                send_typing.call(());
+                            }
                         },
                         onkeypress: move |ev| {
                             if ev.key() == Key::Enter && !ev.modifiers().shift() {

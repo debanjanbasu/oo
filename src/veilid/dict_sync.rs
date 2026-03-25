@@ -61,10 +61,10 @@ pub async fn publish_to_dht(
             &key, SUBKEY_DICT_META, secret, true, CompressionDomain::Structured,
         ).await?;
 
-        let mut pointers: SyncPointers = existing
-            .as_deref()
-            .map(|b| from_automerge(b).unwrap_or_default())
-            .unwrap_or_default();
+        let mut pointers: SyncPointers = match existing.as_deref() {
+            Some(b) => from_automerge(b)?,
+            None => SyncPointers::default(),
+        };
         pointers.dict_version = version;
 
         let meta_bytes = reconcile_to_automerge(existing.as_deref(), &pointers)?;

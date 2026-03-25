@@ -5,6 +5,8 @@
 //! with a one-time pairing PIN plus the account password. The payload is
 //! transported via QR code or deep link URL (`oo://pair?data=<base64url>`).
 
+use std::borrow::Cow;
+
 use crate::helpers::{
     async_utils::now_epoch_secs,
     encryption::{app_pepper, crypto_system},
@@ -50,10 +52,10 @@ fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> 
 }
 
 fn decode_plaintext(compressed_or_raw: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
-    let bytes = if compressed_or_raw.first() == Some(&2) {
-        zstd::decode_all(compressed_or_raw)?
+    let bytes: Cow<'_, [u8]> = if compressed_or_raw.first() == Some(&2) {
+        Cow::Owned(zstd::decode_all(compressed_or_raw)?)
     } else {
-        compressed_or_raw.to_vec()
+        Cow::Borrowed(compressed_or_raw)
     };
     if bytes.len() != 109 {
         bail!("pairing payload malformed (expected 109 bytes, got {})", bytes.len());

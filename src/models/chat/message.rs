@@ -84,6 +84,7 @@ pub struct ChatMessageList {
 impl ChatMessageList {
     pub fn add_message(&mut self, msg: ChatMessage) {
         if !self.messages.iter().any(|m| m.id == msg.id) {
+            self.last_updated = msg.timestamp;
             self.messages.push(msg);
             self.messages.sort_by_key(|m| m.timestamp);
         }

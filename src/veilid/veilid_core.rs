@@ -77,7 +77,7 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
             VeilidUpdate::Attachment(attachment) => handle_attachment(*attachment).await,
             VeilidUpdate::ValueChange(change) => {
                 trace!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
-                spawn(dht_watcher::handle_dht_change((*change).clone()));
+                spawn(dht_watcher::handle_dht_change(*change));
             }
             _ => {}
         }
@@ -151,6 +151,8 @@ pub async fn watch_conversation(key: &str) {
         && let Ok(ctx) = api.routing_context()
         && let Ok(record_key) = RecordKey::from_str(key)
     {
+        // Open record for reading (watch requires it to stay open)
+        let _ = ctx.open_dht_record(record_key.clone(), None).await;
         let subkeys = ValueSubkeyRangeSet::single(0);
         let _ = ctx.watch_dht_values(record_key, Some(subkeys), None, None).await;
     }
@@ -168,7 +170,8 @@ pub async fn unwatch_conversation(key: &str) {
         && let Ok(record_key) = RecordKey::from_str(key)
     {
         let subkeys = ValueSubkeyRangeSet::single(0);
-        let _ = ctx.cancel_dht_watch(record_key, Some(subkeys)).await;
+        let _ = ctx.cancel_dht_watch(record_key.clone(), Some(subkeys)).await;
+        let _ = ctx.close_dht_record(record_key).await;
     }
 }
 
@@ -177,7 +180,8 @@ pub fn is_watched_conversation(key: &str) -> bool {
     crate::WATCHED_CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&key.to_string())
+        .iter()
+        .any(|k| k == key)
 }
 
 /// Re-establish DHT watches for all tracked conversations after network reattach.
@@ -204,6 +208,7 @@ async fn reestablish_watches() {
     let subkeys = ValueSubkeyRangeSet::single(0);
     for key_str in &keys {
         if let Ok(record_key) = RecordKey::from_str(key_str) {
+            let _ = ctx.open_dht_record(record_key.clone(), None).await;
             let _ = ctx.watch_dht_values(record_key, Some(subkeys.clone()), None, None).await;
         }
     }
@@ -230,7 +235,8 @@ pub async fn cancel_all_watches() {
         let subkeys = ValueSubkeyRangeSet::single(0);
         for key_str in &keys {
             if let Ok(record_key) = RecordKey::from_str(key_str) {
-                let _ = ctx.cancel_dht_watch(record_key, Some(subkeys.clone())).await;
+                let _ = ctx.cancel_dht_watch(record_key.clone(), Some(subkeys.clone())).await;
+                let _ = ctx.close_dht_record(record_key).await;
             }
         }
     }

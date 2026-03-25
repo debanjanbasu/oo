@@ -6,7 +6,7 @@
 //! new operations are enqueued or the network comes back online.
 
 use std::{
-    str::FromStr,
+    str::{self, FromStr},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -157,9 +157,9 @@ impl SyncQueue {
     }
 
     async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let identity_key = RecordKey::from_str(
-            &String::from_utf8(op.payload.to_vec()).context("Invalid directory payload")?
-        ).map_err(|e| anyhow!("Invalid identity key: {e}"))?;
+        let payload_str = str::from_utf8(&op.payload).context("Invalid directory payload")?;
+        let identity_key = RecordKey::from_str(payload_str)
+            .map_err(|e| anyhow!("Invalid identity key: {e}"))?;
         dht_sync::create_directory_entry(&op.username, &identity_key).await
     }
 

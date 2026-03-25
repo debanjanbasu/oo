@@ -4,7 +4,7 @@ use crate::{helpers::biometric, models::user, USER};
 use dioxus::prelude::*;
 
 #[component]
-pub(super) fn BiometricToggle(username: String, mut bio_enabled: Signal<bool>) -> Element {
+pub(super) fn BiometricToggle(username: ReadSignal<String>, mut bio_enabled: Signal<bool>) -> Element {
     let mut toggle_error = use_signal(|| None::<String>);
 
     rsx! {
@@ -24,7 +24,7 @@ pub(super) fn BiometricToggle(username: String, mut bio_enabled: Signal<bool>) -
                     oninput: {
                         move |ev| {
                             let checked = ev.checked();
-                            let name = username.clone();
+                            let name = username();
                             async move {
                                 toggle_error.set(None);
                                 // Verify identity before both enabling and disabling.

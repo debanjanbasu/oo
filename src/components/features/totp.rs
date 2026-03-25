@@ -1,6 +1,6 @@
 //! TOTP (Time-based One-Time Password) page.
 
-use std::str::FromStr;
+use std::{mem, str::FromStr};
 
 use dioxus::prelude::*;
 use veilid_core::RecordKey;
@@ -59,8 +59,9 @@ pub fn Totp() -> Element {
 					list.merge(&remote_list);
 					let _ = list.save_local(username.as_bytes()).await;
 				}
-				token_data.set(list.tokens.clone());
-				display_values.set(list.tokens.iter().map(|_| ("------".to_string(), u64::MAX)).collect());
+				let count = list.tokens.len();
+				token_data.set(mem::take(&mut list.tokens));
+				display_values.set(vec![("------".to_string(), u64::MAX); count]);
 			}
 		}
 	});
@@ -68,15 +69,14 @@ pub fn Totp() -> Element {
 	// Background loop to calculate codes and remaining time (only updates display_values)
 	use_future(move || async move {
 		loop {
-			let tokens = token_data.read();
-			let mut updated = Vec::with_capacity(tokens.len());
-
-			for token in tokens.iter() {
-				let code = token.calculate_token().unwrap_or_else(|_| "ERR".to_string());
-				let remaining = token.seconds_remaining();
-				updated.push((code, remaining));
-			}
-
+			let updated = {
+				let tokens = token_data.read();
+				tokens.iter().map(|token| {
+					let code = token.calculate_token().unwrap_or_else(|_| "ERR".to_string());
+					let remaining = token.seconds_remaining();
+					(code, remaining)
+				}).collect::<Vec<_>>()
+			};
 			display_values.set(updated);
 			sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
 		}

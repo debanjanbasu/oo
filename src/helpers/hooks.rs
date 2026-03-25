@@ -13,6 +13,7 @@ pub fn use_countdown(initial_secs: u64) -> Signal<u64> {
     let mut remaining = use_signal(|| initial_secs);
     use_future(move || async move {
         loop {
+            sleep_ms(1000).await;
             let secs = remaining.read();
             if *secs > 0 {
                 let new_secs = secs.saturating_sub(1);
@@ -21,7 +22,6 @@ pub fn use_countdown(initial_secs: u64) -> Signal<u64> {
             } else {
                 drop(secs);
             }
-            sleep_ms(1000).await;
         }
     });
     remaining

@@ -155,17 +155,17 @@ async fn migrate_table(
     for col in 0..column_count {
         let keys = db.get_keys(col).await?;
         for key in keys {
+            // Skip known metadata keys that are not compressed data
+            if key == b"last_seq" {
+                continue;
+            }
+
             let Some(raw) = db.load(col, &key).await? else {
                 continue;
             };
 
             if raw.len() < VERSION_HEADER_BYTES {
-                if let Some(recompressed) = maybe_recompress_raw(&raw, CompressionDomain::Structured).await? {
-                    db.store(col, &key, &recompressed).await?;
-                    migrated += 1;
-                    increment_upgrade_progress(1);
-                }
-                continue;
+                continue; // Too short to be versioned compressed data — skip
             }
 
             let Ok(bytes) = raw[..VERSION_HEADER_BYTES].try_into() else {
@@ -209,7 +209,8 @@ async fn maybe_recompress_raw(data: &[u8], domain: CompressionDomain) -> anyhow:
 
 /// Recompress legacy data (without version header).
 async fn recompress_legacy(data: &[u8], domain: CompressionDomain) -> anyhow::Result<Vec<u8>> {
-    let mut legacy_with_header = 1u64.to_le_bytes().to_vec();
+    let mut legacy_with_header = Vec::with_capacity(VERSION_HEADER_BYTES + data.len());
+    legacy_with_header.extend_from_slice(&1u64.to_le_bytes());
     legacy_with_header.extend_from_slice(data);
     let decompressed = compression::decompress(legacy_with_header, Some(domain)).await?;
     let recompressed = compression::compress(decompressed, Some(domain)).await?;

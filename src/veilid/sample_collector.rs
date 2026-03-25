@@ -60,9 +60,9 @@ impl PatternHash {
     fn from_structured(pattern: &StructuredPattern) -> Self {
         let mut hasher = DefaultHasher::new();
         pattern.template.hash(&mut hasher);
-        let mut keys = pattern.keys.clone();
+        let mut keys: Vec<&String> = pattern.keys.iter().collect();
         keys.sort();
-        for k in &keys {
+        for k in keys {
             k.hash(&mut hasher);
         }
         Self(hasher.finish())
