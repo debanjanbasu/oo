@@ -12,7 +12,8 @@ use crate::{
         migration::MIGRATION_REGISTRY,
         spawn,
     },
-    models::{generated::user_capnp, sync::SyncPointers},
+    models::generated::user_capnp::{User as UserCapnp},
+    models::sync::SyncPointers,
 };
 
 use anyhow::Result;
@@ -87,7 +88,7 @@ impl User {
         self.terms_accepted
     }
     #[must_use]
-    pub const fn dob_yyyymmdd(&self) -> i32 {
+    pub fn dob_yyyymmdd(&self) -> i32 {
         self.dob
     }
     #[must_use]
@@ -147,6 +148,9 @@ impl User {
             root.pin_hash().set_str(&self.pin_hash);
             root.terms_accepted().set(self.terms_accepted);
             root.biometrics_enabled().set(self.biometrics_enabled);
+            // Enhanced fields for automerge 0.8.0 batch creation support
+            root.batch_version().set(1); // Current batch schema version
+            root.reserved_batch().set_slice(&[]); // Reserved for future batch metadata
         })
     }
 
