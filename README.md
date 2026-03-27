@@ -8,14 +8,11 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 - [Rust](https://rustup.rs) (nightly 1.96.0+)
 - [dotenvx](https://dotenvx.com) for secure build-time pepper injection
+- [LLVM](https://llvm.org) (web target only) — Apple clang cannot compile C to `wasm32-unknown-unknown`; Homebrew LLVM provides a clang that can.
 
 ```bash
 brew install dotenvx/brew/dotenvx
-```
-
-- Dioxus CLI (`dx`) from source:
-
-```bash
+brew install llvm                   # required for web builds (zstd-sys C → WASM)
 cargo install --git https://github.com/DioxusLabs/dioxus dioxus-cli
 ```
 
@@ -27,14 +24,16 @@ cp .env.example .env
 
 ### Development
 
-```bash
-dotenvx run -- ~/.cargo/bin/dx serve
-```
-
-For a different platform:
+Desktop (default):
 
 ```bash
 dotenvx run -- ~/.cargo/bin/dx serve --platform desktop
+```
+
+Web — requires LLVM (see above):
+
+```bash
+dotenvx run -- ~/.cargo/bin/dx serve --platform web
 ```
 
 ### Build Verification

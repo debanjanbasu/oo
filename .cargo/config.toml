@@ -1,5 +1,10 @@
 [env]
 IPHONEOS_DEPLOYMENT_TARGET = "16.0"
+# Apple clang cannot compile C to wasm32-unknown-unknown.
+# These tell the `cc` crate to use Homebrew LLVM for WASM targets.
+# Install with: brew install llvm
+CC_wasm32_unknown_unknown = "/opt/homebrew/opt/llvm/bin/clang"
+AR_wasm32_unknown_unknown = "/opt/homebrew/opt/llvm/bin/llvm-ar"
 
 [build]
 rustflags = [
@@ -29,6 +34,10 @@ rustflags = ["-Zvirtual-function-elimination"]
 # Cannot use +atomics: veilid doesn't support them yet (requires COEP).
 # Cannot use +wide-arithmetic: walrus/wasm-bindgen can't parse the opcodes yet.
 # Cannot use +gc: Rust manages its own memory; wasm GC is for managed-language runtimes.
+#
+# CC: Apple clang cannot target wasm32-unknown-unknown.
+# Homebrew LLVM clang is required for C dependencies (zstd-sys).
+# Install with: brew install llvm
 [target.wasm32-unknown-unknown]
 rustflags = [
     "-C", "target-feature=+bulk-memory,+bulk-memory-opt,+crt-static,+exception-handling,+extended-const,+fp16,+multimemory,+multivalue,+mutable-globals,+nontrapping-fptoint,+reference-types,+relaxed-simd,+sign-ext,+simd128,+tail-call",
