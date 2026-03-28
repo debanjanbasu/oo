@@ -94,6 +94,10 @@ web-sys = { version = "0.3", features = [
 [lints.rust]
 unsafe_code = "deny"
 
+[[bench]]
+name = "automerge_benchmarks"
+harness = false
+
 [lints.clippy]
 nursery = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
