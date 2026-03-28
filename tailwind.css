@@ -11,7 +11,7 @@ scale: 1.2;
 }
 @plugin "tailwindcss-motion";
 @source "./src/**/*.{rs,html,css}";
-@source inline("icon-[heroicons--wifi] icon-[heroicons--signal] icon-[heroicons--signal-slash] icon-[heroicons--cloud-arrow-up] icon-[line-md--loading-twotone-loop] icon-[line-md--alert-circle]");
+@source inline("icon-[heroicons--wifi] icon-[heroicons--signal] icon-[heroicons--signal-slash] icon-[heroicons--cloud-arrow-up] icon-[line-md--loading-twotone-loop] icon-[line-md--alert-circle] icon-[line-md--check-circle] icon-[line-md--link-twotone]");
 
 @theme {
     --font-base: "IBM3270", ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, "DejaVu Sans Mono", monospace;

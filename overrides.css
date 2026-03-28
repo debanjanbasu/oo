@@ -11,10 +11,15 @@ html {
 /* Theme Overrides: Swap primary/secondary to make orange dominant */
 :root, [data-theme] {
   --color-primary: oklch(75% 0.183 55.934) !important;
-  --color-primary-content: oklch(40% 0.123 38.172) !important;
   --color-secondary: oklch(85% 0.199 91.936) !important;
-  --color-secondary-content: oklch(42% 0.095 57.708) !important;
   --color-success: var(--color-primary) !important;
+  --color-warning: oklch(78% 0.175 70) !important;
+}
+
+/* Make default .btn use primary color (orange) instead of neutral */
+.btn:not(.btn-ghost, .btn-link, .btn-outline, .btn-dash, .btn-soft, .btn-neutral, .btn-secondary, .btn-accent, .btn-info, .btn-success, .btn-warning, .btn-error) {
+  --btn-color: var(--color-primary);
+  --btn-fg: var(--color-primary-content);
 }
 
 /* Browser Fixes */
