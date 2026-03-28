@@ -151,7 +151,7 @@ pub fn SyncStatusModal() -> Element {
                                         }
                                         div { class: "flex gap-1 ml-2 shrink-0",
 button {
-class: "btn btn-xs",
+class: "btn btn-secondary btn-xs",
                                                 onclick: {
                                                     let id = op.id;
                                                     move |_| {

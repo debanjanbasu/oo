@@ -257,7 +257,7 @@ pub fn Pairing() -> Element {
                         }
                         if can_scan || can_upload {
 button {
-class: "btn btn-sm btn-square join-item",
+class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Scan QR code",
                                 onclick: move |_| async move {
                                     scan_error.set(None);

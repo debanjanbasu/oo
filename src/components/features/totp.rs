@@ -136,7 +136,7 @@ pub fn Totp() -> Element {
                             }
                             if can_scan {
 button {
-class: "btn btn-sm join-item",
+class: "btn btn-secondary btn-sm join-item",
                                     onclick: move |_| {
                                         spawn(async move {
                                             let result = qr_scanner::scan_async().await;
@@ -151,7 +151,7 @@ class: "btn btn-sm join-item",
                         }
 
 button {
-class: "btn btn-sm w-full",
+class: "btn btn-secondary btn-sm w-full",
                             disabled: scanned_uri().is_empty(),
                             onclick: move |_| {
                                 let uri = scanned_uri();

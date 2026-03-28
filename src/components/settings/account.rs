@@ -1,7 +1,10 @@
 //! Account page — profile overview, settings sections, logout, and account deletion.
 
 use crate::{
-    helpers::{auth::{delete_current_account, log_out}, biometric},
+    helpers::{
+        auth::{delete_current_account, log_out},
+        biometric,
+    },
     router::Route,
     USER,
 };
@@ -140,7 +143,7 @@ pub fn Account() -> Element {
                 }
                 div { class: "modal-action",
                     form { method: "dialog", class: "flex gap-2",
-                        button { class: "btn btn-sm", "Cancel" }
+                        button { class: "btn btn-secondary btn-sm", "Cancel" }
                         button {
                             class: "btn btn-error btn-sm",
                             onclick: move |_| delete_current_account(),

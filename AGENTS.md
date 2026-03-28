@@ -521,7 +521,7 @@ Reference: [DaisyUI Documentation](https://daisyui.com)
 ```rust
 rsx! {
         div { "data-theme": "brand", class: "p-6 space-y-4",
-                button { class: "btn btn-primary", "Primary" }
+                button { class: "btn btn-secondary", "Primary" }
                 input { class: "input input-bordered rounded-field w-full", placeholder: "Email" }
                 div { class: "card bg-base-100 rounded-box shadow-sm",
                         div { class: "card-body",

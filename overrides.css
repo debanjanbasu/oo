@@ -1,30 +1,25 @@
 /* Lock viewport – prevent full-page scroll / iOS rubber-band bounce */
-html, body, #main {
-  height: 100%;
-  overflow: hidden;
-  overscroll-behavior: none;
+html,
+body,
+#main {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
 }
 html {
-  height: 100dvh;
+    height: 100dvh;
 }
 
 /* Theme Overrides: Swap primary/secondary to make orange dominant */
 :root, [data-theme] {
-  --color-primary: oklch(75% 0.183 55.934) !important;
-  --color-secondary: oklch(85% 0.199 91.936) !important;
   --color-success: var(--color-primary) !important;
   --color-warning: oklch(78% 0.175 70) !important;
 }
 
-/* Make default .btn use primary color (orange) instead of neutral */
-.btn:not(.btn-ghost, .btn-link, .btn-outline, .btn-dash, .btn-soft, .btn-neutral, .btn-secondary, .btn-accent, .btn-info, .btn-success, .btn-warning, .btn-error) {
-  --btn-color: var(--color-primary);
-  --btn-fg: var(--color-primary-content);
-}
-
 /* Browser Fixes */
-input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !important; }
-
+input:-webkit-autofill {
+    transition: background-color 5000s ease-in-out 0s !important;
+}
 
 /* Validator hints: override DaisyUI's visibility:hidden with display:none
    so hints take zero space when valid. DaisyUI's rules sit inside @layer,
@@ -36,7 +31,8 @@ input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !impo
 }
 
 :is(:user-invalid, :invalid:not(:placeholder-shown)) ~ .validator-hint,
-.validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown))) ~ .validator-hint,
+.validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown)))
+    ~ .validator-hint,
 .validator-error ~ .validator-hint {
     display: block;
     visibility: visible;
@@ -79,8 +75,13 @@ input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !impo
 
 /* iOS-style wiggle while any nav item is being dragged */
 @keyframes ios-wiggle {
-    0%, 100% { transform: rotate(-1.5deg); }
-    50% { transform: rotate(1.5deg); }
+    0%,
+    100% {
+        transform: rotate(-1.5deg);
+    }
+    50% {
+        transform: rotate(1.5deg);
+    }
 }
 
 .nav-reordering [draggable="true"] {

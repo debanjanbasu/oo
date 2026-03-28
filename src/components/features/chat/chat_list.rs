@@ -45,7 +45,7 @@ pub fn ChatList() -> Element {
                 div { class: "flex items-center justify-between mb-4",
                     h1 { class: "text-base font-bold", "Chat" }
 button {
-class: "btn btn-sm",
+class: "btn btn-secondary btn-sm",
                         onclick: move |_| show_add.set(true),
                         span { class: "icon-[heroicons--plus] size-4" }
                         "Add Contact"
