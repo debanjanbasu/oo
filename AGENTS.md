@@ -1,5 +1,14 @@
 When installing any tool or dependency, ALWAYS search the internet for the latest version first. Do not rely on stale snippets or outdated documentation.
 
+# Documentation & Code Lookup Preference
+
+**ALWAYS prefer checking the library source code first** when understanding APIs or behavior:
+1. For Dioxus: Check `dioxus/packages/` in the git repo for actual implementation
+2. For Veilid: Check `veilid-core/src/` in the crate for actual API signatures
+3. For other dependencies: Check `crates.io` latest version, then `docs.rs`, then source
+
+When docs conflict with code, **code wins**. Official examples in the repository take precedence over written documentation.
+
 You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer the latest official docs and repository examples over stale snippets. Avoid removed legacy APIs like `cx`, `Scope`, and `use_state`.
 
 Provide concise code examples with detailed descriptions
@@ -294,6 +303,26 @@ Follow current Dioxus patterns used in docs and repo examples:
 * Use `asset!` and `document::Stylesheet` for styles and static assets.
 * Do not use removed APIs like `cx`, `Scope`, or `use_state`.
 * For async data in this client-only app, prefer `use_resource` and browser/client APIs.
+
+## Init Root From Hydrate Optimization
+
+Implemented init_root_from_hydrate optimization for identity record initialization in `src/veilid/dht_sync.rs`:
+
+1. Modified `write_initial` function (lines 296-308) to use `init_root_from_hydrate`:
+   - Added `autosurgeon::Hydrate` trait bound
+   - Create AutoCommit document
+   - Convert data to hydrate value
+   - Initialize root from hydrate value
+   - Save and store the document
+
+2. Added necessary import: `use automerge::AutoCommit;`
+
+3. Created test file `tests/veilid/test_init_root.rs` to verify:
+   - Basic init_root_from_hydrate usage
+   - Sync types implement Hydrate trait
+   - Function signature correctness
+
+This optimization improves performance when creating complex initial states for identity records, particularly when setting up the initial DFLT(16) record with multiple subkeys (profile, security, app_state, pointers).
 
 ---
 

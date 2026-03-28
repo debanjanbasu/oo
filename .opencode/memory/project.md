@@ -75,3 +75,9 @@ read_only: false
 - `components/shared/glitch_text.rs` — Uses Veilid `random_bytes()`
 - `veilid/compression.rs` — Versioned zstd compression with trained dictionaries
 - `veilid/recompression_manager.rs` — Migrate old-version compressed data
+
+## Automerge 0.8.0 Enhancements (Added)
+- **batch_create_object**: Added batchVersion and reservedBatch fields to User Cap'n Proto schema for efficient creation of complex nested automerge objects
+- **init_root_from_hydrate**: Optimized identity record initialization in `dht_sync.rs` using `AutoCommit::init_root_from_hydrate()` for better performance when setting up complex initial states
+- **Improved splice**: Added batch addition methods (`add_messages`, `add_entries`) to ChatMessageList and ConversationIndex for efficient batch operations
+- **Performance benchmarks**: Added benchmarks in `benches/automerge_benchmarks.rs` to measure performance improvements

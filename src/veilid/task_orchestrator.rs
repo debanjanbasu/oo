@@ -15,8 +15,11 @@ pub struct SystemState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkStatus {
+    /// Full connectivity: attached + public internet ready.
     Excellent,
-    Poor,
+    /// Attached but public internet not ready (local network only).
+    LocalOnly,
+    /// Not attached to the Veilid network.
     Offline,
 }
 

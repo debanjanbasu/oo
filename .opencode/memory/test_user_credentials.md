@@ -9,7 +9,7 @@ read_only: false
 **For testing purposes only:**
 
 - **Username**: test_user
-- **Password**: test_password_123
+- **Password**: Test@1234 (requires uppercase + special char)
 - **PIN**: 000000
 
 **Usage Notes**:

@@ -12,7 +12,7 @@ use crate::{
         migration::MIGRATION_REGISTRY,
         spawn,
     },
-    models::generated::user_capnp::{User as UserCapnp},
+    models::generated::user_capnp::User as UserCapnp,
     models::sync::SyncPointers,
 };
 
@@ -137,7 +137,7 @@ impl User {
     }
 
     pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {
-        pack::<user_capnp::User>(|mut root| {
+        pack::<UserCapnp>(|mut root| {
             root.schema_version().set(USER_SCHEMA_VERSION);
             root.username().set_str(&self.username);
             let mut key_pair = root.key_pair().init();
@@ -155,7 +155,7 @@ impl User {
     }
 
     fn from_packed_capnp(bytes: &[u8]) -> Result<(Self, u32)> {
-        unpack::<user_capnp::User, _>(bytes, |root| {
+        unpack::<UserCapnp, _>(bytes, |root| {
             let key_pair = root.key_pair().get();
             Ok((
                 Self {

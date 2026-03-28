@@ -155,7 +155,6 @@ pub fn SyncStatusModal() -> Element {
                                                 onclick: {
                                                     let id = op.id;
                                                     move |_| {
-                                                        let id = id;
                                                         spawn(async move {
                                                             let _ = pending_ops::retry_from_dead_letter(id).await;
                                                         });
@@ -169,7 +168,6 @@ pub fn SyncStatusModal() -> Element {
                                                 onclick: {
                                                     let id = op.id;
                                                     move |_| {
-                                                        let id = id;
                                                         spawn(async move {
                                                             let _ = pending_ops::dismiss_from_dead_letter(id).await;
                                                         });

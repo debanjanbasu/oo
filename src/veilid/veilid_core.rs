@@ -91,7 +91,7 @@ async fn handle_attachment(attachment: veilid_core::VeilidStateAttachment) {
     let net_status = if attachment.state.is_attached() && attachment.public_internet_ready {
         OrchestratorNetworkStatus::Excellent
     } else if attachment.state.is_attached() {
-        OrchestratorNetworkStatus::Poor
+        OrchestratorNetworkStatus::LocalOnly
     } else {
         OrchestratorNetworkStatus::Offline
     };

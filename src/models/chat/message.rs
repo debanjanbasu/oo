@@ -100,10 +100,10 @@ impl ChatMessageList {
         
         for msg in messages {
             // Check for duplicates
-            if !self.messages.iter().any(|m| m.id == msg.id) && 
-               !new_messages.iter().any(|m| m.id == msg.id) {
-                new_messages.push(msg);
+            if !self.messages.iter().any(|m: &ChatMessage| m.id == msg.id) && 
+               !new_messages.iter().any(|m: &ChatMessage| m.id == msg.id) {
                 latest_timestamp = latest_timestamp.max(msg.timestamp);
+                new_messages.push(msg);
             }
         }
         

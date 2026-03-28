@@ -27,10 +27,26 @@ pub fn input_to_yyyymmdd(value: &str) -> Option<i32> {
     let year: i32 = value.get(..4)?.parse().ok()?;
     let month: i32 = value.get(5..7)?.parse().ok()?;
     let day: i32 = value.get(8..10)?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
         return None;
     }
     Some(year * 10_000 + month * 100 + day)
+}
+
+/// Returns the number of days in a given month, accounting for leap years.
+const fn days_in_month(year: i32, month: i32) -> i32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => unreachable!(),
+    }
 }
 
 /// Validate that a DOB is not in the future and represents an age between

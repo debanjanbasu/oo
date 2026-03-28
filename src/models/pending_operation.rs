@@ -65,10 +65,8 @@ impl PendingOperation {
         sequence_number: u64,
     ) -> Self {
         let millis = now_epoch_millis();
-        let counter = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
-        // Combine timestamp with counter: upper 48 bits = millis, lower 16 bits = counter.
-        // This preserves temporal ordering while guaranteeing uniqueness.
-        let id = (millis << 16) | (counter & 0xFFFF);
+        // Use full 64-bit atomic counter for globally unique, monotonic IDs.
+        let id = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
         Self {
             id,
             username: Arc::from(username),

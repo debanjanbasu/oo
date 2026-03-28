@@ -140,10 +140,11 @@ impl ConversationIndex {
         
         for entry in entries {
             // Check for duplicates
-            if !self.conversations.iter().any(|e| e.conversation_record_key == entry.conversation_record_key) && 
-               !new_entries.iter().any(|e| e.conversation_record_key == entry.conversation_record_key) {
+            if !self.conversations.iter().any(|e: &ConversationEntry| e.conversation_record_key == entry.conversation_record_key) && 
+                !new_entries.iter().any(|e: &ConversationEntry| e.conversation_record_key == entry.conversation_record_key) {
+                let entry_ts = entry.last_message_at;
                 new_entries.push(entry);
-                latest_timestamp = now_epoch_millis(); // Update timestamp for each new entry
+                latest_timestamp = latest_timestamp.max(entry_ts);
             }
         }
         
