@@ -14,8 +14,11 @@ use crate::{
     components::{CenteredPage, ErrorToast, PinGate},
     helpers::{auth::admit_user, network::NetworkStatus},
     models::{app_state::AppState, user, user::User},
-    router::nav_item::{NavItemData, NAV_ITEMS},
-    router::{AuthRoute, OnboardingRoute, Route},
+    router::{
+        helpers::route_update_config,
+        nav_item::{NavItemData, NAV_ITEMS},
+        AuthRoute, OnboardingRoute, Route,
+    },
     veilid::{
         pending_ops,
         veilid_core::{get_veilid_api, veilid_shutdown},
@@ -69,12 +72,22 @@ fn main() {
 /// users, and `AuthRoute` as the default.
 fn active_router() -> Element {
     if PENDING_USER.read().is_some() {
-        return rsx! { PinGate {} };
+        return rsx! {
+            PinGate {}
+        };
     }
     match USER.read().as_ref() {
-        Some(user) if user.needs_onboarding() => rsx! { Router::<OnboardingRoute> {} },
-        Some(_) => rsx! { Router::<Route> {} },
-        None => rsx! { Router::<AuthRoute> {} },
+        Some(user) if user.needs_onboarding() => rsx! {
+            Router::<OnboardingRoute> {}
+        },
+        Some(_) => rsx! {
+            Router::<Route> {
+                config: route_update_config(),
+            }
+        },
+        None => rsx! {
+            Router::<AuthRoute> {}
+        },
     }
 }
 

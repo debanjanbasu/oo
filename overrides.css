@@ -1,15 +1,23 @@
 /* Lock viewport – prevent full-page scroll / iOS rubber-band bounce */
 html, body, #main {
-    height: 100%;
-    overflow: hidden;
-    overscroll-behavior: none;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 html {
-    height: 100dvh;
+  height: 100dvh;
 }
 
-/* Theme & Browser Fixes */
-:root, [data-theme] { --color-success: var(--color-secondary) !important; }
+/* Theme Overrides: Swap primary/secondary to make orange dominant */
+:root, [data-theme] {
+  --color-primary: oklch(75% 0.183 55.934) !important;
+  --color-primary-content: oklch(40% 0.123 38.172) !important;
+  --color-secondary: oklch(85% 0.199 91.936) !important;
+  --color-secondary-content: oklch(42% 0.095 57.708) !important;
+  --color-success: var(--color-primary) !important;
+}
+
+/* Browser Fixes */
 input:-webkit-autofill { transition: background-color 5000s ease-in-out 0s !important; }
 
 

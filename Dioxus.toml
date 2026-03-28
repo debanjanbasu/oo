@@ -5,6 +5,14 @@ macos_entitlements = "Entitlements.plist"
 [bundle]
 identifier = "com.oo"
 
+[deep_links]
+schemes = ["oo"]
+
+[permissions]
+biometrics = { description = "Authenticate with Face ID or fingerprint" }
+camera = { description = "Scan QR codes for device pairing" }
+network_client = { description = "Connect to peers on the local network" }
+
 [ios]
 identifier = "com.oo"
 info_plist = "Info.plist"

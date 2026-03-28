@@ -1,9 +1,9 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 @plugin "daisyui" {
-themes:
-bumblebee --default,
-bumblebee --prefersdark;
+  themes:
+    bumblebee --default,
+    bumblebee --prefersdark;
 }
 @plugin "@iconify/tailwind4" {
 prefixes: "line-md", "heroicons";

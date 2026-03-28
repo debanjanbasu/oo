@@ -114,8 +114,8 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                 },
                             }
                             if can_scan {
-                                button {
-                                    class: "btn btn-secondary btn-sm join-item",
+button {
+class: "btn btn-sm join-item",
                                     onclick: move |_| {
                                         spawn(async move {
                                             let result = qr_scanner::scan_async().await;
@@ -144,8 +144,8 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                             onclick: move |_| on_close.call(()),
                             "Cancel"
                         }
-                        button {
-                            class: "btn btn-sm btn-primary",
+button {
+class: "btn btn-sm",
                             disabled: contact_input.read().is_empty(),
                             onclick: move |_| {
                                 let input = contact_input();

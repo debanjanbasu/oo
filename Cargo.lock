@@ -7505,7 +7505,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 [[package]]
 name = "veilid-core"
 version = "0.5.3"
-source = "git+https://gitlab.com/debanjanbasu/veilid.git#b0948e7fa185374a81b74190c5da42db64535e2f"
+source = "git+https://gitlab.com/debanjanbasu/veilid.git#c01e7e42f89bdce101d313cc3bda1fd5812baf76"
 dependencies = [
  "arc-swap",
  "argon2",
@@ -7557,7 +7557,6 @@ dependencies = [
  "serde_json",
  "serde_with",
  "sha2 0.10.9",
- "shell-words",
  "stop-token",
  "sysinfo",
  "thiserror 2.0.18",
@@ -7602,7 +7601,7 @@ dependencies = [
 [[package]]
 name = "veilid-tools"
 version = "0.5.3"
-source = "git+https://gitlab.com/debanjanbasu/veilid.git#b0948e7fa185374a81b74190c5da42db64535e2f"
+source = "git+https://gitlab.com/debanjanbasu/veilid.git#c01e7e42f89bdce101d313cc3bda1fd5812baf76"
 dependencies = [
  "android_logger",
  "async-io",
@@ -7617,6 +7616,7 @@ dependencies = [
  "fn_name",
  "futures-util",
  "futures_codec",
+ "hex",
  "hickory-resolver",
  "ifstructs",
  "imbl",
@@ -7635,6 +7635,7 @@ dependencies = [
  "rtnetlink",
  "send_wrapper 0.6.0",
  "serde",
+ "shell-words",
  "socket2",
  "stop-token",
  "thiserror 2.0.18",

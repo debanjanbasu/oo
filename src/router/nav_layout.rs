@@ -4,9 +4,11 @@
 use crate::{
     components::{ActivityLine, ErrorToast, NetworkStatusBar, SyncStatusModal},
     helpers::{async_utils, spawn},
-    models::app_state::AppState,
-    router::nav_item::NavItemData,
-    router::Route,
+    router::{
+        helpers::{current_path, persist_nav_order},
+        nav_item::NavItemData,
+        Route,
+    },
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, USER,
 };
 
@@ -50,17 +52,6 @@ fn displace_item(from_label: &str, to_label: &str) {
     };
     let item = items.remove(from);
     items.insert(to, item);
-}
-
-/// Persists current nav order to storage.
-fn persist_nav_order() {
-    if let Some(username) = USER.peek().as_ref().map(|u| u.username().to_string()) {
-        AppState {
-            nav_bar_items: NAV_BAR_ITEMS.peek().clone(),
-            last_active_route: LAST_ACTIVE_ROUTE.peek().clone(),
-        }
-        .enqueue_persist(username);
-    }
 }
 
 /// A single draggable navigation link.
@@ -190,10 +181,10 @@ pub fn NavLayout() -> Element {
         }
         let last = LAST_ACTIVE_ROUTE.peek().clone();
         if last.is_empty() {
-            return; // Not hydrated yet — check again below after hydration
+            return;
         }
         restored.set(true);
-        if last == "/" {
+        if last == "/" || current_path() == last {
             return;
         }
         let route = match last.as_str() {
@@ -223,11 +214,8 @@ pub fn NavLayout() -> Element {
         if USER.read().is_none() {
             return;
         }
-        // User is hydrated — trigger the restoration effect by forcing a re-run.
-        // Toggle restored twice to force the first effect to re-check.
-        // Actually, just do the navigation here directly.
         let last = LAST_ACTIVE_ROUTE.peek().clone();
-        if last.is_empty() || last == "/" {
+        if last.is_empty() || last == "/" || current_path() == last {
             restored.set(true);
             return;
         }
@@ -250,18 +238,8 @@ pub fn NavLayout() -> Element {
         nav.replace(route);
     });
 
-    // Persist last active route whenever navigation changes.
-    let current_route: Route = use_route();
-    let mut last_persisted = use_signal(String::new);
-    use_effect(move || {
-        let path = current_route.to_string();
-        if *last_persisted.peek() == path {
-            return;
-        }
-        last_persisted.set(path.clone());
-        *LAST_ACTIVE_ROUTE.write() = path;
-        persist_nav_order();
-    });
+    // Route persistence is handled by the router's on_update callback
+    // (configured in main.rs via route_update_config()).
 
     let nav_bar_items = &*NAV_BAR_ITEMS.read();
     let (dock_items, more_items) = split_nav_items(nav_bar_items);

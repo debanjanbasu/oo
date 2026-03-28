@@ -115,8 +115,8 @@ pub fn LoginSignup() -> Element {
                         }
                     }
                     if show_create() {
-                        button {
-                            class: "btn btn-secondary btn-sm btn-square join-item",
+button {
+class: "btn btn-sm btn-square join-item",
                             "aria-label": "Create local user",
                             disabled: submitting(),
                             onclick: move |_| {

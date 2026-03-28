@@ -10,10 +10,34 @@ pub struct NavItemData {
 
 /// Canonical navigation items in their default display order.
 pub static NAV_ITEMS: [NavItemData; 6] = [
-    NavItemData { icon: "icon-[line-md--security-twotone]", label: "TOTP", route: "/totp" },
-    NavItemData { icon: "icon-[line-md--lightbulb-twotone]", label: "AI", route: "/ai" },
-    NavItemData { icon: "icon-[line-md--chat-twotone]", label: "Chat", route: "/chat" },
-    NavItemData { icon: "icon-[line-md--calendar]", label: "Calendar", route: "/calendar" },
-    NavItemData { icon: "icon-[line-md--phone-call-twotone]", label: "Calls", route: "/calls" },
-    NavItemData { icon: "icon-[line-md--account]", label: "Account", route: "/account" },
+    NavItemData {
+        icon: "icon-[line-md--security-twotone]",
+        label: "TOTP",
+        route: "/totp",
+    },
+    NavItemData {
+        icon: "icon-[line-md--lightbulb-twotone]",
+        label: "AI",
+        route: "/ai",
+    },
+    NavItemData {
+        icon: "icon-[line-md--chat-twotone]",
+        label: "Chat",
+        route: "/chat",
+    },
+    NavItemData {
+        icon: "icon-[line-md--calendar]",
+        label: "Calendar",
+        route: "/calendar",
+    },
+    NavItemData {
+        icon: "icon-[line-md--phone-call-twotone]",
+        label: "Calls",
+        route: "/calls",
+    },
+    NavItemData {
+        icon: "icon-[line-md--account]",
+        label: "Account",
+        route: "/account",
+    },
 ];
