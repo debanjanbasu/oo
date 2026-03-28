@@ -35,6 +35,7 @@ use crate::{
     },
     USER,
 };
+use automerge::AutoCommit;
 
 use anyhow::{Context, Result};
 use dioxus::{logger::tracing::debug, prelude::ReadableExt};
@@ -292,14 +293,18 @@ pub async fn ensure_child_record(
 // ── Generic helpers ──────────────────────────────────────────────────
 
 /// Write an automerge document to a subkey for the first time (no DHT read).
-async fn write_initial<T: autosurgeon::Reconcile>(
+async fn write_initial<T: autosurgeon::Reconcile + autosurgeon::Hydrate>(
     key: &RecordKey,
     subkey: u32,
     data: &T,
     secret: &SharedSecret,
     domain: CompressionDomain,
 ) -> Result<()> {
-    let bytes = reconcile_to_automerge(None, data)?;
+    let mut doc = AutoCommit::new();
+    let mut hydrator = autosurgeon::Hydrator::new();
+    let hydrate_value = data.hydrate(&mut hydrator)?;
+    doc.init_root_from_hydrate(hydrate_value)?;
+    let bytes = doc.save();
     dht_store::store(key, subkey, &bytes, secret, domain).await
 }
 
