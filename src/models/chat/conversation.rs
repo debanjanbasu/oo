@@ -129,6 +129,30 @@ impl ConversationIndex {
         self.last_updated = now_epoch_millis();
         self.conversations.push(entry);
     }
+    
+    /// Add multiple conversation entries at once, optimized for batch operations
+    pub fn add_entries<I>(&mut self, entries: I)
+    where
+        I: IntoIterator<Item = ConversationEntry>,
+    {
+        let mut new_entries = Vec::new();
+        let mut latest_timestamp = self.last_updated;
+        
+        for entry in entries {
+            // Check for duplicates
+            if !self.conversations.iter().any(|e| e.conversation_record_key == entry.conversation_record_key) && 
+               !new_entries.iter().any(|e| e.conversation_record_key == entry.conversation_record_key) {
+                new_entries.push(entry);
+                latest_timestamp = now_epoch_millis(); // Update timestamp for each new entry
+            }
+        }
+        
+        if !new_entries.is_empty() {
+            self.last_updated = latest_timestamp;
+            self.conversations.extend(new_entries);
+            // Note: Sorting happens during merge operations, not here
+        }
+    }
 }
 
 impl Mergeable for ConversationIndex {
@@ -167,7 +191,7 @@ impl_dht_syncable!(ConversationIndex {
     unpack: unpack_conversation_index,
 });
 
-// ── DHT Sync for ConversationMeta (read-only, no local storage) ─────────
+// ── DHT Sync for ConversationMeta (read-only, no local storage) ─────
 
 impl ConversationMeta {
     pub async fn load_from_dht(
@@ -180,7 +204,7 @@ impl ConversationMeta {
     }
 }
 
-// ── Cap'n Proto helpers ──────────────────────────────────────────────────
+// ── Cap'n Proto helpers ────────────────────────────────────────────────
 
 fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
     pack::<chat_capnp::ConversationIndex>(|mut root| {
