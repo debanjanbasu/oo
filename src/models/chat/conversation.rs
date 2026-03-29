@@ -129,6 +129,20 @@ impl ConversationIndex {
         self.last_updated = now_epoch_millis();
         self.conversations.push(entry);
     }
+
+    /// Batch-add multiple entries with dedup and single timestamp update.
+    pub fn add_entries<I: IntoIterator<Item = ConversationEntry>>(&mut self, new_entries: I) {
+        let mut added = false;
+        for entry in new_entries {
+            if !self.conversations.iter().any(|e| e.conversation_record_key == entry.conversation_record_key) {
+                self.conversations.push(entry);
+                added = true;
+            }
+        }
+        if added {
+            self.last_updated = now_epoch_millis();
+        }
+    }
 }
 
 impl Mergeable for ConversationIndex {

@@ -84,8 +84,25 @@ pub struct ChatMessageList {
 impl ChatMessageList {
     pub fn add_message(&mut self, msg: ChatMessage) {
         if !self.messages.iter().any(|m| m.id == msg.id) {
-            self.last_updated = msg.timestamp;
+            self.last_updated = self.last_updated.max(msg.timestamp);
             self.messages.push(msg);
+            self.messages.sort_by_key(|m| m.timestamp);
+        }
+    }
+
+    /// Batch-add multiple messages with dedup, sort, and single timestamp update.
+    pub fn add_messages<I: IntoIterator<Item = ChatMessage>>(&mut self, new_messages: I) {
+        let mut max_ts = self.last_updated;
+        let mut added = false;
+        for msg in new_messages {
+            if !self.messages.iter().any(|m| m.id == msg.id) {
+                max_ts = max_ts.max(msg.timestamp);
+                self.messages.push(msg);
+                added = true;
+            }
+        }
+        if added {
+            self.last_updated = max_ts;
             self.messages.sort_by_key(|m| m.timestamp);
         }
     }

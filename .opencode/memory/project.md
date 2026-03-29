@@ -67,8 +67,8 @@ read_only: false
 - `veilid/sync_queue.rs` — drain-loop queue with `OnceLock`+`ProcessingGuard`
 
 ## Cap'n Proto (user.capnp)
-- `schemaVersion @0`, `username @1`, `keyPair @2`, `dhtKey @3`, `dob @4`, `pinHash @5`, `termsAccepted @6`, `biometricsEnabled @7`, `batchVersion @8`, `reservedBatch @9`
-- `batchVersion`/`reservedBatch`: schema present but never read (dead code)
+- `schemaVersion @0`, `username @1`, `keyPair @2`, `dhtKey @3`, `dob @4`, `pinHash @5`, `termsAccepted @6`, `biometricsEnabled @7`
+- Removed dead `batchVersion`/`reservedBatch` fields (were written but never read)
 
 ## Dead Code Policy
 - Wire it up or delete it; never use `#[allow(dead_code)]`

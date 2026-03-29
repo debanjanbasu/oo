@@ -14,7 +14,4 @@ struct User {
   pinHash @5 :Text;        # Argon2 PHC string
   termsAccepted @6 :Bool;
   biometricsEnabled @7 :Bool;
-  # Batch creation fields for automerge 0.8.0
-  batchVersion @8 :UInt32 = 1;
-  reservedBatch @9 :Data;
 }

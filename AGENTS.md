@@ -33,22 +33,8 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 * **Registry Pattern**: Subkey 4 acts as a dynamic `Registry` (Automerge map of `feature_id -> record_key`) enabling near-infinite growth beyond the top-level record's 8KB limit.
 * **Local Storage**: Veilid TableDB with automatic zstd compression
 * **Conflict Resolution**: Automerge CRDTs via autosurgeon for cross-device syncing
-* **Security**: End-to-end AEAD encryption with Argon2 password hashing
-
-## Storage Architecture
-
-The application uses a hybrid storage approach combining local and distributed storage:
-
-### Local Storage (Table Store)
-* **User Profiles**: Encrypted user data stored locally in Veilid's TableDB with automatic zstd compression
-* **Session Data**: Active user sessions and temporary data with automatic zstd compression
-* **Configuration**: App settings and preferences with automatic zstd compression
-
-### Distributed Storage (DHT)
-* **Identity Records**: DFLT(16) records containing user profile, security settings, app state, encrypted keypair, and pointers to child records with automatic zstd compression
-* **Feature Registry**: Subkey 4 maps feature IDs to dedicated child DHT records
-* **Keypair Storage**: AES-encrypted keypairs stored in compressed format with zstd
-* **Directory Service**: Mapping of usernames to identity record keys with automatic zstd compression
+* **Security**: End-to-end AEAD encryption. Passwords hashed via Veilid's Argon2 with app-level `OO_APP_PEPPER` (injected at build time via `option_env!`, stored in `.env`).
+* **Pipeline**: All data → ZSTD compression (level 22) → AEAD encryption → storage. Automerge CRDTs for conflict-free sync.
 
 ## DHT Record Structure
 
@@ -63,10 +49,7 @@ Each user identity is stored in a DFLT(16) record with the following subkeys:
 * **Subkey 7**: Structured dictionary blob (encrypt-only, no dict-compression)
 * **Subkeys 8–15**: Reserved for future use
 
-### Feature Resolution
-Features resolve their remote storage via `dht_sync::resolve_child_key_for::<T>()`, which transparently checks the Subkey 4 Registry and handles record creation or migration as needed.
-
-All data is automatically compressed with zstd at level 22 before encryption and storage.
+Each subkey is independently encrypted and compressed. Features resolve via `dht_sync::resolve_child_key_for::<T>()`.
 
 ## Key Components
 
@@ -87,33 +70,6 @@ All data is automatically compressed with zstd at level 22 before encryption and
 * `veilid/pending_ops.rs` - Pending operations queue with BTreeSet indexes and dedup-on-enqueue
 * `veilid/task_orchestrator.rs` - System state machine via watch channel
 * `models/sync.rs` - Models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging
-
-# Security Architecture
-
-## Peppers & Password Hashing
-
-The application uses `OO_APP_PEPPER` — a secret value injected at build time via `option_env!("OO_APP_PEPPER")` — as a pepper for Argon2 password hashing.
-
-* **Pepper**: Stored in `.env` file (not in source control)
-* **Injection**: Compiled into binary via `dotenvx run -- cargo build`
-* **Usage**: Combined with user's PIN for Argon2 PHC string hashing in `src/helpers/crypto/encryption.rs`
-
-## Encryption & Compression
-
-All data stored in Veilid undergoes:
-
-1. **ZSTD Compression** (level 22) — `src/veilid/compression.rs`
-2. **AEAD Encryption** — end-to-end encrypted with Veilid's crypto system
-3. **Automerge CRDT** — for conflict-free sync across devices
-
-## DHT Security Model
-
-Identity records use DFLT(16) with subkey isolation:
-- **Subkeys 0-2, 4**: Automerge CRDTs (profile, security, app state, pointers)
-- **Subkey 3**: Already password-encrypted keypair blob
-- **Subkeys 5-7**: Dictionary sync (metadata, chat dict blob, structured dict blob)
-- **Subkeys 8-15**: Reserved for future use
-- Each subkey is independently encrypted and compressed
 
 # Project Structure
 
@@ -336,105 +292,9 @@ Follow current Dioxus patterns used in docs and repo examples:
 
 # Serialization with recapn (Cap'n Proto)
 
-Reference: [recapn crate](https://crates.io/crates/recapn)
+Schemas in `src/schemas/*.capnp`, compiled via `recapnc` in `build.rs`. Generated code included via `include!` from `OUT_DIR` in `src/models/mod.rs`.
 
-This project uses **recapn** (a Rust Cap'n Proto implementation) for binary serialization of models stored in Veilid's table store. Schemas are defined in `.capnp` files under `src/schemas/` and compiled to Rust at build time via `recapnc` in `build.rs`.
-
-## Schema Location
-
-* Schema files: `src/schemas/*.capnp`
-* Generated code: included via `include!` from `OUT_DIR` in `src/models/mod.rs`
-
-## Writing a Schema
-
-```capnp
-@0xdf8a2b851534999e;  # Unique file ID (generate with `capnp id`)
-
-struct User {
-    schemaVersion @0 :UInt32 = 1;
-    username @1 :Text;
-    keyPair @2 :EncryptedBlob;
-    dhtKey  @3 :Text;
-    dob     @4 :Int32;           # YYYYMMDD integer
-    pinHash @5 :Text;            # Argon2 PHC string
-    termsAccepted @6 :Bool;
-    biometricsEnabled @7 :Bool;
-    batchVersion @8 :UInt32 = 1; # Present in schema, not read during deserialization
-    reservedBatch @9 :Data;      # Reserved for future batch metadata
-}
-
-struct EncryptedBlob {
-    ciphertext @0 :Data;
-    nonce      @1 :Data;
-}
-
-struct NavItemData {
-    icon  @0 :Text;
-    label @1 :Text;
-    route @2 :Text;
-}
-
-struct AppState {
-    navBarItems   @0 :List(NavItemData);
-    lastActiveRoute @1 :Text;
-}
-```
-
-## Serialization Pattern
-
-Models use generic helper functions `pack` and `unpack` from `helpers/capnp.rs` for consistent serialization:
-
-```rust
-use crate::helpers::capnp::{pack, unpack};
-
-fn to_packed_capnp(&self) -> Result<Vec<u8>> {
-    pack::<user_capnp::User>(|mut root| {
-        root.schema_version().set(USER_SCHEMA_VERSION);
-        root.username().set_str(&self.username);
-        let mut key_pair = root.key_pair().init();
-        key_pair.ciphertext().set_slice(&self.keypair_encrypted);
-        key_pair.nonce().set_slice(&self.nonce);
-        root.dht_key().set_str(&self.dht_key);
-        root.dob().set(self.dob);
-        root.pin_hash().set_str(&self.pin_hash);
-        root.terms_accepted().set(self.terms_accepted);
-        root.biometrics_enabled().set(self.biometrics_enabled);
-        root.batch_version().set(1);
-        root.reserved_batch().set_slice(&[]);
-    })
-}
-
-fn from_packed_capnp(bytes: &[u8]) -> Result<(Self, u32)> {
-    unpack::<user_capnp::User, _>(bytes, |root| {
-        let key_pair = root.key_pair().get();
-        Ok((
-            Self {
-                username: root.username().get().as_str()?.into(),
-                keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
-                nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
-                dht_key: Arc::from(root.dht_key().get().as_str()?),
-                dob: root.dob(),
-                pin_hash: root.pin_hash().get().as_str()?.to_string(),
-                terms_accepted: root.terms_accepted(),
-                biometrics_enabled: root.biometrics_enabled(),
-                keypair: None,
-                sync_pointers: None,
-            },
-            root.schema_version(),
-        ))
-    })
-}
-```
-
-## Guidance
-
-* Define schemas in `src/schemas/` — `build.rs` compiles all `.capnp` files automatically.
-* Use packed encoding (`write_message_packed` / `read_from_packed_stream`) for storage efficiency.
-* Read text fields with `.get().as_str()?` and data fields with `.get().as_slice()`.
-* Set text fields with `.set_str()` and data fields with `.set_slice()`.
-* For lists, use `.init(len)` to allocate and `.at(idx).get()` to access builders.
-* Keep serialization methods (`to_packed_capnp` / `from_packed_capnp`) as inherent methods on the model struct.
-* Use the generic `pack`/`unpack` helpers in `helpers/capnp.rs` for consistency.
+Models use `pack`/`unpack` from `helpers/capnp.rs`. See `src/models/user/mod.rs` for the canonical pattern. Use packed encoding for storage. Read text with `.get().as_str()?`, set with `.set_str()`.
 
 ---
 
@@ -472,26 +332,12 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
 
 ## Guidance
 
-* Use `@import "tailwindcss";` instead of legacy `@tailwind base/components/utilities` directives.
-* Keep class names statically detectable. Do not build classes dynamically from partial strings.
-* Use `@source`/`@source inline()` when classes come from external folders or generated strings.
-* Prefer token-driven styling (`@theme`) over scattered arbitrary values when values are reused.
-* Use the current important suffix syntax (e.g., `class="font-bold!"`) when important is needed.
-* Leverage `@tailwindcss/typography` for rich text content with the `prose` class.
-* Use `@iconify/tailwind4` for icon integration with classes like `icon-[line-md--alert-circle-twotone-loop]`.
-* Apply `tailwindcss-motion` for advanced animations and transitions.
-
-## Dioxus RSX Example
-
-```rust
-rsx! {
-        div {
-                class: "grid grid-cols-1 md:grid-cols-2 gap-4 p-6",
-                div { class: "rounded-(--radius-card) bg-brand-500 text-white p-4", "Card" }
-                div { class: "rounded-(--radius-card) bg-base-200 p-4", "Card" }
-        }
-}
-```
+* Use `@import "tailwindcss";` not legacy `@tailwind base/components/utilities`.
+* Keep class names statically detectable — no dynamic class strings from partial strings.
+* Use `@source` when classes come from external folders or generated strings.
+* Use `@iconify/tailwind4` for icons (`icon-[line-md--alert-circle-twotone-loop]`).
+* Use the important suffix syntax (`class="font-bold!"`) when needed.
+* Use `prose` class (from `@tailwindcss/typography`) for text-heavy containers.
 
 ---
 
@@ -499,57 +345,12 @@ rsx! {
 
 Reference: [DaisyUI Documentation](https://daisyui.com)
 
-## Setup with Tailwind
-
-```css
-@import "tailwindcss";
-@plugin "daisyui";
-
-/* Optional plugin config */
-@plugin "daisyui" {
-        themes: light --default, dark --prefersdark;
-        logs: false;
-}
-```
-
-## Theme Customization
-
-```css
-@plugin "daisyui/theme" {
-        name: "brand";
-        default: true;
-
-        --color-primary: oklch(0.6 0.24 265);
-        --color-primary-content: oklch(0.98 0.01 260);
-        --color-base-100: oklch(0.99 0.01 250);
-}
-```
-
-## Guidance
-
-* Configure DaisyUI via CSS `@plugin` blocks, not JS config.
-* Switch themes via `data-theme`, not by toggling arbitrary class names.
-* Prefer semantic DaisyUI tokens (`primary`, `base-*`, `info`, etc.) for consistency across themes.
-* Prefer semantic radius utilities (`rounded-box`, `rounded-field`, `rounded-selector`) where appropriate.
-* Avoid relying on `@apply` for DaisyUI modifier classes like `menu-active`; use component structure and theme tokens instead.
-* Use the `prose` class (from `@tailwindcss/typography`) for text-heavy containers. Let `prose` handle heading sizes, spacing, and font weights — do not manually add `text-2xl`, `text-xl`, `font-bold`, etc. on headings inside `prose`.
-
-## Dioxus RSX Example
-
-```rust
-rsx! {
-        div { "data-theme": "brand", class: "p-6 space-y-4",
-                button { class: "btn btn-secondary", "Primary" }
-                input { class: "input input-bordered rounded-field w-full", placeholder: "Email" }
-                div { class: "card bg-base-100 rounded-box shadow-sm",
-                        div { class: "card-body",
-                                h2 { class: "card-title", "Card" }
-                                p { "Uses semantic theme tokens" }
-                        }
-                }
-        }
-}
-```
+* Configure via CSS `@plugin` blocks, not JS config.
+* Switch themes via `data-theme`, not arbitrary class names.
+* Prefer semantic tokens (`primary`, `base-*`, `info`) for cross-theme consistency.
+* Prefer semantic radius (`rounded-box`, `rounded-field`, `rounded-selector`).
+* Avoid `@apply` for DaisyUI modifier classes; use component structure and theme tokens.
+* Let `prose` handle heading sizes — don't add manual `text-2xl`, `font-bold` inside `prose`.
 
 ---
 
@@ -612,9 +413,6 @@ rsx! {
 
 # DHT Sync & Device Pairing
 
-* Identity stored as a DFLT(16) DHT record: subkeys 0–2 and 4 use automerge → zstd (level 22) → AEAD; subkey 3 stores the already-encrypted keypair blob (already password-encrypted, stored compressed).
-* `dht_store.rs` — generic DHT CRUD (compress + encrypt internally; encrypt-only variants for dictionary blobs). `dht_sync.rs` — identity-specific layer with automerge.
-* `sync.rs` models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging.
 * Background sync fires after local mutations (`update_onboarding`, `update_security`, `update_dob`).
 * Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
 * Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
@@ -658,168 +456,17 @@ All of these are `GlobalSignal`s that **cannot** be accessed from `tokio::spawn`
 
 # Logging
 
-This project uses Dioxus's built-in logger which integrates with the `tracing` crate. The logger is automatically initialized by `dioxus::launch` and works across all platforms (Web, Desktop, Mobile).
-
-## Usage
-
-Import the logging macros from `dioxus::logger::tracing`:
-
-```rust
-use dioxus::logger::tracing::{info, warn, error};
-
-// In development mode (debug level):
-// Use debug! for detailed diagnostic information
-dioxus::logger::tracing::debug!("Processing request: {:?}", request);
-
-// In all modes (info level and above):
-info!("User logged in successfully");
-warn!("Retry attempt {} of {}", attempt, max);
-error!("Failed to connect to DHT: {:?}", err);
-```
-
-## Log Levels
-
-- `trace!` - Very detailed diagnostic information
-- `debug!` - Debug information (dev mode only by default)
-- `info!` - General informational messages
-- `warn!` - Warning conditions
-- `error!` - Error conditions
-
-## Guidance
-
-* **Never use `eprintln!` or `println!`** - Use Dioxus's tracing macros instead
-* **Never import `tracing` crate directly** - Use `dioxus::logger::tracing::{info, warn, error}`
-* Log levels are automatically configured: `DEBUG` in development, `INFO` in release
-* On Web, logs go to browser console via `tracing-wasm`
-* On Desktop/Mobile, logs use `tracing-subscriber`'s `FmtSubscriber`
-* Android logs appear in logcat; iOS logs go to oslog
+Use Dioxus's built-in logger via `dioxus::logger::tracing::{info, warn, error, debug}`. **Never** use `eprintln!`/`println!` or import `tracing` directly. Log levels: `DEBUG` in dev, `INFO` in release. On Web → browser console; on native → `tracing-subscriber`; Android → logcat; iOS → oslog.
 
 # Clone Avoidance Guidelines
 
-## Prefer References Over Clones
+**Prefer references over cloning unless ownership transfer is required.** Use `&str` over `String`, `&[u8]` over `Vec<u8>`. Use `Arc<str>` for frequently-cloned strings (usernames, IDs). `User.username` and `User.dht_key` are `Arc<str>` — use `username()` for `&str`, `dht_key_arc()` for `Arc<str>`.
 
-**ALWAYS prefer references over cloning unless ownership transfer is required:**
-
-1. **Function Parameters**: Use `&str` instead of `String`, `&[u8]` instead of `Vec<u8>`
-2. **Struct Fields**: Use `Arc<str>` for frequently-cloned strings (usernames, IDs, keys)
-3. **Closures**: Use `move` with `&T` instead of cloning before capture
-4. **Collection Iteration**: Use `.iter()` with references, not `.into_iter()` with clones
-
-## When Cloning is Appropriate
-
-- Data must be sent across async boundaries (`spawn`, async tasks)
-- `GlobalSignal` read guard cannot be held during async operations
-- Creating owned values for serialization (Cap'n Proto pack)
-- Veilid API requirements (`RecordKey`, `KeyPair` are not Clone-cheap)
-
-## Anti-Patterns to Avoid
-
-```rust
-// BAD: Clone then clone again
-let data = value.clone();
-process(data.clone());
-
-// GOOD: Clone once
-process(value.clone());
-
-// BAD: Clone for closure capture
-let name = username.clone();
-spawn(async move { use_name(name) });
-
-// GOOD: Move the clone into closure
-spawn(async move {
-    let name = username.clone(); // If Arc<str>, this is free
-    use_name(&name)
-});
-```
-
-## Arc<str> for Shared Strings
-
-Use `Arc<str>` for strings that are:
-
-- Frequently cloned (usernames, identifiers, keys)
-- Long-lived across the application
-- Shared across multiple components
-
-Avoid `Arc<str>` for:
-
-- Short-lived temporary strings
-- Strings that are modified after creation
+When cloning is appropriate: sending across async boundaries (`spawn`), releasing `GlobalSignal` read guards before `.await`, serialization, Veilid API (`RecordKey`, `KeyPair`).
 
 # Migration Architecture
 
-## Overview
-
-All serialized data includes a version header enabling automatic migration:
-
-```
-[schema_version: 4 bytes (u32 LE)][payload]
-```
-
-## Adding New Schema Version
-
-1. **Add field to Cap'n Proto schema** (new field number, never reuse):
-
-```capnp
-struct User {
-    schemaVersion @0 :UInt32 = 1;
-    username @1 :Text;
-    // ... existing fields
-    newField @8 :Text;  // NEW: next available number
-}
-```
-
-2. **Bump CURRENT_VERSION** in model:
-
-```rust
-impl Migratable for User {
-    const CURRENT_VERSION: u32 = 2;  // Was 1
-    // ...
-}
-```
-
-3. **Register migration** in `helpers/migration.rs`:
-
-```rust
-registry.register("User", 1, 2, |data| {
-    let old = UserV1::from_packed_capnp(data)?;
-    let new = UserV2 {
-        schema_version: 2,
-        username: old.username,
-        new_field: compute_default(&old),
-        // ...
-    };
-    new.to_packed_capnp()
-});
-```
-
-## Migration Flow
-
-```
-Read Data
-    │
-    ▼
-Extract Version
-    │
-    ├─ version == CURRENT → Return data as-is
-    │
-    └─ version < CURRENT
-        │
-        ▼
-    Run Migration Chain: v1 → v2 → v3...
-        │
-        ▼
-    Store Migrated Data
-        │
-        ▼
-    Return Migrated (deprecated fields removed!)
-```
-
-## CRDT Migration (Automerge)
-
-- **Adding fields**: Backward compatible (old clients ignore unknown fields)
-- **Removing fields**: Use `#[serde(skip_serializing_if = "...")]` or migration
-- **Type changes**: Require explicit migration
+All serialized data has a `[schema_version: u32 LE][payload]` header. To add a schema version: add field to `.capnp` schema (next available number, never reuse), bump `CURRENT_VERSION` in model, register migration in `helpers/migration.rs`. CRDT fields (automerge) are backward compatible for additions. See `src/models/user/mod.rs` for the canonical pattern.
 
 # Nightly Features
 

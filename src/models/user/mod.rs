@@ -148,9 +148,6 @@ pub const fn dob_yyyymmdd(&self) -> i32 {
             root.pin_hash().set_str(&self.pin_hash);
             root.terms_accepted().set(self.terms_accepted);
             root.biometrics_enabled().set(self.biometrics_enabled);
-            // Enhanced fields for automerge 0.8.0 batch creation support
-            root.batch_version().set(1); // Current batch schema version
-            root.reserved_batch().set_slice(&[]); // Reserved for future batch metadata
         })
     }
 
