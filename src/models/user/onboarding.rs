@@ -51,12 +51,12 @@ pub async fn update_onboarding(
 
     let password_hash = match store::load_password_hash_opt(username).await? {
         Some(h) if !h.is_empty() => h,
-        _ => {
-            if user.keypair.is_none() {
-                user.keypair = get_session_crypto(username).map(|s| s.keypair.clone());
-            }
-            return Ok(user);
+    _ => {
+        if user.keypair.is_none() {
+            user.keypair = get_session_crypto(username).map(|s| s.keypair);
         }
+        return Ok(user);
+    }
     };
 
     login_with_password_hash(username, &password_hash, true).await

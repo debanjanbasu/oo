@@ -26,7 +26,7 @@ recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.8"
 autosurgeon = "0.11"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-png = "0.18"
+png = { version = "0.18", features = ["unstable"] }
 base64 = "0.22"
 anyhow = "1"
 totp-rs = "5.7"
@@ -36,7 +36,7 @@ bytes = "1"
 anyhow = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
 recapnc = { git = "https://github.com/cloudflare/recapn" }
-zstd = { version = "0.13", features = ["fat-lto", "zstdmt"] }
+zstd = { version = "0.13", features = ["fat-lto", "zstdmt", "zdict_builder"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = [
@@ -45,7 +45,7 @@ tokio = { version = "1", features = [
     "sync",
     "macros",
 ] }
-zstd = { version = "0.13", features = ["fat-lto", "zstdmt"] }
+zstd = { version = "0.13", features = ["fat-lto", "zstdmt", "zdict_builder"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
@@ -62,7 +62,7 @@ windows = { version = "0.62", features = [
 rqrr = { version = "0.10", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-zstd = { version = "0.13", features = ["fat-lto", "bindgen"] }
+zstd = { version = "0.13", features = ["fat-lto", "bindgen", "zdict_builder"] }
 zstd-sys = { version = "2", features = ["no_asm"] }
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
 getrandom = { version = "0.3", features = ["wasm_js"] }

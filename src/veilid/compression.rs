@@ -154,8 +154,10 @@ pub async fn reload_from_tablestore() -> Result<()> {
         .saturating_sub(MAX_DICT_VERSIONS as u64 - 1)
         .max(1);
 
-    let mut chat_dicts: Vec<(u64, Vec<u8>)> = Vec::new();
-    let mut struct_dicts: Vec<(u64, Vec<u8>)> = Vec::new();
+    #[allow(clippy::cast_possible_truncation)]
+    let capacity = table_version.saturating_sub(start) as usize + 1;
+    let mut chat_dicts: Vec<(u64, Vec<u8>)> = Vec::with_capacity(capacity);
+    let mut struct_dicts: Vec<(u64, Vec<u8>)> = Vec::with_capacity(capacity);
     for v in start..=table_version {
         let chat_key = format!("{}.v{v}", CompressionDomain::Chat.prefix());
         let struct_key = format!("{}.v{v}", CompressionDomain::Structured.prefix());

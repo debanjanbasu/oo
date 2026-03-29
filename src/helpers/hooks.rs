@@ -7,21 +7,24 @@ use crate::helpers::async_utils::sleep_ms;
 /// A simple countdown timer that decrements every second.
 ///
 /// Returns a `Signal<u64>` with the remaining seconds.
-/// When the countdown reaches zero, the signal stays at 0.
+/// When the countdown reaches zero, the signal stays at 0 and the timer pauses.
+/// Setting the signal to a non-zero value resumes the countdown.
 #[allow(clippy::future_not_send)]
 pub fn use_countdown(initial_secs: u64) -> Signal<u64> {
     let mut remaining = use_signal(|| initial_secs);
     use_future(move || async move {
         loop {
-            let val = *remaining.read();
-            if val > 0 {
+            let current = *remaining.read();
+            if current == 0 {
+                // Paused — wait for external signal to resume
+                // Use longer sleep when idle (1s instead of 100ms)
                 sleep_ms(1000).await;
-                let current = *remaining.read();
-                if current > 0 {
-                    remaining.set(current - 1);
-                }
-            } else {
-                sleep_ms(100).await; // Idle poll — lightweight
+                continue;
+            }
+            sleep_ms(1000).await;
+            let now = *remaining.read();
+            if now > 0 {
+                remaining.set(now.saturating_sub(1));
             }
         }
     });

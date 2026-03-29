@@ -7,10 +7,8 @@
 
 use std::{
     str::{self, FromStr},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::atomic::{AtomicBool, Ordering},
+    sync::OnceLock,
 };
 
 use anyhow::{anyhow, Context};
@@ -38,44 +36,60 @@ use crate::{
     veilid::{dht_context::DhtContext, dht_sync, pending_ops, sync_manager},
 };
 
-#[derive(Debug, Clone)]
+/// Guard that resets `IS_PROCESSING` flag on drop (panic-safe).
+struct ProcessingGuard;
+
+impl Drop for ProcessingGuard {
+    fn drop(&mut self) {
+        IS_PROCESSING.store(false, Ordering::SeqCst);
+        set_sync_in_progress(false);
+        spawn(async {
+            refresh_sync_status().await;
+        });
+    }
+}
+
 pub struct SyncQueue {
-    is_processing: Arc<AtomicBool>,
-    recheck: Arc<AtomicBool>,
-    notify: Arc<Notify>,
+    recheck: AtomicBool,
+    notify: OnceLock<Notify>,
 }
 
 impl SyncQueue {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
-            is_processing: Arc::new(AtomicBool::new(false)),
-            recheck: Arc::new(AtomicBool::new(false)),
-            notify: Arc::new(Notify::new()),
+            recheck: AtomicBool::new(false),
+            notify: OnceLock::new(),
         }
     }
 
+    fn notify(&self) -> &Notify {
+        self.notify.get_or_init(Notify::new)
+    }
+
     pub async fn process_queue(&self) {
-        if self.is_processing.swap(true, Ordering::SeqCst) {
+        if IS_PROCESSING.swap(true, Ordering::SeqCst) {
             return;
         }
 
+        let _guard = ProcessingGuard;
         set_sync_in_progress(true);
         refresh_sync_status().await;
 
         let ops = pending_ops::list_pending().await.unwrap_or_default();
         for mut op in ops {
             let now = now_epoch_millis();
-            if op.scheduled_at > now {
-                // All remaining ops are also in the future (sorted by scheduled_at).
-                // Schedule a wake for the earliest future op so it isn't forgotten.
-                let delay = op.scheduled_at.saturating_sub(now);
-                let notifier = self.notify.clone();
-                spawn(async move {
-                    sleep_ms(delay).await;
-                    notifier.notify_one();
-                });
-                break;
-            }
+        if op.scheduled_at > now {
+            // All remaining ops are also in the future (sorted by scheduled_at).
+            // Schedule a wake for the earliest future op so it isn't forgotten.
+            let delay = op.scheduled_at.saturating_sub(now);
+            spawn(async move {
+                sleep_ms(delay).await;
+                if let Some(queue) = SYNC_QUEUE.get() {
+                    queue.notify().notify_one();
+                }
+            });
+            break;
+        }
 
             if let Err(e) = self.execute_operation(&op).await {
                 warn!("Sync operation failed for {}: {e}", op.username);
@@ -88,10 +102,12 @@ impl SyncQueue {
                 op.attempts += 1;
                 op.last_error = e.to_string();
 
-                let now = now_epoch_millis();
-                if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
-                    let _ = pending_ops::move_to_dead_letter(op).await;
-                } else {
+        let now = now_epoch_millis();
+        if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
+            if let Err(e) = pending_ops::move_to_dead_letter(op).await {
+                warn!("Failed to move op to dead letter: {e}");
+            }
+        } else {
                     let delay = (2u64.pow(op.attempts.min(10)) * 1000).min(3_600_000);
                     op.scheduled_at = now + delay;
                     if let Err(e) = pending_ops::update_op(op).await {
@@ -101,42 +117,17 @@ impl SyncQueue {
                 continue;
             }
 
-            if let Err(e) = pending_ops::remove(op.id).await {
-                warn!("Failed to remove completed op: {e}");
-            }
-            debug!("Sync operation completed: {:?} for {}", op.op_type, op.username);
+        if let Err(e) = pending_ops::remove(op.id).await {
+            warn!("Failed to remove completed op: {e}");
         }
-
-        self.is_processing.store(false, Ordering::SeqCst);
-        set_sync_in_progress(false);
-        refresh_sync_status().await;
+        debug!("Sync operation completed: {:?} for {}", op.op_type, op.username);
     }
+    // Guard drops here, auto-resets is_processing
+}
 
     pub fn notify_enqueue(&self) {
         self.recheck.store(true, Ordering::SeqCst);
-        self.notify.notify_one();
-    }
-
-    pub fn start_background_processor(&self) {
-        static STARTED: AtomicBool = AtomicBool::new(false);
-        if STARTED.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let queue = self.clone();
-        spawn(async move {
-            loop {
-                queue.notify.notified().await;
-                // Drain loop: keep processing while new work arrived during the last run.
-                // The `recheck` flag is set by `notify_enqueue` when we're mid-drain.
-                loop {
-                    queue.recheck.store(false, Ordering::SeqCst);
-                    queue.process_queue().await;
-                    if !queue.recheck.load(Ordering::SeqCst) {
-                        break;
-                    }
-                }
-            }
-        });
+        self.notify().notify_one();
     }
 
     pub async fn execute_operation(&self, op: &PendingOperation) -> anyhow::Result<()> {
@@ -244,11 +235,11 @@ async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
             return Err(anyhow!("No DHT secret available"));
         };
 
-        // Keypair isn't persisted — get it from session crypto (set during signup)
-        let mut user = user;
-        if let Some(session) = get_session_crypto(&op.username) {
-            user.keypair = Some(session.keypair.clone());
-        }
+// Keypair isn't persisted — get it from session crypto (set during signup)
+let mut user = user;
+if let Some(session) = get_session_crypto(&op.username) {
+    user.keypair = Some(session.keypair);
+}
         if user.keypair.is_none() {
             return Err(anyhow!("No keypair available for identity creation"));
         }
@@ -280,6 +271,27 @@ async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
     }
 }
 
+pub fn start_background_processor() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn(async move {
+        loop {
+            get_sync_queue().await.notify().notified().await;
+            // Drain loop: keep processing while new work arrived during the last run.
+            // The `recheck` flag is set by `notify_enqueue` when we're mid-drain.
+            loop {
+                get_sync_queue().await.recheck.store(false, Ordering::SeqCst);
+                get_sync_queue().await.process_queue().await;
+                if !get_sync_queue().await.recheck.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+        }
+    });
+}
+
 async fn enqueue_profile_and_security(username: &str) -> anyhow::Result<()> {
     let seq = pending_ops::next_sequence_number().await?;
     pending_ops::enqueue(PendingOperation::new(
@@ -298,6 +310,7 @@ impl Default for SyncQueue {
 }
 
 static SYNC_QUEUE: OnceCell<SyncQueue> = OnceCell::const_new();
+static IS_PROCESSING: AtomicBool = AtomicBool::new(false);
 
 pub async fn get_sync_queue() -> &'static SyncQueue {
     SYNC_QUEUE.get_or_init(|| async { SyncQueue::new() }).await

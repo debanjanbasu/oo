@@ -89,30 +89,6 @@ impl ChatMessageList {
             self.messages.sort_by_key(|m| m.timestamp);
         }
     }
-    
-    /// Add multiple messages at once, optimized for batch operations
-    pub fn add_messages<I>(&mut self, messages: I)
-    where
-        I: IntoIterator<Item = ChatMessage>,
-    {
-        let mut new_messages = Vec::new();
-        let mut latest_timestamp = self.last_updated;
-        
-        for msg in messages {
-            // Check for duplicates
-            if !self.messages.iter().any(|m: &ChatMessage| m.id == msg.id) && 
-               !new_messages.iter().any(|m: &ChatMessage| m.id == msg.id) {
-                latest_timestamp = latest_timestamp.max(msg.timestamp);
-                new_messages.push(msg);
-            }
-        }
-        
-        if !new_messages.is_empty() {
-            self.last_updated = latest_timestamp;
-            self.messages.extend(new_messages);
-            self.messages.sort_by_key(|m| m.timestamp);
-        }
-    }
 
     /// Creates a new text message, collects a chat sample, and adds it to the list.
     fn prepare_text_message(&mut self, sender: &str, content: &str) -> ChatMessage {

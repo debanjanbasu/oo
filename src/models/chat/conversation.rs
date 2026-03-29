@@ -129,31 +129,6 @@ impl ConversationIndex {
         self.last_updated = now_epoch_millis();
         self.conversations.push(entry);
     }
-    
-    /// Add multiple conversation entries at once, optimized for batch operations
-    pub fn add_entries<I>(&mut self, entries: I)
-    where
-        I: IntoIterator<Item = ConversationEntry>,
-    {
-        let mut new_entries = Vec::new();
-        let mut latest_timestamp = self.last_updated;
-        
-        for entry in entries {
-            // Check for duplicates
-            if !self.conversations.iter().any(|e: &ConversationEntry| e.conversation_record_key == entry.conversation_record_key) && 
-                !new_entries.iter().any(|e: &ConversationEntry| e.conversation_record_key == entry.conversation_record_key) {
-                let entry_ts = entry.last_message_at;
-                new_entries.push(entry);
-                latest_timestamp = latest_timestamp.max(entry_ts);
-            }
-        }
-        
-        if !new_entries.is_empty() {
-            self.last_updated = latest_timestamp;
-            self.conversations.extend(new_entries);
-            // Note: Sorting happens during merge operations, not here
-        }
-    }
 }
 
 impl Mergeable for ConversationIndex {

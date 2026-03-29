@@ -118,14 +118,15 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
             let (sender, receiver) = mpsc::channel(100);
             UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
             
-            spawn(process_updates(receiver));
-            
-            let api = api_startup(Arc::new(update_callback), create_config()).await?;
-            api.attach().await?;
-            sync_queue::get_sync_queue().await.start_background_processor();
+    spawn(process_updates(receiver));
 
-            Ok(api)
-        })
+    let api = api_startup(Arc::new(update_callback), create_config()).await?;
+    api.attach().await?;
+    sync_queue::get_sync_queue().await;
+    sync_queue::start_background_processor();
+
+    Ok(api)
+})
         .await
 }
 
@@ -152,33 +153,36 @@ pub async fn watch_conversation(key: &str) {
         watched.push(key.to_string());
     }
 
-    if let Ok(api) = get_veilid_api().await
-        && let Ok(ctx) = api.routing_context()
-        && let Ok(record_key) = RecordKey::from_str(key)
-    {
-        // Open record for reading (watch requires it to stay open)
-        let _ = ctx.open_dht_record(record_key.clone(), None).await;
-        let subkeys = ValueSubkeyRangeSet::single(0);
-        let _ = ctx.watch_dht_values(record_key, Some(subkeys), None, None).await;
+        if let Ok(api) = get_veilid_api().await
+            && let Ok(ctx) = api.routing_context()
+            && let Ok(record_key) = RecordKey::from_str(key)
+        {
+            if let Err(e) = ctx.open_dht_record(record_key.clone(), None).await {
+                warn!("Failed to open DHT record for watching: {e}");
+            }
+            let subkeys = ValueSubkeyRangeSet::single(0);
+            if let Err(e) = ctx.watch_dht_values(record_key, Some(subkeys), None, None).await {
+                warn!("Failed to watch DHT values: {e}");
+            }
+        }
     }
-}
 
-/// Stop watching a conversation record.
-pub async fn unwatch_conversation(key: &str) {
-    crate::WATCHED_CONVERSATIONS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .retain(|k| k != key);
+    /// Stop watching a conversation record.
+    pub async fn unwatch_conversation(key: &str) {
+        crate::WATCHED_CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|k| k != key);
 
-    if let Ok(api) = get_veilid_api().await
-        && let Ok(ctx) = api.routing_context()
-        && let Ok(record_key) = RecordKey::from_str(key)
-    {
-        let subkeys = ValueSubkeyRangeSet::single(0);
-        let _ = ctx.cancel_dht_watch(record_key.clone(), Some(subkeys)).await;
-        let _ = ctx.close_dht_record(record_key).await;
+        if let Ok(api) = get_veilid_api().await
+            && let Ok(ctx) = api.routing_context()
+            && let Ok(record_key) = RecordKey::from_str(key)
+        {
+            let subkeys = ValueSubkeyRangeSet::single(0);
+            let _ = ctx.cancel_dht_watch(record_key.clone(), Some(subkeys)).await;
+            let _ = ctx.close_dht_record(record_key).await;
+        }
     }
-}
 
 /// Check if a record key string is in the watched conversations set.
 pub fn is_watched_conversation(key: &str) -> bool {

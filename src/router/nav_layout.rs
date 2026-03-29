@@ -3,7 +3,7 @@
 
 use crate::{
     components::{ActivityLine, ErrorToast, NetworkStatusBar, SyncStatusModal},
-    helpers::{async_utils, spawn},
+    helpers::spawn,
     router::{
         helpers::{current_path, persist_nav_order},
         nav_item::NavItemData,

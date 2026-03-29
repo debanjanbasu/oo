@@ -81,3 +81,13 @@ read_only: false
 - **init_root_from_hydrate**: Optimized identity record initialization in `dht_sync.rs` using `AutoCommit::init_root_from_hydrate()` for better performance when setting up complex initial states
 - **Improved splice**: Added batch addition methods (`add_messages`, `add_entries`) to ChatMessageList and ConversationIndex for efficient batch operations
 - **Performance benchmarks**: Added benchmarks in `benches/automerge_benchmarks.rs` to measure performance improvements
+
+## Dead Code Policy
+- Wire it up if useful, or delete if premature optimization
+- Never use `#[allow(dead_code)]`
+
+## Optimization Review (2026-03-29)
+- Cargo.toml: `zdict_builder` to native zstd, `unstable` to png, `anyhow` added
+- compression.rs: Pre-allocate Vec capacity
+- Removed: `add_messages`, `add_entries` (premature optimization)
+- Fixed: redundant clones, const fn, doc issues

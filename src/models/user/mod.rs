@@ -87,10 +87,10 @@ impl User {
     pub const fn terms_accepted(&self) -> bool {
         self.terms_accepted
     }
-    #[must_use]
-    pub fn dob_yyyymmdd(&self) -> i32 {
-        self.dob
-    }
+#[must_use]
+pub const fn dob_yyyymmdd(&self) -> i32 {
+    self.dob
+}
     #[must_use]
     pub fn pin_hash(&self) -> &str {
         &self.pin_hash

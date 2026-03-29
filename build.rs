@@ -141,7 +141,12 @@ async fn load_binary_samples(path: &Path) -> Result<Vec<Vec<u8>>> {
     let mut offset = 0;
 
     while offset + 4 <= data.len() {
-        let len = u32::from_le_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]) as usize;
+        let len = u32::from_le_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ]) as usize;
         offset += 4;
 
         if offset + len > data.len() {
@@ -169,7 +174,11 @@ fn expand_chat_samples(raw_samples: &[Vec<u8>]) -> Vec<Vec<u8>> {
         let line = String::from_utf8_lossy(raw);
         if let Some((sender, content)) = line.split_once(':') {
             // Add structured-like format
-            let structured = format!("sender\0{}\0content\0{}\0type\0text", sender.trim(), content.trim());
+            let structured = format!(
+                "sender\0{}\0content\0{}\0type\0text",
+                sender.trim(),
+                content.trim()
+            );
             samples.push(structured.into_bytes());
 
             // Add timestamp-prefixed format (common in logs)

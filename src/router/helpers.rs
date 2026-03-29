@@ -1,4 +1,4 @@
-//! Route handling helpers: URL reading, persistence, and RouterConfig creation.
+//! Route handling helpers: URL reading, persistence, and `RouterConfig` creation.
 
 use std::cell::RefCell;
 
@@ -8,6 +8,7 @@ use dioxus_router::RouterConfig;
 use crate::{models::app_state::AppState, router::Route, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, USER};
 
 /// Returns the current URL pathname without subscribing to any signal.
+#[allow(clippy::missing_const_for_fn)]
 pub fn current_path() -> String {
     #[cfg(target_arch = "wasm32")]
     {
@@ -38,12 +39,12 @@ pub fn persist_nav_order() {
 /// Created once via `thread_local!` to satisfy `Callback`'s `Clone` bound.
 pub fn route_update_config() -> Callback<(), RouterConfig<Route>> {
     thread_local! {
-        static CONFIG: RefCell<Option<Callback<(), RouterConfig<Route>>>> = RefCell::new(None);
+        static CONFIG: RefCell<Option<Callback<(), RouterConfig<Route>>>> = const { RefCell::new(None) };
     }
     CONFIG.with(|c| {
         let mut borrow = c.borrow_mut();
         if borrow.is_none() {
-            *borrow = Some(Callback::new(|_| {
+            *borrow = Some(Callback::new(|(): ()| {
                 RouterConfig::default().on_update(|ctx| {
                     let new_route: Route = ctx.current();
                     let path = new_route.to_string();
@@ -55,6 +56,11 @@ pub fn route_update_config() -> Callback<(), RouterConfig<Route>> {
                 })
             }));
         }
-        borrow.as_ref().unwrap().clone()
+        #[allow(clippy::expect_used)]
+        // Initialized on first call (line 47-57), always Some thereafter
+        borrow
+            .as_ref()
+            .copied()
+            .expect("callback should be initialized")
     })
 }

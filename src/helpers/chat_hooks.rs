@@ -1,6 +1,6 @@
 use std::{str::FromStr, sync::Arc};
 
-use dioxus::prelude::*;
+use dioxus::{logger::tracing::warn, prelude::*};
 use veilid_core::RecordKey;
 
 use crate::{
@@ -40,15 +40,19 @@ async fn fetch_and_merge(
     {
         if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_dht_key.clone(), &secret).await
             && msg_list.merge(&remote_msgs)
+            && let Err(e) = msg_list.save_local(ck.as_bytes()).await
         {
-            let _ = msg_list.save_local(ck.as_bytes()).await;
+            warn!("Failed to save merged messages locally: {e}");
         }
 
         if mark_read
             && let Some(last) = msg_list.messages.last()
             && last.timestamp > 0
+            && let Err(e) =
+                dht_sync::mark_messages_read(conv_dht_key, Some(keypair.clone()), &secret, last.timestamp)
+                    .await
         {
-            let _ = dht_sync::mark_messages_read(conv_dht_key, Some(keypair.clone()), &secret, last.timestamp).await;
+            warn!("Failed to mark messages as read: {e}");
         }
     }
 

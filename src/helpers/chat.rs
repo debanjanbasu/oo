@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use anyhow::Result;
-use dioxus::prelude::ReadableExt;
+use dioxus::{logger::tracing::warn, prelude::ReadableExt};
 use veilid_core::RecordKey;
 
 use crate::{
@@ -73,11 +73,20 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
         && let Some(secret) = user::dht_secret_for_username(&current_username).await
     {
         match dht_sync::create_conversation_record(username, &secret).await {
-            Ok(conv_key) => {
+        Ok(conv_key) => {
                 let conversation_key = conv_key.to_string();
 
-                // Write remote pointer
-                let _ = dht_sync::write_remote_pointer(conv_key.clone(), dht_key_str.to_string(), keypair.clone(), &secret).await;
+                // Write remote pointer (non-fatal if fails)
+                if let Err(e) = dht_sync::write_remote_pointer(
+                    conv_key.clone(),
+                    dht_key_str.to_string(),
+                    keypair.clone(),
+                    &secret,
+                )
+                .await
+                {
+                    warn!("Failed to write remote pointer: {e}");
+                }
 
                 // Add conversation to our conversations child record
                 if let Ok(conv_child_key) =
@@ -88,12 +97,20 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
                         .unwrap_or_default();
 
                     let entry = ConversationEntry::new(
-                        &conversation_key, username, username, ConversationType::Direct,
+                        &conversation_key,
+                        username,
+                        username,
+                        ConversationType::Direct,
                     );
                     conv_index.add_entry(entry);
 
-                    let _ = conv_index.save_local(current_username.as_bytes()).await;
-                    let _ = conv_index.sync_to_dht(conv_child_key, kp.clone(), &secret).await;
+                    if let Err(e) = conv_index.save_local(current_username.as_bytes()).await {
+                        warn!("Failed to save conversation index locally: {e}");
+                    }
+                    if let Err(e) = conv_index.sync_to_dht(conv_child_key, kp.clone(), &secret).await
+                    {
+                        warn!("Failed to sync conversation index to DHT: {e}");
+                    }
                 }
 
                 // Upgrade contact from Pending → Active with conversation key
@@ -102,10 +119,14 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
                     c.status = ContactStatus::Active;
                     c.updated_at = now_epoch_millis();
                 }
-                let _ = contact_list
+                if let Err(e) = contact_list
                     .save_local_then_enqueue(current_username.as_bytes(), &current_username)
-                    .await;
+                    .await
+                {
+                    warn!("Failed to save contact list: {e}");
+                }
             }
+
             Err(e) => {
                 dioxus::logger::tracing::warn!("Failed to create conversation record: {e}");
             }

@@ -261,9 +261,19 @@ This project enforces very strict clippy lints. All new code must comply:
 * `unwrap_used`, `expect_used`, `panic`, `string_slice` = **deny**
 * `unsafe_code` = **deny** (Rust-level)
 * Allowed exceptions (with rationale):
-  * `future_not_send` — client-only Dioxus app, futures run on single-threaded runtime
-  * `large_futures` — Veilid internal types produce 36+ KB futures, unavoidable
-  * `volatile_composites` — false positive with Veilid's crypto types
+* `future_not_send` — client-only Dioxus app, futures run on single-threaded runtime
+* `large_futures` — Veilid internal types produce 36+ KB futures, unavoidable
+* `volatile_composites` — false positive with Veilid's crypto types
+
+## Dead Code Policy
+
+When dead code is discovered during code review:
+
+1. **Wire it up** — If the code provides utility (batch operations, optimizations), find places to use it
+2. **Delete it** — If the code was added prematurely for optimization that isn't needed, remove it
+3. **Never use `#[allow(dead_code)]`** — This hides the problem instead of solving it
+
+**Rationale**: Dead code increases maintenance burden and cognitive load. Either use it or delete it.
 
 ## Cross-Platform Time
 
