@@ -18,76 +18,65 @@ read_only: false
 - `derive_shared_secret(Bytes, Bytes)` — takes `Bytes`
 - `encrypt_aead(Bytes, ...) -> Bytes` / `decrypt_aead(Bytes, ...) -> Bytes`
 - `Bytes::copy_from_slice()` for non-static borrows; `pepper.into()` for `&'static [u8]`
-- `Bytes::from(owned_vec)` is zero-copy
 - `random_bytes(usize) -> Bytes` — for randomness (replaces `rand` crate)
 
-## Spawn Conventions
-- **`spawn`** from `crate::helpers::spawn` — default for all async tasks
-- **`spawn_blocking`** — CPU-bound tasks only (Argon2, Zstd level 22)
-- **Avoid** `tokio::spawn` — use unified `spawn` abstraction
-
-## Global Signals (require Dioxus runtime)
-| Signal | File | Description |
-|--------|------|-------------|
-| `USER` | `main.rs` | Current authenticated user |
-| `PENDING_USER` | `main.rs` | User awaiting PIN verification |
-| `NAV_BAR_ITEMS` | `main.rs` | Reordered nav bar items |
-| `LAST_ACTIVE_ROUTE` | `main.rs` | Last viewed route for restore |
-| `NETWORK_STATUS` | `main.rs` | Veilid attachment state |
-| `CONVERSATION_META` | `main.rs` | Latest ConversationMeta for watched conversations |
-| `SYNC_STATUS` | `helpers/sync/sync_status.rs` | Pending sync count, in-progress flag |
-| `SHOW_SYNC_MODAL` | `components/overlays/mod.rs` | Sync modal visibility |
-| `UPGRADE_STATUS` | `helpers/sync/upgrade_status.rs` | Background upgrade/recompression progress |
+## Spawn & Signals
+- **`spawn`** from `crate::helpers::spawn` — default; **`spawn_blocking`** — CPU-bound only
+- **Avoid** `tokio::spawn` — unified `spawn` prevents "outside of runtime" panics
+- Global signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `NETWORK_STATUS`, `CONVERSATION_META`, `WATCHED_CONVERSATIONS` (Mutex), `SYNC_STATUS`, `SHOW_SYNC_MODAL`, `UPGRADE_STATUS`
 
 ## Storage Architecture
-- **Top-level identity**: DFLT(16) DHT record with subkeys 0-7 (8-15 reserved)
-- **Subkey 4 (Registry)**: Automerge Map of `feature_id -> record_key` for infinite growth
-- **Child records**: Resolve via `resolve_child_key_for::<T>()`
-- **Schema versioning**: All serialized data includes a 4-byte version header; migrations run automatically via `helpers/migration.rs`
+- DFLT(16) DHT record with subkeys 0-7 (8-15 reserved)
+- Subkey 4 (Registry): Automerge Map of `feature_id -> record_key`
+- Subkeys 5-7: dict sync (managed by `dict_sync.rs`)
+- `store_encrypted`/`load_opt` (dict-compress+encrypt) vs `store_encrypted_no_dict`/`load_opt_no_dict` (encrypt only)
+- Schema versioning via 4-byte header + `helpers/migration.rs`
 
 ## Clone Avoidance
-- `User.username` and `User.dht_key` are `Arc<str>` — cheap clones (atomic increment)
-- Use `username()` / `dht_key()` for `&str`, `username_arc()` / `dht_key_arc()` for `Arc<str>`
-- Prefer references over clones unless ownership transfer required
-- `bytes::Bytes` required by Veilid API — cannot be removed
+- `User.username` and `User.dht_key` are `Arc<str>`
+- `username()` → `&str`, `dht_key()` → `&str`, `dht_key_arc()` → `Arc<str>` (no `username_arc()` exists)
 
-## DHT Store Variants
-- `store_encrypted` / `load_opt` — standard path: dict-compress + encrypt
-- `store_encrypted_no_dict` / `load_opt_no_dict` — encrypt only (for dictionary blobs that must not be dict-compressed)
+## Sync Queue Architecture (refactored)
+- `SyncQueue` uses `OnceLock<Notify>` + `static IS_PROCESSING: AtomicBool`
+- `SYNC_QUEUE`: `OnceCell<SyncQueue>` lazy init
+- `ProcessingGuard` RAII: resets flag + `set_sync_in_progress(false)` + `refresh_sync_status()` on drop
+- `start_background_processor` is standalone pub fn, `new()` is `const fn`
+
+## Network Status (renamed)
+- `Excellent` / `LocalOnly` (was `Poor`) / `Offline`
+
+## Error Handling
+- Non-fatal ops: `if let Err(e) = ... { warn!(...) }` instead of `let _ =`
+- Some `let _ =` retained for true fire-and-forget cleanup
+
+## Route Persistence
+- `router/helpers.rs`: `route_update_config()`, `persist_nav_order()`, `current_path()`
+- Auto-saves `LAST_ACTIVE_ROUTE` on navigation via `on_update` callback
 
 ## Build Config
-- `overflow-checks = true` in release profile (Cargo.toml)
-- Rustflags in `.cargo/config.toml` (VFE linker flags)
-- `wasm-opt` uses specific features instead of `--all-features`
-
-## Removed Dependencies (~180KB WASM savings)
-- `rand` — replaced with Veilid's `random_bytes()`
-- `url` — replaced with simple string parsing for `otpauth://`
-- Single `getrandom = "0.3"` (matching automerge)
+- `overflow-checks = true` in release profile; VFE linker flags in `.cargo/config.toml`
+- `getrandom = "0.3"` WASM-only (native gets it transitively via automerge)
 
 ## Key Files
-- `helpers/migration.rs` — Central migration registry for schema versioning
-- `helpers/hooks.rs` — Reusable hooks (`use_countdown`)
-- `helpers/chat.rs` — Chat helper utilities (add contact flow)
-- `helpers/chat_hooks.rs` — Chat-related hooks (`use_chat_store`)
-- `models/user/mod.rs` — User model with `Arc<str>` username
-- `helpers/totp.rs` — Simple `otpauth://` parser (no `url` crate)
-- `components/shared/glitch_text.rs` — Uses Veilid `random_bytes()`
-- `veilid/compression.rs` — Versioned zstd compression with trained dictionaries
-- `veilid/recompression_manager.rs` — Migrate old-version compressed data
+- `helpers/hooks.rs` — `use_countdown` (simplified: 1s sleep when idle)
+- `helpers/chat.rs`, `chat_hooks.rs` — chat utilities and hooks
+- `router/helpers.rs` — route persistence (`route_update_config`, `persist_nav_order`, `current_path`)
+- `veilid/compression.rs` — versioned zstd with trained dicts
+- `veilid/dict_trainer.rs` — background training (1hr min interval, 1000 min samples)
+- `veilid/dict_sync.rs` — DHT dictionary sync (subkeys 5-7)
+- `veilid/sync_queue.rs` — drain-loop queue with `OnceLock`+`ProcessingGuard`
 
-## Automerge 0.8.0 Enhancements (Added)
-- **batch_create_object**: Added batchVersion and reservedBatch fields to User Cap'n Proto schema for efficient creation of complex nested automerge objects
-- **init_root_from_hydrate**: Optimized identity record initialization in `dht_sync.rs` using `AutoCommit::init_root_from_hydrate()` for better performance when setting up complex initial states
-- **Improved splice**: Added batch addition methods (`add_messages`, `add_entries`) to ChatMessageList and ConversationIndex for efficient batch operations
-- **Performance benchmarks**: Added benchmarks in `benches/automerge_benchmarks.rs` to measure performance improvements
+## Cap'n Proto (user.capnp)
+- `schemaVersion @0`, `username @1`, `keyPair @2`, `dhtKey @3`, `dob @4`, `pinHash @5`, `termsAccepted @6`, `biometricsEnabled @7`, `batchVersion @8`, `reservedBatch @9`
+- `batchVersion`/`reservedBatch`: schema present but never read (dead code)
 
 ## Dead Code Policy
-- Wire it up if useful, or delete if premature optimization
-- Never use `#[allow(dead_code)]`
+- Wire it up or delete it; never use `#[allow(dead_code)]`
 
-## Optimization Review (2026-03-29)
-- Cargo.toml: `zdict_builder` to native zstd, `unstable` to png, `anyhow` added
-- compression.rs: Pre-allocate Vec capacity
+## Recent Changes (2026-03-29)
 - Removed: `add_messages`, `add_entries` (premature optimization)
-- Fixed: redundant clones, const fn, doc issues
+- Sync queue: Arc → static+OnceLock, ProcessingGuard RAII
+- TOTP: `use_memo` for username caching
+- `use_countdown`: simplified to 1s idle sleep (was 100ms polling)
+- Error handling: systematic `let _ =` → `warn!` for non-fatal ops
+- Route persistence via `router/helpers.rs`

@@ -29,7 +29,7 @@ Commits: `1e6fce9`, `7ce9ba7`, `b0971a8`
 - CRDT merge timestamps: Use `updated_at.max(created_at)` for backward compat.
 - percent_decode: Preserve consumed bytes on invalid hex sequences.
 - Index-based removal: Use identity-based `retain` instead of positional `remove`.
-- Shutdown: Use `tokio::spawn` on native (survives teardown), `spawn` on WASM.
+- Shutdown: Direct await `veilid_shutdown()` — no special spawn needed.
 - Dedup collections: Check before push to prevent duplicates.
 - Security: Try inline operations before queueing secrets to persistent storage.
 - merge_by_key: Use `>` not `>=` to prevent infinite sync loops.

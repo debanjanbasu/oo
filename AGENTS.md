@@ -78,7 +78,12 @@ All data is automatically compressed with zstd at level 22 before encryption and
 * `veilid/dht_watcher.rs` - DHT ValueChange watcher for remote updates
 * `veilid/table_store.rs` - Local key-value storage with compression and handle caching
 * `veilid/sync_manager.rs` - Background sync orchestrator with watch channel
-* `veilid/sync_queue.rs` - Drain-loop sync queue with tokio::sync::Notify wake
+* `veilid/sync_queue.rs` - Drain-loop sync queue with `OnceLock<Notify>` + `ProcessingGuard` RAII
+* `veilid/dict_sync.rs` - DHT dictionary synchronization (subkeys 5-7)
+* `veilid/dict_trainer.rs` - Background dictionary training (1hr min interval)
+* `veilid/dht_context.rs` - DHT operation context
+* `veilid/recompression_manager.rs` - Migrate old-version compressed data
+* `router/helpers.rs` - Route persistence (`route_update_config`, `persist_nav_order`, `current_path`)
 * `veilid/pending_ops.rs` - Pending operations queue with BTreeSet indexes and dedup-on-enqueue
 * `veilid/task_orchestrator.rs` - System state machine via watch channel
 * `models/sync.rs` - Models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging
@@ -114,13 +119,14 @@ Identity records use DFLT(16) with subkey isolation:
 
 ```
 src/
-├── main.rs                    # App entry, global signals (USER, PENDING_USER, NAV_BAR_ITEMS, LAST_ACTIVE_ROUTE, NETWORK_STATUS, CONVERSATION_META)
+├── main.rs                    # App entry, global signals (USER, PENDING_USER, NAV_BAR_ITEMS, LAST_ACTIVE_ROUTE, NETWORK_STATUS, CONVERSATION_META, WATCHED_CONVERSATIONS)
 ├── router/                    # Routing, navigation layout, routes
 │   ├── mod.rs
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route
 │   ├── nav_item.rs            # Navigation item definitions
 │   ├── nav_layout.rs          # Navigation layout component
-│   └── account_layout.rs      # Account page layout
+│   ├── account_layout.rs      # Account page layout
+│   ├── helpers.rs             # Route persistence (route_update_config, persist_nav_order, current_path)
 ├── components/
 │   ├── auth/                  # Login/signup, pairing
 │   │   ├── login_signup.rs
@@ -275,6 +281,18 @@ When dead code is discovered during code review:
 
 **Rationale**: Dead code increases maintenance burden and cognitive load. Either use it or delete it.
 
+## Non-Fatal Error Handling
+
+For secondary operations that should not fail the primary flow, use explicit logging instead of silent `let _ =`:
+
+```rust
+if let Err(e) = result {
+    warn!("Secondary operation failed: {e}");
+}
+```
+
+Apply to: `save_local`, `persist_and_sync`, `open_dht_record`, `watch_dHT_values`, `move_to_dead_letter`, and other non-critical ops. Retain `let _ =` only for true fire-and-forget cleanup (shutdown, delete cascade, platform FFI).
+
 ## Cross-Platform Time
 
 `std::time::Instant` and `std::time::SystemTime::now()` **panic on WASM** (`wasm32-unknown-unknown`). Use these helpers from `helpers/async_utils.rs` instead:
@@ -314,26 +332,6 @@ Follow current Dioxus patterns used in docs and repo examples:
 * Do not use removed APIs like `cx`, `Scope`, or `use_state`.
 * For async data in this client-only app, prefer `use_resource` and browser/client APIs.
 
-## Init Root From Hydrate Optimization
-
-Implemented init_root_from_hydrate optimization for identity record initialization in `src/veilid/dht_sync.rs`:
-
-1. Modified `write_initial` function (lines 296-308) to use `init_root_from_hydrate`:
-   - Added `autosurgeon::Hydrate` trait bound
-   - Create AutoCommit document
-   - Convert data to hydrate value
-   - Initialize root from hydrate value
-   - Save and store the document
-
-2. Added necessary import: `use automerge::AutoCommit;`
-
-3. Created test file `tests/veilid/test_init_root.rs` to verify:
-   - Basic init_root_from_hydrate usage
-   - Sync types implement Hydrate trait
-   - Function signature correctness
-
-This optimization improves performance when creating complex initial states for identity records, particularly when setting up the initial DFLT(16) record with multiple subkeys (profile, security, app_state, pointers).
-
 ---
 
 # Serialization with recapn (Cap'n Proto)
@@ -350,16 +348,19 @@ This project uses **recapn** (a Rust Cap'n Proto implementation) for binary seri
 ## Writing a Schema
 
 ```capnp
-@0xabcdef1234567890;  # Unique file ID (generate with `capnp id`)
+@0xdf8a2b851534999e;  # Unique file ID (generate with `capnp id`)
 
 struct User {
-    username @0 :Text;
-    keyPair @1 :EncryptedBlob;
-    dhtKey  @2 :Text;
-    dob     @3 :Int32;           # YYYYMMDD integer
-    pinHash @4 :Text;            # Argon2 PHC string
-    termsAccepted @5 :Bool;
-    biometricsEnabled @6 :Bool;
+    schemaVersion @0 :UInt32 = 1;
+    username @1 :Text;
+    keyPair @2 :EncryptedBlob;
+    dhtKey  @3 :Text;
+    dob     @4 :Int32;           # YYYYMMDD integer
+    pinHash @5 :Text;            # Argon2 PHC string
+    termsAccepted @6 :Bool;
+    biometricsEnabled @7 :Bool;
+    batchVersion @8 :UInt32 = 1; # Present in schema, not read during deserialization
+    reservedBatch @9 :Data;      # Reserved for future batch metadata
 }
 
 struct EncryptedBlob {
@@ -388,6 +389,7 @@ use crate::helpers::capnp::{pack, unpack};
 
 fn to_packed_capnp(&self) -> Result<Vec<u8>> {
     pack::<user_capnp::User>(|mut root| {
+        root.schema_version().set(USER_SCHEMA_VERSION);
         root.username().set_str(&self.username);
         let mut key_pair = root.key_pair().init();
         key_pair.ciphertext().set_slice(&self.keypair_encrypted);
@@ -397,23 +399,29 @@ fn to_packed_capnp(&self) -> Result<Vec<u8>> {
         root.pin_hash().set_str(&self.pin_hash);
         root.terms_accepted().set(self.terms_accepted);
         root.biometrics_enabled().set(self.biometrics_enabled);
+        root.batch_version().set(1);
+        root.reserved_batch().set_slice(&[]);
     })
 }
 
-fn from_packed_capnp(bytes: &[u8]) -> Result<Self> {
+fn from_packed_capnp(bytes: &[u8]) -> Result<(Self, u32)> {
     unpack::<user_capnp::User, _>(bytes, |root| {
         let key_pair = root.key_pair().get();
-        Ok(Self {
-            username: Arc::from(root.username().get().as_str()?),
-            keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
-            nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
-            dht_key: Arc::from(root.dht_key().get().as_str()?),
-            dob: root.dob(),
-            pin_hash: root.pin_hash().get().as_str()?.to_string(),
-            terms_accepted: root.terms_accepted(),
-            biometrics_enabled: root.biometrics_enabled(),
-            keypair: None,
-        })
+        Ok((
+            Self {
+                username: root.username().get().as_str()?.into(),
+                keypair_encrypted: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
+                nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
+                dht_key: Arc::from(root.dht_key().get().as_str()?),
+                dob: root.dob(),
+                pin_hash: root.pin_hash().get().as_str()?.to_string(),
+                terms_accepted: root.terms_accepted(),
+                biometrics_enabled: root.biometrics_enabled(),
+                keypair: None,
+                sync_pointers: None,
+            },
+            root.schema_version(),
+        ))
     })
 }
 ```
@@ -643,6 +651,7 @@ All of these are `GlobalSignal`s that **cannot** be accessed from `tokio::spawn`
 | `LAST_ACTIVE_ROUTE` | `main.rs` | Last viewed route for restore |
 | `NETWORK_STATUS` | `main.rs` | Veilid attachment state |
 | `CONVERSATION_META` | `main.rs` | Latest ConversationMeta for watched conversations |
+| `WATCHED_CONVERSATIONS` | `main.rs` | Vec of watched conversation keys (Mutex, requires Dioxus runtime) |
 | `SYNC_STATUS` | `helpers/sync/sync_status.rs` | Pending sync count, in-progress flag |
 | `SHOW_SYNC_MODAL` | `components/overlays/mod.rs` | Sync modal visibility |
 | `UPGRADE_STATUS` | `helpers/sync/upgrade_status.rs` | Background upgrade/recompression progress |

@@ -16,4 +16,4 @@ read_only: false
 - These credentials are for local development and testing
 - Do not use these in production environments
 - The PIN gate requires the PIN (000000) to access protected pages
-- The pairing page requires the password (test_password_123) to generate pairing QR codes
+- The pairing page requires the password (Test@1234) to generate pairing QR codes

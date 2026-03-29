@@ -32,9 +32,7 @@ pub fn Account() -> Element {
                     }
                     div {
                         div { "{username}" }
-                        div { class: "truncate max-w-56",
-                            "{dht_key}"
-                        }
+                        div { class: "truncate max-w-56", "{dht_key}" }
                     }
                 }
             }
@@ -104,7 +102,9 @@ pub fn Account() -> Element {
             }
 
             // ── Logout ──
-            button { class: "btn btn-error btn-sm btn-block", onclick: move |_| log_out(),
+            button {
+                class: "btn btn-error btn-sm btn-block",
+                onclick: move |_| log_out(),
                 span { class: "icon-[line-md--log-out]", "aria-hidden": "true" }
                 "Log out"
             }
@@ -112,9 +112,7 @@ pub fn Account() -> Element {
             // ── Danger zone: Delete account ──
             div { class: "collapse collapse-arrow border border-error/30 bg-base-100 rounded-box",
                 input { r#type: "checkbox", class: "peer" }
-                div { class: "collapse-title text-error font-semibold",
-                    "Danger Zone"
-                }
+                div { class: "collapse-title text-error font-semibold", "Danger Zone" }
                 div { class: "collapse-content space-y-3",
                     p { class: "text-base-content/70",
                         "Permanently delete your account and all local data. "
@@ -126,7 +124,10 @@ pub fn Account() -> Element {
                         onclick: move |_| {
                             eval(r"document.getElementById('delete-confirm-modal')?.showModal()");
                         },
-                        span { class: "icon-[line-md--close-circle-twotone]", "aria-hidden": "true" }
+                        span {
+                            class: "icon-[line-md--close-circle-twotone]",
+                            "aria-hidden": "true",
+                        }
                         "Delete Account"
                     }
                 }
@@ -143,7 +144,7 @@ pub fn Account() -> Element {
                 }
                 div { class: "modal-action",
                     form { method: "dialog", class: "flex gap-2",
-                        button { class: "btn btn-secondary btn-sm", "Cancel" }
+                        button { class: "btn btn-sm", "Cancel" }
                         button {
                             class: "btn btn-error btn-sm",
                             onclick: move |_| delete_current_account(),
