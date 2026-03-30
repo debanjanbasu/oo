@@ -83,7 +83,7 @@ fn write_registry() -> std::sync::RwLockWriteGuard<'static, DictionaryRegistry> 
 
 /// Registry holding multiple dictionary versions.
 #[derive(Default)]
-struct DictionaryRegistry {
+pub struct DictionaryRegistry {
     current_version: u64,
     chat_dicts: HashMap<u64, Arc<[u8]>>,
     structured_dicts: HashMap<u64, Arc<[u8]>>,
