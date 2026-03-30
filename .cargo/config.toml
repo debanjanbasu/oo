@@ -26,9 +26,11 @@ rustflags = [
 build-std = ["std", "panic_abort", "core", "alloc"]
 profile-rustflags = true
 
-# VFE requires LTO + nightly; applied only in release via profile-rustflags.
+# VFE (-Zvirtual-function-elimination) requires nightly + LTO + embed-bitcode=yes,
+# but the current nightly LLVM crashes with "Do not know how to promote this operator!"
+# on bumpalo/core. lto = "fat" in Cargo.toml provides whole-program DCE.
 [profile.release]
-rustflags = ["-Zvirtual-function-elimination"]
+rustflags = []
 
 # Per-target WASM features.
 # Cannot use +atomics: veilid doesn't support them yet (requires COEP).
