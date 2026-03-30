@@ -98,7 +98,7 @@ pub async fn init_indexes() -> Result<()> {
 // Helpers
 // ---------------------------------------------------------------------------
 
-async fn open_table() -> Result<TableDB> {
+async fn open_table() -> Result<Arc<TableDB>> {
     table_store::open_table(PENDING_OPS_TABLE, PENDING_OPS_COLS).await
 }
 

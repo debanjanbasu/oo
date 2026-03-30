@@ -1,10 +1,11 @@
 //! Thin wrappers around Veilid's `TableDB` for key-value persistence.
 //! All values are zstd-compressed transparently on write and decompressed on read.
 
-use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use tokio::sync::{OnceCell, RwLock};
+use dashmap::DashMap;
+use tokio::sync::OnceCell;
 use veilid_core::TableDB;
 
 use crate::veilid::{
@@ -13,7 +14,7 @@ use crate::veilid::{
     veilid_core::get_veilid_api,
 };
 
-static TABLE_CACHE: OnceCell<RwLock<HashMap<String, TableDB>>> = OnceCell::const_new();
+static TABLE_CACHE: OnceCell<DashMap<String, Arc<TableDB>>> = OnceCell::const_new();
 
 /// Table name for dictionary storage.
 const DICTS_TABLE: &str = "oo_dicts";
@@ -21,31 +22,31 @@ const DICTS_TABLE: &str = "oo_dicts";
 /// Column count for the dictionaries table.
 const DICTS_COLS: u32 = 1;
 
-async fn table_cache() -> &'static RwLock<HashMap<String, TableDB>> {
-    TABLE_CACHE
-        .get_or_init(|| async { RwLock::new(HashMap::new()) })
-        .await
+async fn init_cache() -> DashMap<String, Arc<TableDB>> {
+    DashMap::new()
 }
 
-pub async fn open_table(table_name: &str, column_count: u32) -> Result<TableDB> {
-    let mut cache = table_cache().await.write().await;
+pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<TableDB>> {
+    let cache = TABLE_CACHE.get_or_init(init_cache).await;
+    // Fast path
     if let Some(db) = cache.get(table_name) {
         return Ok(db.clone());
     }
+    // Slow path
     let api = get_veilid_api().await?;
     let db = api
         .table_store()?
         .open(table_name, column_count)
         .await
         .context("failed to open table")?;
+    let db = Arc::new(db);
     cache.insert(table_name.to_string(), db.clone());
-    drop(cache);
     Ok(db)
 }
 
 /// Open a table and return the raw `TableDB` handle (for recompression).
 /// Callers handle compression/decompression themselves.
-pub async fn open_raw(table_name: &str, column_count: u32) -> Result<TableDB> {
+pub async fn open_raw(table_name: &str, column_count: u32) -> Result<Arc<TableDB>> {
     open_table(table_name, column_count).await
 }
 
@@ -103,7 +104,7 @@ pub async fn load_opt(
 // ── Dictionary blob storage (plain zstd, no dictionary) ──────────────────────
 
 /// Open the dictionaries table.
-async fn open_dicts() -> Result<TableDB> {
+async fn open_dicts() -> Result<Arc<TableDB>> {
     open_raw(DICTS_TABLE, DICTS_COLS).await
 }
 
