@@ -19,6 +19,9 @@ pub fn Account() -> Element {
     };
     let username = user.username();
     let dht_key = user.dht_key();
+    let mut logging_out = use_signal(|| false);
+    let mut deleting = use_signal(|| false);
+    let busy = logging_out() || deleting();
 
     rsx! {
         div { class: "mx-auto max-w-md p-4 pb-20 space-y-6 text-xs",
@@ -104,8 +107,16 @@ pub fn Account() -> Element {
             // ── Logout ──
             button {
                 class: "btn btn-error btn-sm btn-block",
-                onclick: move |_| log_out(),
-                span { class: "icon-[line-md--log-out]", "aria-hidden": "true" }
+                disabled: busy,
+                onclick: move |_| async move {
+                    logging_out.set(true);
+                    log_out().await;
+                },
+                if logging_out() {
+                    span { class: "loading loading-spinner loading-xs" }
+                } else {
+                    span { class: "icon-[line-md--log-out]", "aria-hidden": "true" }
+                }
                 "Log out"
             }
 
@@ -121,6 +132,7 @@ pub fn Account() -> Element {
                     // Use a DaisyUI modal for confirmation
                     button {
                         class: "btn btn-error btn-sm btn-outline btn-block",
+                        disabled: busy,
                         onclick: move |_| {
                             eval(r"document.getElementById('delete-confirm-modal')?.showModal()");
                         },
@@ -142,14 +154,22 @@ pub fn Account() -> Element {
                     "All local data will be permanently erased. "
                     "Your identity on the network will remain but you will lose access to it from this device."
                 }
-                div { class: "modal-action",
-                    form { method: "dialog", class: "flex gap-2",
-                        button { class: "btn btn-sm", "Cancel" }
-                        button {
-                            class: "btn btn-error btn-sm",
-                            onclick: move |_| delete_current_account(),
-                            "Delete permanently"
+                div { class: "modal-action flex gap-2",
+                    form { method: "dialog",
+                        button { class: "btn btn-sm", disabled: deleting(), "Cancel" }
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn btn-error btn-sm",
+                        disabled: deleting(),
+                        onclick: move |_| async move {
+                            deleting.set(true);
+                            delete_current_account().await;
+                        },
+                        if deleting() {
+                            span { class: "loading loading-spinner loading-xs" }
                         }
+                        "Delete permanently"
                     }
                 }
             }

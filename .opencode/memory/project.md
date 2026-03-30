@@ -73,6 +73,15 @@ read_only: false
 ## Dead Code Policy
 - Wire it up or delete it; never use `#[allow(dead_code)]`
 
+## Recent Changes (2026-03-30)
+- Splash screen: static "oo" → GlitchText hacker-decode animation
+- Removed `tailwindcss-motion` plugin (unused); cleaned from pairing.rs, tailwind.css, package.json, AGENTS.md
+- GlitchText re-exported from `components/mod.rs`
+- QR scanner: WASM now uses real `getUserMedia` camera via `QrScannerOverlay` component (fullscreen overlay with live video + rqrr decode)
+- Unified scanner UI: totp.rs, pairing.rs, add_contact.rs all use `QrScannerOverlay` with `show_scanner` signal pattern
+- Cargo.toml: removed unused `Media_MediaProperties` Windows feature; added web-sys features for video (`HtmlVideoElement`, `MediaDevices`, `MediaStream`, `MediaStreamConstraints`, `MediaStreamTrack`)
+- qr_scanner.rs: fixed Windows imports (added `BitmapPixelFormat`, `SoftwareBitmap`; removed dead `now_epoch_millis`, `MediaCaptureInitializationSettingsVideoDeviceId`), made `decode_rgba` pub(crate), fixed `can_scan()` on WASM to check `getUserMedia` availability
+
 ## Recent Changes (2026-03-29)
 - Removed: `add_messages`, `add_entries` (premature optimization)
 - Sync queue: Arc → static+OnceLock, ProcessingGuard RAII

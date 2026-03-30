@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use veilid_core::RecordKey;
 
 use crate::{
-    components::shared::CenteredPage,
+    components::shared::{CenteredPage, QrScannerOverlay},
     helpers::{
         async_utils::sleep_ms,
         qr_scanner,
@@ -34,6 +34,7 @@ pub fn Totp() -> Element {
     let mut success_message = use_signal(|| None::<String>);
     let mut token_data: Signal<Vec<TotpTokenData>> = use_signal(Vec::new);
     let mut display_values: Signal<Vec<(String, u64)>> = use_signal(Vec::new);
+    let mut show_scanner = use_signal(|| false);
     let can_scan = qr_scanner::can_scan();
 
     // Cache username once for the component
@@ -148,18 +149,24 @@ pub fn Totp() -> Element {
                                 value: scanned_uri,
                                 oninput: move |ev| scanned_uri.set(ev.value()),
                             }
-                            if can_scan {
-button {
-class: "btn btn-secondary btn-sm join-item",
+                            if can_scan || qr_scanner::can_decode_image_file() {
+                                button {
+                                    class: "btn btn-secondary btn-sm join-item",
                                     onclick: move |_| {
-                                        spawn(async move {
-                                            let result = qr_scanner::scan_async().await;
-                                            if !result.is_empty() {
-                                                scanned_uri.set(result);
-                                            }
-                                        });
+                                        show_scanner.set(true);
                                     },
                                     span { class: "icon-[heroicons--qr-code] size-4" }
+                                }
+                            }
+                        }
+
+                        if *show_scanner.read() {
+                            QrScannerOverlay {
+                                on_result: move |uri: String| {
+                                    show_scanner.set(false);
+                                    if !uri.is_empty() {
+                                        scanned_uri.set(uri);
+                                    }
                                 }
                             }
                         }

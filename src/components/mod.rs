@@ -23,6 +23,7 @@ pub use {
     settings::account::Account,
     settings::profile::Profile,
     settings::security::Security,
+    shared::glitch_text::GlitchText,
     shared::page_not_found::PageNotFound,
     shared::CenteredPage,
 };

@@ -4,7 +4,7 @@
 //! - **Pair** (not logged in): scan/paste data, enter PIN + password.
 
 use crate::{
-    components::shared::{CenteredPage, OrDividerLink},
+    components::shared::{CenteredPage, OrDividerLink, QrScannerOverlay},
     helpers::{
         auth::admit_user,
         deep_link,
@@ -61,6 +61,7 @@ pub fn Pairing() -> Element {
     let mut pin_input = use_signal(String::new);
     let mut password_input = use_signal(String::new);
     let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
+    let mut show_scanner = use_signal(|| false);
     let can_scan = qr_scanner::can_scan();
     let can_upload = qr_scanner::can_decode_image_file();
 
@@ -166,7 +167,7 @@ pub fn Pairing() -> Element {
                     if let Some(sd) = share_data.read().clone() {
                         div {
                             key: "{generation}",
-                            class: "flex flex-col items-center gap-2 motion-preset-fade-md",
+                            class: "flex flex-col items-center gap-2",
                             div {
                                 class: "w-full max-w-48 cursor-pointer",
                                 "aria-label": "Download QR image",
@@ -256,24 +257,14 @@ pub fn Pairing() -> Element {
                             },
                         }
                         if can_scan || can_upload {
-button {
-class: "btn btn-secondary btn-sm btn-square join-item",
+                            button {
+                                class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Scan QR code",
-                                onclick: move |_| async move {
-                                    scan_error.set(None);
-                                    match qr_scanner::scan_any("No QR code detected").await {
-                                        Ok(result) => {
-                                            payload_input.set(
-                                                parse_pairing_url(&result)
-                                                    .map(String::from)
-                                                    .unwrap_or(result),
-                                            );
-                                        }
-                                        Err(e) => scan_error.set(Some(Cow::Owned(e))),
-                                    }
+                                onclick: move |_| {
+                                    show_scanner.set(true);
                                 },
                                 span {
-                                    class: "icon-[heroicons--qr-code] size-5",
+                                    class: "icon-[line-md--person-add-twotone] size-5",
                                     "aria-hidden": "true",
                                 }
                             }
@@ -326,11 +317,30 @@ class: "btn btn-secondary btn-sm btn-square join-item",
                     }
                 }
                 if is_logged_in() {
-                    OrDividerLink { href: "/account", label: "Back to account" }
-                } else {
-                    OrDividerLink { href: "/login", label: "Back to login" }
-                }
-            }
-        }
-    }
-}
+                      OrDividerLink { href: "/account", label: "Back to account" }
+                  } else {
+                      OrDividerLink { href: "/login", label: "Back to login" }
+                  }
+              }
+          }
+
+          if *show_scanner.read() {
+              QrScannerOverlay {
+                  on_result: move |result: String| {
+                      show_scanner.set(false);
+                      if !result.is_empty() {
+                          scan_error.set(None);
+                          match parse_pairing_url(&result) {
+                              Some(parsed) => {
+                                  payload_input.set(parsed.to_string());
+                              }
+                              None => {
+                                  payload_input.set(result);
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }

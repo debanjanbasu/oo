@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 use veilid_core::bytes::Bytes;
 
 use crate::{
+    components::shared::QrScannerOverlay,
     helpers::{
         chat::add_contact_from_input,
         qr::{render_png, render_svg},
@@ -18,6 +19,7 @@ use crate::{
 pub fn AddContact(on_close: EventHandler<()>) -> Element {
     let mut contact_input = use_signal(String::new);
     let mut scan_error = use_signal(|| None::<String>);
+    let mut show_scanner = use_signal(|| false);
     let can_scan = qr_scanner::can_scan();
 
     // Generate shareable QR from current user identity
@@ -99,44 +101,47 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                 div { class: "divider text-sm", "OR" }
             }
 
-                    // Scan or enter contact info
-                    div {
-                        h3 { class: "text-sm font-semibold mb-2", "Add a Contact" }
-                        div { class: "join w-full",
-                            input {
-                                r#type: "text",
-                                class: "input input-sm join-item w-full",
-                                placeholder: "username|dht_key or scan QR",
-                                value: contact_input,
-                                oninput: move |ev| {
-                                    scan_error.set(None);
-                                    contact_input.set(ev.value());
-                                },
-                            }
-                            if can_scan {
-button {
-class: "btn btn-secondary btn-sm join-item",
-                                    onclick: move |_| {
-                                        spawn(async move {
-                                            let result = qr_scanner::scan_async().await;
-                                            if result.is_empty() {
-                                                scan_error.set(Some("No QR code detected".to_string()));
-                                                return;
-                                            }
-                                            contact_input.set(result);
-                                        });
-                                    },
-                                    span { class: "icon-[heroicons--qr-code] size-4" }
-                                }
-                            }
-                        }
-                        if let Some(err) = scan_error() {
-                            div { class: "text-error mt-1", "{err}" }
-                        }
-                        p { class: "text-base-content/50 mt-1",
-                            "Scan a contact's QR code or paste their username|dht_key"
+            // Scan or enter contact info
+            div {
+                h3 { class: "text-sm font-semibold mb-2", "Add a Contact" }
+                div { class: "join w-full",
+                    input {
+                        r#type: "text",
+                        class: "input input-sm join-item w-full",
+                        placeholder: "username|dht_key or scan QR",
+                        value: contact_input,
+                        oninput: move |ev| {
+                            scan_error.set(None);
+                            contact_input.set(ev.value());
+                        },
+                    }
+                    if can_scan || qr_scanner::can_decode_image_file() {
+                        button {
+                            class: "btn btn-secondary btn-sm join-item",
+                            onclick: move |_| {
+                                show_scanner.set(true);
+                            },
+                            span { class: "icon-[line-md--person-add-twotone] size-4" }
                         }
                     }
+                }
+                if *show_scanner.read() {
+                    QrScannerOverlay {
+                        on_result: move |result: String| {
+                            show_scanner.set(false);
+                            if !result.is_empty() {
+                                contact_input.set(result);
+                            }
+                        }
+                    }
+                }
+                if let Some(err) = scan_error() {
+                    div { class: "text-error mt-1", "{err}" }
+                }
+                p { class: "text-base-content/50 mt-1",
+                    "Scan a contact's QR code or paste their username|dht_key"
+                }
+            }
 
                     div { class: "card-actions justify-end mt-4",
                         button {

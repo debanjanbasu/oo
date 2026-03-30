@@ -109,9 +109,10 @@ src/
 │   │   │   ├── add_contact.rs
 │   │   │   └── mod.rs
 │   │   └── mod.rs
-│   ├── shared/                # Reusable widgets
-│   │   ├── shared_widgets.rs (CenteredPage, OrDividerLink)
-│   │   ├── page_not_found.rs
+│ ├── shared/ # Reusable widgets
+│ │ ├── shared_widgets.rs (CenteredPage, OrDividerLink)
+│ │ ├── qr_scanner_overlay.rs # Fullscreen camera QR scanner
+│ │ ├── page_not_found.rs
 │   │   ├── placeholder.rs
 │   │   ├── glitch_text.rs
 │   │   └── mod.rs
@@ -318,7 +319,6 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
     prefixes: "line-md", "heroicons";
     scale: 1.2;
 }
-@plugin "tailwindcss-motion";
 @source "./src/**/*.{rs,html,css}";
 
 @theme {

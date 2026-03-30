@@ -2,8 +2,8 @@
 //!
 //! On iOS/macOS and Android, uses native camera FFI via `#[manganis::ffi]`.
 //! On Windows, uses `MediaCapture` + `rqrr` for software QR decoding.
-//! On WASM, uses `<input capture>` + canvas RGBA extraction + `rqrr` (no
-//! secure-context requirement).
+//! On WASM, live camera via `getUserMedia` + canvas RGBA extraction + `rqrr`,
+//! with file-picker fallback for image uploads.
 //! On other platforms, returns empty (no camera access).
 
 #![allow(non_snake_case)]
@@ -21,13 +21,12 @@ use {
 
 #[cfg(target_os = "windows")]
 use {
-    crate::helpers::async_utils::{block_on_winrt, now_epoch_millis, sleep_ms},
+    crate::helpers::async_utils::{block_on_winrt, sleep_ms},
     std::time::{Duration, Instant},
     windows::{
-        core::HSTRING,
+        Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
         Media::Capture::{
-            MediaCapture, MediaCaptureInitializationSettings,
-            MediaCaptureInitializationSettingsVideoDeviceId, StreamingCaptureMode,
+            MediaCapture, MediaCaptureInitializationSettings, StreamingCaptureMode,
         },
         Storage::Streams::{Buffer, DataReader},
     },
@@ -287,7 +286,7 @@ async fn pick_file_and_decode(capture: bool) -> Option<String> {
 
 /// Convert RGBA pixels to greyscale and decode QR codes with `rqrr`.
 #[cfg(target_arch = "wasm32")]
-fn decode_rgba(rgba: &[u8], w: usize, h: usize) -> Option<String> {
+pub(crate) fn decode_rgba(rgba: &[u8], w: usize, h: usize) -> Option<String> {
     let mut img = PreparedImage::prepare_from_greyscale(w, h, |x, y| {
         let off = (y * w + x) * 4;
         rgba.get(off..off + 3).map_or(0, |px| {
@@ -307,7 +306,9 @@ fn decode_rgba(rgba: &[u8], w: usize, h: usize) -> Option<String> {
 pub fn can_scan() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
-        true // File input with capture="environment" is always available
+        web_sys::window()
+            .and_then(|w| w.navigator().media_devices().ok())
+            .is_some()
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

@@ -46,35 +46,41 @@ pub async fn admit_user(user: User) {
     }
 }
 
-/// Clears the current user from signals, cancels DHT watches, and runs cleanup.
-fn clear_user(delete: bool) {
-    if let Some(user) = USER.with_mut(Option::take) {
-        let username = user.username().to_string();
-        spawn(async move {
-            cancel_all_watches().await;
-            if delete {
-                user::delete_account(&username).await;
-            } else {
-                user::logout(&username).await;
-            }
-        });
-    }
+/// Clears all global UI signals, returning the previous user's username (if any).
+///
+/// Call this **after** async cleanup so the scope that spawned the work
+/// stays mounted until the cleanup finishes.
+fn clear_signals() -> Option<String> {
+    let username = USER
+        .with_mut(Option::take)
+        .map(|u| u.username().to_string());
     PENDING_USER.with_mut(|p| *p = None);
     NAV_BAR_ITEMS.write().clear();
     *LAST_ACTIVE_ROUTE.write() = String::new();
     CONVERSATION_META.write().clear();
     *SYNC_STATUS.write() = SyncStatus::default();
     clear_upgrade_status();
+    username
 }
 
-/// Logs out the current user: clears signals, cancels DHT watches, and
-/// removes the remembered session.
-pub fn log_out() {
-    clear_user(false);
+/// Logs out the current user: cancels DHT watches, removes the remembered
+/// session, then clears all global signals.
+pub async fn log_out() {
+    let username = USER.read().as_ref().map(|u| u.username().to_string());
+    cancel_all_watches().await;
+    if let Some(ref name) = username {
+        user::logout(name).await;
+    }
+    clear_signals();
 }
 
 /// Permanently deletes the current user's account and all local data.
-/// Clears all global signals, cancels DHT watches, and returns to the login screen.
-pub fn delete_current_account() {
-    clear_user(true);
+/// Cancels DHT watches, deletes all local data, then clears global signals.
+pub async fn delete_current_account() {
+    let username = USER.read().as_ref().map(|u| u.username().to_string());
+    cancel_all_watches().await;
+    if let Some(ref name) = username {
+        user::delete_account(name).await;
+    }
+    clear_signals();
 }

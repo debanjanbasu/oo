@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![feature(try_blocks)]
 
 //! Application entry point. Boots the Dioxus runtime, hydrates user state from
 //! Veilid's table store, and selects the appropriate router (auth / onboarding / main).
@@ -11,7 +12,7 @@ mod veilid;
 use std::{collections::HashMap, sync::Mutex};
 
 use crate::{
-    components::{CenteredPage, ErrorToast, PinGate},
+    components::{CenteredPage, ErrorToast, GlitchText, PinGate},
     helpers::{auth::admit_user, network::NetworkStatus},
     models::{app_state::AppState, user, user::User},
     router::{
@@ -81,9 +82,7 @@ fn active_router() -> Element {
             Router::<OnboardingRoute> {}
         },
         Some(_) => rsx! {
-            Router::<Route> {
-                config: route_update_config(),
-            }
+            Router::<Route> { config: route_update_config() }
         },
         None => rsx! {
             Router::<AuthRoute> {}
@@ -174,7 +173,9 @@ fn App() -> Element {
             match hydration.read().as_ref() {
                 None => rsx! {
                     CenteredPage {
-                        p { class: "text-base-content/40 text-sm tracking-widest", "oo" }
+                        p { class: "text-base-content/40 text-sm tracking-widest",
+                            GlitchText { text: "oo", delay_ms: 50, cycles: 4 }
+                        }
                     }
                 },
                 Some(Err(err)) => {

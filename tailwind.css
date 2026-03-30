@@ -11,8 +11,6 @@
     scale: 1.2;
 }
 
-@plugin "tailwindcss-motion";
-
 @source "./src/**/*.{rs,html,css}";
 
 @theme {
