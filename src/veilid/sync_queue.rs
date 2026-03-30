@@ -33,7 +33,7 @@ use crate::{
         totp::TotpTokenList,
         user::{self, get_session_crypto},
     },
-    veilid::{dht_context::DhtContext, dht_sync, pending_ops, sync_manager},
+    veilid::{dht_context::DhtContext, dht_sync, dict_sync, pending_ops, sync_manager},
 };
 
 /// Guard that resets `IS_PROCESSING` flag on drop (panic-safe).
@@ -143,6 +143,7 @@ impl SyncQueue {
             OpType::CreateIdentity => self.create_identity(op).await,
             OpType::Keypair => self.sync_keypair(op).await,
             OpType::ReencryptSubkeys => self.reencrypt_subkeys(op).await,
+            OpType::DictPublish => self.sync_dict_publish(op).await,
         }
     }
 
@@ -194,6 +195,12 @@ async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
     async fn sync_keypair(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let ctx = DhtContext::for_user(&op.username).await?;
         dht_sync::write_keypair_blob(&ctx.key, &ctx.user).await
+    }
+
+    /// Publishes trained dictionaries to DHT subkeys 5-7.
+    async fn sync_dict_publish(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        let ctx = DhtContext::for_user(&op.username).await?;
+        dict_sync::publish_to_dht(ctx.key, ctx.keypair, &ctx.secret).await
     }
 
     /// Re-encrypts all AEAD-encrypted subkeys with the new password-derived secret.

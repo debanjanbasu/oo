@@ -90,23 +90,6 @@ impl ChatMessageList {
         }
     }
 
-    /// Batch-add multiple messages with dedup, sort, and single timestamp update.
-    pub fn add_messages<I: IntoIterator<Item = ChatMessage>>(&mut self, new_messages: I) {
-        let mut max_ts = self.last_updated;
-        let mut added = false;
-        for msg in new_messages {
-            if !self.messages.iter().any(|m| m.id == msg.id) {
-                max_ts = max_ts.max(msg.timestamp);
-                self.messages.push(msg);
-                added = true;
-            }
-        }
-        if added {
-            self.last_updated = max_ts;
-            self.messages.sort_by_key(|m| m.timestamp);
-        }
-    }
-
     /// Creates a new text message, collects a chat sample, and adds it to the list.
     fn prepare_text_message(&mut self, sender: &str, content: &str) -> ChatMessage {
         collect_chat_sample(sender, content);

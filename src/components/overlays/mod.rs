@@ -2,18 +2,17 @@
 
 use dioxus::prelude::*;
 
-pub mod activity_line;
+pub mod activity_bar;
+pub mod activity_modal;
 pub mod error_toast;
-pub mod network_status_bar;
 pub mod post_register;
-pub mod sync_status;
 
-static SHOW_SYNC_MODAL: GlobalSignal<bool> = Signal::global(|| false);
+static SHOW_ACTIVITY_MODAL: GlobalSignal<bool> = Signal::global(|| false);
 
-pub fn show_sync_modal() {
-    *SHOW_SYNC_MODAL.write() = true;
+pub fn show_activity_modal() {
+    *SHOW_ACTIVITY_MODAL.write() = true;
 }
 
-pub fn hide_sync_modal() {
-    *SHOW_SYNC_MODAL.write() = false;
+pub fn hide_activity_modal() {
+    *SHOW_ACTIVITY_MODAL.write() = false;
 }

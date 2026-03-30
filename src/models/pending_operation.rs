@@ -40,6 +40,7 @@ pub enum OpType {
     CreateIdentity,
     Keypair,
     ReencryptSubkeys,
+    DictPublish,
 }
 
 use veilid_core::bytes::Bytes;
@@ -129,4 +130,5 @@ capnp_enum_convert!(OpType => pending_operation_capnp::OpType {
     CreateIdentity,
     Keypair,
     ReencryptSubkeys,
+    DictPublish,
 });

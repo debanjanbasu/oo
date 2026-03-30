@@ -10,7 +10,7 @@ html {
     height: 100dvh;
 }
 
-/* Theme Overrides: Swap primary/secondary to make orange dominant */
+/* Theme Overrides: Custom color mappings */
 :root, [data-theme] {
   --color-success: var(--color-primary) !important;
   --color-warning: oklch(78% 0.175 70) !important;

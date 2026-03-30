@@ -7,22 +7,22 @@
 
 use dioxus::logger::tracing::{debug, warn};
 use dioxus::prelude::ReadableExt;
-use std::str::FromStr;
 use tokio::sync::Notify;
 use zstd::bulk::Compressor;
 
 use crate::helpers::{
-    async_utils::{now_epoch_secs, sleep_ms},
+    async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
     spawn, spawn_blocking,
+    sync::TRAINING_STATUS,
 };
 use super::{
     compression::{self, train_dictionary, CompressionDomain},
-    dict_sync,
+    pending_ops,
     sample_collector,
     task_orchestrator::{get_task_orchestrator, NetworkStatus},
     training_queue,
 };
-use crate::USER;
+use crate::{models::pending_operation::{OpType, PendingOperation}, USER};
 
 /// Minimum samples before training can occur.
 const MIN_SAMPLES: usize = 1000;
@@ -111,9 +111,26 @@ async fn maybe_train() -> anyhow::Result<()> {
         structured_patterns.word_freq.len()
     );
 
-    train_and_swap(&chat_patterns, &structured_patterns).await?;
+    // Set training status before starting
+    {
+        let mut status = TRAINING_STATUS.write();
+        status.is_training = true;
+    }
 
-    publish_dict_to_dht();
+    let result = train_and_swap(&chat_patterns, &structured_patterns).await;
+
+    // Clear training status and record completion time
+    {
+        let mut status = TRAINING_STATUS.write();
+        status.is_training = false;
+        if result.is_ok() {
+            status.last_trained_epoch_ms = Some(now_epoch_millis());
+        }
+    }
+
+    result?;
+
+    enqueue_dict_publish();
 
     training_queue::reset_after_training().await
 }
@@ -250,11 +267,11 @@ fn measure_improvement(
     Ok((total, count))
 }
 
-// ── DHT Publishing ────────────────────────────────────────────────────────────
+// ── DHT Publishing via pending_ops ────────────────────────────────────────────
 
-/// Publish new dictionaries to DHT after training.
-fn publish_dict_to_dht() {
-    let (user_key, keypair, username) = {
+/// Enqueue a `DictPublish` operation after successful training.
+fn enqueue_dict_publish() {
+    let username = {
         let user_guard = USER.read();
         let Some(user) = user_guard.as_ref() else {
             return;
@@ -262,22 +279,20 @@ fn publish_dict_to_dht() {
         if user.dht_key().is_empty() {
             return;
         }
-        let Ok(key) = veilid_core::RecordKey::from_str(user.dht_key()) else {
-            return;
-        };
-        let Some(kp) = user.keypair.clone() else {
-            return;
-        };
-        (key, kp, user.username().to_string())
+        user.username().to_string()
     };
 
     spawn(async move {
-        let Some(secret) = crate::models::user::dht_secret_for_username(&username).await else {
-            return;
+        let seq = match pending_ops::next_sequence_number().await {
+            Ok(s) => s,
+            Err(e) => {
+                warn!("Failed to get sequence number for DictPublish: {e}");
+                return;
+            }
         };
-
-        if let Err(e) = dict_sync::publish_to_dht(user_key, keypair, &secret).await {
-            warn!("Failed to publish dicts to DHT: {:?}", e);
+        let op = PendingOperation::new(&username, OpType::DictPublish, Vec::new(), seq);
+        if let Err(e) = pending_ops::enqueue(op).await {
+            warn!("Failed to enqueue DictPublish: {e}");
         }
     });
 }
