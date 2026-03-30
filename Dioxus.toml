@@ -45,6 +45,8 @@ script = []
 
 # WASM binary optimizer (runs on `dx build --release`).
 # Requires wasm-opt: `cargo install wasm-opt` or via binaryen.
+# Dioxus always adds: --enable-reference-types, --enable-bulk-memory,
+#   --enable-mutable-globals, --enable-nontrapping-float-to-int, --enable-threads
 [web.wasm_opt]
-level = "s"
-extra_flags = ["--enable-bulk-memory", "--enable-sign-ext", "--enable-mutable-globals", "--closed-world"]
+level = "z"
+extra_features = ["--all-features", "--closed-world"]

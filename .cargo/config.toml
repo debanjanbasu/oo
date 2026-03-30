@@ -12,6 +12,7 @@ rustflags = [
     "-Zthreads=32",
     "-Zlocation-detail=none",
     "-Zfmt-debug=none",
+    "-Zmerge-functions",
     "-Zunstable-options", "-Cpanic=immediate-abort",
 ]
 
