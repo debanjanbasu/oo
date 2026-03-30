@@ -28,9 +28,9 @@ autosurgeon = "0.11"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 png = { version = "0.18", features = ["unstable"] }
 base64 = "0.22"
-anyhow = "1"
+anyhow = { version = "1", features = ["backtrace"] }
 totp-rs = "5.7"
-bytes = "1"
+bytes = { version = "1", features = ["extra-platforms"] }
 dashmap = "6"
 
 [build-dependencies]
@@ -41,13 +41,29 @@ zstd = { version = "0.13", features = ["fat-lto", "zstdmt", "zdict_builder"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = [
-  "rt-multi-thread",
-  "time",
-  "sync",
-  "macros",
+    "rt-multi-thread",
+    "time",
+    "sync",
+    "macros",
+    "parking_lot",
 ] }
-zstd = { version = "0.13", features = ["fat-lto", "zstdmt", "zdict_builder"] }
+zstd = { version = "0.13", features = [
+    "fat-lto",
+    "zstdmt",
+    "zdict_builder",
+    "experimental",
+] }
 parking_lot = { version = "0.12", features = ["nightly", "hardware-lock-elision"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "time",
+    "sync",
+    "macros",
+    "parking_lot",
+    "io-uring",
+] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
