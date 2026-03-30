@@ -155,7 +155,7 @@ pub fn Totp() -> Element {
                                     onclick: move |_| {
                                         show_scanner.set(true);
                                     },
-                                    span { class: "icon-[heroicons--qr-code] size-4" }
+                                    span { class: "icon-[heroicons--qr-code]" }
                                 }
                             }
                         }
@@ -255,7 +255,7 @@ fn TokenCard(
                     button {
                         class: "btn btn-ghost btn-sm btn-circle",
                         onclick: move |_| on_remove.call(()),
-                        span { class: "icon-[heroicons--trash] size-4" }
+                        span { class: "icon-[heroicons--trash]" }
                     }
                 }
 

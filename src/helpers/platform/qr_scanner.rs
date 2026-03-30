@@ -356,6 +356,36 @@ pub async fn scan_async() -> String {
     }
 }
 
+/// Synchronous image-file QR decode (blocking FFI call). Not used on WASM.
+#[cfg(not(target_arch = "wasm32"))]
+fn scan_image_sync() -> String {
+    let Ok(plugin) = QRScannerPlugin::new() else {
+        return String::new();
+    };
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    {
+        scanImage(&plugin).ok().unwrap_or_default()
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    {
+        let _ = plugin;
+        String::new()
+    }
+}
+
+/// Async image-file QR decode. Opens a file picker (no camera capture) and
+/// decodes the selected image. Available on WASM and macOS.
+pub async fn scan_image_file_async() -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        spawn_blocking(scan_image_sync).await.unwrap_or_default()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        pick_and_decode_qr(false).await
+    }
+}
+
 #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
 pub const fn can_decode_image_file() -> bool {
     true

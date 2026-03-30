@@ -138,7 +138,7 @@ class: "btn btn-secondary btn-sm btn-square join-item",
                                 }
                             },
                             span {
-                                class: "icon-[line-md--person-add-twotone] size-5",
+                                class: "icon-[line-md--person-add-twotone]",
                                 "aria-hidden": "true",
                             }
                         }

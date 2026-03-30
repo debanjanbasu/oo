@@ -56,7 +56,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                         button {
                             class: "btn btn-ghost btn-sm btn-circle",
                             onclick: move |_| on_close.call(()),
-                            span { class: "icon-[heroicons--x-mark] size-4" }
+                            span { class: "icon-[heroicons--x-mark]" }
                         }
                     }
 
@@ -84,7 +84,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                 let svg = svg.clone();
                                 async move { share::share_image_svg(&svg, "oo-contact.svg").await; }
                             },
-                            span { class: "icon-[heroicons--photo] size-4" }
+                            span { class: "icon-[heroicons--photo]" }
                             "Image"
                         }
                         button {
@@ -93,7 +93,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                 let link = link.clone();
                                 async move { share::share_text(&link).await; }
                             },
-                            span { class: "icon-[heroicons--link] size-4" }
+                            span { class: "icon-[heroicons--link]" }
                             "Link"
                         }
                     }
@@ -121,7 +121,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                             onclick: move |_| {
                                 show_scanner.set(true);
                             },
-                            span { class: "icon-[line-md--person-add-twotone] size-4" }
+                            span { class: "icon-[line-md--person-add-twotone]" }
                         }
                     }
                 }

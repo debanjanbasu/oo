@@ -43,7 +43,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                         a {
                                             class: "btn btn-ghost btn-sm btn-circle",
                                             href: "/chat",
-                                            span { class: "icon-[heroicons--arrow-left] size-4" }
+                                            span { class: "icon-[heroicons--arrow-left]" }
                                         }
                                         h1 { class: "text-base font-bold flex-1", "Chat" }
                                     }
@@ -140,7 +140,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
     class: "btn btn-secondary btn-sm self-end",
                                             disabled: input_text.read().trim().is_empty(),
                                             onclick: move |_| do_send.call(()),
-                                            span { class: "icon-[heroicons--paper-airplane] size-4" }
+                                            span { class: "icon-[heroicons--paper-airplane]" }
                                         }
                                     }
                                 }

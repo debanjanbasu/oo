@@ -70,7 +70,7 @@ pub fn ChatList() -> Element {
 button {
 class: "btn btn-secondary btn-sm",
                         onclick: move |_| show_add.set(true),
-                        span { class: "icon-[line-md--person-add-twotone] size-4" }
+                        span { class: "icon-[line-md--person-add-twotone]" }
                         "Add Contact"
                     }
                 }

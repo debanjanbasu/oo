@@ -199,7 +199,7 @@ pub fn Pairing() -> Element {
                                         let svg = sd.svg.clone();
                                         async move { share::share_image_svg(&svg, "oo-pairing.svg").await; }
                                     },
-                                    span { class: "icon-[heroicons--photo] size-4" }
+                                    span { class: "icon-[heroicons--photo]" }
                                     "Image"
                                 }
                                 button {
@@ -209,7 +209,7 @@ pub fn Pairing() -> Element {
                                         let link = sd.link.clone();
                                         async move { share::share_text(&link).await; }
                                     },
-                                    span { class: "icon-[heroicons--link] size-4" }
+                                    span { class: "icon-[heroicons--link]" }
                                     "Link"
                                 }
                             }
@@ -256,15 +256,44 @@ pub fn Pairing() -> Element {
                                 payload_input.set(ev.value());
                             },
                         }
-                        if can_scan || can_upload {
+                        if can_scan {
                             button {
                                 class: "btn btn-secondary btn-sm btn-square join-item",
                                 "aria-label": "Scan QR code",
+                                onclick: move |_| show_scanner.set(true),
+                                span {
+                                    class: "icon-[heroicons--qr-code]",
+                                    "aria-hidden": "true",
+                                }
+                            }
+                        }
+                        if can_upload {
+                            button {
+                                class: "btn btn-secondary btn-sm btn-square join-item",
+                                "aria-label": "Upload QR image",
                                 onclick: move |_| {
-                                    show_scanner.set(true);
+                                    spawn(async move {
+                                        if let Err(e) = async {
+                                            let result = qr_scanner::scan_image_file_async().await;
+                                            if result.is_empty() {
+                                                return Ok::<(), anyhow::Error>(());
+                                            }
+                                            scan_error.set(None);
+                                            payload_input.set(
+                                                parse_pairing_url(&result)
+                                                    .map(String::from)
+                                                    .unwrap_or(result),
+                                            );
+                                            Ok(())
+                                        }
+                                        .await
+                                        {
+                                            scan_error.set(Some(e.to_string().into()));
+                                        }
+                                    });
                                 },
                                 span {
-                                    class: "icon-[line-md--person-add-twotone] size-5",
+                                    class: "icon-[line-md--image-twotone]",
                                     "aria-hidden": "true",
                                 }
                             }
@@ -274,8 +303,12 @@ pub fn Pairing() -> Element {
                         div { class: "text-error text-xs", "aria-live": "polite", "{err}" }
                     } else {
                         p { class: "validator-hint",
-                            if can_scan || can_upload {
+                            if can_scan && can_upload {
+                                "Paste a link, scan a QR code, or upload a QR image"
+                            } else if can_scan {
                                 "Paste a link or scan a QR code"
+                            } else if can_upload {
+                                "Paste a link or upload a QR image"
                             } else {
                                 "Paste a pairing link from your other device"
                             }

@@ -23,7 +23,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
 
         // Show a minimal overlay while the native scanner is active.
         return rsx! {
-            div { class: "fixed inset-0 z-50 bg-black/80 grid place-items-center",
+            div { class: "fixed inset-0 bg-black/80 grid place-items-center",
                 div { class: "flex flex-col items-center gap-4",
                     span { class: "icon-[line-md--loading-twotone-loop] text-white size-8" }
                     p { class: "text-white text-sm", "Camera scanner active…" }
@@ -215,11 +215,11 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
         }
 
         rsx! {
-            div { class: "fixed inset-0 z-50 bg-black flex flex-col",
-                // Video feed fills the overlay.
+            div { class: "fixed inset-0 bg-black flex flex-col",
+                // Video feed fills remaining space.
                 video {
                     id: "oo-qr-video",
-                    class: "flex-1 w-full object-cover",
+                    class: "flex-1 h-0 w-full object-cover",
                     autoplay: true,
                     playsinline: true,
                     muted: true,
@@ -229,7 +229,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
                 canvas { id: "oo-qr-canvas", class: "hidden" }
 
                 // Bottom bar with hint and cancel.
-                div { class: "flex items-center justify-between p-4 bg-black/60",
+                div { class: "shrink-0 flex items-center justify-between p-4 bg-black/60",
                     p { class: "text-white/70 text-xs", "Point camera at a QR code" }
                     button {
                         class: "btn btn-sm btn-ghost text-white",

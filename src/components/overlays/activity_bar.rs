@@ -31,39 +31,39 @@ pub fn ActivityBar() -> Element {
     // Network icon element - using static class names for Tailwind detection
     let network_icon = match network.attachment_quality {
         AttachmentQuality::FullyAttached | AttachmentQuality::OverAttached => rsx! {
-            span { class: "icon-[heroicons--wifi] text-secondary size-4" }
+            span { class: "icon-[heroicons--wifi] text-secondary" }
         },
         AttachmentQuality::Strong | AttachmentQuality::Good => rsx! {
-            span { class: "icon-[heroicons--signal] text-secondary size-4" }
+            span { class: "icon-[heroicons--signal] text-secondary" }
         },
         AttachmentQuality::Weak => rsx! {
-            span { class: "icon-[heroicons--signal] text-warning size-4" }
+            span { class: "icon-[heroicons--signal] text-warning" }
         },
         AttachmentQuality::Unknown => rsx! {
-            span { class: "icon-[heroicons--signal-slash] text-error size-4" }
+            span { class: "icon-[heroicons--signal-slash] text-error" }
         },
     };
 
     // Activity icon element - priority: dead letters > recompression > training > syncing > pending
     let activity_icon = if sync.dead_letter_count > 0 {
         Some(rsx! {
-            span { class: "icon-[line-md--alert-circle] text-error size-4" }
+            span { class: "icon-[line-md--alert-circle] text-error" }
         })
     } else if upgrade.is_upgrading {
         Some(rsx! {
-            span { class: "icon-[heroicons--arrow-path] text-primary size-4" }
+            span { class: "icon-[heroicons--arrow-path] text-primary" }
         })
     } else if training.is_training {
         Some(rsx! {
-            span { class: "icon-[line-md--cog-loop] text-primary size-4" }
+            span { class: "icon-[line-md--cog-loop] text-primary" }
         })
     } else if sync.in_progress {
         Some(rsx! {
-            span { class: "icon-[line-md--loading-twotone-loop] text-primary size-4" }
+            span { class: "icon-[line-md--loading-twotone-loop] text-primary" }
         })
     } else if sync.pending_count > 0 {
         Some(rsx! {
-            span { class: "icon-[heroicons--cloud-arrow-up] text-primary size-4" }
+            span { class: "icon-[heroicons--cloud-arrow-up] text-primary" }
         })
     } else {
         None
