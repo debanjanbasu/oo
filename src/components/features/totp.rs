@@ -79,7 +79,7 @@ pub fn Totp() -> Element {
     use_future(move || async move {
         loop {
             let updated = {
-                let tokens = token_data.read();
+                let tokens: Vec<_> = token_data.read().clone();
                 tokens.iter().map(|token| {
                     let code = token.calculate_token().unwrap_or_else(|_| "ERR".to_string());
                     let remaining = token.seconds_remaining();
@@ -203,25 +203,29 @@ class: "btn btn-secondary btn-sm w-full",
 		} else {
 			div { class: "space-y-4", 
 				h2 { class: "text-sm font-semibold", "Your Tokens" } 
-				div { class: "space-y-3", 
-				for (idx, token) in token_data.read().iter().enumerate() {
-					{
-						let (code, seconds_remaining) = display_values.read().get(idx).cloned().unwrap_or_else(|| ("------".to_string(), u64::MAX));
-						rsx! {
-							TokenCard {
-								token: token.clone(),
-								code,
-								seconds_remaining,
-								on_remove: move |()| {
-									spawn(async move {
-										remove_token(idx).await;
-									});
-								},
-							}
-						}
-					}
-				}
-				}
+                div { class: "space-y-3",
+                    {
+                        let tokens: Vec<_> = token_data.read().clone();
+                        let values: Vec<_> = display_values.read().clone();
+                        rsx! {
+                            {tokens.iter().enumerate().map(|(idx, token)| {
+                                let (code, seconds_remaining) = values.get(idx).cloned().unwrap_or_else(|| ("------".to_string(), u64::MAX));
+                                rsx! {
+                                    TokenCard {
+                                        token: token.clone(),
+                                        code,
+                                        seconds_remaining,
+                                        on_remove: move |()| {
+                                            spawn(async move {
+                                                remove_token(idx).await;
+                                            });
+                                        },
+                                    }
+                                }
+                            })}
+                        }
+                    }
+                }
 			}
 		}
             }
