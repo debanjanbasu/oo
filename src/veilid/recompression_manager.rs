@@ -6,6 +6,7 @@
 //! - Recompresses old data reactively when dictionaries are swapped
 //! - Cleans up old dictionary blobs from `TableDB` after migration
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::logger::tracing::debug;
@@ -40,6 +41,11 @@ static OLD_VERSION_COUNT: AtomicU64 = AtomicU64::new(0);
 /// Notify to wake recompression when dictionaries are swapped.
 pub static RECOMPRESS_NOTIFY: Notify = Notify::const_new();
 
+/// Batch queue for version tracking to reduce overhead.
+static VERSION_QUEUE: std::sync::Mutex<VecDeque<(u64, Vec<u8>)>> =
+    std::sync::Mutex::new(VecDeque::new());
+const VERSION_BATCH_SIZE: usize = 100;
+
 // ── Tracking ─────────────────────────────────────────────────────────────────
 
 /// Track that compressed data uses a specific dictionary version.
@@ -54,6 +60,37 @@ pub fn track_version(compressed: &[u8]) {
     let version = u64::from_le_bytes(bytes);
     if version < compression::current_version() {
         OLD_VERSION_COUNT.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Extract version from compressed data header.
+pub fn extract_version(data: &[u8]) -> u64 {
+    if data.len() < VERSION_HEADER_BYTES {
+        return 1; // Legacy version
+    }
+    data[..VERSION_HEADER_BYTES]
+        .try_into()
+        .map_or(1, u64::from_le_bytes)
+}
+
+/// Queue version tracking for batch processing.
+/// This reduces overhead by batching version checks instead of doing them on every read.
+pub fn queue_version_track(version: u64, data: Vec<u8>) {
+    let mut queue = match VERSION_QUEUE.lock() {
+        Ok(q) => q,
+        Err(e) => {
+            dioxus::logger::tracing::warn!("VERSION_QUEUE mutex poisoned, recovering: {}", e);
+            e.into_inner()
+        }
+    };
+    queue.push_back((version, data));
+    // Process batch if it reaches threshold
+    if queue.len() >= VERSION_BATCH_SIZE {
+        let batch: Vec<_> = queue.drain(..).collect();
+        drop(queue); // Release lock before processing
+        for (_ver, compressed) in batch {
+            track_version(&compressed);
+        }
     }
 }
 

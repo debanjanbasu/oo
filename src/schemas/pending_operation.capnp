@@ -3,16 +3,17 @@
 enum OpType {
   profile @0;
   security @1;
-  appState @2;
-  directory @3;
-  totp @4;
-  pointers @5;
-  chat @6;
-  chatContacts @7;
-  createIdentity @8;
-  keypair @9;
-  reencryptSubkeys @10;
-  dictPublish @11;
+  profileAndSecurity @2;
+  appState @3;
+  directory @4;
+  totp @5;
+  pointers @6;
+  chat @7;
+  chatContacts @8;
+  createIdentity @9;
+  keypair @10;
+  reencryptSubkeys @11;
+  dictPublish @12;
 }
 
 struct PendingOperation {

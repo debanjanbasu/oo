@@ -11,11 +11,15 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, bail};
+use tokio::sync::OnceCell;
 use veilid_core::{
     DHTRecordDescriptor, DHTSchema, KeyPair, Nonce, RecordKey, RoutingContext, SharedSecret,
     VALID_CRYPTO_KINDS,
 };
 use zstd::bulk::Compressor;
+
+/// Cached routing context to avoid repeated API calls.
+static ROUTING_CONTEXT: OnceCell<RoutingContext> = OnceCell::const_new();
 
 // ── Encryption helpers ───────────────────────────────────────────────
 
@@ -90,11 +94,16 @@ async fn compress_and_encrypt(
 
 // ── Routing context helper ───────────────────────────────────────────
 
-async fn routing_context() -> Result<RoutingContext> {
-    get_veilid_api()
-        .await?
-        .routing_context()
-        .context("failed to get routing context")
+/// Get cached routing context.
+async fn routing_context() -> Result<&'static RoutingContext> {
+    ROUTING_CONTEXT
+        .get_or_try_init(|| async {
+            get_veilid_api()
+                .await?
+                .routing_context()
+                .context("failed to get routing context")
+        })
+        .await
 }
 
 // ── Public API ───────────────────────────────────────────────────────
@@ -102,7 +111,7 @@ async fn routing_context() -> Result<RoutingContext> {
 /// Creates a new DHT record with the given schema.
 /// Returns the record key and the owner keypair.
 pub async fn create_record(schema: DHTSchema) -> Result<(RecordKey, KeyPair)> {
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     let descriptor = rc
         .create_dht_record(VALID_CRYPTO_KINDS[0], schema, None)
         .await
@@ -117,7 +126,7 @@ pub async fn create_record(schema: DHTSchema) -> Result<(RecordKey, KeyPair)> {
 /// Creates a new DHT record with a specific owner keypair.
 /// The record is owned by `keypair`, so all writes with this keypair are authorized.
 pub async fn create_record_with_keypair(schema: DHTSchema, keypair: KeyPair) -> Result<RecordKey> {
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     let descriptor = rc
         .create_dht_record(VALID_CRYPTO_KINDS[0], schema, Some(keypair))
         .await
@@ -130,7 +139,7 @@ pub async fn open_record(
     key: RecordKey,
     writer: Option<KeyPair>,
 ) -> Result<DHTRecordDescriptor> {
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     rc.open_dht_record(key, writer)
         .await
         .context("failed to open DHT record")
@@ -138,7 +147,7 @@ pub async fn open_record(
 
 /// Closes a previously opened DHT record.
 pub async fn close_record(key: RecordKey) -> Result<()> {
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     rc.close_dht_record(key)
         .await
         .context("failed to close DHT record")
@@ -154,7 +163,7 @@ pub async fn store(
     domain: CompressionDomain,
 ) -> Result<()> {
     let encrypted = compress_and_encrypt(data, secret, domain).await?;
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, encrypted, None)
         .await
         .context("failed to write DHT subkey")?;
@@ -170,7 +179,7 @@ pub async fn load_opt(
     force_refresh: bool,
     domain: CompressionDomain,
 ) -> Result<Option<Vec<u8>>> {
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     let Some(value) = rc
         .get_dht_value(key.clone(), subkey, force_refresh)
         .await
@@ -179,7 +188,8 @@ pub async fn load_opt(
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
-    recompression_manager::track_version(&decrypted);
+    let version = recompression_manager::extract_version(&decrypted);
+    recompression_manager::queue_version_track(version, decrypted.clone());
     let decompressed = compression::decompress(decrypted, Some(domain)).await?;
     Ok(Some(decompressed.to_vec()))
 }
@@ -188,7 +198,7 @@ pub async fn load_opt(
 /// Used for data that is already encrypted (e.g. the keypair blob).
 pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
     let compressed = compression::compress(data.to_vec(), Some(CompressionDomain::Structured)).await?;
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, compressed.to_vec(), None)
         .await
         .context("failed to write unencrypted DHT subkey")?;
@@ -206,7 +216,7 @@ pub async fn store_encrypted_no_dict(
 ) -> Result<()> {
     let compressed = compression::compress(data.to_vec(), None).await?;
     let encrypted = encrypt(&compressed, secret).await?;
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, encrypted, None)
         .await
         .context("failed to write DHT subkey (no dict)")?;
@@ -221,7 +231,7 @@ pub async fn load_opt_no_dict(
     secret: &SharedSecret,
     force_refresh: bool,
 ) -> Result<Option<Vec<u8>>> {
-    let rc = routing_context().await?;
+    let rc = routing_context().await?.clone();
     let Some(value) = rc
         .get_dht_value(key.clone(), subkey, force_refresh)
         .await

@@ -366,46 +366,4 @@ pub const fn can_decode_image_file() -> bool {
     false
 }
 
-/// Decodes a QR code from an uploaded image file via a hidden file input.
-/// Returns the decoded string, or empty on failure/cancel.
-#[cfg(target_arch = "wasm32")]
-pub async fn decode_image_file() -> String {
-    pick_and_decode_qr(false).await
-}
 
-#[cfg(target_os = "macos")]
-pub async fn decode_image_file() -> String {
-    spawn_blocking(|| {
-        QRScannerPlugin::new()
-            .ok()
-            .and_then(|p| scanImage(&p).ok())
-            .unwrap_or_default()
-    })
-    .await
-    .unwrap_or_default()
-}
-
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-#[allow(clippy::unused_async)]
-pub async fn decode_image_file() -> String {
-    String::new()
-}
-
-/// Scans a QR code (camera or image upload) and returns the decoded string.
-///
-/// Tries camera scan first if available, falls back to image file upload.
-/// Returns `Err(message)` if no QR code is detected.
-pub async fn scan_any(error_msg: &str) -> Result<String, String> {
-    let result = if can_scan() {
-        scan_async().await
-    } else if can_decode_image_file() {
-        decode_image_file().await
-    } else {
-        String::new()
-    };
-    if result.is_empty() {
-        Err(error_msg.to_string())
-    } else {
-        Ok(result)
-    }
-}

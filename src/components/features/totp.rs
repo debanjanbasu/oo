@@ -209,8 +209,9 @@ class: "btn btn-secondary btn-sm w-full",
                         let values: Vec<_> = display_values.read().clone();
                         rsx! {
                             {tokens.iter().enumerate().map(|(idx, token)| {
-                                let (code, seconds_remaining) = values.get(idx).cloned().unwrap_or_else(|| ("------".to_string(), u64::MAX));
-                                rsx! {
+                    let (code, seconds_remaining) = values.get(idx).cloned().unwrap_or_else(|| ("------".to_string(), u64::MAX));
+
+    rsx! {
                                     TokenCard {
                                         token: token.clone(),
                                         code,
@@ -242,7 +243,6 @@ fn TokenCard(
 ) -> Element {
     // Handle initial u64::MAX state - show as 0% until first update
     let display_remaining = if seconds_remaining == u64::MAX { 0 } else { seconds_remaining };
-    let percentage = if token.period > 0 { display_remaining * 100 / u64::from(token.period) } else { 0 };
 
     rsx! {
         div { class: "card bg-base-100 shadow",
@@ -264,14 +264,16 @@ fn TokenCard(
                         "{code}"
                     }
 
-                    div { class: "w-full bg-base-200 rounded-full h-2",
-                        div {
-                            class: "bg-primary h-2 rounded-full",
-                            style: "width: {percentage}%",
-                        }
+                    progress {
+                        class: "progress progress-primary w-full",
+                        value: "{display_remaining}",
+                        max: "{token.period}",
                     }
-                    div { class: "flex justify-between text-[10px] mt-1 opacity-50",
-                        span { "{display_remaining}s remaining" }
+                    div { class: "flex justify-between items-center text-[10px] mt-1 opacity-50",
+                        div { class: "countdown",
+                            span { style: "--value:{display_remaining};" }
+                        }
+                        span { "s remaining" }
                         span { "{token.period}s cycle" }
                     }
                 }

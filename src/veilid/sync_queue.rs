@@ -134,6 +134,7 @@ impl SyncQueue {
         match op.op_type {
             OpType::Profile => self.sync_profile(op).await,
             OpType::Security => self.sync_security(op).await,
+            OpType::ProfileAndSecurity => self.sync_profile_and_security(op).await,
             OpType::AppState => Ok(()),
             OpType::Directory => self.sync_directory(op).await,
             OpType::Pointers => self.sync_pointers(op).await,
@@ -152,12 +153,17 @@ impl SyncQueue {
         dht_sync::sync_profile(ctx.key, &ctx.user, &ctx.secret).await
     }
 
-    async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
+async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let ctx = DhtContext::for_user(&op.username).await?;
         dht_sync::sync_security(ctx.key, &ctx.user, &ctx.secret).await
     }
 
-    async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
+async fn sync_profile_and_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        let ctx = DhtContext::for_user(&op.username).await?;
+        dht_sync::sync_profile_and_security(ctx.key, &ctx.user, &ctx.secret).await
+    }
+
+async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let payload_str = str::from_utf8(&op.payload).context("Invalid directory payload")?;
         let identity_key = RecordKey::from_str(payload_str)
             .map_err(|e| anyhow!("Invalid identity key: {e}"))?;

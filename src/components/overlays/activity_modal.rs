@@ -78,121 +78,119 @@ pub fn ActivityModal() -> Element {
 
                 h3 { class: "font-bold text-sm mb-3", "Activity" }
 
-                // ── Summary ────────────────────────────────────────
-                div { class: "flex items-center gap-3 mb-4 text-xs",
-                    // Network
-                    div { class: "flex items-center gap-1",
-                        if network.is_attached {
-                            span { class: "icon-[heroicons--wifi] text-secondary size-3" }
-                        } else {
-                            span { class: "icon-[heroicons--signal-slash] text-error size-3" }
-                        }
-                        span { class: "text-base-content/60", "{connection_text}" }
-                    }
-                    div { class: "text-base-content/30", "|" }
-                    // Sync state
-                    if sync.in_progress {
-                        span { class: "icon-[line-md--loading-twotone-loop] text-primary size-3" }
-                        span { class: "text-base-content/60", "Syncing…" }
-                    } else if sync.pending_count > 0 {
-                        span { class: "icon-[heroicons--cloud-arrow-up] text-primary size-3" }
-                        span { class: "text-base-content/60",
-                            "{sync.pending_count} pending"
-                        }
-                    } else {
-                        span { class: "icon-[line-md--check-circle] text-secondary size-3" }
-                        span { class: "text-base-content/60", "Up to date" }
-                    }
-                    if sync.dead_letter_count > 0 {
-                        div { class: "text-base-content/30", "|" }
-                        span { class: "icon-[line-md--alert-circle] text-error size-3" }
-                        span { class: "text-error",
-                            "{sync.dead_letter_count} failed"
-                        }
-                    }
-                }
-
-                // ── Pending Queue ──────────────────────────────────
-                if !pending_items.is_empty() {
-                    div { class: "mb-4",
-                        h4 { class: "text-xs font-semibold mb-2 text-base-content/70", "Queue" }
-                        ul { class: "space-y-2",
-                            for op in &pending_items {
-                                li {
-                                    key: "{op.id}",
-                                    class: "flex items-center justify-between bg-base-200 rounded-field px-3 py-2 text-xs",
-                                    div { class: "flex items-center gap-2",
-                                        span { class: "icon-[heroicons--clock] size-3 text-base-content/40" }
-                                        span { class: "font-medium", "{op_type_name(op.op_type)}" }
-                                        if op.attempts > 0 {
-                                            span { class: "badge badge-xs badge-warning", "attempt {op.attempts}" }
-                                        }
-                                    }
-                                    div { class: "text-base-content/40",
-                                        if op.scheduled_at > 0 {
-                                            "{format_scheduled(op.scheduled_at)}"
-                                        } else {
-                                            "queued"
-                                        }
-                                    }
+                // ── Stat Blocks ──────────────────────────────────────
+                div { class: "stats stats-vertical sm:stats-horizontal shadow mb-4 w-full",
+                    div { class: "stat px-4 py-2",
+                        div { class: "stat-title text-[10px]",
+                            div { class: "flex items-center gap-1",
+                                span {
+                                    class: "inline-block w-2 h-2 rounded-full",
+                                    class: if network.is_attached { "bg-secondary" } else { "bg-error" },
                                 }
+                                "Network"
                             }
                         }
+                        div { class: "stat-value text-sm", "{connection_text}" }
+                    }
+                    div { class: "stat px-4 py-2",
+                        div { class: "stat-title text-[10px]", "Queue" }
+                        div { class: "stat-value text-sm", "{sync.pending_count}" }
+                        if sync.in_progress {
+                            div { class: "stat-desc text-primary", "Syncing…" }
+                        } else {
+                            div { class: "stat-desc", "Up to date" }
+                        }
+                    }
+                    if sync.dead_letter_count > 0 {
+                        div { class: "stat px-4 py-2",
+                            div { class: "stat-title text-[10px]", "Failed" }
+                            div { class: "stat-value text-sm text-error", "{sync.dead_letter_count}" }
+                            div { class: "stat-desc text-error", "Needs attention" }
+                        }
                     }
                 }
 
-                // ── Dead Letter Queue ──────────────────────────────
-                if !dl_items.is_empty() {
+                // ── Timeline ──────────────────────────────────────────
+                if !pending_items.is_empty() || !dl_items.is_empty() {
                     div { class: "mb-4",
-                        h4 { class: "text-xs font-semibold mb-2 text-error", "Failed" }
-                        ul { class: "space-y-2",
-                            for op in &dl_items {
-                                li {
-                                    key: "{op.id}",
-                                    class: "bg-error/5 border border-error/20 rounded-field px-3 py-2 text-xs",
-                                    div { class: "flex justify-between items-start",
-                                        div { class: "flex-1 min-w-0",
-                                            div { class: "flex items-center gap-2",
-                                                span { class: "font-medium", "{op_type_name(op.op_type)}" }
-                                                span { class: "text-base-content/40",
-                                                    "{format_time(op.created_at)}"
-                                                }
-                                            }
-                                            if !op.last_error.is_empty() {
-                                                p { class: "text-error mt-1 truncate",
-                                                    "{&op.last_error}"
-                                                }
+                        h4 { class: "text-xs font-semibold mb-3 text-base-content/70", "Timeline" }
+                        ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon",
+                            // Pending operations
+                            for op in &pending_items {
+                                li { key: "p-{op.id}",
+                                    div { class: "timeline-middle",
+                                        span { class: "icon-[heroicons--clock] size-3 text-primary" }
+                                    }
+                                    div { class: "timeline-end bg-base-200 rounded-field px-3 py-2 text-xs ms-4",
+                                        div { class: "flex items-center gap-2",
+                                            span { class: "font-medium", "{op_type_name(op.op_type)}" }
+                                            if op.attempts > 0 {
+                                                span { class: "badge badge-xs badge-warning", "attempt {op.attempts}" }
                                             }
                                         }
-                                        div { class: "flex gap-1 ml-2 shrink-0",
-                                            button {
-                                                class: "btn btn-secondary btn-xs",
-                                                onclick: {
-                                                    let id = op.id;
-                                                    move |_| {
-                                                        spawn(async move {
-                                                            let _ = pending_ops::retry_from_dead_letter(id).await;
-                                                        });
-                                                        hide_activity_modal();
-                                                    }
-                                                },
-                                                "Retry"
-                                            }
-                                            button {
-                                                class: "btn btn-xs btn-ghost",
-                                                onclick: {
-                                                    let id = op.id;
-                                                    move |_| {
-                                                        spawn(async move {
-                                                            let _ = pending_ops::dismiss_from_dead_letter(id).await;
-                                                        });
-                                                        hide_activity_modal();
-                                                    }
-                                                },
-                                                "Dismiss"
+                                        div { class: "text-base-content/40 text-[10px]",
+                                            if op.scheduled_at > 0 {
+                                                "{format_scheduled(op.scheduled_at)}"
+                                            } else {
+                                                "queued"
                                             }
                                         }
                                     }
+                                    hr {}
+                                }
+                            }
+                            // Dead letter operations
+                            for op in &dl_items {
+                                li { key: "d-{op.id}",
+                                    div { class: "timeline-middle",
+                                        span { class: "icon-[line-md--alert-circle] size-3 text-error" }
+                                    }
+                                    div { class: "timeline-end bg-error/5 border border-error/20 rounded-field px-3 py-2 text-xs ms-4",
+                                        div { class: "flex justify-between items-start",
+                                            div { class: "flex-1 min-w-0",
+                                                div { class: "flex items-center gap-2",
+                                                    span { class: "font-medium", "{op_type_name(op.op_type)}" }
+                                                    span { class: "text-base-content/40",
+                                                        "{format_time(op.created_at)}"
+                                                    }
+                                                }
+                                                if !op.last_error.is_empty() {
+                                                    p { class: "text-error mt-1 truncate text-[10px]",
+                                                        "{&op.last_error}"
+                                                    }
+                                                }
+                                            }
+                                            div { class: "flex gap-1 ml-2 shrink-0",
+                                                button {
+                                                    class: "btn btn-secondary btn-xs",
+                                                    onclick: {
+                                                        let id = op.id;
+                                                        move |_| {
+                                                            spawn(async move {
+                                                                let _ = pending_ops::retry_from_dead_letter(id).await;
+                                                            });
+                                                            hide_activity_modal();
+                                                        }
+                                                    },
+                                                    "Retry"
+                                                }
+                                                button {
+                                                    class: "btn btn-xs btn-ghost",
+                                                    onclick: {
+                                                        let id = op.id;
+                                                        move |_| {
+                                                            spawn(async move {
+                                                                let _ = pending_ops::dismiss_from_dead_letter(id).await;
+                                                            });
+                                                            hide_activity_modal();
+                                                        }
+                                                    },
+                                                    "Dismiss"
+                                                }
+                                            }
+                                        }
+                                    }
+                                    hr {}
                                 }
                             }
                         }
@@ -256,6 +254,7 @@ const fn op_type_name(op_type: OpType) -> &'static str {
     match op_type {
         OpType::Profile => "Profile",
         OpType::Security => "Security",
+        OpType::ProfileAndSecurity => "Profile+Security",
         OpType::AppState => "App State",
         OpType::Directory => "Directory",
         OpType::Totp => "TOTP",

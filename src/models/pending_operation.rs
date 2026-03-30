@@ -31,6 +31,7 @@ static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub enum OpType {
     Profile,
     Security,
+    ProfileAndSecurity,
     AppState,
     Directory,
     Totp,
@@ -121,6 +122,7 @@ impl PendingOperation {
 capnp_enum_convert!(OpType => pending_operation_capnp::OpType {
     Profile,
     Security,
+    ProfileAndSecurity,
     AppState,
     Directory,
     Totp,
