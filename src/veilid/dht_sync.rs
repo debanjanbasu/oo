@@ -369,6 +369,41 @@ pub async fn sync_security(
     .await
 }
 
+/// Syncs both profile and security subkeys to DHT in parallel.
+///
+/// Uses `tokio::try_join!` to perform independent operations concurrently,
+/// reducing latency when both subkeys need to be updated.
+pub async fn sync_profile_and_security(
+    dht_key: RecordKey,
+    user: &User,
+    password_secret: &SharedSecret,
+) -> Result<()> {
+    let keypair = user.keypair.clone();
+    let profile = SyncProfile::from(user);
+    let security = SyncSecurity::from(user);
+    let secret = password_secret.clone();
+
+    sync_manager::with_record(dht_key, keypair, |key| async move {
+        tokio::try_join!(
+            async {
+                let existing = dht_store::load_opt(
+                    &key, SUBKEY_PROFILE, &secret, false, CompressionDomain::Structured,
+                ).await.ok().flatten();
+                let merged = reconcile_to_automerge(existing.as_deref(), &profile)?;
+                dht_store::store(&key, SUBKEY_PROFILE, &merged, &secret, CompressionDomain::Structured).await
+            },
+            async {
+                let existing = dht_store::load_opt(
+                    &key, SUBKEY_SECURITY, &secret, false, CompressionDomain::Structured,
+                ).await.ok().flatten();
+                let merged = reconcile_to_automerge(existing.as_deref(), &security)?;
+                dht_store::store(&key, SUBKEY_SECURITY, &merged, &secret, CompressionDomain::Structured).await
+            }
+        )?;
+        Ok(())
+    }).await
+}
+
 /// Derives a `SharedSecret` from a password hash for DHT encryption.
 pub async fn derive_dht_secret(password_hash: &[u8]) -> Result<SharedSecret> {
     crypto_system!(crypto);
