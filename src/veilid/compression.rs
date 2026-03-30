@@ -72,27 +72,29 @@ fn get_registry() -> &'static RwLock<DictionaryRegistry> {
   REGISTRY.get_or_init(|| RwLock::new(DictionaryRegistry::default()))
 }
 
-/// Acquire a read lock (native: parking_lot, WASM: std::sync with poison recovery).
+/// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
 #[cfg(not(target_arch = "wasm32"))]
-fn read_registry() -> parking_lot::RwLockReadGuard<'static, DictionaryRegistry> {
-  get_registry().read()
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn read_registry() -> parking_lot::RwLockReadGuard<'static, DictionaryRegistry> {
+    get_registry().read()
 }
 
-/// Acquire a write lock (native: parking_lot, WASM: std::sync with poison recovery).
+/// Acquire a write lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
 #[cfg(not(target_arch = "wasm32"))]
 fn write_registry() -> parking_lot::RwLockWriteGuard<'static, DictionaryRegistry> {
   get_registry().write()
 }
 
-/// Acquire a read lock (native: parking_lot, WASM: std::sync with poison recovery).
+/// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
 #[cfg(target_arch = "wasm32")]
-fn read_registry() -> std::sync::RwLockReadGuard<'static, DictionaryRegistry> {
-  get_registry()
-    .read()
-    .unwrap_or_else(std::sync::PoisonError::into_inner)
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn read_registry() -> std::sync::RwLockReadGuard<'static, DictionaryRegistry> {
+    get_registry()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Acquire a write lock (native: parking_lot, WASM: std::sync with poison recovery).
+/// Acquire a write lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
 #[cfg(target_arch = "wasm32")]
 fn write_registry() -> std::sync::RwLockWriteGuard<'static, DictionaryRegistry> {
   get_registry()
@@ -113,7 +115,7 @@ impl DictionaryRegistry {
         self.dict_map(domain).get(&version).cloned()
     }
 
-    fn get_current_dict(&self, domain: CompressionDomain) -> Option<Arc<[u8]>> {
+    pub(crate) fn get_current_dict(&self, domain: CompressionDomain) -> Option<Arc<[u8]>> {
         self.get_dict(domain, self.current_version)
     }
 

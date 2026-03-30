@@ -3,9 +3,9 @@
 //! encryption are handled transparently.
 
 use crate::{
-    helpers::encryption::crypto_system,
+    helpers::{encryption::crypto_system, spawn_blocking},
     veilid::{
-        compression::{self, CompressionDomain},
+        compression::{self, CompressionDomain, read_registry, ZSTD_LEVEL, current_version},
         recompression_manager,
         veilid_core::get_veilid_api,
     },
@@ -15,6 +15,7 @@ use veilid_core::{
     DHTRecordDescriptor, DHTSchema, KeyPair, Nonce, RecordKey, RoutingContext, SharedSecret,
     VALID_CRYPTO_KINDS,
 };
+use zstd::bulk::Compressor;
 
 // ── Encryption helpers ───────────────────────────────────────────────
 
@@ -41,6 +42,50 @@ async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     crypto
         .decrypt_aead(&data[nonce_len..], &nonce, secret, None)
         .context("AEAD decryption failed")
+}
+
+/// Compress and encrypt in a single blocking task.
+///
+/// Pipelines both operations to reduce context switch overhead.
+async fn compress_and_encrypt(
+    data: &[u8],
+    secret: &SharedSecret,
+    domain: CompressionDomain,
+) -> Result<Vec<u8>> {
+    let secret = secret.clone();
+    let data = data.to_vec();
+
+    spawn_blocking(move || {
+        // Compression
+        let compressed = {
+            let dict = read_registry()
+                .get_current_dict(domain)
+                .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
+            let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)
+                .context("failed to create compressor")?;
+            compressor.compress(&data).context("compression failed")?
+        };
+
+        let version = current_version();
+        let mut with_header = Vec::with_capacity(8 + compressed.len());
+        with_header.extend_from_slice(&version.to_le_bytes());
+        with_header.extend(compressed);
+
+        // Encryption
+        let crypto = crate::helpers::encryption::crypto_system_sync()
+            .context("failed to get crypto system")?;
+        let nonce = crypto.random_nonce();
+        let encrypted = crypto
+            .encrypt_aead(&with_header, &nonce, &secret, None)
+            .context("AEAD encryption failed")?;
+        let nonce_bytes = nonce.bytes();
+        let mut output = Vec::with_capacity(nonce_bytes.len() + encrypted.len());
+        output.extend_from_slice(&nonce_bytes);
+        output.extend(encrypted);
+
+        Ok::<_, anyhow::Error>(output)
+    })
+    .await?
 }
 
 // ── Routing context helper ───────────────────────────────────────────
@@ -108,8 +153,7 @@ pub async fn store(
     secret: &SharedSecret,
     domain: CompressionDomain,
 ) -> Result<()> {
-    let compressed = compression::compress(data.to_vec(), Some(domain)).await?;
-    let encrypted = encrypt(&compressed, secret).await?;
+    let encrypted = compress_and_encrypt(data, secret, domain).await?;
     let rc = routing_context().await?;
     rc.set_dht_value(key.clone(), subkey, encrypted, None)
         .await

@@ -1,7 +1,7 @@
 //! Application-level pepper for password hashing, injected at compile time via
 //! the `OO_APP_PEPPER` environment variable.
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::sync::OnceLock;
 use tokio::sync::OnceCell;
@@ -79,4 +79,15 @@ pub async fn derive_dht_secret_from_password(password: &str) -> Result<veilid_co
         .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
         .await?;
     Ok(cs.derive_shared_secret(Bytes::copy_from_slice(hash.as_bytes()), pepper.into()).await?)
+}
+
+/// Synchronous crypto system access (for use within `spawn_blocking`).
+///
+/// Returns a `CryptoSystemGuard` that can be used in blocking contexts
+/// where async is not available.
+pub fn crypto_system_sync() -> Result<CryptoSystemGuard<'static>> {
+    CRYPTO
+        .get()
+        .and_then(|crypto| crypto.get(VALID_CRYPTO_KINDS[0]))
+        .context("crypto system not initialized")
 }
