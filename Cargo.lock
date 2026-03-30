@@ -4919,6 +4919,7 @@ dependencies = [
  "getrandom 0.3.4",
  "js-sys",
  "manganis",
+ "parking_lot",
  "png 0.18.1",
  "qrcode",
  "recapn",

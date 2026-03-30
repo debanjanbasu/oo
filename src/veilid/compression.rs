@@ -10,16 +10,21 @@ use anyhow::{Context, Result};
 use bytes::Bytes;
 use dioxus::logger::tracing::{debug, warn};
 use std::{
-    collections::HashMap,
-    mem::size_of,
-    sync::{Arc, OnceLock, RwLock},
+  collections::HashMap,
+  mem::size_of,
+  sync::{Arc, OnceLock},
 };
 use zstd::{
-    bulk::{Compressor, Decompressor},
-    dict::from_samples,
+  bulk::{Compressor, Decompressor},
+  dict::from_samples,
 };
 
 use crate::veilid::{recompression_manager, table_store};
+
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::RwLock;
+#[cfg(target_arch = "wasm32")]
+use std::sync::RwLock;
 
 /// Embedded dictionary bytes — loaded at startup on all platforms.
 mod embedded {
@@ -64,21 +69,35 @@ impl CompressionDomain {
 static REGISTRY: OnceLock<RwLock<DictionaryRegistry>> = OnceLock::new();
 
 fn get_registry() -> &'static RwLock<DictionaryRegistry> {
-    REGISTRY.get_or_init(|| RwLock::new(DictionaryRegistry::default()))
+  REGISTRY.get_or_init(|| RwLock::new(DictionaryRegistry::default()))
 }
 
-/// Acquire a read lock, recovering from poison.
+/// Acquire a read lock (native: parking_lot, WASM: std::sync with poison recovery).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_registry() -> parking_lot::RwLockReadGuard<'static, DictionaryRegistry> {
+  get_registry().read()
+}
+
+/// Acquire a write lock (native: parking_lot, WASM: std::sync with poison recovery).
+#[cfg(not(target_arch = "wasm32"))]
+fn write_registry() -> parking_lot::RwLockWriteGuard<'static, DictionaryRegistry> {
+  get_registry().write()
+}
+
+/// Acquire a read lock (native: parking_lot, WASM: std::sync with poison recovery).
+#[cfg(target_arch = "wasm32")]
 fn read_registry() -> std::sync::RwLockReadGuard<'static, DictionaryRegistry> {
-    get_registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+  get_registry()
+    .read()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Acquire a write lock, recovering from poison.
+/// Acquire a write lock (native: parking_lot, WASM: std::sync with poison recovery).
+#[cfg(target_arch = "wasm32")]
 fn write_registry() -> std::sync::RwLockWriteGuard<'static, DictionaryRegistry> {
-    get_registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+  get_registry()
+    .write()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Registry holding multiple dictionary versions.

@@ -41,12 +41,13 @@ zstd = { version = "0.13", features = ["fat-lto", "zstdmt", "zdict_builder"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = [
-    "rt-multi-thread",
-    "time",
-    "sync",
-    "macros",
+  "rt-multi-thread",
+  "time",
+  "sync",
+  "macros",
 ] }
 zstd = { version = "0.13", features = ["fat-lto", "zstdmt", "zdict_builder"] }
+parking_lot = { version = "0.12", features = ["nightly", "hardware-lock-elision"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
