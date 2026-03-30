@@ -12,12 +12,21 @@ models::chat::contact::{ChatContact, ContactList},
 USER,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum ContactFilter {
+    #[default]
+    All,
+    Active,
+    Pending,
+}
+
 /// Main chat page showing contacts list.
 #[component]
 pub fn ChatList() -> Element {
     let mut contacts = use_signal(Vec::<ChatContact>::new);
     let mut show_add = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let mut filter = use_signal(ContactFilter::default);
 
     let username_memo = use_memo(move || {
         USER.read().as_ref().map(|u| u.username().to_string())
@@ -37,6 +46,20 @@ pub fn ChatList() -> Element {
             Ok(list) => contacts.set(list.contacts),
             Err(e) => error.set(Some(format!("Failed to load contacts: {e}"))),
         }
+    });
+
+    let filtered = use_memo(move || {
+        let f = filter();
+        // Clone once, then filter by reference to avoid unnecessary cloning during iteration
+        let contacts_vec: Vec<_> = contacts.read().clone();
+        contacts_vec
+            .into_iter()
+            .filter(|c| match f {
+                ContactFilter::All => true,
+                ContactFilter::Active => !c.conversation_record_key.is_empty(),
+                ContactFilter::Pending => c.conversation_record_key.is_empty(),
+            })
+            .collect::<Vec<_>>()
     });
 
     rsx! {
@@ -65,14 +88,41 @@ class: "btn btn-secondary btn-sm",
                     }
                 }
 
-                if contacts.read().is_empty() {
+                div { class: "filter mb-3",
+                    input {
+                        r#type: "radio",
+                        name: "contact-filter",
+                        class: "btn btn-sm filter-reset",
+                        "aria-label": "All",
+                        checked: filter() == ContactFilter::All,
+                        onchange: move |_| filter.set(ContactFilter::All),
+                    }
+                    input {
+                        r#type: "radio",
+                        name: "contact-filter",
+                        class: "btn btn-sm",
+                        "aria-label": "Active",
+                        checked: filter() == ContactFilter::Active,
+                        onchange: move |_| filter.set(ContactFilter::Active),
+                    }
+                    input {
+                        r#type: "radio",
+                        name: "contact-filter",
+                        class: "btn btn-sm",
+                        "aria-label": "Pending",
+                        checked: filter() == ContactFilter::Pending,
+                        onchange: move |_| filter.set(ContactFilter::Pending),
+                    }
+                }
+
+                if filtered.read().is_empty() {
                     div { class: "text-center py-8 text-base-content/50",
                         p { "No contacts yet." }
                         p { class: "text-sm mt-2", "Share your QR code to connect with someone." }
                     }
                 } else {
                     div { class: "space-y-1",
-                        for contact in contacts.read().iter() {
+                        for contact in filtered.read().iter() {
                             {
                                 let conv_key = &contact.conversation_record_key;
                                 rsx! {
