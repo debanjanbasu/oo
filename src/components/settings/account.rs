@@ -112,11 +112,7 @@ pub fn Account() -> Element {
                     logging_out.set(true);
                     log_out().await;
                 },
-                if logging_out() {
-                    span { class: "loading loading-spinner loading-xs" }
-                } else {
-                    span { class: "icon-[line-md--log-out]", "aria-hidden": "true" }
-                }
+                span { class: "icon-[line-md--log-out]", "aria-hidden": "true" }
                 "Log out"
             }
 
@@ -166,9 +162,6 @@ pub fn Account() -> Element {
                             deleting.set(true);
                             delete_current_account().await;
                         },
-                        if deleting() {
-                            span { class: "loading loading-spinner loading-xs" }
-                        }
                         "Delete permanently"
                     }
                 }
