@@ -3,7 +3,7 @@
 /// Returns `true` if `uri` is a valid otpauth:// URI format.
 ///
 /// Validates:
-/// - Starts with "otpauth://totp/" (protocol and type)
+/// - Starts with `<otpauth://totp>` (protocol and type)
 /// - Contains a secret parameter in the query string
 /// - Has valid percent-encoding in query parameters
 #[must_use]
@@ -17,7 +17,7 @@ pub fn validate_totp_uri(uri: &str) -> bool {
         return false;
     };
 
-    let query = &uri[query_start + 1..];
+    let query = uri.get(query_start + 1..).unwrap_or("");
 
     // Check for secret parameter (required)
     for pair in query.split('&') {

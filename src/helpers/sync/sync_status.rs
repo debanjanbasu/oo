@@ -13,22 +13,21 @@ pub enum SyncPhase {
 }
 
 impl SyncPhase {
-    pub fn pending_count(&self) -> u32 {
+    pub const fn pending_count(&self) -> u32 {
         match self {
-            Self::Idle => 0,
             Self::Processing { pending, .. } => *pending,
-            Self::Drained { .. } => 0,
+            Self::Idle | Self::Drained { .. } => 0,
         }
     }
 
-    pub fn dead_letter_count(&self) -> u32 {
+    pub const fn dead_letter_count(&self) -> u32 {
         match self {
             Self::Idle => 0,
             Self::Processing { dead_letter, .. } | Self::Drained { dead_letter } => *dead_letter,
         }
     }
 
-    pub fn is_processing(&self) -> bool {
+    pub const fn is_processing(&self) -> bool {
         matches!(self, Self::Processing { .. })
     }
 }
@@ -45,13 +44,11 @@ pub async fn refresh_sync_status() {
     };
 }
 
-pub fn set_sync_in_progress(in_progress: bool) {
+pub fn set_sync_in_progress(_in_progress: bool) {
     let current = *SYNC_STATUS.read();
     let pending = current.pending_count();
     let dead = current.dead_letter_count();
-    *SYNC_STATUS.write() = if in_progress && pending > 0 {
-        SyncPhase::Processing { pending, dead_letter: dead }
-    } else if pending > 0 {
+    *SYNC_STATUS.write() = if pending > 0 {
         SyncPhase::Processing { pending, dead_letter: dead }
     } else if dead > 0 {
         SyncPhase::Drained { dead_letter: dead }

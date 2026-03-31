@@ -45,7 +45,6 @@ impl AsRef<str> for FeatureId {
 impl From<String> for FeatureId {
     fn from(s: String) -> Self {
         match s.as_str() {
-            "totp" => Self::Totp,
             "contacts" => Self::Contacts,
             "conversations" => Self::Conversations,
             _ => Self::Totp,

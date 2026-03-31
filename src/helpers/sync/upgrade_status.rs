@@ -8,8 +8,6 @@ pub enum UpgradeDomain {
     None,
     Chat,
     Structured,
-    #[allow(dead_code)]
-    Schema,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -21,30 +19,18 @@ pub enum UpgradeState {
         total: u64,
         completed: u64,
     },
-    Complete {
-        domain: UpgradeDomain,
-        total: u64,
-    },
 }
 
 impl UpgradeState {
-    pub fn is_upgrading(&self) -> bool {
+    pub const fn is_upgrading(&self) -> bool {
         matches!(self, Self::InProgress { .. })
     }
 
-    pub fn domain(&self) -> UpgradeDomain {
-        match self {
-            Self::InProgress { domain, .. } | Self::Complete { domain, .. } => *domain,
-            Self::Idle => UpgradeDomain::None,
-        }
-    }
-
-    pub fn progress(&self) -> (u64, u64) {
+    pub const fn progress(&self) -> (u64, u64) {
         match self {
             Self::InProgress {
                 total, completed, ..
             } => (*total, *completed),
-            Self::Complete { total, .. } => (*total, *total),
             Self::Idle => (0, 0),
         }
     }

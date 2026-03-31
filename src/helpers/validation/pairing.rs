@@ -22,8 +22,8 @@ pub fn validate_pairing_payload(payload: &str) -> bool {
     }
 
     // Check for deep link format and extract payload
-    let payload_only = if payload.starts_with("oo://pair?data=") {
-        &payload[15..]
+    let payload_only = if let Some(stripped) = payload.strip_prefix("oo://pair?data=") {
+        stripped
     } else if payload.starts_with("oo://pair?") {
         // Has query but no data param - likely invalid
         return payload.contains("data=");

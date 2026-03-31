@@ -115,7 +115,7 @@ pub struct DictionaryRegistry {
 
 impl DictionaryRegistry {
     fn get_dict(&self, domain: CompressionDomain, version: u64) -> Option<Arc<[u8]>> {
-        self.dict_map(domain).get(&version).cloned()
+        self.dict_map(domain)?.get(&version).cloned()
     }
 
     pub(crate) fn get_current_dict(&self, domain: CompressionDomain) -> Option<Arc<[u8]>> {
@@ -123,7 +123,9 @@ impl DictionaryRegistry {
     }
 
     fn add_version(&mut self, domain: CompressionDomain, version: u64, dict: Arc<[u8]>) {
-        let map = self.dict_map_mut(domain);
+        let Some(map) = self.dict_map_mut(domain) else {
+            return;
+        };
         map.insert(version, dict);
         while map.len() > MAX_DICT_VERSIONS {
             let Some(oldest) = map.keys().min().copied() else {
@@ -133,19 +135,19 @@ impl DictionaryRegistry {
         }
     }
 
-    const fn dict_map(&self, domain: CompressionDomain) -> &HashMap<u64, Arc<[u8]>> {
+    const fn dict_map(&self, domain: CompressionDomain) -> Option<&HashMap<u64, Arc<[u8]>>> {
         match domain {
-            CompressionDomain::Chat => &self.chat_dicts,
-            CompressionDomain::Structured => &self.structured_dicts,
-            CompressionDomain::Plain => panic!("Plain domain has no dictionary map"),
+            CompressionDomain::Chat => Some(&self.chat_dicts),
+            CompressionDomain::Structured => Some(&self.structured_dicts),
+            CompressionDomain::Plain => None,
         }
     }
 
-    const fn dict_map_mut(&mut self, domain: CompressionDomain) -> &mut HashMap<u64, Arc<[u8]>> {
+    const fn dict_map_mut(&mut self, domain: CompressionDomain) -> Option<&mut HashMap<u64, Arc<[u8]>>> {
         match domain {
-            CompressionDomain::Chat => &mut self.chat_dicts,
-            CompressionDomain::Structured => &mut self.structured_dicts,
-            CompressionDomain::Plain => panic!("Plain domain has no dictionary map"),
+            CompressionDomain::Chat => Some(&mut self.chat_dicts),
+            CompressionDomain::Structured => Some(&mut self.structured_dicts),
+            CompressionDomain::Plain => None,
         }
     }
 }

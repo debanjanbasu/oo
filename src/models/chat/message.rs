@@ -57,11 +57,11 @@ pub enum DeliveryState {
 }
 
 impl DeliveryState {
-    pub fn is_delivered(&self) -> bool {
+    pub const fn is_delivered(&self) -> bool {
         !matches!(self, Self::Pending)
     }
 
-    pub fn read_at(&self) -> Option<u64> {
+    pub const fn read_at(&self) -> Option<u64> {
         match self {
             Self::Read { at } => Some(*at),
             _ => None,

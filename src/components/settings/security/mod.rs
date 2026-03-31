@@ -41,8 +41,7 @@ pub fn Security() -> Element {
     let bio_enabled = use_memo(|| {
         USER.read()
             .as_ref()
-            .map(|u| u.biometrics_enabled())
-            .unwrap_or(false)
+            .is_some_and(crate::models::user::User::biometrics_enabled)
     });
 
     rsx! {

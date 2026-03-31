@@ -118,7 +118,7 @@ async fn maybe_train() -> anyhow::Result<()> {
 
     // Clear training status and record completion time
     {
-        let trained_at = result.as_ref().ok().map(|_| now_epoch_millis());
+        let trained_at = result.as_ref().ok().map(|()| now_epoch_millis());
         *TRAINING_STATUS.write() = TrainingState::Idle { last_trained_epoch_ms: trained_at };
     }
 

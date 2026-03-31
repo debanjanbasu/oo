@@ -240,16 +240,6 @@ async fn maybe_recompress_raw(data: &[u8], domain: CompressionDomain) -> anyhow:
     Ok(Some(recompressed.to_vec()))
 }
 
-/// Recompress legacy data (without version header).
-async fn recompress_legacy(data: &[u8], domain: CompressionDomain) -> anyhow::Result<Vec<u8>> {
-    let mut legacy_with_header = Vec::with_capacity(VERSION_HEADER_BYTES + data.len());
-    legacy_with_header.extend_from_slice(&1u64.to_le_bytes());
-    legacy_with_header.extend_from_slice(data);
-    let decompressed = compression::decompress(legacy_with_header, domain).await?;
-    let recompressed = compression::compress(decompressed, domain).await?;
-    Ok(recompressed.to_vec())
-}
-
 // ── Dictionary cleanup ───────────────────────────────────────────────────────
 
 /// Clean up old dictionary blobs from `TableDB` after migration.

@@ -17,11 +17,11 @@ impl Default for TrainingState {
 }
 
 impl TrainingState {
-    pub fn is_training(&self) -> bool {
+    pub const fn is_training(&self) -> bool {
         matches!(self, Self::InProgress)
     }
 
-    pub fn last_trained(&self) -> Option<u64> {
+    pub const fn last_trained(&self) -> Option<u64> {
         match self {
             Self::Idle {
                 last_trained_epoch_ms,

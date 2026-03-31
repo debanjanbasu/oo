@@ -217,7 +217,7 @@ where
     changed
 }
 
-/// A collection that can merge by key with automatic last_updated tracking.
+/// A collection that can merge by key with automatic `last_updated` tracking.
 ///
 /// Implementors provide item accessors and key/timestamp extractors.
 /// The blanket `Mergeable` impl handles the merge logic.

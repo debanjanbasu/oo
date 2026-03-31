@@ -22,7 +22,7 @@ const DICTS_TABLE: &str = "oo_dicts";
 /// Column count for the dictionaries table.
 const DICTS_COLS: u32 = 1;
 
-/// A typed handle to a TableDB table that captures table name and column count,
+/// A typed handle to a `TableDB` table that captures table name and column count,
 /// eliminating the need to repeat these parameters on every operation.
 #[derive(Clone)]
 pub struct Table {
@@ -49,12 +49,6 @@ impl Table {
         recompression_manager::track_version(&compressed);
         let decompressed = compression::decompress(compressed, CompressionDomain::Structured).await?;
         Ok(Some(decompressed.to_vec()))
-    }
-
-    /// Delete a value by key.
-    pub async fn delete(&self, column: u32, key: &[u8]) -> Result<()> {
-        let _ = self.db.delete(column, key).await.context("failed to delete value")?;
-        Ok(())
     }
 }
 

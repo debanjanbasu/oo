@@ -22,7 +22,7 @@ pub fn QrAcquireButtons(
         return rsx! {};
     }
 
-    let on_result_upload = on_result.clone();
+    let on_result_upload = on_result;
     let on_result_scan = on_result;
 
     rsx! {

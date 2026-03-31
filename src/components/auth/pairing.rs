@@ -233,12 +233,8 @@ pub fn Pairing() -> Element {
                         }
                     }
     } else {
-      div {
-        class: if !payload_valid() && !payload_input.read().is_empty() {
-            "pair-scan-controls join w-full validator-error"
-        } else {
-            "pair-scan-controls join w-full"
-        },
+        div {
+            class: if !payload_valid() && !payload_input.read().is_empty() { "pair-scan-controls join w-full validator-error" } else { "pair-scan-controls join w-full" },
         input {
           r#type: "text",
           class: "input input-sm validator join-item w-full",
@@ -274,12 +270,8 @@ pub fn Pairing() -> Element {
       } else {
         p { class: "validator-hint", "Paste a link, scan a QR code, or upload a QR image" }
       }
-      div {
-        class: if !pin_valid() && !pin_input.read().is_empty() {
-            "validator-error"
-        } else {
-            ""
-        },
+        div {
+            class: if !pin_valid() && !pin_input.read().is_empty() { "validator-error" } else { "" },
         input {
           r#type: "text",
           class: "input input-sm validator w-full",
@@ -303,12 +295,8 @@ pub fn Pairing() -> Element {
             }
         }
       }
-      div {
-        class: if !password_valid() && !password_input.read().is_empty() {
-            "validator-error"
-        } else {
-            ""
-        },
+        div {
+            class: if !password_valid() && !password_input.read().is_empty() { "validator-error" } else { "" },
         input {
           r#type: "password",
           class: "input input-sm validator w-full",

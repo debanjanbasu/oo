@@ -24,7 +24,7 @@ enum PinState {
 }
 
 impl PinState {
-    fn is_locked(&self) -> bool {
+    const fn is_locked(&self) -> bool {
         matches!(self, Self::Locked { .. })
     }
 }
@@ -106,12 +106,13 @@ pub fn PinGate() -> Element {
                 let _ = store::store_pin_attempts(&name, count).await;
                 error.set(true);
 
-                if count >= WIPE_THRESHOLD {
-                    let _ = store::clear_pin_attempts(&name).await;
-                    let _ = store::clear_last_active().await;
-                    // Wipe session — force full password re-entry
-                    PENDING_USER.with_mut(|p| *p = None);
-                } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
+            if count >= WIPE_THRESHOLD {
+                let _ = store::clear_pin_attempts(&name).await;
+                let _ = store::clear_last_active().await;
+                // Wipe session — force full password re-entry
+                state.set(PinState::Wiped);
+                PENDING_USER.with_mut(|p| *p = None);
+            } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
                     let until = now_epoch_secs() + COOLDOWN_SECS;
                     state.set(PinState::Locked { until });
                     lock_remaining.set(COOLDOWN_SECS);

@@ -138,12 +138,8 @@ pub fn Totp() -> Element {
                 div { class: "alert alert-success text-xs p-2", "{msg}" }
               }
 
-              div {
-                class: if uri_valid() {
-                    "join w-full"
-                } else {
-                    "join w-full validator-error"
-                },
+        div {
+            class: if uri_valid() { "join w-full" } else { "join w-full validator-error" },
                 input {
                   r#type: "text",
                   class: "input input-sm validator join-item w-full",
