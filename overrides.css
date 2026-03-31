@@ -88,3 +88,10 @@ input:-webkit-autofill {
     animation: ios-wiggle 0.5s linear infinite;
     @apply origin-center;
 }
+
+/* Pairing scanner: hide trigger row whenever overlay is mounted.
+   Pure CSS fix to avoid a single-frame flash of the scan/upload buttons. */
+body:has(.pair-qr-overlay) .pair-scan-controls {
+    opacity: 0;
+    pointer-events: none;
+}

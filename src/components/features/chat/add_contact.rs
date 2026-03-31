@@ -60,88 +60,88 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                         }
                     }
 
-            // Share your QR
-            if let Some(Some((svg, png, link, username))) = share_data.read().clone() {
-                div { class: "mb-6",
-                    h3 { class: "text-sm font-semibold mb-2", "Your Contact QR" }
-                    p { class: "text-base-content/50 mb-3",
-                        "Share this QR code or link so others can add you as a contact."
-                    }
-                    div {
-                        class: "w-32 mx-auto cursor-pointer",
-                        "aria-label": "Download QR image",
-                        onclick: move |_| share::download_bytes(&png, "oo-contact.png", "image/png"),
-                        div {
-                            class: "[&>svg]:w-full [&>svg]:h-auto",
-                            dangerous_inner_html: "{svg}",
-                        }
-                    }
-                    p { class: "text-center font-bold mt-2", "@{username}" }
-                    div { class: "flex justify-center gap-2 mt-2",
-                        button {
-                            class: "btn btn-ghost btn-sm",
-                            onclick: move |_| {
-                                let svg = svg.clone();
-                                async move { share::share_image_svg(&svg, "oo-contact.svg").await; }
-                            },
-                            span { class: "icon-[heroicons--photo]" }
-                            "Image"
-                        }
-                        button {
-                            class: "btn btn-ghost btn-sm",
-                            onclick: move |_| {
-                                let link = link.clone();
-                                async move { share::share_text(&link).await; }
-                            },
-                            span { class: "icon-[heroicons--link]" }
-                            "Link"
-                        }
-                    }
-                }
-                div { class: "divider text-sm", "OR" }
-            }
-
-            // Scan or enter contact info
-            div {
-                h3 { class: "text-sm font-semibold mb-2", "Add a Contact" }
-                div { class: "join w-full",
-                    input {
-                        r#type: "text",
-                        class: "input input-sm join-item w-full",
-                        placeholder: "username|dht_key or scan QR",
-                        value: contact_input,
-                        oninput: move |ev| {
-                            scan_error.set(None);
-                            contact_input.set(ev.value());
-                        },
-                    }
-                    if can_scan || qr_scanner::can_decode_image_file() {
-                        button {
-                            class: "btn btn-secondary btn-sm join-item",
-                            onclick: move |_| {
-                                show_scanner.set(true);
-                            },
-                            span { class: "icon-[line-md--person-add-twotone]" }
-                        }
-                    }
-                }
-                if *show_scanner.read() {
-                    QrScannerOverlay {
-                        on_result: move |result: String| {
-                            show_scanner.set(false);
-                            if !result.is_empty() {
-                                contact_input.set(result);
+                    // Share your QR
+                    if let Some(Some((svg, png, link, username))) = share_data.read().clone() {
+                        div { class: "mb-6",
+                            h3 { class: "text-sm font-semibold mb-2", "Your Contact QR" }
+                            p { class: "text-base-content/50 mb-3",
+                                "Share this QR code or link so others can add you as a contact."
+                            }
+                            div {
+                                class: "w-32 mx-auto cursor-pointer",
+                                "aria-label": "Download QR image",
+                                onclick: move |_| share::download_bytes(&png, "oo-contact.png", "image/png"),
+                                div {
+                                    class: "[&>svg]:w-full [&>svg]:h-auto",
+                                    dangerous_inner_html: "{svg}",
+                                }
+                            }
+                            p { class: "text-center font-bold mt-2", "@{username}" }
+                            div { class: "flex justify-center gap-2 mt-2",
+                                button {
+                                    class: "btn btn-ghost btn-sm",
+                                    onclick: move |_| {
+                                        let svg = svg.clone();
+                                        async move { share::share_image_svg(&svg, "oo-contact.svg").await; }
+                                    },
+                                    span { class: "icon-[heroicons--photo]" }
+                                    "Image"
+                                }
+                                button {
+                                    class: "btn btn-ghost btn-sm",
+                                    onclick: move |_| {
+                                        let link = link.clone();
+                                        async move { share::share_text(&link).await; }
+                                    },
+                                    span { class: "icon-[heroicons--link]" }
+                                    "Link"
+                                }
                             }
                         }
+                        div { class: "divider text-sm", "OR" }
                     }
-                }
-                if let Some(err) = scan_error() {
-                    div { class: "text-error mt-1", "{err}" }
-                }
-                p { class: "text-base-content/50 mt-1",
-                    "Scan a contact's QR code or paste their username|dht_key"
-                }
-            }
+
+                    // Scan or enter contact info
+                    div {
+                        h3 { class: "text-sm font-semibold mb-2", "Add a Contact" }
+                        div { class: "join w-full",
+                            input {
+                                r#type: "text",
+                                class: "input input-sm join-item w-full",
+                                placeholder: "username|dht_key or scan QR",
+                                value: contact_input,
+                                oninput: move |ev| {
+                                    scan_error.set(None);
+                                    contact_input.set(ev.value());
+                                },
+                            }
+                            if can_scan || qr_scanner::can_decode_image_file() {
+                                button {
+                                    class: "btn btn-secondary btn-sm join-item",
+                                    onclick: move |_| {
+                                        show_scanner.set(true);
+                                    },
+                                    span { class: "icon-[line-md--person-add-twotone]" }
+                                }
+                            }
+                        }
+                        if *show_scanner.read() {
+                            QrScannerOverlay {
+                                on_result: move |result: String| {
+                                    show_scanner.set(false);
+                                    if !result.is_empty() {
+                                        contact_input.set(result);
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(err) = scan_error() {
+                            div { class: "text-error mt-1", "{err}" }
+                        }
+                        p { class: "text-base-content/50 mt-1",
+                            "Scan a contact's QR code or paste their username|dht_key"
+                        }
+                    }
 
                     div { class: "card-actions justify-end mt-4",
                         button {
@@ -149,8 +149,8 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                             onclick: move |_| on_close.call(()),
                             "Cancel"
                         }
-button {
-class: "btn btn-secondary btn-sm",
+                        button {
+                            class: "btn btn-secondary btn-sm",
                             disabled: contact_input.read().is_empty(),
                             onclick: move |_| {
                                 let input = contact_input();

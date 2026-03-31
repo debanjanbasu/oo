@@ -6,10 +6,9 @@ use dioxus::prelude::*;
 use veilid_core::RecordKey;
 
 use crate::{
-    components::shared::{CenteredPage, QrScannerOverlay},
+    components::shared::{CenteredPage, QrAcquireButtons},
     helpers::{
         async_utils::sleep_ms,
-        qr_scanner,
         sync::store_trait::{DhtSyncable, Mergeable},
     },
     models::{
@@ -34,8 +33,6 @@ pub fn Totp() -> Element {
     let mut success_message = use_signal(|| None::<String>);
     let mut token_data: Signal<Vec<TotpTokenData>> = use_signal(Vec::new);
     let mut display_values: Signal<Vec<(String, u64)>> = use_signal(Vec::new);
-    let mut show_scanner = use_signal(|| false);
-    let can_scan = qr_scanner::can_scan();
 
     // Cache username once for the component
     let username = use_memo(move || {
@@ -145,29 +142,14 @@ pub fn Totp() -> Element {
                             input {
                                 r#type: "text",
                                 class: "input input-sm join-item w-full",
-                                placeholder: "Paste otpauth:// URI or scan QR code",
+                                placeholder: "Paste otpauth:// URI, scan QR, or upload QR image",
                                 value: scanned_uri,
                                 oninput: move |ev| scanned_uri.set(ev.value()),
                             }
-                            if can_scan || qr_scanner::can_decode_image_file() {
-                                button {
-                                    class: "btn btn-secondary btn-sm join-item",
-                                    onclick: move |_| {
-                                        show_scanner.set(true);
-                                    },
-                                    span { class: "icon-[heroicons--qr-code]" }
-                                }
-                            }
-                        }
-
-                        if *show_scanner.read() {
-                            QrScannerOverlay {
-                                on_result: move |uri: String| {
-                                    show_scanner.set(false);
-                                    if !uri.is_empty() {
-                                        scanned_uri.set(uri);
-                                    }
-                                }
+                            QrAcquireButtons {
+                                on_result: move |uri: String| scanned_uri.set(uri),
+                                scan_aria_label: "Scan TOTP QR code",
+                                upload_aria_label: "Upload TOTP QR image",
                             }
                         }
 

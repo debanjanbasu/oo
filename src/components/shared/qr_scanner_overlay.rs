@@ -23,7 +23,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
 
         // Show a minimal overlay while the native scanner is active.
         return rsx! {
-            div { class: "fixed inset-0 bg-black/80 grid place-items-center",
+            div { class: "fixed inset-0 z-50 bg-black/80 grid place-items-center",
                 div { class: "flex flex-col items-center gap-4",
                     span { class: "icon-[line-md--loading-twotone-loop] text-white size-8" }
                     p { class: "text-white text-sm", "Camera scanner active…" }
@@ -42,7 +42,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
     // -----------------------------------------------------------------------
     #[cfg(target_arch = "wasm32")]
     {
-        use wasm_bindgen::{prelude::*, JsCast};
+        use wasm_bindgen::JsCast;
         use wasm_bindgen_futures::JsFuture;
         use web_sys::{
             CanvasRenderingContext2d, HtmlCanvasElement, HtmlVideoElement, MediaStream,
@@ -208,18 +208,28 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
             }
         };
 
-        // If camera failed, just fire on_result and show nothing.
-        if error.read().is_some() {
-            on_result.call(String::new());
-            return rsx! {};
+        // If camera failed, keep the overlay open and show an explicit error.
+        if let Some(err) = error.read().as_ref() {
+            return rsx! {
+                div { class: "fixed inset-0 z-50 bg-black/85 grid place-items-center p-4",
+                    div { class: "w-full max-w-sm rounded-box border border-base-content/20 bg-base-100/10 backdrop-blur-sm p-4 space-y-3",
+                        p { class: "text-white text-sm font-semibold", "Camera unavailable" }
+                        p { class: "text-white/80 text-xs", "{err}" }
+                        button {
+                            class: "btn btn-sm btn-ghost text-white w-full",
+                            onclick: cancel,
+                            "Close"
+                        }
+                    }
+                }
+            };
         }
 
         rsx! {
-            div { class: "fixed inset-0 bg-black flex flex-col",
-                // Video feed fills remaining space.
+            div { class: "pair-qr-overlay fixed inset-0 z-50 bg-black overflow-hidden",
                 video {
                     id: "oo-qr-video",
-                    class: "flex-1 h-0 w-full object-cover",
+                    class: "absolute inset-0 h-full w-full object-cover",
                     autoplay: true,
                     playsinline: true,
                     muted: true,
@@ -228,9 +238,12 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
                 // Hidden canvas for pixel extraction.
                 canvas { id: "oo-qr-canvas", class: "hidden" }
 
+                // Slight dim over the camera feed so controls remain readable.
+                div { class: "pointer-events-none absolute inset-0 bg-black/25" }
+
                 // Bottom bar with hint and cancel.
-                div { class: "shrink-0 flex items-center justify-between p-4 bg-black/60",
-                    p { class: "text-white/70 text-xs", "Point camera at a QR code" }
+                div { class: "absolute inset-x-0 bottom-0 z-10 flex items-center justify-between px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/95 via-black/75 to-transparent",
+                    p { class: "text-white/80 text-xs", "Point camera at a QR code" }
                     button {
                         class: "btn btn-sm btn-ghost text-white",
                         onclick: cancel,

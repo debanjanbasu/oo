@@ -12,11 +12,15 @@ use conversation_view::ConversationView;
 /// Chat page — shows contacts list or a specific conversation.
 #[component]
 pub fn Chat() -> Element {
-    rsx! { ChatList {} }
+    rsx! {
+        ChatList {}
+    }
 }
 
 /// Conversation page — shows messages for a specific conversation.
 #[component]
 pub fn ChatConversation(conversation_key: String) -> Element {
-    rsx! { ConversationView { conversation_key } }
+    rsx! {
+        ConversationView { conversation_key }
+    }
 }

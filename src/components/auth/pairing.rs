@@ -4,15 +4,13 @@
 //! - **Pair** (not logged in): scan/paste data, enter PIN + password.
 
 use crate::{
-    components::shared::{CenteredPage, OrDividerLink, QrScannerOverlay},
+    components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::{
         auth::admit_user,
         deep_link,
         hooks::use_countdown,
         pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS},
         qr::{render_png, render_svg},
-        qr_scanner,
-        share,
     },
     models::user,
     USER,
@@ -61,9 +59,6 @@ pub fn Pairing() -> Element {
     let mut pin_input = use_signal(String::new);
     let mut password_input = use_signal(String::new);
     let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
-    let mut show_scanner = use_signal(|| false);
-    let can_scan = qr_scanner::can_scan();
-    let can_upload = qr_scanner::can_decode_image_file();
 
     use_resource(move || async move {
         let pending = deep_link::pending_url();
@@ -165,54 +160,31 @@ pub fn Pairing() -> Element {
             fieldset { class: "fieldset w-full max-w-md gap-2 text-xs",
                 if is_logged_in() {
                     if let Some(sd) = share_data.read().clone() {
-                        div {
+                        QrShareCard {
                             key: "{generation}",
-                            class: "flex flex-col items-center gap-2",
-                            div {
-                                class: "w-full max-w-48 cursor-pointer",
-                                "aria-label": "Download QR image",
-                                onclick: {
-                                    let png = sd.png.clone();
-                                    move |_| share::download_bytes(&png, "oo-pairing.png", "image/png")
-                                },
-                                div {
-                                    class: "[&>svg]:w-full [&>svg]:h-auto",
-                                    dangerous_inner_html: "{sd.svg}",
+                            title: "Pairing QR",
+                            description: "Share this QR with your other device to log in.",
+                            svg: sd.svg,
+                            png: sd.png,
+                            link: sd.link,
+                            image_filename: "oo-pairing.svg",
+                            download_filename: "oo-pairing.png",
+                            show_actions: false,
+                            details: rsx! {
+                                div { class: "flex items-center justify-center gap-3",
+                                    p { class: "tracking-widest font-bold", "{sd.pin}" }
+                                    div { class: "badge badge-outline gap-1",
+                                        span { class: "icon-[heroicons--clock]" }
+                                        div { class: "countdown font-mono",
+                                            span { style: "--value:{remaining_secs() / 60};" }
+                                        }
+                                        span { ":" }
+                                        div { class: "countdown font-mono",
+                                            span { style: "--value:{remaining_secs() % 60};" }
+                                        }
+                                    }
                                 }
-                            }
-                            div { class: "flex items-center justify-center gap-3",
-                                div {
-                                    class: "radial-progress text-xs",
-                                    style: "--value:{remaining_secs() * 100 / PAIRING_TTL_SECS}; --size:2.5rem; --thickness:4px;",
-                                    role: "progressbar",
-                                    "{remaining_secs() / 60}:{remaining_secs() % 60:02}"
-                                }
-                                p { class: "tracking-widest font-bold",
-                                    "{sd.pin}"
-                                }
-                            }
-                            div { class: "flex justify-center gap-2",
-                                button {
-                                    class: "btn btn-sm btn-ghost",
-                                    "aria-label": "Share QR image",
-                                    onclick: move |_| {
-                                        let svg = sd.svg.clone();
-                                        async move { share::share_image_svg(&svg, "oo-pairing.svg").await; }
-                                    },
-                                    span { class: "icon-[heroicons--photo]" }
-                                    "Image"
-                                }
-                                button {
-                                    class: "btn btn-sm btn-ghost",
-                                    "aria-label": "Share pairing link",
-                                    onclick: move |_| {
-                                        let link = sd.link.clone();
-                                        async move { share::share_text(&link).await; }
-                                    },
-                                    span { class: "icon-[heroicons--link]" }
-                                    "Link"
-                                }
-                            }
+                            },
                         }
                     } else {
                         div {
@@ -244,7 +216,11 @@ pub fn Pairing() -> Element {
                     }
                 } else {
                     div {
-                        class: if scan_error.read().is_some() { "join w-full validator-error" } else { "join w-full" },
+                        class: if scan_error.read().is_some() {
+                            "pair-scan-controls join w-full validator-error"
+                        } else {
+                            "pair-scan-controls join w-full"
+                        },
                         input {
                             r#type: "text",
                             class: "input input-sm validator join-item w-full",
@@ -256,63 +232,23 @@ pub fn Pairing() -> Element {
                                 payload_input.set(ev.value());
                             },
                         }
-                        if can_scan {
-                            button {
-                                class: "btn btn-secondary btn-sm btn-square join-item",
-                                "aria-label": "Scan QR code",
-                                onclick: move |_| show_scanner.set(true),
-                                span {
-                                    class: "icon-[heroicons--qr-code]",
-                                    "aria-hidden": "true",
-                                }
-                            }
-                        }
-                        if can_upload {
-                            button {
-                                class: "btn btn-secondary btn-sm btn-square join-item",
-                                "aria-label": "Upload QR image",
-                                onclick: move |_| {
-                                    spawn(async move {
-                                        if let Err(e) = async {
-                                            let result = qr_scanner::scan_image_file_async().await;
-                                            if result.is_empty() {
-                                                return Ok::<(), anyhow::Error>(());
-                                            }
-                                            scan_error.set(None);
-                                            payload_input.set(
-                                                parse_pairing_url(&result)
-                                                    .map(String::from)
-                                                    .unwrap_or(result),
-                                            );
-                                            Ok(())
-                                        }
-                                        .await
-                                        {
-                                            scan_error.set(Some(e.to_string().into()));
-                                        }
-                                    });
-                                },
-                                span {
-                                    class: "icon-[line-md--image-twotone]",
-                                    "aria-hidden": "true",
-                                }
-                            }
+                        QrAcquireButtons {
+                            on_result: move |result: String| {
+                                scan_error.set(None);
+                                payload_input.set(
+                                    parse_pairing_url(&result)
+                                        .map(String::from)
+                                        .unwrap_or(result),
+                                );
+                            },
+                            scan_aria_label: "Scan pairing QR code",
+                            upload_aria_label: "Upload pairing QR image",
                         }
                     }
                     if let Some(err) = scan_error() {
                         div { class: "text-error text-xs", "aria-live": "polite", "{err}" }
                     } else {
-                        p { class: "validator-hint",
-                            if can_scan && can_upload {
-                                "Paste a link, scan a QR code, or upload a QR image"
-                            } else if can_scan {
-                                "Paste a link or scan a QR code"
-                            } else if can_upload {
-                                "Paste a link or upload a QR image"
-                            } else {
-                                "Paste a pairing link from your other device"
-                            }
-                        }
+                        p { class: "validator-hint", "Paste a link, scan a QR code, or upload a QR image" }
                     }
                     div {
                         input {
@@ -357,23 +293,5 @@ pub fn Pairing() -> Element {
               }
           }
 
-          if *show_scanner.read() {
-              QrScannerOverlay {
-                  on_result: move |result: String| {
-                      show_scanner.set(false);
-                      if !result.is_empty() {
-                          scan_error.set(None);
-                          match parse_pairing_url(&result) {
-                              Some(parsed) => {
-                                  payload_input.set(parsed.to_string());
-                              }
-                              None => {
-                                  payload_input.set(result);
-                              }
-                          }
-                      }
-                  }
-              }
-          }
       }
   }

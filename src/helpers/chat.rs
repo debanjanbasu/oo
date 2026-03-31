@@ -3,11 +3,15 @@
 use std::str::FromStr;
 
 use anyhow::Result;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use dioxus::{logger::tracing::warn, prelude::ReadableExt};
 use veilid_core::RecordKey;
 
 use crate::{
-    helpers::{async_utils::now_epoch_millis, sync::store_trait::DhtSyncable},
+    helpers::{
+        async_utils::now_epoch_millis,
+        sync::store_trait::DhtSyncable,
+    },
     models::{
         chat::{
             contact::{ChatContact, ContactList, ContactStatus},
@@ -19,22 +23,77 @@ use crate::{
     USER,
 };
 
+fn parse_legacy_chat_link(input: &str) -> Option<(String, String)> {
+    let query = input.strip_prefix("oo://chat?")?;
+    let mut username = None::<String>;
+    let mut dht = None::<String>;
+
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=')?;
+        match key {
+            "user" => username = Some(value.to_string()),
+            "dht" => dht = Some(value.to_string()),
+            _ => {}
+        }
+    }
+
+    Some((username?, dht?))
+}
+
+fn parse_contact_input(input: &str) -> Result<(String, String), String> {
+    let trimmed = input.trim();
+
+    if trimmed.starts_with("oo://chat?")
+        && !trimmed.starts_with("oo://chat?data=")
+        && let Some((username, dht_key)) = parse_legacy_chat_link(trimmed)
+    {
+        return Ok((username, dht_key));
+    }
+
+    let payload = if let Some(encoded) = trimmed
+        .strip_prefix("oo://chat?data=")
+        .or_else(|| trimmed.strip_prefix("oo://chat/?data="))
+    {
+        let decoded = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| "Invalid chat link payload".to_string())?;
+        String::from_utf8(decoded)
+            .map_err(|_| "Invalid UTF-8 in chat link payload".to_string())?
+    } else {
+        trimmed.to_string()
+    };
+
+    let mut parts = payload.split('|');
+    let Some(username) = parts.next() else {
+        return Err("Invalid format. Expected: username|dht_key".to_string());
+    };
+    let Some(dht_key) = parts.next() else {
+        return Err("Invalid format. Expected: username|dht_key".to_string());
+    };
+
+    // Backward compatibility: accept an optional third field (legacy temporary expiry),
+    // but do not enforce it when adding contacts.
+    if parts.next().is_some() && parts.next().is_some() {
+        return Err(
+            "Invalid format. Expected: username|dht_key or username|dht_key|extra".to_string(),
+        );
+    }
+
+    Ok((username.trim().to_string(), dht_key.trim().to_string()))
+}
+
 /// Adds a contact from a `"username|dht_key"` input string.
 /// Creates a conversation DHT record, adds the contact to the local list,
 /// and enqueues sync operations.
 pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
-    let Some((username, dht_key_str)) = input.split_once('|') else {
-        return Err("Invalid format. Expected: username|dht_key".to_string());
-    };
-    let username = username.trim();
-    let dht_key_str = dht_key_str.trim();
+    let (username, dht_key_str) = parse_contact_input(input)?;
 
     if username.is_empty() || dht_key_str.is_empty() {
         return Err("Username and DHT key are required".to_string());
     }
 
     // Validate DHT key format early before any expensive operations
-    if RecordKey::from_str(dht_key_str).is_err() {
+    if RecordKey::from_str(&dht_key_str).is_err() {
         return Err("Invalid DHT key format".to_string());
     }
 
@@ -54,12 +113,12 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
         .map_err(|e| format!("Failed to load contacts: {e}"))?;
 
     // Check if contact already exists
-    if contact_list.find_by_username(username).is_some() {
+    if contact_list.find_by_username(&username).is_some() {
         return Err("Contact already exists".to_string());
     }
 
     // Save contact in Pending state first — ensures local consistency even if DHT fails
-    let contact = ChatContact::new(username, dht_key_str, username);
+    let contact = ChatContact::new(&username, &dht_key_str, &username);
     contact_list.add_contact(contact);
     contact_list
         .save_local_then_enqueue(current_username.as_bytes(), &current_username)
@@ -72,14 +131,14 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
         && let Ok(my_dht_key) = RecordKey::from_str(&my_dht_key_str)
         && let Some(secret) = user::dht_secret_for_username(&current_username).await
     {
-        match dht_sync::create_conversation_record(username, &secret).await {
+        match dht_sync::create_conversation_record(&username, &secret).await {
         Ok(conv_key) => {
                 let conversation_key = conv_key.to_string();
 
                 // Write remote pointer (non-fatal if fails)
                 if let Err(e) = dht_sync::write_remote_pointer(
                     conv_key.clone(),
-                    dht_key_str.to_string(),
+                    dht_key_str.clone(),
                     keypair.clone(),
                     &secret,
                 )
@@ -98,8 +157,8 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), String> {
 
                     let entry = ConversationEntry::new(
                         &conversation_key,
-                        username,
-                        username,
+                        &username,
+                        &username,
                         ConversationType::Direct,
                     );
                     conv_index.add_entry(entry);
