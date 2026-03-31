@@ -11,7 +11,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
 
     let can_submit = use_memo(move || {
         let d = draft.read();
-        !d.submitting
+        !matches!(d.state, super::FormState::Submitting)
             && !d.cur.is_empty()
             && validate_password(&d.next)
             && !d.confirm.is_empty()
@@ -29,7 +29,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                     div { class: "w-full",
                                         label {
                                             class: "input input-sm validator w-full",
-                                            class: if d.cur_invalid { "validator-error" },
+                                            class: if matches!(d.state, super::FormState::Error { .. }) { "validator-error" },
                                             input {
                                                 r#type: "password",
                                                 placeholder: "Current Password",
@@ -38,13 +38,12 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                                 oninput: move |ev| {
                                                     let mut d = draft.write();
                                                     d.cur = ev.value();
-                                                    d.saved = false;
-                                                    d.cur_invalid = false;
+                                                    d.state = super::FormState::Editing;
                                                 }
                                             }
                                         }
                                         p { class: "validator-hint",
-                                            if d.cur_invalid {
+                                            if matches!(d.state, super::FormState::Error { .. }) {
                                                 "Incorrect current password"
                                             } else {
                                                 "Required"
@@ -105,24 +104,20 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                             let d = draft.read();
                                             (d.cur.clone(), d.next.clone())
                                         };
-                                        draft.write().submitting = true;
+                                        draft.write().state = super::FormState::Submitting;
                                         match user::change_password(&name, &cur, &new_v).await {
                                             Ok(()) => {
                                                 let mut d = draft.write();
                                                 d.cur.clear();
                                                 d.next.clear();
                                                 d.confirm.clear();
-                                                d.saved = true;
-                                                d.cur_invalid = false;
-                                                d.submitting = false;
+                                                d.state = super::FormState::Saved;
                                             }
                                             Err(e) if e.to_string().contains("Incorrect password") => {
-                                                let mut d = draft.write();
-                                                d.cur_invalid = true;
-                                                d.submitting = false;
+                                                draft.write().state = super::FormState::Error { message: "Incorrect current password" };
                                             }
                                             Err(e) => {
-                                                draft.write().submitting = false;
+                                                draft.write().state = super::FormState::Editing;
                                                 dioxus::core::throw_error(e);
                                             }
                                         }
@@ -132,7 +127,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                             }
                         }
                     }
-                    if draft.read().saved {
+                    if matches!(draft.read().state, super::FormState::Saved) {
                         li { class: "p-4 text-success text-center", "Password updated" }
                     }
                 }

@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use super::CredentialDraft;
 
 #[component]
-pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>) -> Element {
+pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -> Element {
     let mut draft = use_signal(CredentialDraft::default);
     let mismatch = use_memo(move || {
         let d = draft.read();
@@ -14,7 +14,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
     });
     let can_submit = use_memo(move || {
         let d = draft.read();
-        !d.submitting
+        !matches!(d.state, super::FormState::Submitting)
             && validate_pin(&d.cur)
             && validate_pin(&d.next)
             && !d.confirm.is_empty()
@@ -32,7 +32,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                                     div { class: "w-full",
                                         label {
                                             class: "input input-sm validator w-full",
-                                            class: if d.cur_invalid { "validator-error" },
+                                            class: if matches!(d.state, super::FormState::Error { .. }) { "validator-error" },
                                             input {
                                                 r#type: "password",
                                                 inputmode: "numeric",
@@ -43,13 +43,12 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                                                 oninput: move |ev| {
                                                     let mut d = draft.write();
                                                     d.cur = ev.value();
-                                                    d.saved = false;
-                                                    d.cur_invalid = false;
+                                                    d.state = super::FormState::Editing;
                                                 }
                                             }
                                         }
                                         p { class: "validator-hint",
-                                            if d.cur_invalid {
+                                            if matches!(d.state, super::FormState::Error { .. }) {
                                                 "Incorrect current PIN"
                                             } else {
                                                 "6 or more digits"
@@ -70,7 +69,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                                         oninput: move |ev| {
                                             let mut d = draft.write();
                                             d.next = ev.value();
-                                            d.saved = false;
+                                            d.state = super::FormState::Editing;
                                         }
                                     }
                                 }
@@ -115,11 +114,9 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                                             (d.cur.clone(), d.next.clone())
                                         };
                                         let bio = bio_enabled();
-                                        draft.write().submitting = true;
+                                        draft.write().state = super::FormState::Submitting;
                                         if !user::verify_pin(&name, &cur).await? {
-                                            let mut d = draft.write();
-                                            d.cur_invalid = true;
-                                            d.submitting = false;
+                                            draft.write().state = super::FormState::Error { message: "Incorrect current PIN" };
                                             return Ok(());
                                         }
                                         match user::update_security(&name, &next, bio).await {
@@ -134,12 +131,10 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                                                 d.cur.clear();
                                                 d.next.clear();
                                                 d.confirm.clear();
-                                                d.saved = true;
-                                                d.cur_invalid = false;
-                                                d.submitting = false;
+                                                d.state = super::FormState::Saved;
                                             }
                                             Err(e) => {
-                                                draft.write().submitting = false;
+                                                draft.write().state = super::FormState::Editing;
                                                 return Err(e.into());
                                             }
                                         }
@@ -150,7 +145,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Signal<bool>)
                             }
                         }
                     }
-                    if draft.read().saved {
+                    if matches!(draft.read().state, super::FormState::Saved) {
                         li { class: "p-4 text-success text-center", "PIN updated" }
                     }
                 }

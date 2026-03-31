@@ -4,7 +4,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{capnp_enum_convert, pack, unpack},
-        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
+        sync::store_trait::{impl_dht_syncable, DhtSyncableChild, MergeableByKey},
     },
     models::{generated::chat_capnp, pending_operation::OpType, sync::FeatureId},
     veilid::compression::CompressionDomain,
@@ -84,19 +84,36 @@ impl ContactList {
     }
 }
 
-impl Mergeable for ContactList {
-    fn merge(&mut self, remote: &Self) -> bool {
-        let changed = merge_by_key(
-            &mut self.contacts,
-            &remote.contacts,
-            |c| c.id.clone(),
-            |c| c.updated_at.max(c.added_at),
-            |contacts| contacts.sort_by_key(|c| c.added_at),
-        );
-        if changed {
-            self.last_updated = self.last_updated.max(remote.last_updated);
-        }
-        changed
+impl MergeableByKey for ContactList {
+    type Item = ChatContact;
+    type Key = String;
+
+    fn items(&self) -> &[Self::Item] {
+        &self.contacts
+    }
+
+    fn items_mut(&mut self) -> &mut Vec<Self::Item> {
+        &mut self.contacts
+    }
+
+    fn item_key(item: &Self::Item) -> Self::Key {
+        item.id.clone()
+    }
+
+    fn item_timestamp(item: &Self::Item) -> u64 {
+        item.updated_at.max(item.added_at)
+    }
+
+    fn sort_items(items: &mut [Self::Item]) {
+        items.sort_by_key(|c| c.added_at);
+    }
+
+    fn last_updated(&self) -> u64 {
+        self.last_updated
+    }
+
+    fn set_last_updated(&mut self, ts: u64) {
+        self.last_updated = ts;
     }
 }
 

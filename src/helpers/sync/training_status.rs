@@ -2,10 +2,33 @@
 
 use dioxus::prelude::*;
 
-#[derive(Debug, Clone, Default)]
-pub struct TrainingStatus {
-    pub is_training: bool,
-    pub last_trained_epoch_ms: Option<u64>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrainingState {
+    Idle { last_trained_epoch_ms: Option<u64> },
+    InProgress,
 }
 
-pub static TRAINING_STATUS: GlobalSignal<TrainingStatus> = Signal::global(TrainingStatus::default);
+impl Default for TrainingState {
+    fn default() -> Self {
+        Self::Idle {
+            last_trained_epoch_ms: None,
+        }
+    }
+}
+
+impl TrainingState {
+    pub fn is_training(&self) -> bool {
+        matches!(self, Self::InProgress)
+    }
+
+    pub fn last_trained(&self) -> Option<u64> {
+        match self {
+            Self::Idle {
+                last_trained_epoch_ms,
+            } => *last_trained_epoch_ms,
+            Self::InProgress => None,
+        }
+    }
+}
+
+pub static TRAINING_STATUS: GlobalSignal<TrainingState> = Signal::global(TrainingState::default);

@@ -6,7 +6,7 @@ use crate::{
     helpers::{
         async_utils::{format_relative_time, now_epoch_millis},
         network::AttachmentQuality,
-        sync::{upgrade_status::UPGRADE_STATUS, SYNC_STATUS, TRAINING_STATUS},
+        sync::{UPGRADE_STATUS, SYNC_STATUS, TRAINING_STATUS},
     },
     models::pending_operation::OpType,
     veilid::pending_ops,
@@ -18,26 +18,24 @@ use super::{hide_activity_modal, SHOW_ACTIVITY_MODAL};
 
 #[component]
 pub fn ActivityModal() -> Element {
-    let pending = use_resource(move || async move {
+    let activity_data = use_resource(move || async move {
         if !*SHOW_ACTIVITY_MODAL.read() {
-            return vec![];
+            return (vec![], vec![]);
         }
-        pending_ops::list_pending().await.unwrap_or_default()
-    });
-
-    let dead_letter = use_resource(move || async move {
-        if !*SHOW_ACTIVITY_MODAL.read() {
-            return vec![];
-        }
-        pending_ops::list_dead_letter().await.unwrap_or_default()
+        let pending = pending_ops::list_pending().await.unwrap_or_default();
+        let dead_letter = pending_ops::list_dead_letter().await.unwrap_or_default();
+        (pending, dead_letter)
     });
 
     if !*SHOW_ACTIVITY_MODAL.read() {
         return rsx! {};
     }
 
-    let pending_items = pending.read().as_ref().map_or_else(Vec::new, Clone::clone);
-    let dl_items = dead_letter.read().as_ref().map_or_else(Vec::new, Clone::clone);
+    let (pending_items, dl_items) = activity_data
+        .read()
+        .as_ref()
+        .cloned()
+        .unwrap_or((vec![], vec![]));
     let sync = SYNC_STATUS.read();
     let network = NETWORK_STATUS.read();
     let upgrade = UPGRADE_STATUS.read();
@@ -50,7 +48,9 @@ pub fn ActivityModal() -> Element {
         AttachmentQuality::Unknown => "Offline",
     };
 
-    let has_background_activity = upgrade.is_upgrading || training.is_training;
+    let pending_count = sync.pending_count();
+    let dead_letter_count = sync.dead_letter_count();
+    let has_background_activity = upgrade.is_upgrading() || training.is_training();
 
     rsx! {
         div {
@@ -94,17 +94,17 @@ pub fn ActivityModal() -> Element {
                     }
                     div { class: "stat px-4 py-2",
                         div { class: "stat-title text-[10px]", "Queue" }
-                        div { class: "stat-value text-sm", "{sync.pending_count}" }
-                        if sync.in_progress {
+                        div { class: "stat-value text-sm", "{pending_count}" }
+                        if sync.is_processing() {
                             div { class: "stat-desc text-primary", "Syncing…" }
                         } else {
                             div { class: "stat-desc", "Up to date" }
                         }
                     }
-                    if sync.dead_letter_count > 0 {
+                    if dead_letter_count > 0 {
                         div { class: "stat px-4 py-2",
                             div { class: "stat-title text-[10px]", "Failed" }
-                            div { class: "stat-value text-sm text-error", "{sync.dead_letter_count}" }
+                            div { class: "stat-value text-sm text-error", "{dead_letter_count}" }
                             div { class: "stat-desc text-error", "Needs attention" }
                         }
                     }
@@ -202,19 +202,24 @@ pub fn ActivityModal() -> Element {
                     div { class: "mb-4",
                         h4 { class: "text-xs font-semibold mb-2 text-base-content/70", "Background" }
                         ul { class: "space-y-2",
-                            if training.is_training {
+                            if training.is_training() {
                                 li {
                                     class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
                                     span { class: "icon-[line-md--cog-loop] text-primary size-3" }
                                     span { class: "font-medium", "Training dictionary…" }
                                 }
                             }
-                            if upgrade.is_upgrading {
-                                li {
-                                    class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
-                                    span { class: "icon-[heroicons--arrow-path] text-primary size-3" }
-                                    span { class: "font-medium",
-                                        "Migrating storage ({upgrade.items_completed}/{upgrade.items_total})…"
+                            if upgrade.is_upgrading() {
+                                {
+                                    let (total, completed) = upgrade.progress();
+                                    rsx! {
+                                        li {
+                                            class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
+                                            span { class: "icon-[heroicons--arrow-path] text-primary size-3" }
+                                            span { class: "font-medium",
+                                                "Migrating storage ({completed}/{total})…"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -223,18 +228,25 @@ pub fn ActivityModal() -> Element {
                 }
 
                 // ── Idle Training Status ────────────────────────────
-                if !training.is_training && training.last_trained_epoch_ms.is_some() {
-                    div { class: "mb-4",
-                        h4 { class: "text-xs font-semibold mb-2 text-base-content/70", "Background" }
-                        ul { class: "space-y-2",
-                            li {
-                                class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
-                                span { class: "icon-[heroicons--clock] size-3 text-base-content/40" }
-                                span { class: "text-base-content/60",
-                                    "Last trained {format_training_time(training.last_trained_epoch_ms.unwrap())}"
+                {
+                    let last_trained = training.last_trained();
+                    if !training.is_training() && last_trained.is_some() {
+                        rsx! {
+                            div { class: "mb-4",
+                                h4 { class: "text-xs font-semibold mb-2 text-base-content/70", "Background" }
+                                ul { class: "space-y-2",
+                                    li {
+                                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
+                                        span { class: "icon-[heroicons--clock] size-3 text-base-content/40" }
+                                        span { class: "text-base-content/60",
+                                            "Last trained {format_training_time(last_trained.unwrap())}"
+                                        }
+                                    }
                                 }
                             }
                         }
+                    } else {
+                        rsx! {}
                     }
                 }
 

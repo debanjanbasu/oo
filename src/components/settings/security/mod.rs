@@ -13,9 +13,18 @@ pub(super) struct CredentialDraft {
     pub cur: String,
     pub next: String,
     pub confirm: String,
-    pub saved: bool,
-    pub cur_invalid: bool,
-    pub submitting: bool,
+    pub state: FormState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum FormState {
+    #[default]
+    Editing,
+    Submitting,
+    Saved,
+    Error {
+        message: &'static str,
+    },
 }
 
 #[component]
@@ -27,10 +36,14 @@ pub fn Security() -> Element {
 
     let username = use_signal(|| user.username().to_string());
     let is_bio_available = biometric::can_check();
-    let bio_initial = user.biometrics_enabled();
     drop(user_guard);
 
-    let bio_enabled = use_signal(|| bio_initial);
+    let bio_enabled = use_memo(|| {
+        USER.read()
+            .as_ref()
+            .map(|u| u.biometrics_enabled())
+            .unwrap_or(false)
+    });
 
     rsx! {
         div { class: "mx-auto max-w-md p-4 pb-20 space-y-6 text-xs",

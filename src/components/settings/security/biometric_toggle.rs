@@ -4,7 +4,7 @@ use crate::{helpers::biometric, models::user, USER};
 use dioxus::prelude::*;
 
 #[component]
-pub(super) fn BiometricToggle(username: ReadSignal<String>, mut bio_enabled: Signal<bool>) -> Element {
+pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bool>) -> Element {
     let mut toggle_error = use_signal(|| None::<String>);
 
     rsx! {
@@ -36,8 +36,6 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, mut bio_enabled: Sig
                                 if !biometric::authenticate_async(prompt).await {
                                     return Ok(());
                                 }
-                                let previous = bio_enabled();
-                                bio_enabled.set(checked);
                                 match user::update_biometrics(&name, checked).await {
                                     Ok(updated) => {
                                         USER.with_mut(|u| {
@@ -48,8 +46,6 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, mut bio_enabled: Sig
                                         });
                                     }
                                     Err(e) => {
-                                        // Rollback on failure
-                                        bio_enabled.set(previous);
                                         toggle_error.set(Some(e.to_string()));
                                     }
                                 }

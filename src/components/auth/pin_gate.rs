@@ -9,11 +9,25 @@
 
 use crate::{
     components::shared::CenteredPage,
-    helpers::{async_utils::now_epoch_secs, biometric, spawn},
+    helpers::{async_utils::now_epoch_secs, biometric, hooks::use_countdown, spawn},
     models::user::{self, store},
     PENDING_USER, USER,
 };
 use dioxus::prelude::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PinState {
+    #[default]
+    Editing,
+    Locked { until: u64 },
+    Wiped,
+}
+
+impl PinState {
+    fn is_locked(&self) -> bool {
+        matches!(self, Self::Locked { .. })
+    }
+}
 
 /// Maximum failures before a cooldown is applied.
 const LOCKOUT_THRESHOLD: u32 = 5;
@@ -30,8 +44,8 @@ pub fn PinGate() -> Element {
     let mut pin = use_signal(String::new);
     let mut error = use_signal(|| false);
     let mut attempts = use_signal(|| 0u32);
-    let mut locked_until = use_signal(|| 0u64);
-    let mut lock_remaining = use_signal(|| 0u64);
+    let mut state = use_signal(PinState::default);
+    let mut lock_remaining = use_countdown(0);
 
     let username = PENDING_USER
         .read()
@@ -52,36 +66,19 @@ pub fn PinGate() -> Element {
                     attempts.set(count);
                     // Re-apply lockout if we were already past the threshold
                     if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
-                        locked_until.set(now_epoch_secs() + COOLDOWN_SECS);
+                        let until = now_epoch_secs() + COOLDOWN_SECS;
+                        state.set(PinState::Locked { until });
+                        lock_remaining.set(COOLDOWN_SECS);
                     }
                 }
             }
         });
     }
 
-    // Countdown timer for lockout display
-    use_future(move || async move {
-        let until = locked_until();
-        if until == 0 {
-            lock_remaining.set(0);
-            return;
-        }
-        loop {
-            let now = now_epoch_secs();
-            if now >= until {
-                locked_until.set(0);
-                lock_remaining.set(0);
-                break;
-            }
-            lock_remaining.set(until - now);
-            crate::helpers::async_utils::sleep_ms(1000).await;
-        }
-    });
-
     // Reactive: verify PIN as the user types, just like login auto-checks credentials.
     use_effect(move || {
         let attempt = pin();
-        if attempt.len() < 6 || locked_until() > 0 {
+        if attempt.len() < 6 || state().is_locked() {
             error.set(false);
             return;
         }
@@ -115,7 +112,9 @@ pub fn PinGate() -> Element {
                     // Wipe session — force full password re-entry
                     PENDING_USER.with_mut(|p| *p = None);
                 } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
-                    locked_until.set(now_epoch_secs() + COOLDOWN_SECS);
+                    let until = now_epoch_secs() + COOLDOWN_SECS;
+                    state.set(PinState::Locked { until });
+                    lock_remaining.set(COOLDOWN_SECS);
                     pin.set(String::new());
                 }
             }

@@ -10,6 +10,7 @@ use crate::{
     helpers::{
         async_utils::sleep_ms,
         sync::store_trait::{DhtSyncable, Mergeable},
+        validation::totp::validate_totp_uri,
     },
     models::{
         totp::{TotpTokenData, TotpTokenList},
@@ -32,7 +33,17 @@ pub fn Totp() -> Element {
     let mut error_message = use_signal(|| None::<String>);
     let mut success_message = use_signal(|| None::<String>);
     let mut token_data: Signal<Vec<TotpTokenData>> = use_signal(Vec::new);
-    let mut display_values: Signal<Vec<(String, u64)>> = use_signal(Vec::new);
+    let tick = use_signal(|| 0u64);
+
+    use_effect(move || {
+        let mut t = tick;
+        spawn(async move {
+            loop {
+                crate::helpers::async_utils::sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
+                t.set(t() + 1);
+            }
+        });
+    });
 
     // Cache username once for the component
     let username = use_memo(move || {
@@ -65,26 +76,8 @@ pub fn Totp() -> Element {
                         dioxus::logger::tracing::warn!("Failed to save merged TOTP list: {e}");
                     }
                 }
-                let count = list.tokens.len();
                 token_data.set(mem::take(&mut list.tokens));
-                display_values.set(vec![("------".to_string(), u64::MAX); count]);
             }
-        }
-    });
-
-    // Background loop to calculate codes and remaining time (only updates display_values)
-    use_future(move || async move {
-        loop {
-            let updated = {
-                let tokens: Vec<_> = token_data.read().clone();
-                tokens.iter().map(|token| {
-                    let code = token.calculate_token().unwrap_or_else(|_| "ERR".to_string());
-                    let remaining = token.seconds_remaining();
-                    (code, remaining)
-                }).collect::<Vec<_>>()
-            };
-            display_values.set(updated);
-            sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
         }
     });
 
@@ -97,7 +90,6 @@ pub fn Totp() -> Element {
 
             // Refresh local state
             token_data.write().push(data);
-            display_values.write().push(("------".to_string(), u64::MAX));
             Ok::<(), String>(())
         }
     };
@@ -116,66 +108,94 @@ pub fn Totp() -> Element {
                 let issuer = token.issuer.clone();
                 let account = token.account_name.clone();
                 token_data.write().retain(|t| !(t.issuer == issuer && t.account_name == account));
-                // Rebuild display_values to match new token_data length
-                let new_len = token_data.read().len();
-                display_values.set(vec![("------".to_string(), u64::MAX); new_len]);
             }
         }
     };
 
+    // Validation memo - only enable button when URI is valid
+    let uri_valid = use_memo(move || {
+        let uri = scanned_uri.read();
+        uri.is_empty() || validate_totp_uri(&uri)
+    });
+
+    let is_add_enabled = use_memo(move || {
+        let uri = scanned_uri.read();
+        !uri.is_empty() && validate_totp_uri(&uri)
+    });
+
     rsx! {
-        CenteredPage {
-            div { class: "w-full max-w-md text-xs",
-                h1 { class: "text-base font-bold text-center mb-6", "Authenticator" }
+      CenteredPage {
+        div { class: "w-full max-w-md text-xs",
+          h1 { class: "text-base font-bold text-center mb-6", "Authenticator" }
 
-                // Add token form
-                div { class: "card bg-base-200 mb-6 shadow-sm",
-                    div { class: "card-body p-4 gap-4",
-                        if let Some(ref err) = *error_message.read() {
-                            div { class: "alert alert-error text-xs p-2", "{err}" }
-                        }
-                        if let Some(ref msg) = *success_message.read() {
-                            div { class: "alert alert-success text-xs p-2", "{msg}" }
-                        }
-                        
-                        div { class: "join w-full",
-                            input {
-                                r#type: "text",
-                                class: "input input-sm join-item w-full",
-                                placeholder: "Paste otpauth:// URI, scan QR, or upload QR image",
-                                value: scanned_uri,
-                                oninput: move |ev| scanned_uri.set(ev.value()),
-                            }
-                            QrAcquireButtons {
-                                on_result: move |uri: String| scanned_uri.set(uri),
-                                scan_aria_label: "Scan TOTP QR code",
-                                upload_aria_label: "Upload TOTP QR image",
-                            }
-                        }
+          // Add token form
+          div { class: "card bg-base-200 mb-6 shadow-sm",
+            div { class: "card-body p-4 gap-4",
+              if let Some(ref err) = *error_message.read() {
+                div { class: "alert alert-error text-xs p-2", "{err}" }
+              }
+              if let Some(ref msg) = *success_message.read() {
+                div { class: "alert alert-success text-xs p-2", "{msg}" }
+              }
 
-button {
-class: "btn btn-secondary btn-sm w-full",
-                            disabled: scanned_uri().is_empty(),
-                            onclick: move |_| {
-                                let uri = scanned_uri();
-                                spawn(async move {
-                                    if let Err(e) = add_token(uri).await {
-                                        error_message.set(Some(e));
-                                    } else {
-                                        scanned_uri.set(String::new());
-                                        error_message.set(None);
-                                        success_message.set(Some("Token added successfully!".to_string()));
-                                        spawn(async move {
-                                            sleep_ms(TOAST_AUTO_DISMISS_MS).await;
-                                            success_message.set(None);
-                                        });
-                                    }
-                                });
-                            },
-                            "Add Token"
-                        }
-                    }
+              div {
+                class: if uri_valid() {
+                    "join w-full"
+                } else {
+                    "join w-full validator-error"
+                },
+                input {
+                  r#type: "text",
+                  class: "input input-sm validator join-item w-full",
+                  placeholder: "Paste otpauth:// URI, scan QR, or upload QR image",
+                  value: scanned_uri,
+                  oninput: move |ev| {
+                    scanned_uri.set(ev.value());
+                    error_message.set(None);
+                  },
                 }
+                QrAcquireButtons {
+                  on_result: move |uri: String| {
+                    scanned_uri.set(uri);
+                    error_message.set(None);
+                  },
+                  scan_aria_label: "Scan TOTP QR code",
+                  upload_aria_label: "Upload TOTP QR image",
+                }
+              }
+              if !uri_valid() && !scanned_uri.read().is_empty() {
+                p { class: "validator-hint text-error",
+                  "Invalid TOTP URI format. Must be otpauth://totp/ with a secret parameter."
+                }
+              } else {
+                p { class: "validator-hint",
+                  "Paste a URI, scan a QR code, or upload a QR image"
+                }
+              }
+
+              button {
+                class: "btn btn-secondary btn-sm w-full",
+                disabled: !is_add_enabled(),
+                onclick: move |_| {
+                  let uri = scanned_uri();
+                  spawn(async move {
+                    if let Err(e) = add_token(uri).await {
+                      error_message.set(Some(e));
+                    } else {
+                      scanned_uri.set(String::new());
+                      error_message.set(None);
+                      success_message.set(Some("Token added successfully!".to_string()));
+                      spawn(async move {
+                        sleep_ms(TOAST_AUTO_DISMISS_MS).await;
+                        success_message.set(None);
+                      });
+                    }
+                  });
+                },
+                "Add Token"
+              }
+            }
+          }
 
 		if token_data.read().is_empty() {
 			div { class: "text-center py-8 text-base-content/50", 
@@ -187,13 +207,13 @@ class: "btn btn-secondary btn-sm w-full",
 				h2 { class: "text-sm font-semibold", "Your Tokens" } 
                 div { class: "space-y-3",
                     {
-                        let tokens: Vec<_> = token_data.read().clone();
-                        let values: Vec<_> = display_values.read().clone();
+                        let _ = tick(); // Subscribe to tick for re-renders
+                        let tokens = token_data.read();
                         rsx! {
                             {tokens.iter().enumerate().map(|(idx, token)| {
-                    let (code, seconds_remaining) = values.get(idx).cloned().unwrap_or_else(|| ("------".to_string(), u64::MAX));
-
-    rsx! {
+                                let code = token.calculate_token().unwrap_or_else(|_| "------".to_string());
+                                let seconds_remaining = token.seconds_remaining();
+                                rsx! {
                                     TokenCard {
                                         token: token.clone(),
                                         code,

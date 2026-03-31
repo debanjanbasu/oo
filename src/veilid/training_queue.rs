@@ -204,20 +204,12 @@ pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<
 
     for (word, count) in weighted_words.iter().take(5000) {
         let bytes = word.as_bytes().to_vec();
-        let count_val: u64 = **count;
-        let repetitions = count_val.min(10) as usize;
-        for _ in 0..repetitions {
-            samples.push(bytes.clone());
-        }
+        samples.extend(std::iter::repeat_n(bytes, (**count as usize).min(10)));
     }
 
     for (emoji, count) in aggregated.emoji_freq.iter().take(1000) {
         let bytes = emoji.as_bytes().to_vec();
-        let count_val: u64 = *count;
-        let repetitions = count_val.min(5) as usize;
-        for _ in 0..repetitions {
-            samples.push(bytes.clone());
-        }
+        samples.extend(std::iter::repeat_n(bytes, (*count as usize).min(5)));
     }
 
     for template in aggregated.templates.iter().take(500) {

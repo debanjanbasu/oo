@@ -51,6 +51,8 @@ pub enum CompressionDomain {
     Chat,
     /// Structured records — profiles, security settings, config.
     Structured,
+    /// Plain zstd — no dictionary, just raw compression.
+    Plain,
 }
 
 impl CompressionDomain {
@@ -59,6 +61,7 @@ impl CompressionDomain {
         match self {
             Self::Chat => "chat",
             Self::Structured => "structured",
+            Self::Plain => "plain",
         }
     }
 }
@@ -134,6 +137,7 @@ impl DictionaryRegistry {
         match domain {
             CompressionDomain::Chat => &self.chat_dicts,
             CompressionDomain::Structured => &self.structured_dicts,
+            CompressionDomain::Plain => panic!("Plain domain has no dictionary map"),
         }
     }
 
@@ -141,6 +145,7 @@ impl DictionaryRegistry {
         match domain {
             CompressionDomain::Chat => &mut self.chat_dicts,
             CompressionDomain::Structured => &mut self.structured_dicts,
+            CompressionDomain::Plain => panic!("Plain domain has no dictionary map"),
         }
     }
 }
@@ -239,37 +244,40 @@ fn decompress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
 
 // ── Dictionary-based compression ─────────────────────────────────────────────
 
-pub async fn compress(data: impl Into<Bytes>, domain: Option<CompressionDomain>) -> Result<Bytes> {
+pub async fn compress(data: impl Into<Bytes>, domain: CompressionDomain) -> Result<Bytes> {
     let data = data.into();
     let version = current_version();
 
-    if let Some(domain) = domain {
-        let dict = read_registry()
-            .get_current_dict(domain)
-            .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
+    match domain {
+        CompressionDomain::Chat | CompressionDomain::Structured => {
+            let dict = read_registry()
+                .get_current_dict(domain)
+                .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
 
-        let compressed = spawn_blocking(move || {
-            let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)?;
-            compressor.compress(&data).context("compression failed")
-        })
-        .await??;
+            let compressed = spawn_blocking(move || {
+                let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)?;
+                compressor.compress(&data).context("compression failed")
+            })
+            .await??;
 
-        let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
-        output.extend_from_slice(&version.to_le_bytes());
-        output.extend(compressed);
-        Ok(Bytes::from(output))
-    } else {
-        let compressed = spawn_blocking(move || compress_plain_blocking(&data)).await??;
-        let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
-        output.extend_from_slice(&version.to_le_bytes());
-        output.extend(compressed);
-        Ok(Bytes::from(output))
+            let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
+            output.extend_from_slice(&version.to_le_bytes());
+            output.extend(compressed);
+            Ok(Bytes::from(output))
+        }
+        CompressionDomain::Plain => {
+            let compressed = spawn_blocking(move || compress_plain_blocking(&data)).await??;
+            let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
+            output.extend_from_slice(&version.to_le_bytes());
+            output.extend(compressed);
+            Ok(Bytes::from(output))
+        }
     }
 }
 
 pub async fn decompress(
     data: impl Into<Bytes>,
-    domain: Option<CompressionDomain>,
+    domain: CompressionDomain,
 ) -> Result<Bytes> {
     let data = data.into();
     if data.is_empty() {
@@ -278,10 +286,12 @@ pub async fn decompress(
 
     if data.len() < VERSION_HEADER_BYTES {
         let decompressed = spawn_blocking(move || {
-            domain.map_or_else(
-                || decompress_plain_blocking(&data),
-                |domain_val| decompress_with_version_blocking(&data, domain_val, 1),
-            )
+            match domain {
+                CompressionDomain::Plain => decompress_plain_blocking(&data),
+                CompressionDomain::Chat | CompressionDomain::Structured => {
+                    decompress_with_version_blocking(&data, domain, 1)
+                }
+            }
         })
         .await??;
         return Ok(Bytes::from(decompressed));
@@ -291,10 +301,12 @@ pub async fn decompress(
     let compressed = data.slice(VERSION_HEADER_BYTES..);
 
     let decompressed = spawn_blocking(move || {
-        domain.map_or_else(
-            || decompress_plain_blocking(&compressed),
-            |domain_val| decompress_with_version_blocking(&compressed, domain_val, version),
-        )
+        match domain {
+            CompressionDomain::Plain => decompress_plain_blocking(&compressed),
+            CompressionDomain::Chat | CompressionDomain::Structured => {
+                decompress_with_version_blocking(&compressed, domain, version)
+            }
+        }
     })
     .await??;
     Ok(Bytes::from(decompressed))

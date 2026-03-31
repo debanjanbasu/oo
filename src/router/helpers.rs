@@ -56,11 +56,9 @@ pub fn route_update_config() -> Callback<(), RouterConfig<Route>> {
                 })
             }));
         }
-        #[allow(clippy::expect_used)]
-        // Initialized on first call (line 47-57), always Some thereafter
         borrow
             .as_ref()
             .copied()
-            .expect("callback should be initialized")
+            .unwrap_or_else(|| unreachable!("route callback must be initialized before first use"))
     })
 }

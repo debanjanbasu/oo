@@ -11,6 +11,7 @@ use crate::{
         hooks::use_countdown,
         pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS},
         qr::{render_png, render_svg},
+        validation::pairing::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
     },
     models::user,
     USER,
@@ -116,10 +117,27 @@ pub fn Pairing() -> Element {
         }
     });
 
+    // Field-level validation for granular error display
+    let payload_valid = use_memo(move || {
+        let payload = payload_input.read();
+        payload.is_empty() || validate_pairing_payload(&payload)
+    });
+
+    let pin_valid = use_memo(move || {
+        let pin = pin_input.read();
+        pin.is_empty() || validate_pairing_pin(&pin)
+    });
+
+    let password_valid = use_memo(move || {
+        let pw = password_input.read();
+        pw.is_empty() || validate_pairing_password(&pw)
+    });
+
+    // Overall form validity - only true when all fields are valid AND non-empty
     let pair_valid = use_memo(move || {
-        !payload_input.read().is_empty()
-            && pin_input.read().len() == 6
-            && password_input.read().len() >= 8
+        validate_pairing_payload(&payload_input.read())
+            && validate_pairing_pin(&pin_input.read())
+            && validate_pairing_password(&password_input.read())
     });
 
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
@@ -214,77 +232,107 @@ pub fn Pairing() -> Element {
                             p { class: "text-error text-center", "{err}" }
                         }
                     }
-                } else {
-                    div {
-                        class: if scan_error.read().is_some() {
-                            "pair-scan-controls join w-full validator-error"
-                        } else {
-                            "pair-scan-controls join w-full"
-                        },
-                        input {
-                            r#type: "text",
-                            class: "input input-sm validator join-item w-full",
-                            placeholder: "Pairing data or oo:// link",
-                            required: true,
-                            value: payload_input,
-                            oninput: move |ev| {
-                                scan_error.set(None);
-                                payload_input.set(ev.value());
-                            },
-                        }
-                        QrAcquireButtons {
-                            on_result: move |result: String| {
-                                scan_error.set(None);
-                                payload_input.set(
-                                    parse_pairing_url(&result)
-                                        .map(String::from)
-                                        .unwrap_or(result),
-                                );
-                            },
-                            scan_aria_label: "Scan pairing QR code",
-                            upload_aria_label: "Upload pairing QR image",
-                        }
-                    }
-                    if let Some(err) = scan_error() {
-                        div { class: "text-error text-xs", "aria-live": "polite", "{err}" }
-                    } else {
-                        p { class: "validator-hint", "Paste a link, scan a QR code, or upload a QR image" }
-                    }
-                    div {
-                        input {
-                            r#type: "text",
-                            class: "input input-sm validator w-full",
-                            placeholder: "Dynamic Pairing PIN (6 digits)",
-                            required: true,
-                            maxlength: 6,
-                            minlength: 6,
-                            inputmode: "numeric",
-                            pattern: "[0-9]*",
-                            value: pin_input,
-                            oninput: move |ev| pin_input.set(ev.value()),
-                        }
-                        p { class: "validator-hint",
-                            "Temporary pairing PIN (6 digits) from the other device, not your login PIN"
-                        }
-                    }
-                    div {
-                        input {
-                            r#type: "password",
-                            class: "input input-sm validator w-full",
-                            placeholder: "Account password",
-                            autocomplete: "current-password",
-                            required: true,
-                            minlength: 8,
-                            maxlength: 256,
-                            value: password_input,
-                            oninput: move |ev| password_input.set(ev.value()),
-                        }
-                        p { class: "validator-hint", "Your existing account password" }
-                    }
-                    if let Some(err) = pair_error() {
-                        div { class: "text-center text-error", "{err}" }
-                    }
-                }
+    } else {
+      div {
+        class: if !payload_valid() && !payload_input.read().is_empty() {
+            "pair-scan-controls join w-full validator-error"
+        } else {
+            "pair-scan-controls join w-full"
+        },
+        input {
+          r#type: "text",
+          class: "input input-sm validator join-item w-full",
+          placeholder: "Pairing data or oo:// link",
+          required: true,
+          value: payload_input,
+          oninput: move |ev| {
+            scan_error.set(None);
+            pair_error.set(None);
+            payload_input.set(ev.value());
+          },
+        }
+        QrAcquireButtons {
+          on_result: move |result: String| {
+            scan_error.set(None);
+            pair_error.set(None);
+            payload_input.set(
+              parse_pairing_url(&result)
+                .map(String::from)
+                .unwrap_or(result),
+            );
+          },
+          scan_aria_label: "Scan pairing QR code",
+          upload_aria_label: "Upload pairing QR image",
+        }
+      }
+      if let Some(err) = scan_error() {
+        div { class: "text-error text-xs", "aria-live": "polite", "{err}" }
+      } else if !payload_valid() && !payload_input.read().is_empty() {
+        p { class: "validator-hint text-error",
+          "Invalid pairing data format. Must be a valid oo:// link or base64-encoded payload."
+        }
+      } else {
+        p { class: "validator-hint", "Paste a link, scan a QR code, or upload a QR image" }
+      }
+      div {
+        class: if !pin_valid() && !pin_input.read().is_empty() {
+            "validator-error"
+        } else {
+            ""
+        },
+        input {
+          r#type: "text",
+          class: "input input-sm validator w-full",
+          placeholder: "Dynamic Pairing PIN (6 digits)",
+          required: true,
+          maxlength: 6,
+          minlength: 6,
+          inputmode: "numeric",
+          pattern: "[0-9]*",
+          value: pin_input,
+          oninput: move |ev| {
+            pin_input.set(ev.value());
+            pair_error.set(None);
+          },
+        }
+        if !pin_valid() && !pin_input.read().is_empty() {
+            p { class: "validator-hint text-error", "PIN must be exactly 6 digits" }
+        } else {
+            p { class: "validator-hint",
+              "Temporary pairing PIN (6 digits) from the other device, not your login PIN"
+            }
+        }
+      }
+      div {
+        class: if !password_valid() && !password_input.read().is_empty() {
+            "validator-error"
+        } else {
+            ""
+        },
+        input {
+          r#type: "password",
+          class: "input input-sm validator w-full",
+          placeholder: "Account password",
+          autocomplete: "current-password",
+          required: true,
+          minlength: 8,
+          maxlength: 256,
+          value: password_input,
+          oninput: move |ev| {
+            password_input.set(ev.value());
+            pair_error.set(None);
+          },
+        }
+        if !password_valid() && !password_input.read().is_empty() {
+            p { class: "validator-hint text-error", "Password must be at least 8 characters" }
+        } else {
+            p { class: "validator-hint", "Your existing account password" }
+        }
+      }
+      if let Some(err) = pair_error() {
+        div { class: "text-center text-error", "{err}" }
+      }
+    }
                 if is_logged_in() {
                       OrDividerLink { href: "/account", label: "Back to account" }
                   } else {

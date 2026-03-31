@@ -146,20 +146,13 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     // Replace existing op with same (username, op_type) to avoid redundant syncs (squashing)
     let old_id_to_delete = if should_squash {
         let mut idx = indexes().write().await;
-        if let Some(old_id) = idx.dedup.remove(&dedup_key) {
-            let old_entry = idx.pending.iter()
+        idx.dedup.remove(&dedup_key).and_then(|old_id| {
+            idx.pending.iter()
                 .find(|(_, _, id)| *id == old_id)
-                .copied();
-            if let Some(entry) = old_entry {
-                op.sequence_number = entry.1;
-                idx.pending.remove(&entry);
-            }
-            drop(idx);
-            Some(old_id)
-        } else {
-            drop(idx);
-            None
-        }
+                .copied()
+                .inspect(|entry| op.sequence_number = entry.1)
+                .map(|entry| { idx.pending.remove(&entry); old_id })
+        })
     } else {
         None
     };

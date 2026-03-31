@@ -9,7 +9,7 @@
 //! 4 – Pointers to child DHT records (TOTP, future features)
 //! 5–15 – Reserved for future inline data
 
-use std::{collections::HashMap, str::FromStr};
+use std::{collections::HashMap, convert::From, str::FromStr};
 
 use crate::{
     helpers::{
@@ -167,12 +167,7 @@ pub async fn create_identity_record(
             .await?;
 
     let mut pointers = SyncPointers {
-        totp: Some(ChildPointer {
-            key: totp_key.to_string(),
-            subkey_count: TotpTokenList::CHILD_SUBKEYS,
-        }),
-        contacts: None,
-        conversations: None,
+        pointers: HashMap::new(),
         dict_version: 1,
         features: HashMap::new(),
     };
@@ -325,48 +320,31 @@ pub async fn sync_from_dht(
     .await
 }
 
-/// Syncs only the profile subkey to DHT with proper record management.
-///
-/// Inlines load+reconcile+store to avoid nested `with_record` (since
-/// `DhtSubkey::write_to` calls `with_record` internally).
-pub async fn sync_profile(
+async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
     let keypair = user.keypair.clone();
-    let profile = SyncProfile::from(user);
+    let data = T::from(user);
     let secret = password_secret.clone();
     sync_manager::with_record(dht_key, keypair, |key| async move {
-        let existing = dht_store::load_opt(
-            &key, SyncProfile::SUBKEY, &secret, true, SyncProfile::DOMAIN,
-        ).await.ok().flatten();
-        let bytes = reconcile_to_automerge(existing.as_deref(), &profile)?;
-        dht_store::store(&key, SyncProfile::SUBKEY, &bytes, &secret, SyncProfile::DOMAIN).await
+        let existing = dht_store::load_opt(&key, T::SUBKEY, &secret, true, T::DOMAIN)
+            .await
+            .ok()
+            .flatten();
+        let bytes = reconcile_to_automerge(existing.as_deref(), &data)?;
+        dht_store::store(&key, T::SUBKEY, &bytes, &secret, T::DOMAIN).await
     })
     .await
 }
 
-/// Syncs only the security subkey to DHT with proper record management.
-///
-/// Inlines load+reconcile+store to avoid nested `with_record` (since
-/// `DhtSubkey::write_to` calls `with_record` internally).
-pub async fn sync_security(
-    dht_key: RecordKey,
-    user: &User,
-    password_secret: &SharedSecret,
-) -> Result<()> {
-    let keypair = user.keypair.clone();
-    let security = SyncSecurity::from(user);
-    let secret = password_secret.clone();
-    sync_manager::with_record(dht_key, keypair, |key| async move {
-        let existing = dht_store::load_opt(
-            &key, SyncSecurity::SUBKEY, &secret, true, SyncSecurity::DOMAIN,
-        ).await.ok().flatten();
-        let bytes = reconcile_to_automerge(existing.as_deref(), &security)?;
-        dht_store::store(&key, SyncSecurity::SUBKEY, &bytes, &secret, SyncSecurity::DOMAIN).await
-    })
-    .await
+pub async fn sync_profile(dht_key: RecordKey, user: &User, password_secret: &SharedSecret) -> Result<()> {
+    sync_subkey::<SyncProfile>(dht_key, user, password_secret).await
+}
+
+pub async fn sync_security(dht_key: RecordKey, user: &User, password_secret: &SharedSecret) -> Result<()> {
+    sync_subkey::<SyncSecurity>(dht_key, user, password_secret).await
 }
 
 /// Syncs both profile and security subkeys to DHT in parallel.

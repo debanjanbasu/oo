@@ -14,7 +14,7 @@ pub mod totp;
 mod crypto;
 mod platform;
 pub mod sync;
-mod validation;
+pub mod validation;
 
 // Re-exports to preserve existing import paths
 pub use async_utils::{spawn, spawn_blocking};

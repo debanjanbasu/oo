@@ -13,7 +13,7 @@ use zstd::bulk::Compressor;
 use crate::helpers::{
     async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
     spawn, spawn_blocking,
-    sync::TRAINING_STATUS,
+    sync::{TrainingState, TRAINING_STATUS},
 };
 use super::{
     compression::{self, train_dictionary, CompressionDomain},
@@ -112,20 +112,14 @@ async fn maybe_train() -> anyhow::Result<()> {
     );
 
     // Set training status before starting
-    {
-        let mut status = TRAINING_STATUS.write();
-        status.is_training = true;
-    }
+    *TRAINING_STATUS.write() = TrainingState::InProgress;
 
     let result = train_and_swap(&chat_patterns, &structured_patterns).await;
 
     // Clear training status and record completion time
     {
-        let mut status = TRAINING_STATUS.write();
-        status.is_training = false;
-        if result.is_ok() {
-            status.last_trained_epoch_ms = Some(now_epoch_millis());
-        }
+        let trained_at = result.as_ref().ok().map(|_| now_epoch_millis());
+        *TRAINING_STATUS.write() = TrainingState::Idle { last_trained_epoch_ms: trained_at };
     }
 
     result?;

@@ -1,18 +1,24 @@
 @0xc7e8a2b4d1f63905;
 
 enum MessageType {
-    text @0;
-    system @1;
+  text @0;
+  system @1;
+}
+
+enum DeliveryState {
+  pending @0;
+  delivered @1;
+  read @2;
 }
 
 struct ChatMessage {
-    id @0 :Text;
-    senderUsername @1 :Text;
-    content @2 :Text;
-    messageType @3 :MessageType;
-    timestamp @4 :UInt64;
-    delivered @5 :Bool;
-    readAt @6 :UInt64;
+  id @0 :Text;
+  senderUsername @1 :Text;
+  content @2 :Text;
+  messageType @3 :MessageType;
+  timestamp @4 :UInt64;
+  delivery @5 :DeliveryState;
+  readAt @6 :UInt64; # Legacy field for backward compat - will be 0 if delivery != read
 }
 
 struct ChatMessageList {

@@ -156,7 +156,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                 let input = contact_input();
                                 spawn(async move {
                                     if let Err(e) = add_contact_from_input(&input).await {
-                                        scan_error.set(Some(e));
+                                        scan_error.set(Some(e.to_string()));
                                     } else {
                                         on_close.call(());
                                     }

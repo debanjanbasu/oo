@@ -29,6 +29,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 png = { version = "0.18", features = ["unstable"] }
 base64 = "0.22"
 anyhow = { version = "1", features = ["backtrace"] }
+thiserror = "2"
 totp-rs = "5.7"
 bytes = { version = "1", features = ["extra-platforms"] }
 dashmap = "6"

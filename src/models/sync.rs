@@ -36,6 +36,23 @@ impl FeatureId {
     }
 }
 
+impl AsRef<str> for FeatureId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<String> for FeatureId {
+    fn from(s: String) -> Self {
+        match s.as_str() {
+            "totp" => Self::Totp,
+            "contacts" => Self::Contacts,
+            "conversations" => Self::Conversations,
+            _ => Self::Totp,
+        }
+    }
+}
+
 /// Profile data synced across devices (DHT subkey 0).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct SyncProfile {
@@ -101,12 +118,10 @@ pub struct ChildPointer {
 }
 
 /// Pointers to child DHT records (DHT subkey 4).
-/// Each optional field holds a reference to a feature-specific child record.
+/// Each entry maps a feature identifier to its child record pointer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct SyncPointers {
-    pub totp: Option<ChildPointer>,
-    pub contacts: Option<ChildPointer>,
-    pub conversations: Option<ChildPointer>,
+    pub pointers: HashMap<FeatureId, ChildPointer>,
     /// Current dictionary version for compression compatibility.
     /// All devices must have this version to decompress messages correctly.
     pub dict_version: u64,
@@ -132,29 +147,24 @@ impl SyncPointers {
         self.features
             .insert(id.as_str().to_string(), key_string.clone());
         // Keep legacy fields in sync to avoid divergence after CRDT merge
-        self.set_pointer_for(id, ChildPointer {
-            key: key_string,
-            subkey_count,
-        });
+        self.set_pointer_for(
+            id,
+            ChildPointer {
+                key: key_string,
+                subkey_count,
+            },
+        );
     }
 
     /// Returns a reference to the child pointer for the given feature.
     #[must_use]
-    pub const fn pointer_for(&self, id: FeatureId) -> Option<&ChildPointer> {
-        match id {
-            FeatureId::Totp => self.totp.as_ref(),
-            FeatureId::Contacts => self.contacts.as_ref(),
-            FeatureId::Conversations => self.conversations.as_ref(),
-        }
+    pub fn pointer_for(&self, id: FeatureId) -> Option<&ChildPointer> {
+        self.pointers.get(&id)
     }
 
     /// Sets the child pointer for the given feature.
     pub fn set_pointer_for(&mut self, id: FeatureId, cp: ChildPointer) {
-        match id {
-            FeatureId::Totp => self.totp = Some(cp),
-            FeatureId::Contacts => self.contacts = Some(cp),
-            FeatureId::Conversations => self.conversations = Some(cp),
-        }
+        self.pointers.insert(id, cp);
     }
 }
 

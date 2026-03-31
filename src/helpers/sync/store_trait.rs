@@ -21,7 +21,7 @@ use crate::{
         pending_operation::{OpType, PendingOperation},
         sync::{ChildPointer, FeatureId, SyncPointers},
     },
-    veilid::{compression::CompressionDomain, pending_ops, sync_manager, table_store},
+    veilid::{compression::CompressionDomain, pending_ops, sync_manager, table_store::Table},
 };
 
 /// A model that can be saved locally (`TableDB`) and synced to DHT via automerge.
@@ -62,7 +62,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     /// - Non-breaking staleness spawns a background re-write to clean deprecated bytes.
     async fn load_local(key: &[u8]) -> Result<Self> {
         let Some(bytes) =
-            table_store::load_opt(Self::TABLE, Self::TABLE_COLS, Self::COL, key).await?
+            Self::table().await?.load_opt(Self::COL, key).await?
         else {
             return Ok(Self::default());
         };
@@ -82,9 +82,9 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
             let cleaned = data.pack_capnp()?;
             let key = key.to_vec();
             spawn(async move {
-                let _ =
-                    table_store::store(Self::TABLE, Self::TABLE_COLS, Self::COL, &key, &cleaned)
-                        .await;
+                if let Ok(table) = Self::table().await {
+                    let _ = table.store(Self::COL, &key, &cleaned).await;
+                }
             });
         }
 
@@ -94,7 +94,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     /// Save to local `TableDB`.
     async fn save_local(&self, key: &[u8]) -> Result<()> {
         let buf = self.pack_capnp()?;
-        table_store::store(Self::TABLE, Self::TABLE_COLS, Self::COL, key, &buf).await
+        Self::table().await?.store(Self::COL, key, &buf).await
     }
 
     /// Sync to DHT via automerge CRDT reconciliation.
@@ -132,7 +132,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     /// Reuses the serialized bytes from `save_local` to avoid double serialization.
     async fn save_local_then_enqueue(&self, key: &[u8], username: &str) -> Result<()> {
         let bytes = self.pack_capnp()?;
-        table_store::store(Self::TABLE, Self::TABLE_COLS, Self::COL, key, &bytes).await?;
+        Self::table().await?.store(Self::COL, key, &bytes).await?;
         let seq = crate::veilid::pending_ops::next_sequence_number().await?;
         let op = PendingOperation::new(username, Self::OP_TYPE, bytes, seq);
         pending_ops::enqueue(op).await?;
@@ -148,6 +148,11 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
         pending_ops::enqueue(op).await?;
         crate::veilid::sync_queue::notify_sync();
         Ok(())
+    }
+
+    /// Returns a cached table handle for this type.
+    async fn table() -> Result<Table> {
+        Table::open(Self::TABLE, Self::TABLE_COLS).await
     }
 
     /// Save local + immediate DHT write, queue as fallback on failure.
@@ -210,6 +215,39 @@ where
         sort(local);
     }
     changed
+}
+
+/// A collection that can merge by key with automatic last_updated tracking.
+///
+/// Implementors provide item accessors and key/timestamp extractors.
+/// The blanket `Mergeable` impl handles the merge logic.
+pub trait MergeableByKey: Mergeable {
+    type Item: Clone + PartialEq;
+    type Key: Eq + std::hash::Hash;
+
+    fn items(&self) -> &[Self::Item];
+    fn items_mut(&mut self) -> &mut Vec<Self::Item>;
+    fn item_key(item: &Self::Item) -> Self::Key;
+    fn item_timestamp(item: &Self::Item) -> u64;
+    fn sort_items(items: &mut [Self::Item]);
+    fn last_updated(&self) -> u64;
+    fn set_last_updated(&mut self, ts: u64);
+}
+
+impl<T: MergeableByKey> Mergeable for T {
+    fn merge(&mut self, remote: &Self) -> bool {
+        let changed = merge_by_key(
+            self.items_mut(),
+            remote.items(),
+            T::item_key,
+            T::item_timestamp,
+            T::sort_items,
+        );
+        if changed {
+            self.set_last_updated(self.last_updated().max(remote.last_updated()));
+        }
+        changed
+    }
 }
 
 /// A [`DhtSyncable`] model stored in a child DHT record, resolvable from the

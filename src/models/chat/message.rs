@@ -4,7 +4,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{capnp_enum_convert, pack, unpack},
-        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, Mergeable},
+        sync::store_trait::{impl_dht_syncable, DhtSyncable, MergeableByKey},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
     veilid::compression::CompressionDomain,
@@ -47,6 +47,48 @@ impl fmt::Display for MessageType {
     }
 }
 
+/// Message delivery state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reconcile, Hydrate)]
+pub enum DeliveryState {
+    #[default]
+    Pending,
+    Delivered,
+    Read { at: u64 },
+}
+
+impl DeliveryState {
+    pub fn is_delivered(&self) -> bool {
+        !matches!(self, Self::Pending)
+    }
+
+    pub fn read_at(&self) -> Option<u64> {
+        match self {
+            Self::Read { at } => Some(*at),
+            _ => None,
+        }
+    }
+}
+
+impl From<DeliveryState> for chat_capnp::DeliveryState {
+    fn from(state: DeliveryState) -> Self {
+        match state {
+            DeliveryState::Pending => Self::Pending,
+            DeliveryState::Delivered => Self::Delivered,
+            DeliveryState::Read { .. } => Self::Read,
+        }
+    }
+}
+
+impl From<chat_capnp::DeliveryState> for DeliveryState {
+    fn from(state: chat_capnp::DeliveryState) -> Self {
+        match state {
+            chat_capnp::DeliveryState::Pending => Self::Pending,
+            chat_capnp::DeliveryState::Delivered => Self::Delivered,
+            chat_capnp::DeliveryState::Read => Self::Read { at: 0 },
+        }
+    }
+}
+
 /// A single chat message.
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct ChatMessage {
@@ -55,9 +97,7 @@ pub struct ChatMessage {
     pub content: String,
     pub message_type: MessageType,
     pub timestamp: u64,
-    pub delivered: bool,
-    /// Timestamp when the message was read by the recipient (0 = not read).
-    pub read_at: u64,
+    pub delivery: DeliveryState,
 }
 
 impl ChatMessage {
@@ -68,8 +108,7 @@ impl ChatMessage {
             content: content.to_string(),
             message_type: MessageType::Text,
             timestamp: now_epoch_millis(),
-            delivered: false,
-            read_at: 0,
+            delivery: DeliveryState::Pending,
         }
     }
 }
@@ -126,19 +165,36 @@ impl ChatMessageList {
     }
 }
 
-impl Mergeable for ChatMessageList {
-    fn merge(&mut self, remote: &Self) -> bool {
-        let changed = merge_by_key(
-            &mut self.messages,
-            &remote.messages,
-            |m| m.id.clone(),
-            |m| m.timestamp,
-            |messages| messages.sort_by_key(|m| m.timestamp),
-        );
-        if changed {
-            self.last_updated = self.last_updated.max(remote.last_updated);
-        }
-        changed
+impl MergeableByKey for ChatMessageList {
+    type Item = ChatMessage;
+    type Key = String;
+
+    fn items(&self) -> &[Self::Item] {
+        &self.messages
+    }
+
+    fn items_mut(&mut self) -> &mut Vec<Self::Item> {
+        &mut self.messages
+    }
+
+    fn item_key(item: &Self::Item) -> Self::Key {
+        item.id.clone()
+    }
+
+    fn item_timestamp(item: &Self::Item) -> u64 {
+        item.timestamp
+    }
+
+    fn sort_items(items: &mut [Self::Item]) {
+        items.sort_by_key(|m| m.timestamp);
+    }
+
+    fn last_updated(&self) -> u64 {
+        self.last_updated
+    }
+
+    fn set_last_updated(&mut self, ts: u64) {
+        self.last_updated = ts;
     }
 }
 
@@ -195,8 +251,8 @@ fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
             entry.content().set_str(&msg.content);
             entry.message_type().set(msg.message_type.into());
             entry.timestamp().set(msg.timestamp);
-            entry.delivered().set(msg.delivered);
-            entry.read_at().set(msg.read_at);
+            entry.delivery().set(msg.delivery.into());
+            entry.read_at().set(msg.delivery.read_at().unwrap_or(0));
         }
     })
 }
@@ -207,14 +263,14 @@ fn unpack_message_list(bytes: &[u8]) -> Result<(ChatMessageList, u32)> {
         let mut messages = Vec::with_capacity(list.len() as usize);
         for i in 0..list.len() {
             let msg = list.at(i);
+            let delivery = DeliveryState::from(msg.delivery()?);
             messages.push(ChatMessage {
                 id: msg.id().get().as_str()?.to_string(),
                 sender_username: msg.sender_username().get().as_str()?.to_string(),
                 content: msg.content().get().as_str()?.to_string(),
                 message_type: msg.message_type()?.into(),
                 timestamp: msg.timestamp(),
-                delivered: msg.delivered(),
-                read_at: msg.read_at(),
+                delivery,
             });
         }
         Ok((

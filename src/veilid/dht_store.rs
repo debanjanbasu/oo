@@ -190,14 +190,14 @@ pub async fn load_opt(
     let decrypted = decrypt(value.data(), secret).await?;
     let version = recompression_manager::extract_version(&decrypted);
     recompression_manager::queue_version_track(version, decrypted.clone());
-    let decompressed = compression::decompress(decrypted, Some(domain)).await?;
+    let decompressed = compression::decompress(decrypted, domain).await?;
     Ok(Some(decompressed.to_vec()))
 }
 
 /// Writes raw bytes to a subkey **without** encryption (only zstd + dictionary compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
 pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
-    let compressed = compression::compress(data.to_vec(), Some(CompressionDomain::Structured)).await?;
+    let compressed = compression::compress(data.to_vec(), CompressionDomain::Structured).await?;
     let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, compressed.to_vec(), None)
         .await
@@ -214,7 +214,7 @@ pub async fn store_encrypted_no_dict(
     data: &[u8],
     secret: &SharedSecret,
 ) -> Result<()> {
-    let compressed = compression::compress(data.to_vec(), None).await?;
+    let compressed = compression::compress(data.to_vec(), CompressionDomain::Plain).await?;
     let encrypted = encrypt(&compressed, secret).await?;
     let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, encrypted, None)
@@ -240,6 +240,6 @@ pub async fn load_opt_no_dict(
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
-    let decompressed = compression::decompress(decrypted, None).await?;
+    let decompressed = compression::decompress(decrypted, CompressionDomain::Plain).await?;
     Ok(Some(decompressed.to_vec()))
 }

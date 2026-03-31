@@ -4,7 +4,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_secs,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, DhtSyncableChild, Mergeable},
+        sync::store_trait::{impl_dht_syncable, DhtSyncable, DhtSyncableChild, MergeableByKey},
         totp::TotpToken,
     },
     models::{generated::totp_capnp, pending_operation::OpType, sync::FeatureId},
@@ -162,6 +162,7 @@ impl From<TotpToken> for TotpTokenData {
 #[derive(Debug, Clone, Default, Reconcile, Hydrate)]
 pub struct TotpTokenList {
     pub tokens: Vec<TotpTokenData>,
+    pub last_updated: u64,
 }
 
 impl TotpTokenList {
@@ -193,20 +194,37 @@ impl TotpTokenList {
     }
 }
 
-impl Mergeable for TotpTokenList {
-    fn merge(&mut self, remote: &Self) -> bool {
-        merge_by_key(
-            &mut self.tokens,
-            &remote.tokens,
-            |t| (t.issuer.clone(), t.account_name.clone()),
-            |t| t.updated_at.max(t.created_at),
-            |tokens| {
-                tokens.sort_by(|a, b| {
-                    (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name))
-                });
-            },
-        )
+impl MergeableByKey for TotpTokenList {
+    type Item = TotpTokenData;
+    type Key = (String, String);
+
+    fn items(&self) -> &[Self::Item] {
+        &self.tokens
     }
+
+    fn items_mut(&mut self) -> &mut Vec<Self::Item> {
+        &mut self.tokens
+    }
+
+    fn item_key(item: &Self::Item) -> Self::Key {
+        (item.issuer.clone(), item.account_name.clone())
+    }
+
+    fn item_timestamp(item: &Self::Item) -> u64 {
+        item.updated_at.max(item.created_at)
+    }
+
+    fn sort_items(items: &mut [Self::Item]) {
+        items.sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
+    }
+
+fn last_updated(&self) -> u64 {
+    self.last_updated
+}
+
+fn set_last_updated(&mut self, ts: u64) {
+    self.last_updated = ts;
+}
 }
 
 impl DhtSyncableChild for TotpTokenList {
@@ -248,10 +266,11 @@ fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
             entry.algorithm().set_str(token.algorithm.as_str());
             entry.digits().set(token.digits);
             entry.period().set(token.period);
-            entry.created_at().set(token.created_at);
-            entry.updated_at().set(token.updated_at);
-        }
-    })
+entry.created_at().set(token.created_at);
+entry.updated_at().set(token.updated_at);
+}
+root.last_updated().set(list.last_updated);
+})
 }
 
 fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
@@ -273,6 +292,9 @@ fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
             });
         }
 
-        Ok((TotpTokenList { tokens }, root.schema_version()))
+        Ok((TotpTokenList {
+    tokens,
+    last_updated: root.last_updated(),
+}, root.schema_version()))
     })
 }

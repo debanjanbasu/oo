@@ -1,3 +1,5 @@
+//! Upgrade status tracking for background storage migration.
+
 use dioxus::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -10,28 +12,62 @@ pub enum UpgradeDomain {
     Schema,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct UpgradeStatus {
-    pub is_upgrading: bool,
-    pub items_total: u64,
-    pub items_completed: u64,
-    pub domain: UpgradeDomain,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpgradeState {
+    #[default]
+    Idle,
+    InProgress {
+        domain: UpgradeDomain,
+        total: u64,
+        completed: u64,
+    },
+    Complete {
+        domain: UpgradeDomain,
+        total: u64,
+    },
 }
 
-pub static UPGRADE_STATUS: GlobalSignal<UpgradeStatus> = Signal::global(UpgradeStatus::default);
+impl UpgradeState {
+    pub fn is_upgrading(&self) -> bool {
+        matches!(self, Self::InProgress { .. })
+    }
+
+    pub fn domain(&self) -> UpgradeDomain {
+        match self {
+            Self::InProgress { domain, .. } | Self::Complete { domain, .. } => *domain,
+            Self::Idle => UpgradeDomain::None,
+        }
+    }
+
+    pub fn progress(&self) -> (u64, u64) {
+        match self {
+            Self::InProgress {
+                total, completed, ..
+            } => (*total, *completed),
+            Self::Complete { total, .. } => (*total, *total),
+            Self::Idle => (0, 0),
+        }
+    }
+}
+
+pub static UPGRADE_STATUS: GlobalSignal<UpgradeState> = Signal::global(UpgradeState::default);
 
 pub fn set_upgrade_status(domain: UpgradeDomain, total: u64) {
-    let mut status = UPGRADE_STATUS.write();
-    status.is_upgrading = true;
-    status.domain = domain;
-    status.items_total = total;
-    status.items_completed = 0;
+    *UPGRADE_STATUS.write() = UpgradeState::InProgress {
+        domain,
+        total,
+        completed: 0,
+    };
 }
 
 pub fn increment_upgrade_progress(count: u64) {
-    UPGRADE_STATUS.write().items_completed += count;
+    UPGRADE_STATUS.with_mut(|s| {
+        if let UpgradeState::InProgress { completed, .. } = s {
+            *completed += count;
+        }
+    });
 }
 
 pub fn clear_upgrade_status() {
-    *UPGRADE_STATUS.write() = UpgradeStatus::default();
+    *UPGRADE_STATUS.write() = UpgradeState::Idle;
 }

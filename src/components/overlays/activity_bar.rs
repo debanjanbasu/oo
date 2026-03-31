@@ -6,7 +6,7 @@
 use crate::{
     helpers::{
         network::AttachmentQuality,
-        sync::{upgrade_status::UPGRADE_STATUS, SYNC_STATUS, TRAINING_STATUS},
+        sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
     },
     NETWORK_STATUS,
 };
@@ -44,24 +44,27 @@ pub fn ActivityBar() -> Element {
         },
     };
 
+    let pending_count = sync.pending_count();
+    let dead_letter_count = sync.dead_letter_count();
+
     // Activity icon element - priority: dead letters > recompression > training > syncing > pending
-    let activity_icon = if sync.dead_letter_count > 0 {
+    let activity_icon = if dead_letter_count > 0 {
         Some(rsx! {
             span { class: "icon-[line-md--alert-circle] text-error" }
         })
-    } else if upgrade.is_upgrading {
+    } else if upgrade.is_upgrading() {
         Some(rsx! {
             span { class: "icon-[heroicons--arrow-path] text-primary" }
         })
-    } else if training.is_training {
+    } else if training.is_training() {
         Some(rsx! {
             span { class: "icon-[line-md--cog-loop] text-primary" }
         })
-    } else if sync.in_progress {
+    } else if sync.is_processing() {
         Some(rsx! {
             span { class: "icon-[line-md--loading-twotone-loop] text-primary" }
         })
-    } else if sync.pending_count > 0 {
+    } else if pending_count > 0 {
         Some(rsx! {
             span { class: "icon-[heroicons--cloud-arrow-up] text-primary" }
         })
@@ -82,8 +85,8 @@ pub fn ActivityBar() -> Element {
             }
 
             // Pending count badge
-            if sync.pending_count > 0 {
-                span { class: "badge badge-xs badge-primary", "{sync.pending_count}" }
+            if pending_count > 0 {
+                span { class: "badge badge-xs badge-primary", "{pending_count}" }
             }
         }
     }

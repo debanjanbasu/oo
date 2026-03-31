@@ -7,6 +7,18 @@ use dioxus::prelude::*;
 
 use crate::helpers::qr_scanner;
 
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsCast;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_futures::JsFuture;
+#[cfg(target_arch = "wasm32")]
+use web_sys::{
+    CanvasRenderingContext2d, HtmlCanvasElement, HtmlVideoElement, MediaStream,
+    MediaStreamConstraints, MediaStreamTrack,
+};
+#[cfg(target_arch = "wasm32")]
+use crate::helpers::async_utils::sleep_ms;
+
 /// Fullscreen camera overlay that scans for QR codes.
 ///
 /// Calls `on_result(decoded_string)` on success, or `on_result("")` on
@@ -37,19 +49,11 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
         };
     }
 
-    // -----------------------------------------------------------------------
-    // WASM: live camera via getUserMedia
-    // -----------------------------------------------------------------------
-    #[cfg(target_arch = "wasm32")]
-    {
-        use wasm_bindgen::JsCast;
-        use wasm_bindgen_futures::JsFuture;
-        use web_sys::{
-            CanvasRenderingContext2d, HtmlCanvasElement, HtmlVideoElement, MediaStream,
-            MediaStreamConstraints, MediaStreamTrack,
-        };
-
-        use crate::helpers::async_utils::sleep_ms;
+// -----------------------------------------------------------------------
+// WASM: live camera via getUserMedia
+// -----------------------------------------------------------------------
+#[cfg(target_arch = "wasm32")]
+{
 
         /// How often (ms) we grab a frame and attempt QR decode.
         const DECODE_INTERVAL_MS: u64 = 250;

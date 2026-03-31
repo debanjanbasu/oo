@@ -3,7 +3,7 @@
 use crate::{
     helpers::{
         biometric, spawn,
-        sync::{sync_status::{SyncStatus, SYNC_STATUS}, upgrade_status::clear_upgrade_status},
+        sync::{sync_status::{SyncPhase, SYNC_STATUS}, upgrade_status::clear_upgrade_status},
     },
     models::user::{self, User},
     veilid::{sync_queue::get_sync_queue, veilid_core::cancel_all_watches},
@@ -34,7 +34,7 @@ async fn try_biometric(user: &User) -> bool {
 pub async fn admit_user(user: User) {
     if try_biometric(&user).await {
         USER.with_mut(|state| *state = Some(user));
-        
+
         let status = NETWORK_STATUS.read();
         if status.is_attached && status.public_internet_ready {
             spawn(async {
@@ -58,7 +58,7 @@ fn clear_signals() -> Option<String> {
     NAV_BAR_ITEMS.write().clear();
     *LAST_ACTIVE_ROUTE.write() = String::new();
     CONVERSATION_META.write().clear();
-    *SYNC_STATUS.write() = SyncStatus::default();
+    *SYNC_STATUS.write() = SyncPhase::default();
     clear_upgrade_status();
     username
 }

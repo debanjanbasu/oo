@@ -22,6 +22,42 @@ const DICTS_TABLE: &str = "oo_dicts";
 /// Column count for the dictionaries table.
 const DICTS_COLS: u32 = 1;
 
+/// A typed handle to a TableDB table that captures table name and column count,
+/// eliminating the need to repeat these parameters on every operation.
+#[derive(Clone)]
+pub struct Table {
+    db: Arc<TableDB>,
+}
+
+impl Table {
+    /// Open a table and cache the handle.
+    pub async fn open(table_name: &str, column_count: u32) -> Result<Self> {
+        let db = open_table(table_name, column_count).await?;
+        Ok(Self { db })
+    }
+
+    /// Write a compressed value under `key` in the specified column.
+    pub async fn store(&self, column: u32, key: &[u8], value: &[u8]) -> Result<()> {
+        let compressed = compression::compress(value.to_vec(), CompressionDomain::Structured).await?;
+        self.db.store(column, key, &compressed).await.context("failed to store value")
+    }
+
+    /// Load a compressed value by key. Returns `None` if the key does not exist.
+    pub async fn load_opt(&self, column: u32, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let Some(compressed) = self.db.load(column, key).await.context("failed to load value")?
+        else { return Ok(None); };
+        recompression_manager::track_version(&compressed);
+        let decompressed = compression::decompress(compressed, CompressionDomain::Structured).await?;
+        Ok(Some(decompressed.to_vec()))
+    }
+
+    /// Delete a value by key.
+    pub async fn delete(&self, column: u32, key: &[u8]) -> Result<()> {
+        let _ = self.db.delete(column, key).await.context("failed to delete value")?;
+        Ok(())
+    }
+}
+
 async fn init_cache() -> DashMap<String, Arc<TableDB>> {
     DashMap::new()
 }
@@ -73,7 +109,7 @@ pub async fn store(
     key: &[u8],
     value: &[u8],
 ) -> Result<()> {
-    let compressed = compression::compress(value.to_vec(), Some(CompressionDomain::Structured)).await?;
+    let compressed = compression::compress(value.to_vec(), CompressionDomain::Structured).await?;
     open_table(table_name, column_count)
         .await?
         .store(column, key, &compressed)
@@ -97,7 +133,7 @@ pub async fn load_opt(
         return Ok(None);
     };
     recompression_manager::track_version(&compressed);
-    let decompressed = compression::decompress(compressed, Some(CompressionDomain::Structured)).await?;
+    let decompressed = compression::decompress(compressed, CompressionDomain::Structured).await?;
     Ok(Some(decompressed.to_vec()))
 }
 
@@ -111,7 +147,7 @@ async fn open_dicts() -> Result<Arc<TableDB>> {
 /// Store a dictionary blob compressed with plain zstd (no trained dictionary).
 /// This avoids circular dependency — dict blobs don't need themselves to decompress.
 pub async fn store_dict(key: &[u8], value: &[u8]) -> Result<()> {
-    let compressed = compression::compress(value.to_vec(), None).await?;
+    let compressed = compression::compress(value.to_vec(), CompressionDomain::Plain).await?;
     open_dicts()
         .await?
         .store(0, key, &compressed)
@@ -129,7 +165,7 @@ pub async fn load_dict_opt(key: &[u8]) -> Result<Option<Vec<u8>>> {
     else {
         return Ok(None);
     };
-    let decompressed = compression::decompress(compressed, None).await?;
+    let decompressed = compression::decompress(compressed, CompressionDomain::Plain).await?;
     Ok(Some(decompressed.to_vec()))
 }
 
