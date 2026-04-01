@@ -13,15 +13,6 @@ use crate::{
 };
 use dioxus::prelude::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum Step {
-    #[default]
-    Terms,
-    Dob,
-    Pin,
-    Biometrics,
-}
-
 /// Accumulated form state for the four-step onboarding wizard.
 struct OnboardingDraft {
     dob: String,
@@ -67,21 +58,6 @@ pub fn PostRegister() -> Element {
         d.terms && d.dob_confirmed && dob_error().is_none() && is_security_satisfied()
     });
 
-    let active_step = use_signal(|| {
-        let d = draft.read();
-        if !d.terms {
-            Step::Terms
-        } else if !d.dob_confirmed {
-            Step::Dob
-        } else if !is_pin_valid() {
-            Step::Pin
-        } else if is_bio_available && !d.biometric_verified {
-            Step::Biometrics
-        } else {
-            Step::Terms
-        }
-    });
-
     let save_error = use_signal(|| None::<String>);
     let submitting = use_signal(|| false);
 
@@ -98,33 +74,39 @@ pub fn PostRegister() -> Element {
     };
     let dob_confirmation_disabled = dob_yyyymmdd.is_none() || dob_error().is_some();
 
+    // Calculate which step should be open based on progress
+    let terms_open = !terms;
+    let dob_open = terms && !dob_confirmed;
+    let pin_open = terms && dob_confirmed && !is_pin_valid();
+    let bio_open = terms && dob_confirmed && is_pin_valid() && is_bio_available && !biometric_verified;
+
     rsx! {
         CenteredPage {
             div { class: "w-full max-w-md text-xs",
                 Header { username: username.clone() }
 
                 div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
-                    TermsStep { terms, draft, active_step }
+                    TermsStep { terms, draft, open: terms_open }
                     DobStep {
                         dob,
                         dob_confirmed,
                         dob_error: dob_error(),
                         dob_confirmation_disabled,
                         draft,
-                        active_step,
+                        open: dob_open,
                     }
                     PinStep {
                         pin,
                         is_pin_valid: is_pin_valid(),
                         is_bio_available,
                         draft,
-                        active_step,
+                        open: pin_open,
                     }
                     if is_bio_available {
                         BiometricsStep {
                             biometric_verified,
                             draft,
-                            active_step,
+                            open: bio_open,
                         }
                     }
                 }
@@ -159,12 +141,11 @@ fn Header(username: String) -> Element {
 }
 
 #[component]
-fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, active_step: Signal<Step>) -> Element {
+fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, open: bool) -> Element {
     rsx! {
         StepCollapse {
             title: "Terms of Service & Privacy Policy",
-            step: Step::Terms,
-            active_step,
+            open,
             completed: terms,
             div { class: "space-y-3",
                 p {
@@ -186,9 +167,6 @@ fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, active_step: Signal<St
                         checked: terms,
                         oninput: move |ev| {
                             draft.write().terms = ev.checked();
-                            if ev.checked() {
-                                active_step.set(Step::Dob);
-                            }
                         },
                     }
                     "I accept the terms and conditions"
@@ -206,13 +184,12 @@ fn DobStep(
     dob_error: Option<&'static str>,
     dob_confirmation_disabled: bool,
     draft: Signal<OnboardingDraft>,
-    active_step: Signal<Step>,
+    open: bool,
 ) -> Element {
     rsx! {
         StepCollapse {
             title: "Date of Birth",
-            step: Step::Dob,
-            active_step,
+            open,
             completed: dob_confirmed,
             label { class: "input input-sm validator w-full",
                 input {
@@ -241,9 +218,6 @@ fn DobStep(
                         disabled: dob_confirmation_disabled,
                         oninput: move |ev| {
                             draft.write().dob_confirmed = ev.checked();
-                            if ev.checked() {
-                                active_step.set(Step::Pin);
-                            }
                         },
                     }
                     "I confirm my date of birth"
@@ -260,13 +234,12 @@ fn PinStep(
     is_pin_valid: bool,
     is_bio_available: bool,
     draft: Signal<OnboardingDraft>,
-    active_step: Signal<Step>,
+    open: bool,
 ) -> Element {
     rsx! {
         StepCollapse {
             title: "Security PIN",
-            step: Step::Pin,
-            active_step,
+            open,
             completed: is_pin_valid,
             div { class: "space-y-2",
                 p {
@@ -282,9 +255,6 @@ fn PinStep(
                         value: pin,
                         oninput: move |ev| {
                             draft.write().pin = ev.value();
-                            if validate_pin(&ev.value()) && is_bio_available {
-                                active_step.set(Step::Biometrics);
-                            }
                         },
                     }
                 }
@@ -298,13 +268,12 @@ fn PinStep(
 fn BiometricsStep(
     biometric_verified: bool,
     draft: Signal<OnboardingDraft>,
-    active_step: Signal<Step>,
+    open: bool,
 ) -> Element {
     rsx! {
         StepCollapse {
             title: "Biometric Identity",
-            step: Step::Biometrics,
-            active_step,
+            open,
             completed: biometric_verified,
             div { class: "flex items-center gap-4",
                 div { class: "list-col-grow",
@@ -386,20 +355,16 @@ fn CompleteSetupButton(
 #[component]
 fn StepCollapse(
     title: &'static str,
-    step: Step,
-    mut active_step: Signal<Step>,
+    open: bool,
     completed: bool,
     children: Element,
 ) -> Element {
     rsx! {
-        div { class: "collapse collapse-arrow join-item border-b border-base-content/5",
-            input {
-                r#type: "radio",
-                name: "onboarding",
-                checked: active_step() == step,
-                onchange: move |_| active_step.set(step),
-            }
-            div { class: "collapse-title text-sm font-semibold",
+        details {
+            class: "collapse collapse-arrow join-item border-b border-base-content/5",
+            "name": "onboarding",
+            open,
+            summary { class: "collapse-title text-sm font-semibold",
                 if completed {
                     "✓ {title}"
                 } else {
