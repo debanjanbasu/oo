@@ -3,7 +3,7 @@
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
-        capnp::{capnp_enum_convert, pack, unpack},
+        capnp::{pack, unpack},
         sync::store_trait::{impl_dht_syncable, DhtSyncable, MergeableByKey},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
@@ -11,7 +11,7 @@ use crate::{
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use std::{fmt, sync::atomic::{AtomicU64, Ordering}};
+use std::sync::atomic::{AtomicU64, Ordering};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 /// Subkey index for local messages in conversation record.
@@ -25,27 +25,6 @@ pub const CONVERSATION_EXPECTED_SUBKEYS: u16 = 4;
 
 /// Current schema version for the `ChatMessageList` Cap'n Proto struct.
 const SCHEMA_VERSION: u32 = 1;
-
-/// Message type discriminator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
-pub enum MessageType {
-    Text,
-    System,
-}
-
-capnp_enum_convert!(MessageType => chat_capnp::MessageType {
-    Text,
-    System,
-});
-
-impl fmt::Display for MessageType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Text => "text",
-            Self::System => "system",
-        })
-    }
-}
 
 /// Message delivery state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reconcile, Hydrate)]
@@ -95,7 +74,6 @@ pub struct ChatMessage {
     pub id: String,
     pub sender_username: String,
     pub content: String,
-    pub message_type: MessageType,
     pub timestamp: u64,
     pub delivery: DeliveryState,
 }
@@ -106,7 +84,6 @@ impl ChatMessage {
             id: generate_id(),
             sender_username: sender.to_string(),
             content: content.to_string(),
-            message_type: MessageType::Text,
             timestamp: now_epoch_millis(),
             delivery: DeliveryState::Pending,
         }
@@ -127,6 +104,31 @@ impl ChatMessageList {
             self.messages.push(msg);
             self.messages.sort_by_key(|m| m.timestamp);
         }
+    }
+
+    /// Marks outgoing messages as read up to `read_up_to` timestamp.
+    /// Returns `true` if any delivery states were updated.
+    pub fn apply_read_up_to(&mut self, username: &str, read_up_to: u64, read_at: u64) -> bool {
+        if read_up_to == 0 {
+            return false;
+        }
+
+        let mut changed = false;
+        for msg in &mut self.messages {
+            if msg.sender_username != username || msg.timestamp > read_up_to {
+                continue;
+            }
+
+            msg.delivery = match msg.delivery {
+                DeliveryState::Read { at } if at >= read_at.max(read_up_to) => DeliveryState::Read { at },
+                _ => {
+                    changed = true;
+                    DeliveryState::Read { at: read_at.max(read_up_to) }
+                }
+            };
+        }
+
+        changed
     }
 
     /// Creates a new text message, collects a chat sample, and adds it to the list.
@@ -216,7 +218,7 @@ impl_dht_syncable!(ChatMessageList {
 // ── Sample collection ──────────────────────────────────────────────────
 
 fn collect_chat_sample(sender: &str, content: &str) {
-    let pattern = crate::veilid::pattern_extractor::extract_chat_pattern(sender, content, MessageType::Text);
+    let pattern = crate::veilid::pattern_extractor::extract_chat_pattern(sender, content, "text");
     if let Err(e) = crate::veilid::sample_collector::collect_chat(pattern) {
         dioxus::logger::tracing::debug!("failed to collect chat pattern: {:?}", e);
     }
@@ -249,7 +251,6 @@ fn pack_message_list(list: &ChatMessageList) -> Result<Vec<u8>> {
             entry.id().set_str(&msg.id);
             entry.sender_username().set_str(&msg.sender_username);
             entry.content().set_str(&msg.content);
-            entry.message_type().set(msg.message_type.into());
             entry.timestamp().set(msg.timestamp);
             entry.delivery().set(msg.delivery.into());
             entry.read_at().set(msg.delivery.read_at().unwrap_or(0));
@@ -263,12 +264,14 @@ fn unpack_message_list(bytes: &[u8]) -> Result<(ChatMessageList, u32)> {
         let mut messages = Vec::with_capacity(list.len() as usize);
         for i in 0..list.len() {
             let msg = list.at(i);
-            let delivery = DeliveryState::from(msg.delivery()?);
+            let delivery = match msg.delivery()? {
+                chat_capnp::DeliveryState::Read => DeliveryState::Read { at: msg.read_at() },
+                state => DeliveryState::from(state),
+            };
             messages.push(ChatMessage {
                 id: msg.id().get().as_str()?.to_string(),
                 sender_username: msg.sender_username().get().as_str()?.to_string(),
                 content: msg.content().get().as_str()?.to_string(),
-                message_type: msg.message_type()?.into(),
                 timestamp: msg.timestamp(),
                 delivery,
             });

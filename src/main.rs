@@ -13,7 +13,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use crate::{
     components::{CenteredPage, ErrorToast, GlitchText, PinGate},
-    helpers::{auth::admit_user, network::NetworkStatus},
+    helpers::{auth::admit_user, network::NetworkStatus, spawn},
     models::{app_state::AppState, user, user::User},
     router::{
         helpers::route_update_config,
@@ -25,8 +25,6 @@ use crate::{
         veilid_core::{get_veilid_api, veilid_shutdown},
     },
 };
-#[cfg(target_arch = "wasm32")]
-use crate::helpers::spawn;
 use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
@@ -50,12 +48,17 @@ static WATCHED_CONVERSATIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Latest `ConversationMeta` for watched conversation records.
 /// Updated by `dht_watcher` when `ValueChange` fires for a watched record.
-/// Maps conversation key string → (`is_typing`, `read_up_to`).
-static CONVERSATION_META: GlobalSignal<HashMap<String, (bool, u64)>> =
+/// Maps conversation key string → (`is_typing`, `read_up_to`, `read_at`).
+///
+/// `read_up_to` is the remote-side read watermark over message timestamps.
+/// `read_at` is when that remote read event was observed.
+static CONVERSATION_META: GlobalSignal<HashMap<String, (bool, u64, u64)>> =
     Signal::global(HashMap::new);
 
 fn main() {
-    let _ = logger::init(Level::INFO);
+    if logger::init(Level::INFO).is_err() {
+        // Logger may already be initialized by host/runtime.
+    }
     
     // Initialize core subsystems
     if let Err(e) = veilid::startup::init() {
@@ -127,18 +130,11 @@ fn App() -> Element {
     });
 
     use_drop(|| {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            tokio::spawn(async {
-                let _ = veilid_shutdown().await;
-            });
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            spawn(async {
-                let _ = veilid_shutdown().await;
-            });
-        }
+        spawn(async {
+            if let Err(e) = veilid_shutdown().await {
+                tracing::warn!("Veilid shutdown failed: {:?}", e);
+            }
+        });
     });
 
     rsx! {

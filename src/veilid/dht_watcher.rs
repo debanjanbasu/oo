@@ -212,7 +212,10 @@ async fn handle_conversation_change(conv_key_str: String) {
     // 1. Update typing status / read receipts (Meta)
     if let Ok(meta) = ConversationMeta::load_from_dht(conv_key.clone(), &secret).await {
         let mut map = CONVERSATION_META.write();
-        map.insert(conv_key_str.clone(), (meta.is_typing(), meta.read_up_to));
+        map.insert(
+            conv_key_str.clone(),
+            (meta.is_typing(), meta.read_up_to, meta.read_at),
+        );
     }
 
     // 2. Update Inbox Preview (ConversationIndex)
@@ -245,7 +248,9 @@ async fn handle_conversation_change(conv_key_str: String) {
         if changed {
             conv_index.last_updated = crate::helpers::async_utils::now_epoch_millis();
             conv_index.conversations.sort_by_key(|c| std::cmp::Reverse(c.last_message_at));
-            let _ = conv_index.save_local(username.as_bytes()).await;
+            if let Err(e) = conv_index.save_local(username.as_bytes()).await {
+                warn!("Failed to save updated conversation index from watcher: {e}");
+            }
         }
     }
 }

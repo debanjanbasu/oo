@@ -6,7 +6,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         automerge::from_automerge,
-        capnp::{capnp_enum_convert, pack, unpack},
+        capnp::{pack, unpack},
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType, sync::FeatureId},
@@ -25,21 +25,9 @@ pub const CONVERSATION_SUBKEY_COUNT: u16 = 4;
 /// Current schema version for the `ConversationIndex` Cap'n Proto struct.
 const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
-pub enum ConversationType {
-    Direct,
-    Group,
-}
-
-capnp_enum_convert!(ConversationType => chat_capnp::ConversationType {
-    Direct,
-    Group,
-});
-
 /// Metadata for a conversation (stored in subkey 0 of the conversation record).
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct ConversationMeta {
-    pub conversation_type: ConversationType,
     pub title: String,
     pub participants: Vec<String>,
     pub created_at: u64,
@@ -48,18 +36,20 @@ pub struct ConversationMeta {
     pub typing_at: u64,
     /// Timestamp when the other user last read our messages (0 = never).
     pub read_up_to: u64,
+    /// Timestamp when `read_up_to` was last updated by the remote user (0 = unknown).
+    pub read_at: u64,
 }
 
 impl ConversationMeta {
     pub fn new_direct(other_username: &str) -> Self {
         Self {
-            conversation_type: ConversationType::Direct,
             title: other_username.to_string(),
             participants: vec![other_username.to_string()],
             created_at: now_epoch_millis(),
             last_message_at: 0,
             typing_at: 0,
             read_up_to: 0,
+            read_at: 0,
         }
     }
 
@@ -84,7 +74,10 @@ impl ConversationMeta {
 
     /// Mark messages as read up to a timestamp.
     pub fn mark_read(&mut self, timestamp: u64) {
-        self.read_up_to = self.read_up_to.max(timestamp);
+        if timestamp > self.read_up_to {
+            self.read_up_to = timestamp;
+            self.read_at = now_epoch_millis();
+        }
     }
 }
 
@@ -93,7 +86,6 @@ impl ConversationMeta {
 pub struct ConversationEntry {
     pub conversation_record_key: String,
     pub contact_username: String,
-    pub conversation_type: ConversationType,
     pub title: String,
     pub last_message_preview: String,
     pub last_message_at: u64,
@@ -101,11 +93,10 @@ pub struct ConversationEntry {
 }
 
 impl ConversationEntry {
-    pub fn new(conversation_key: &str, contact: &str, title: &str, conv_type: ConversationType) -> Self {
+    pub fn new(conversation_key: &str, contact: &str, title: &str) -> Self {
         Self {
             conversation_record_key: conversation_key.to_string(),
             contact_username: contact.to_string(),
-            conversation_type: conv_type,
             title: title.to_string(),
             last_message_preview: String::new(),
             last_message_at: 0,
@@ -197,7 +188,6 @@ fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
             e.conversation_record_key()
                 .set_str(&entry.conversation_record_key);
             e.contact_username().set_str(&entry.contact_username);
-            e.conversation_type().set(entry.conversation_type.into());
             e.title().set_str(&entry.title);
             e.last_message_preview()
                 .set_str(&entry.last_message_preview);
@@ -216,7 +206,6 @@ fn unpack_conversation_index(bytes: &[u8]) -> Result<(ConversationIndex, u32)> {
             conversations.push(ConversationEntry {
                 conversation_record_key: e.conversation_record_key().get().as_str()?.to_string(),
                 contact_username: e.contact_username().get().as_str()?.to_string(),
-                conversation_type: e.conversation_type()?.into(),
                 title: e.title().get().as_str()?.to_string(),
                 last_message_preview: e.last_message_preview().get().as_str()?.to_string(),
                 last_message_at: e.last_message_at(),

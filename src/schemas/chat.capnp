@@ -1,10 +1,5 @@
 @0xc7e8a2b4d1f63905;
 
-enum MessageType {
-  text @0;
-  system @1;
-}
-
 enum DeliveryState {
   pending @0;
   delivered @1;
@@ -15,10 +10,9 @@ struct ChatMessage {
   id @0 :Text;
   senderUsername @1 :Text;
   content @2 :Text;
-  messageType @3 :MessageType;
-  timestamp @4 :UInt64;
-  delivery @5 :DeliveryState;
-  readAt @6 :UInt64; # Legacy field for backward compat - will be 0 if delivery != read
+  timestamp @3 :UInt64;
+  delivery @4 :DeliveryState;
+  readAt @5 :UInt64;
 }
 
 struct ChatMessageList {
@@ -50,36 +44,11 @@ struct ChatContactList {
     lastUpdated @2 :UInt64;
 }
 
-enum ConversationType {
-    direct @0;
-    group @1;
-}
-
 struct ConversationMeta {
-    conversationType @0 :ConversationType;
-    title @1 :Text;
-    participants @2 :List(Text);
-    createdAt @3 :UInt64;
-    lastMessageAt @4 :UInt64;
-}
-
-enum MemberRole {
-    owner @0;
-    admin @1;
-    member @2;
-}
-
-struct GroupMember {
-    username @0 :Text;
-    dhtKey @1 :Text;
-    role @2 :MemberRole;
-}
-
-struct GroupMembership {
     title @0 :Text;
-    members @1 :List(GroupMember);
-    createdBy @2 :Text;
-    createdAt @3 :UInt64;
+    participants @1 :List(Text);
+    createdAt @2 :UInt64;
+    lastMessageAt @3 :UInt64;
 }
 
 struct ConversationIndex {
@@ -91,15 +60,8 @@ struct ConversationIndex {
 struct ConversationEntry {
     conversationRecordKey @0 :Text;
     contactUsername @1 :Text;
-    conversationType @2 :ConversationType;
-    title @3 :Text;
-    lastMessagePreview @4 :Text;
-    lastMessageAt @5 :UInt64;
-    unreadCount @6 :UInt32;
-}
-
-struct ContactShare {
-    username @0 :Text;
-    dhtKey @1 :Text;
-    displayName @2 :Text;
+    title @2 :Text;
+    lastMessagePreview @3 :Text;
+    lastMessageAt @4 :UInt64;
+    unreadCount @5 :UInt32;
 }
