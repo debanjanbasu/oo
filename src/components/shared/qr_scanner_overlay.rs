@@ -249,7 +249,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
                         p { class: "text-white text-sm font-semibold", "Camera unavailable" }
                         p { class: "text-white/80 text-xs", "{err}" }
                         button {
-                            class: CANCEL_BUTTON_FULL_CLASS,
+                            class: "btn btn-sm w-full",
                             onclick: cancel_click,
                             "Close"
                         }
