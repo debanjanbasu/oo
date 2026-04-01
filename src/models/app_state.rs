@@ -35,7 +35,12 @@ fn persist_queue() -> &'static mpsc::UnboundedSender<PersistRequest> {
         let (tx, mut rx) = mpsc::unbounded_channel::<PersistRequest>();
         spawn(async move {
             while let Some(req) = rx.recv().await {
-                let _ = req.state.persist(&req.username).await;
+                if let Err(e) = req.state.persist(&req.username).await {
+                    dioxus::logger::tracing::warn!(
+                        "Failed to persist enqueued AppState for {}: {e}",
+                        req.username
+                    );
+                }
             }
         });
         tx
@@ -85,9 +90,9 @@ impl AppState {
 
         let (stored_labels, last_active_route, version) =
             unpack::<app_state_capnp::AppState, _>(&data_bytes, |root| {
-                let items = root.nav_bar_items().get();
-                let labels: Vec<String> = (0..items.len())
-                    .filter_map(|i| items.at(i).label().get().as_str().ok().map(str::to_string))
+                let labels = root.nav_bar_labels().get();
+                let labels: Vec<String> = (0..labels.len())
+                    .filter_map(|i| labels.at(i).get().as_str().ok().map(str::to_string))
                     .collect();
                 let last_active_route = root
                     .last_active_route()
@@ -121,14 +126,20 @@ impl AppState {
             let cleaned = state.to_capnp()?;
             let name = username.to_string();
             spawn(async move {
-                let _ = table_store::store(
+                if let Err(e) = table_store::store(
                     APP_STATE_TABLE,
                     APP_STATE_COLS,
                     COL_STATE,
                     name.as_bytes(),
                     &cleaned,
                 )
-                .await;
+                .await
+                {
+                    dioxus::logger::tracing::warn!(
+                        "Failed to rewrite stale AppState payload for {}: {e}",
+                        name
+                    );
+                }
             });
         }
 
@@ -146,33 +157,40 @@ impl AppState {
             &buf,
         )
         .await?;
-        let _ = crate::veilid::sample_collector::collect_structured(
+        if let Err(e) = crate::veilid::sample_collector::collect_structured(
             crate::veilid::pattern_extractor::extract_structured_pattern(
-                &["nav_order", "last_active_route"]
-            )
-        );
+                &["nav_order", "last_active_route"],
+            ),
+        ) {
+            dioxus::logger::tracing::warn!(
+                "Failed to collect AppState structured sample for compression training: {:?}",
+                e
+            );
+        }
         Ok(())
     }
 
     /// Enqueues this state for serialized background persistence.
     pub fn enqueue_persist(&self, username: String) {
-        let _ = persist_queue().send(PersistRequest {
+        if let Err(e) = persist_queue().send(PersistRequest {
             username,
             state: self.clone(),
-        });
+        }) {
+            dioxus::logger::tracing::warn!(
+                "Failed to enqueue AppState persist request: {:?}",
+                e
+            );
+        }
     }
 
     fn to_capnp(&self) -> Result<Vec<u8>> {
         pack::<app_state_capnp::AppState>(|mut root| {
             root.schema_version().set(APP_STATE_SCHEMA_VERSION);
             let len = u32::try_from(self.nav_bar_items.len()).unwrap_or(u32::MAX);
-            let mut items_builder = root.nav_bar_items().init(len);
+            let mut labels_builder = root.nav_bar_labels().init(len);
             for (i, item) in self.nav_bar_items.iter().enumerate() {
                 let idx = u32::try_from(i).unwrap_or(u32::MAX);
-                let mut entry = items_builder.at(idx).get();
-                entry.icon().set_str(item.icon);
-                entry.label().set_str(item.label);
-                entry.route().set_str(item.route);
+                labels_builder.at(idx).set_str(item.label);
             }
             root.last_active_route().set_str(&self.last_active_route);
         })

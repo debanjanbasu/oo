@@ -169,7 +169,6 @@ pub async fn create_identity_record(
     let mut pointers = SyncPointers {
         pointers: HashMap::new(),
         dict_version: 1,
-        features: HashMap::new(),
     };
     pointers.set_feature_record(TotpTokenList::FEATURE_ID, &totp_key.to_string(), TotpTokenList::CHILD_SUBKEYS);
 
@@ -329,10 +328,7 @@ async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
     let data = T::from(user);
     let secret = password_secret.clone();
     sync_manager::with_record(dht_key, keypair, |key| async move {
-        let existing = dht_store::load_opt(&key, T::SUBKEY, &secret, true, T::DOMAIN)
-            .await
-            .ok()
-            .flatten();
+        let existing = dht_store::load_opt(&key, T::SUBKEY, &secret, true, T::DOMAIN).await?;
         let bytes = reconcile_to_automerge(existing.as_deref(), &data)?;
         dht_store::store(&key, T::SUBKEY, &bytes, &secret, T::DOMAIN).await
     })
@@ -366,14 +362,14 @@ pub async fn sync_profile_and_security(
             async {
                 let existing = dht_store::load_opt(
                     &key, SUBKEY_PROFILE, &secret, false, CompressionDomain::Structured,
-                ).await.ok().flatten();
+                ).await?;
                 let merged = reconcile_to_automerge(existing.as_deref(), &profile)?;
                 dht_store::store(&key, SUBKEY_PROFILE, &merged, &secret, CompressionDomain::Structured).await
             },
             async {
                 let existing = dht_store::load_opt(
                     &key, SUBKEY_SECURITY, &secret, false, CompressionDomain::Structured,
-                ).await.ok().flatten();
+                ).await?;
                 let merged = reconcile_to_automerge(existing.as_deref(), &security)?;
                 dht_store::store(&key, SUBKEY_SECURITY, &merged, &secret, CompressionDomain::Structured).await
             }

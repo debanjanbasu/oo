@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     helpers::{
+        async_utils::sleep_ms,
         auth::admit_user,
         login_signup::{validate_password, validate_username},
     },
@@ -35,6 +36,8 @@ pub fn LoginSignup() -> Element {
     let mut status = use_signal(|| None::<AuthStatus>);
     let mut submitting = use_signal(|| false);
     let mut signup_error = use_signal(|| None::<String>);
+    let mut auth_generation = use_signal(|| 0u64);
+    let mut is_checking = use_signal(|| false);
 
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
@@ -45,8 +48,11 @@ pub fn LoginSignup() -> Element {
     // valid), spawn a credential check. Stale results are discarded by comparing
     // current signal values against the captured snapshot.
     use_effect(move || {
+        auth_generation.set(auth_generation().wrapping_add(1));
+        let generation = auth_generation();
         if !is_valid() || submitting() {
             status.set(None);
+            is_checking.set(false);
             return;
         }
         let u = username();
@@ -54,7 +60,13 @@ pub fn LoginSignup() -> Element {
         let remember = *remember_me.peek();
         status.set(None);
         spawn(async move {
+            sleep_ms(250).await;
+            if auth_generation() != generation {
+                return;
+            }
+            is_checking.set(true);
             if username.peek().as_str() != u || password.peek().as_str() != p {
+                is_checking.set(false);
                 return;
             }
             match user::check_credentials(&u, &p, remember).await {
@@ -73,6 +85,9 @@ pub fn LoginSignup() -> Element {
                 Err(err) => {
                     status.set(Some(AuthStatus::Error(err.to_string().into())));
                 }
+            }
+            if auth_generation() == generation {
+                is_checking.set(false);
             }
         });
     });
@@ -157,6 +172,9 @@ class: "btn btn-secondary btn-sm btn-square join-item",
                     }
                 }
             div { class: "text-center", "aria-live": "polite",
+                if is_checking() {
+                    p { class: "text-base-content/60", "Checking credentials..." }
+                }
                 match &*status.read() {
                     None => rsx! {},
                     Some(AuthStatus::NotFound) => rsx! { "No local user found. You should create one." },

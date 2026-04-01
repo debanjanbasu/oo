@@ -3,10 +3,10 @@
 //! These structs derive `Reconcile` + `Hydrate` from autosurgeon, enabling
 //! automatic CRDT-based merging when the same identity is modified on
 //! multiple devices.
-
-use std::collections::HashMap;
+use std::{collections::HashMap, str::FromStr};
 
 use autosurgeon::{Hydrate, Reconcile};
+use dioxus::logger::tracing::warn;
 
 use crate::{
     helpers::sync::store_trait::DhtSubkey, models::user::User,
@@ -42,13 +42,33 @@ impl AsRef<str> for FeatureId {
     }
 }
 
-impl From<String> for FeatureId {
-    fn from(s: String) -> Self {
-        match s.as_str() {
-            "contacts" => Self::Contacts,
-            "conversations" => Self::Conversations,
-            _ => Self::Totp,
+impl FromStr for FeatureId {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "totp" => Ok(Self::Totp),
+            "contacts" => Ok(Self::Contacts),
+            "conversations" => Ok(Self::Conversations),
+            _ => Err("unknown feature id"),
         }
+    }
+}
+
+impl TryFrom<&str> for FeatureId {
+    type Error = &'static str;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::from_str(value)
+    }
+}
+
+impl From<String> for FeatureId {
+    fn from(value: String) -> Self {
+        Self::from_str(&value).unwrap_or_else(|_| {
+            warn!("Unknown feature id in automerge hydration: {value}; defaulting to totp");
+            Self::Totp
+        })
     }
 }
 
@@ -124,32 +144,20 @@ pub struct SyncPointers {
     /// Current dictionary version for compression compatibility.
     /// All devices must have this version to decompress messages correctly.
     pub dict_version: u64,
-    /// Dynamic feature mapping for infinite growth.
-    pub features: HashMap<String, String>,
 }
 
 impl SyncPointers {
     /// Look up the DHT record key for a feature by its typed identifier.
     pub fn get_feature_record(&self, id: FeatureId) -> Option<&str> {
-        let key = id.as_str();
-        // Check dynamic features first
-        if let Some(record_key) = self.features.get(key) {
-            return Some(record_key);
-        }
-        // Fallback to legacy fields
         self.pointer_for(id).map(|cp| cp.key.as_str())
     }
 
-    /// Set the DHT record key for a feature, keeping legacy fields in sync.
+    /// Set the DHT record key for a feature.
     pub fn set_feature_record(&mut self, id: FeatureId, record_key: &str, subkey_count: u16) {
-        let key_string = record_key.to_string();
-        self.features
-            .insert(id.as_str().to_string(), key_string.clone());
-        // Keep legacy fields in sync to avoid divergence after CRDT merge
         self.set_pointer_for(
             id,
             ChildPointer {
-                key: key_string,
+                key: record_key.to_string(),
                 subkey_count,
             },
         );

@@ -50,6 +50,15 @@ impl Table {
         let decompressed = compression::decompress(compressed, CompressionDomain::Structured).await?;
         Ok(Some(decompressed.to_vec()))
     }
+
+    /// Delete a value in the specified column.
+    pub async fn delete(&self, column: u32, key: &[u8]) -> Result<()> {
+        self.db
+            .delete(column, key)
+            .await
+            .context("failed to delete value")?;
+        Ok(())
+    }
 }
 
 async fn init_cache() -> DashMap<String, Arc<TableDB>> {
@@ -87,12 +96,10 @@ pub async fn delete(
     column: u32,
     key: &[u8],
 ) -> Result<()> {
-    let _ = open_table(table_name, column_count)
+    Table::open(table_name, column_count)
         .await?
         .delete(column, key)
         .await
-        .context("failed to delete value")?;
-    Ok(())
 }
 
 /// Writes `value` under `key`, zstd + dictionary compressed, in the specified table and column.
@@ -103,12 +110,10 @@ pub async fn store(
     key: &[u8],
     value: &[u8],
 ) -> Result<()> {
-    let compressed = compression::compress(value.to_vec(), CompressionDomain::Structured).await?;
-    open_table(table_name, column_count)
+    Table::open(table_name, column_count)
         .await?
-        .store(column, key, &compressed)
+        .store(column, key, value)
         .await
-        .context("failed to store value")
 }
 
 /// Loads a value by key, decompressing with structured dictionary. Returns `None` if the key does not exist.
@@ -118,17 +123,10 @@ pub async fn load_opt(
     column: u32,
     key: &[u8],
 ) -> Result<Option<Vec<u8>>> {
-    let Some(compressed) = open_table(table_name, column_count)
+    Table::open(table_name, column_count)
         .await?
-        .load(column, key)
+        .load_opt(column, key)
         .await
-        .context("failed to load value")?
-    else {
-        return Ok(None);
-    };
-    recompression_manager::track_version(&compressed);
-    let decompressed = compression::decompress(compressed, CompressionDomain::Structured).await?;
-    Ok(Some(decompressed.to_vec()))
 }
 
 // ── Dictionary blob storage (plain zstd, no dictionary) ──────────────────────

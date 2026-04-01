@@ -1,6 +1,7 @@
 //! Veilid integration layer: core lifecycle, table store, DHT store, and sync.
 
 pub mod compression;
+pub mod change_dispatcher;
 pub mod config;
 pub mod dict_sync;
 pub mod dict_trainer;

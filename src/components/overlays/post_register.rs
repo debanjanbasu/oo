@@ -90,6 +90,18 @@ pub fn PostRegister() -> Element {
     let mut save_error = use_signal(|| None::<String>);
     let mut submitting = use_signal(|| false);
 
+    let (terms, dob, dob_confirmed, pin, biometric_verified) = {
+        let d = draft.read();
+        (
+            d.terms,
+            d.dob.clone(),
+            d.dob_confirmed,
+            d.pin.clone(),
+            d.biometric_verified,
+        )
+    };
+    let dob_confirmation_disabled = input_to_yyyymmdd(&dob).is_none() || dob_error().is_some();
+
     rsx! {
                             CenteredPage {
                                 div { class: "w-full max-w-md text-xs",
@@ -106,7 +118,7 @@ pub fn PostRegister() -> Element {
                                             title: "Terms of Service & Privacy Policy",
                                             step: Step::Terms,
                                             active_step,
-                                            completed: draft.read().terms,
+                                            completed: terms,
                                             div { class: "space-y-3",
                                                 p {
                                                     "By proceeding with registration, you acknowledge and agree to our Terms of Service and Privacy Policy."
@@ -124,7 +136,7 @@ pub fn PostRegister() -> Element {
                                                         r#type: "checkbox",
                                                         class: "checkbox checkbox-sm checkbox-primary",
                                                         required: true,
-                                                        checked: draft.read().terms,
+                                                        checked: terms,
                                                         oninput: move |ev| {
                                                             draft.write().terms = ev.checked();
                                                             if ev.checked() {
@@ -142,12 +154,12 @@ pub fn PostRegister() -> Element {
                                             title: "Date of Birth",
                                             step: Step::Dob,
                                             active_step,
-                                            completed: draft.read().dob_confirmed,
+                                            completed: dob_confirmed,
                                             label { class: "input input-sm validator w-full",
                                                 input {
                                                     r#type: "date",
                                                     required: true,
-                                                    value: draft.read().dob.clone(),
+                                                    value: dob,
                                                     onchange: move |ev| {
                                                         let mut d = draft.write();
                                                         d.dob = ev.value();
@@ -166,8 +178,8 @@ pub fn PostRegister() -> Element {
                                                         r#type: "checkbox",
                                                         class: "checkbox checkbox-sm checkbox-primary",
                                                         required: true,
-                                                        checked: draft.read().dob_confirmed,
-                                                        disabled: input_to_yyyymmdd(&draft.read().dob).is_none() || dob_error().is_some(),
+                                                        checked: dob_confirmed,
+                                                        disabled: dob_confirmation_disabled,
                                                         oninput: move |ev| {
                                                             draft.write().dob_confirmed = ev.checked();
                                                             if ev.checked() {
@@ -197,7 +209,7 @@ pub fn PostRegister() -> Element {
                                                         placeholder: "PIN",
                                                         required: true,
                                                         pattern: "[0-9]{{6,}}",
-                                                        value: draft.read().pin.clone(),
+                                                        value: pin,
                                                         oninput: move |ev| {
                                                             draft.write().pin = ev.value();
                                                             if validate_pin(&ev.value()) && is_bio_available {
@@ -215,13 +227,13 @@ pub fn PostRegister() -> Element {
                                                 title: "Biometric Identity",
                                                 step: Step::Biometrics,
                                                 active_step,
-                                                completed: draft.read().biometric_verified,
+                                                completed: biometric_verified,
                                                 div { class: "flex items-center gap-4",
                                                     div { class: "list-col-grow",
                                                         p {
                                                             "Your device supports secure biometrics. Please verify to enable secure access."
                                                         }
-                                                        if draft.read().biometric_verified {
+                                                        if biometric_verified {
                                                             p { class: "text-success font-semibold mt-1",
                                                                 "Identity Verified ✓"
                                                             }
@@ -229,7 +241,7 @@ pub fn PostRegister() -> Element {
                                                     }
         button {
         class: "btn btn-secondary btn-sm btn-circle",
-                                                        disabled: draft.read().biometric_verified,
+                                                        disabled: biometric_verified,
                                                         onclick: move |_| async move {
                                                             if biometric::authenticate_async("Verify Identity").await {
                                                                 draft.write().biometric_verified = true;

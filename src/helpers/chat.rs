@@ -14,7 +14,7 @@ use crate::{
     models::{
         chat::{
             contact::{ChatContact, ContactList, ContactStatus},
-            conversation::{ConversationEntry, ConversationIndex, ConversationType},
+            conversation::{ConversationEntry, ConversationIndex},
         },
         user,
     },
@@ -171,7 +171,6 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
                         &conversation_key,
                         &username,
                         &username,
-                        ConversationType::Direct,
                     );
                     conv_index.add_entry(entry);
 

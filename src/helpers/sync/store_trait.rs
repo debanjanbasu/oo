@@ -111,9 +111,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
             let existing = crate::veilid::dht_store::load_opt(
                 &k, subkey, &secret, false, domain,
             )
-            .await
-            .ok()
-            .flatten();
+            .await?;
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
             crate::veilid::dht_store::store(&k, subkey, &bytes, &secret, domain).await
         })

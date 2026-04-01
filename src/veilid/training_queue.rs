@@ -3,7 +3,7 @@
 //! Persists collected patterns to `TableDB` and syncs to `DHT` for cross-device
 //! learning. Uses `CRDT` merge for conflict-free synchronization.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
@@ -66,9 +66,21 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
         return Ok(());
     }
 
-    // Load existing patterns
-    let mut aggregated_chat = load_aggregated(COL_CHAT_PATTERNS, KEY_CHAT).await?;
-    let mut aggregated_structured = load_aggregated(COL_STRUCTURED_PATTERNS, KEY_STRUCTURED).await?;
+    // Load existing docs once
+    let existing_chat = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT).await?.unwrap_or_default();
+    let existing_struct = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED).await?.unwrap_or_default();
+
+    // Hydrate aggregated patterns from loaded docs
+    let mut aggregated_chat = if existing_chat.is_empty() {
+        AggregatedPatterns::default()
+    } else {
+        deserialize_patterns(&existing_chat)?
+    };
+    let mut aggregated_structured = if existing_struct.is_empty() {
+        AggregatedPatterns::default()
+    } else {
+        deserialize_patterns(&existing_struct)?
+    };
 
     // Merge new patterns
     for pattern in chat {
@@ -83,8 +95,6 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
     aggregated_structured.last_updated = now_epoch_millis();
 
     // Serialize and persist — pass existing doc bytes for CRDT merge
-    let existing_chat = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT).await?.unwrap_or_default();
-    let existing_struct = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED).await?.unwrap_or_default();
     let chat_bytes = serialize_patterns(&aggregated_chat, if existing_chat.is_empty() { None } else { Some(&existing_chat) })?;
     let struct_bytes = serialize_patterns(&aggregated_structured, if existing_struct.is_empty() { None } else { Some(&existing_struct) })?;
 
@@ -140,6 +150,7 @@ pub async fn reset_after_training() -> Result<()> {
 
 /// Merge a chat pattern into aggregated patterns.
 fn merge_chat_pattern(aggregated: &mut AggregatedPatterns, pattern: &ChatPattern) {
+    let mut existing_templates: HashSet<String> = aggregated.templates.iter().cloned().collect();
     for (word, count) in &pattern.word_freq {
         *aggregated.word_freq.entry(word.clone()).or_default() += count;
     }
@@ -150,7 +161,7 @@ fn merge_chat_pattern(aggregated: &mut AggregatedPatterns, pattern: &ChatPattern
         *aggregated.type_freq.entry(msg_type.clone()).or_default() += count;
     }
     for template in &pattern.templates {
-        if !aggregated.templates.contains(template) {
+        if existing_templates.insert(template.clone()) {
             aggregated.templates.push(template.clone());
         }
     }

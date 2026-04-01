@@ -14,6 +14,7 @@ use crate::{
     PENDING_USER, USER,
 };
 use dioxus::prelude::*;
+use dioxus::logger::tracing::warn;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum PinState {
@@ -97,18 +98,26 @@ pub fn PinGate() -> Element {
                 if PENDING_USER.read().is_none() {
                     return; // Already admitted by the other path
                 }
-                let _ = store::clear_pin_attempts(&name).await;
+                if let Err(e) = store::clear_pin_attempts(&name).await {
+                    warn!("Failed to clear PIN attempts after successful PIN verification: {e}");
+                }
                 PENDING_USER.with_mut(|p| *p = None);
                 USER.with_mut(|u| *u = Some(pending));
             } else {
                 attempts.with_mut(|a| *a += 1);
                 let count = attempts();
-                let _ = store::store_pin_attempts(&name, count).await;
+                if let Err(e) = store::store_pin_attempts(&name, count).await {
+                    warn!("Failed to persist PIN attempt count: {e}");
+                }
                 error.set(true);
 
             if count >= WIPE_THRESHOLD {
-                let _ = store::clear_pin_attempts(&name).await;
-                let _ = store::clear_last_active().await;
+                if let Err(e) = store::clear_pin_attempts(&name).await {
+                    warn!("Failed to clear PIN attempts during session wipe: {e}");
+                }
+                if let Err(e) = store::clear_last_active().await {
+                    warn!("Failed to clear last active user during session wipe: {e}");
+                }
                 // Wipe session — force full password re-entry
                 state.set(PinState::Wiped);
                 PENDING_USER.with_mut(|p| *p = None);
@@ -135,7 +144,9 @@ pub fn PinGate() -> Element {
             if PENDING_USER.read().is_none() {
                 return; // Already admitted by the other path
             }
-            let _ = store::clear_pin_attempts(user.username()).await;
+            if let Err(e) = store::clear_pin_attempts(user.username()).await {
+                warn!("Failed to clear PIN attempts after biometric auth: {e}");
+            }
             PENDING_USER.with_mut(|p| *p = None);
             USER.with_mut(|u| *u = Some(user));
         }

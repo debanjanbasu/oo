@@ -7,14 +7,14 @@
 
 use std::{
     str::{self, FromStr},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     sync::OnceLock,
 };
 
 use anyhow::{anyhow, Context};
 use dioxus::logger::tracing::{debug, warn};
 use tokio::sync::{Notify, OnceCell};
-use veilid_core::{BareSharedSecret, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS};
+use veilid_core::{bytes::Bytes, BareSharedSecret, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS};
 
 use crate::{
     helpers::{
@@ -52,6 +52,7 @@ impl Drop for ProcessingGuard {
 pub struct SyncQueue {
     recheck: AtomicBool,
     notify: OnceLock<Notify>,
+    next_wake_ms: AtomicU64,
 }
 
 impl SyncQueue {
@@ -59,11 +60,43 @@ impl SyncQueue {
         Self {
             recheck: AtomicBool::new(false),
             notify: OnceLock::new(),
+            next_wake_ms: AtomicU64::new(0),
         }
     }
 
     fn notify(&self) -> &Notify {
         self.notify.get_or_init(Notify::new)
+    }
+
+    fn schedule_wake_if_earlier(&self, scheduled_at: u64) {
+        let mut current = self.next_wake_ms.load(Ordering::SeqCst);
+        loop {
+            if current != 0 && current <= scheduled_at {
+                return;
+            }
+            match self.next_wake_ms.compare_exchange(
+                current,
+                scheduled_at,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => {
+                    let delay = scheduled_at.saturating_sub(now_epoch_millis());
+                    spawn(async move {
+                        sleep_ms(delay).await;
+                        if let Some(queue) = SYNC_QUEUE.get() {
+                            let loaded = queue.next_wake_ms.load(Ordering::SeqCst);
+                            if loaded != 0 && loaded <= now_epoch_millis() {
+                                queue.next_wake_ms.store(0, Ordering::SeqCst);
+                                queue.notify().notify_one();
+                            }
+                        }
+                    });
+                    return;
+                }
+                Err(observed) => current = observed,
+            }
+        }
     }
 
     pub async fn process_queue(&self) {
@@ -81,13 +114,7 @@ impl SyncQueue {
         if op.scheduled_at > now {
             // All remaining ops are also in the future (sorted by scheduled_at).
             // Schedule a wake for the earliest future op so it isn't forgotten.
-            let delay = op.scheduled_at.saturating_sub(now);
-            spawn(async move {
-                sleep_ms(delay).await;
-                if let Some(queue) = SYNC_QUEUE.get() {
-                    queue.notify().notify_one();
-                }
-            });
+            self.schedule_wake_if_earlier(op.scheduled_at);
             break;
         }
 
@@ -257,9 +284,23 @@ if let Some(session) = get_session_crypto(&op.username) {
             return Err(anyhow!("No keypair available for identity creation"));
         }
 
-        // Serialize user bytes BEFORE network calls — if this fails, no DHT record created
+        let key_from_payload = str::from_utf8(&op.payload)
+            .ok()
+            .and_then(|s| RecordKey::from_str(s).ok());
+
+        // Serialize user bytes BEFORE network calls — if this fails, no new DHT record created
         let app_state = AppState::default();
-        let dht_key = dht_sync::create_identity_record(&user, &app_state, &secret).await?;
+        let dht_key = if let Some(key) = key_from_payload {
+            key
+        } else {
+            let key = dht_sync::create_identity_record(&user, &app_state, &secret).await?;
+            let mut updated_op = op.clone();
+            updated_op.payload = Bytes::copy_from_slice(key.to_string().as_bytes());
+            if let Err(e) = pending_ops::update_op(updated_op).await {
+                warn!("Failed to persist create-identity provisional key payload: {e}");
+            }
+            key
+        };
 
         user.set_dht_key(&dht_key.to_string());
         let user_bytes = user.to_packed_capnp()?;

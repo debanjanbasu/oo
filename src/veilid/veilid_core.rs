@@ -17,8 +17,8 @@ use veilid_core::{
 use crate::{
     helpers::{network::NetworkStatus as AppNetworkStatus, spawn},
     veilid::{
+        change_dispatcher,
         config,
-        dht_watcher,
         sync_queue,
         task_orchestrator::{self, NetworkStatus as OrchestratorNetworkStatus},
     },
@@ -77,7 +77,7 @@ async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
             VeilidUpdate::Attachment(attachment) => handle_attachment(*attachment).await,
             VeilidUpdate::ValueChange(change) => {
                 trace!("DHT value changed: key={}, subkeys={:?}", change.key, change.subkeys);
-                spawn(dht_watcher::handle_dht_change(*change));
+                change_dispatcher::enqueue(*change);
             }
             _ => {}
         }
@@ -118,6 +118,7 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
             let (sender, receiver) = mpsc::channel(100);
             UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
             
+    change_dispatcher::init();
     spawn(process_updates(receiver));
 
     let api = api_startup(Arc::new(update_callback), create_config()).await?;

@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use dioxus::logger::tracing::debug;
+use dioxus::logger::tracing::{debug, warn};
 use tokio::sync::Notify;
 
 use super::compression::{self, CompressionDomain, VERSION_HEADER_BYTES};
@@ -42,7 +42,7 @@ static OLD_VERSION_COUNT: AtomicU64 = AtomicU64::new(0);
 pub static RECOMPRESS_NOTIFY: Notify = Notify::const_new();
 
 /// Batch queue for version tracking to reduce overhead.
-static VERSION_QUEUE: std::sync::Mutex<VecDeque<(u64, Vec<u8>)>> =
+static VERSION_QUEUE: std::sync::Mutex<VecDeque<u64>> =
     std::sync::Mutex::new(VecDeque::new());
 const VERSION_BATCH_SIZE: usize = 100;
 
@@ -75,7 +75,7 @@ pub fn extract_version(data: &[u8]) -> u64 {
 
 /// Queue version tracking for batch processing.
 /// This reduces overhead by batching version checks instead of doing them on every read.
-pub fn queue_version_track(version: u64, data: Vec<u8>) {
+pub fn queue_version_track(version: u64) {
     let mut queue = match VERSION_QUEUE.lock() {
         Ok(q) => q,
         Err(e) => {
@@ -83,13 +83,16 @@ pub fn queue_version_track(version: u64, data: Vec<u8>) {
             e.into_inner()
         }
     };
-    queue.push_back((version, data));
+    queue.push_back(version);
     // Process batch if it reaches threshold
     if queue.len() >= VERSION_BATCH_SIZE {
-        let batch: Vec<_> = queue.drain(..).collect();
+        let batch: Vec<u64> = queue.drain(..).collect();
         drop(queue); // Release lock before processing
-        for (_ver, compressed) in batch {
-            track_version(&compressed);
+        let current = compression::current_version();
+        for version in batch {
+            if version < current {
+                OLD_VERSION_COUNT.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -115,7 +118,9 @@ pub fn spawn_recompressor() {
                     }
                 }
                 () = sleep_ms(CHECK_INTERVAL_MS) => {
-                    let _ = run_recompression_cycle().await;
+                    if let Err(e) = run_recompression_cycle().await {
+                        warn!("Recompression cycle failed on fallback timer: {e}");
+                    }
                 }
             }
         }
@@ -169,9 +174,16 @@ async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
 
     if total_migrated > 0 {
         // Use fetch_update to clamp at zero instead of wrapping on underflow
-        let _ = OLD_VERSION_COUNT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-            Some(current.saturating_sub(total_migrated))
-        });
+        if let Err(current) = OLD_VERSION_COUNT.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |count| Some(count.saturating_sub(total_migrated)),
+        ) {
+            debug!(
+                "OLD_VERSION_COUNT fetch_update returned current value without update: {}",
+                current
+            );
+        }
         debug!(
             "Recompressed {total_migrated} items to dictionary v{current_version}"
         );

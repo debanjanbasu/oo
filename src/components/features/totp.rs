@@ -33,16 +33,13 @@ pub fn Totp() -> Element {
     let mut error_message = use_signal(|| None::<String>);
     let mut success_message = use_signal(|| None::<String>);
     let mut token_data: Signal<Vec<TotpTokenData>> = use_signal(Vec::new);
-    let tick = use_signal(|| 0u64);
+    let mut tick = use_signal(|| 0u64);
 
-    use_effect(move || {
-        let mut t = tick;
-        spawn(async move {
-            loop {
-                crate::helpers::async_utils::sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
-                t.set(t() + 1);
-            }
-        });
+    use_resource(move || async move {
+        loop {
+            sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
+            tick.set(tick().wrapping_add(1));
+        }
     });
 
     // Cache username once for the component

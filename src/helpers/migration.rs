@@ -6,7 +6,7 @@
 //! is required.
 //!
 //! Each schema embeds a `schemaVersion` field (default 1). On read, the version
-//! is checked; if stale, `load_local` triggers background cleanup. Breaking
+//! is checked; if stale, `load_local` may trigger background cleanup. Breaking
 //! migrations are registered here and applied during deserialization.
 
 use std::{collections::HashMap, sync::LazyLock};
@@ -156,8 +156,12 @@ impl Default for MigrationRegistry {
 
 /// Register breaking migrations.
 ///
-/// Non-breaking changes (add/remove fields with defaults) are handled by
-/// Cap'n Proto natively — no registration needed.
+/// Non-breaking changes (adding/removing fields while preserving ordinal
+/// ordering and type compatibility) are handled by Cap'n Proto natively.
+///
+/// NOTE: recapn requires contiguous ordinals in schema definitions (no holes).
+/// When removing a field in greenfield mode, re-pack ordinals and keep
+/// corresponding model pack/unpack code aligned in the same change.
 const fn register_migrations(_registry: &mut MigrationRegistry) {
     // No breaking migrations yet. Example of a future breaking migration:
     //

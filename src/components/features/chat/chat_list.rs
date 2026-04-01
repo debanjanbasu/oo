@@ -50,15 +50,15 @@ pub fn ChatList() -> Element {
 
     let filtered = use_memo(move || {
         let f = filter();
-        // Clone once, then filter by reference to avoid unnecessary cloning during iteration
-        let contacts_vec: Vec<_> = contacts.read().clone();
-        contacts_vec
-            .into_iter()
+        contacts
+            .read()
+            .iter()
             .filter(|c| match f {
                 ContactFilter::All => true,
                 ContactFilter::Active => !c.conversation_record_key.is_empty(),
                 ContactFilter::Pending => c.conversation_record_key.is_empty(),
             })
+            .cloned()
             .collect::<Vec<_>>()
     });
 

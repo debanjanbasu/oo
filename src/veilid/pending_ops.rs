@@ -14,7 +14,7 @@ use veilid_core::TableDB;
 
 use crate::{
     helpers::sync_status::refresh_sync_status,
-    models::pending_operation::{OpType, PendingOperation},
+    models::pending_operation::{seed_next_id, OpType, PendingOperation},
     veilid::{sync_queue, table_store},
 };
 
@@ -46,6 +46,8 @@ struct Indexes {
     /// Ready ops (`scheduled_at=0`) always sort before future-scheduled ones,
     /// preventing a failed op from blocking later ready ops.
     pending: BTreeSet<(u64, u64, u64)>,
+    /// O(1) lookup from op id -> pending index entry.
+    pending_by_id: HashMap<u64, (u64, u64, u64)>,
     dead_letter: BTreeSet<u64>,
     /// Maps (username, `OpType`) → id for dedup on enqueue.
     dedup: HashMap<(Arc<str>, OpType), u64>,
@@ -56,6 +58,7 @@ fn indexes() -> &'static RwLock<Indexes> {
     INSTANCE.get_or_init(|| {
         RwLock::new(Indexes {
             pending: BTreeSet::new(),
+            pending_by_id: HashMap::new(),
             dead_letter: BTreeSet::new(),
             dedup: HashMap::new(),
         })
@@ -66,20 +69,26 @@ fn indexes() -> &'static RwLock<Indexes> {
 pub async fn init_indexes() -> Result<()> {
     let table = open_table().await?;
     let mut pending = BTreeSet::new();
+    let mut pending_by_id = HashMap::new();
     let mut dead_letter = BTreeSet::new();
     let mut dedup = HashMap::new();
+    let mut max_id = 0u64;
 
     for k in table.get_keys(COL_PENDING).await? {
         if let Some(id) = key_to_id(&k)
             && let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?
             && let Ok(op) = PendingOperation::from_bytes(&bytes)
         {
-            pending.insert((op.scheduled_at, op.sequence_number, id));
+            max_id = max_id.max(id);
+            let entry = (op.scheduled_at, op.sequence_number, id);
+            pending.insert(entry);
+            pending_by_id.insert(id, entry);
             dedup.insert((op.username.clone(), op.op_type), id);
         }
     }
     for k in table.get_keys(COL_DEAD_LETTER).await? {
         if let Some(id) = key_to_id(&k) {
+            max_id = max_id.max(id);
             dead_letter.insert(id);
         }
     }
@@ -88,9 +97,11 @@ pub async fn init_indexes() -> Result<()> {
     {
         let mut idx = indexes().write().await;
         idx.pending = pending;
+        idx.pending_by_id = pending_by_id;
         idx.dead_letter = dead_letter;
         idx.dedup = dedup;
     }
+    seed_next_id(max_id.saturating_add(1));
     Ok(())
 }
 
@@ -147,11 +158,15 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     let old_id_to_delete = if should_squash {
         let mut idx = indexes().write().await;
         idx.dedup.remove(&dedup_key).and_then(|old_id| {
-            idx.pending.iter()
-                .find(|(_, _, id)| *id == old_id)
-                .copied()
-                .inspect(|entry| op.sequence_number = entry.1)
-                .map(|entry| { idx.pending.remove(&entry); old_id })
+            idx.pending_by_id
+                .remove(&old_id)
+                .inspect(|entry| {
+                    op.sequence_number = entry.1;
+                })
+                .map(|entry| {
+                    idx.pending.remove(&entry);
+                    old_id
+                })
         })
     } else {
         None
@@ -172,11 +187,15 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
         if should_squash {
             // Only insert if no one else has already inserted for this dedup key
             if !idx.dedup.contains_key(&dedup_key) {
-                idx.pending.insert((op.scheduled_at, op.sequence_number, op.id));
+                let entry = (op.scheduled_at, op.sequence_number, op.id);
+                idx.pending.insert(entry);
+                idx.pending_by_id.insert(op.id, entry);
                 idx.dedup.insert(dedup_key, op.id);
             }
         } else {
-            idx.pending.insert((op.scheduled_at, op.sequence_number, op.id));
+            let entry = (op.scheduled_at, op.sequence_number, op.id);
+            idx.pending.insert(entry);
+            idx.pending_by_id.insert(op.id, entry);
         }
     }
 
@@ -196,10 +215,14 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
     // Update the in-memory index: remove old entry, insert with new sort key.
     {
         let mut idx = indexes().write().await;
-        if let Some(ref old) = old_op {
+        if let Some(old_entry) = idx.pending_by_id.remove(&op.id) {
+            idx.pending.remove(&old_entry);
+        } else if let Some(ref old) = old_op {
             idx.pending.remove(&(old.scheduled_at, old.sequence_number, op.id));
         }
-        idx.pending.insert((op.scheduled_at, op.sequence_number, op.id));
+        let entry = (op.scheduled_at, op.sequence_number, op.id);
+        idx.pending.insert(entry);
+        idx.pending_by_id.insert(op.id, entry);
     }
 
     table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
@@ -216,6 +239,7 @@ pub async fn remove(id: u64) -> Result<()> {
 
     {
         let mut idx = indexes().write().await;
+        idx.pending_by_id.remove(&id);
         if let Some(ref op) = old_op {
             idx.pending.remove(&(op.scheduled_at, op.sequence_number, id));
             let dk = (op.username.clone(), op.op_type);
@@ -239,6 +263,7 @@ pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
     {
         let mut idx = indexes().write().await;
         idx.pending.remove(&(op.scheduled_at, op.sequence_number, op.id));
+        idx.pending_by_id.remove(&op.id);
         idx.dead_letter.insert(op.id);
         if idx.dedup.get(&(op.username.clone(), op.op_type)) == Some(&op.id) {
             let _ = idx.dedup.remove(&(op.username, op.op_type));
@@ -263,7 +288,9 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
 
         let mut idx = indexes().write().await;
         idx.dead_letter.remove(&id);
-        idx.pending.insert((op.scheduled_at, op.sequence_number, id));
+        let entry = (op.scheduled_at, op.sequence_number, id);
+        idx.pending.insert(entry);
+        idx.pending_by_id.insert(id, entry);
     }
 
     refresh_sync_status().await;

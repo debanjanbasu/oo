@@ -45,6 +45,7 @@ pub fn Pairing() -> Element {
     let mut share_pw_error = use_signal(|| false);
     let mut share_gen_error = use_signal(|| None::<String>);
     let mut remaining_secs = use_countdown(0);
+    let mut is_generating = use_signal(|| false);
 
     // Clear share data when countdown expires
     use_effect(move || {
@@ -76,7 +77,8 @@ pub fn Pairing() -> Element {
     // Auto-generate pairing code when share password is valid.
     use_effect(move || {
         let pw = share_password();
-        if USER.read().is_some() && pw.len() >= 8 && share_data.read().is_none() {
+        if USER.read().is_some() && pw.len() >= 8 && share_data.read().is_none() && !is_generating() {
+            is_generating.set(true);
             spawn(async move {
                 if let Err(e) = async {
                     let user_guard = USER.read();
@@ -113,6 +115,7 @@ pub fn Pairing() -> Element {
                 {
                     share_gen_error.set(Some(e.to_string()));
                 }
+                is_generating.set(false);
             });
         }
     });
@@ -141,6 +144,7 @@ pub fn Pairing() -> Element {
     });
 
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
+    let mut is_pairing = use_signal(|| false);
 
     // Auto-pair logic: triggers once everything is valid.
     use_effect(move || {
@@ -148,11 +152,16 @@ pub fn Pairing() -> Element {
             pair_error.set(None);
             return;
         }
+        if is_pairing() {
+            return;
+        }
+        is_pairing.set(true);
         let payload = payload_input();
         let pin = pin_input();
         let password = password_input();
         spawn(async move {
             if payload != *payload_input.peek() || pin != *pin_input.peek() || password != *password_input.peek() {
+                is_pairing.set(false);
                 return;
             }
             if let Err(e) = async {
@@ -168,6 +177,7 @@ pub fn Pairing() -> Element {
             {
                 pair_error.set(Some(e.to_string().into()));
             }
+            is_pairing.set(false);
         });
     });
 

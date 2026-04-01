@@ -192,14 +192,14 @@ pub fn NavLayout() -> Element {
     let nav = use_navigator();
 
     // One-time route restoration: navigate to the last active route from the
-    // previous session. Uses peek() to avoid subscribing to LAST_ACTIVE_ROUTE
-    // (prevents reactive re-runs on every route change).
+    // previous session after hydration has populated `LAST_ACTIVE_ROUTE`.
     let mut restored = use_signal(|| false);
     use_effect(move || {
         if restored() {
             return;
         }
-        let last = LAST_ACTIVE_ROUTE.peek().clone();
+        let _is_authenticated = USER.read().is_some();
+        let last = LAST_ACTIVE_ROUTE.read().clone();
         if last.is_empty() {
             return;
         }
@@ -207,26 +207,6 @@ pub fn NavLayout() -> Element {
         if last == "/" || current_path() == last {
             return;
         }
-        if let Some(route) = parse_route_from_path(&last) {
-            nav.replace(route);
-        }
-    });
-
-    // Second-chance: after hydration completes, LAST_ACTIVE_ROUTE will be set.
-    // Re-check once by subscribing to USER (already subscribed for hydration).
-    use_effect(move || {
-        if restored() {
-            return;
-        }
-        if USER.read().is_none() {
-            return;
-        }
-        let last = LAST_ACTIVE_ROUTE.peek().clone();
-        if last.is_empty() || last == "/" || current_path() == last {
-            restored.set(true);
-            return;
-        }
-        restored.set(true);
         if let Some(route) = parse_route_from_path(&last) {
             nav.replace(route);
         }

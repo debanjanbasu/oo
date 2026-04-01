@@ -151,9 +151,9 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                         }
                         button {
                             class: "btn btn-secondary btn-sm",
-                            disabled: contact_input.read().is_empty(),
+                            disabled: contact_input.read().trim().is_empty(),
                             onclick: move |_| {
-                                let input = contact_input();
+                                let input = contact_input.read().trim().to_string();
                                 spawn(async move {
                                     if let Err(e) = add_contact_from_input(&input).await {
                                         scan_error.set(Some(e.to_string()));

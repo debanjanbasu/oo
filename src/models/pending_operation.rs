@@ -19,12 +19,17 @@ use crate::{
 };
 
 /// Current schema version for the `PendingOperation` Cap'n Proto struct.
-/// Write-only: stamped on serialization but not checked on read (transient queue data).
+/// Stamped on serialization and validated on read.
 const PENDING_OP_SCHEMA_VERSION: u32 = 1;
 
 /// Monotonic counter to guarantee unique IDs even when multiple operations
 /// are created within the same millisecond.
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Ensures newly generated operation IDs start at or above `next_id`.
+pub fn seed_next_id(next_id: u64) {
+    ID_COUNTER.fetch_max(next_id, Ordering::Relaxed);
+}
 
 /// Type of sync operation to execute against the DHT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,7 +51,7 @@ pub enum OpType {
 
 use veilid_core::bytes::Bytes;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingOperation {
     pub id: u64,
     pub username: Arc<str>,
@@ -100,6 +105,10 @@ impl PendingOperation {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         unpack::<pending_operation_capnp::PendingOperation, _>(bytes, |root| {
+            let version = root.schema_version();
+            if version == 0 || version > PENDING_OP_SCHEMA_VERSION {
+                return Err(anyhow!("Unsupported pending op schema version: {version}"));
+            }
             let op_type = OpType::from(
                 root.op_type()
                     .map_err(|_| anyhow!("Invalid OpType value"))?,

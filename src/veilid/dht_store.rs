@@ -189,7 +189,7 @@ pub async fn load_opt(
     };
     let decrypted = decrypt(value.data(), secret).await?;
     let version = recompression_manager::extract_version(&decrypted);
-    recompression_manager::queue_version_track(version, decrypted.clone());
+    recompression_manager::queue_version_track(version);
     let decompressed = compression::decompress(decrypted, domain).await?;
     Ok(Some(decompressed.to_vec()))
 }

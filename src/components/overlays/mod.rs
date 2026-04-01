@@ -4,6 +4,7 @@ use dioxus::prelude::*;
 
 pub mod activity_bar;
 pub mod activity_modal;
+pub mod activity_timeline_row;
 pub mod error_toast;
 pub mod post_register;
 
