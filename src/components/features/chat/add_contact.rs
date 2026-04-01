@@ -5,11 +5,11 @@ use dioxus::prelude::*;
 use veilid_core::bytes::Bytes;
 
 use crate::{
-    components::shared::QrScannerOverlay,
+    components::shared::{QrAcquireButtons, QrShareCard},
     helpers::{
         chat::add_contact_from_input,
         qr::{render_png, render_svg},
-        qr_scanner, share, spawn, spawn_blocking,
+        spawn, spawn_blocking,
     },
     USER,
 };
@@ -19,8 +19,6 @@ use crate::{
 pub fn AddContact(on_close: EventHandler<()>) -> Element {
     let mut contact_input = use_signal(String::new);
     let mut scan_error = use_signal(|| None::<String>);
-    let mut show_scanner = use_signal(|| false);
-    let can_scan = qr_scanner::can_scan();
 
     // Generate shareable QR from current user identity
     let share_data = use_resource(move || async move {
@@ -63,39 +61,17 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                     // Share your QR
                     if let Some(Some((svg, png, link, username))) = share_data.read().clone() {
                         div { class: "mb-6",
-                            h3 { class: "text-sm font-semibold mb-2", "Your Contact QR" }
-                            p { class: "text-base-content/50 mb-3",
-                                "Share this QR code or link so others can add you as a contact."
-                            }
-                            div {
-                                class: "w-32 mx-auto cursor-pointer",
-                                "aria-label": "Download QR image",
-                                onclick: move |_| share::download_bytes(&png, "oo-contact.png", "image/png"),
-                                div {
-                                    class: "[&>svg]:w-full [&>svg]:h-auto",
-                                    dangerous_inner_html: "{svg}",
-                                }
-                            }
-                            p { class: "text-center font-bold mt-2", "@{username}" }
-                            div { class: "flex justify-center gap-2 mt-2",
-                                button {
-                                    class: "btn btn-ghost btn-sm",
-                                    onclick: move |_| {
-                                        let svg = svg.clone();
-                                        async move { share::share_image_svg(&svg, "oo-contact.svg").await; }
-                                    },
-                                    span { class: "icon-[heroicons--photo]" }
-                                    "Image"
-                                }
-                                button {
-                                    class: "btn btn-ghost btn-sm",
-                                    onclick: move |_| {
-                                        let link = link.clone();
-                                        async move { share::share_text(&link).await; }
-                                    },
-                                    span { class: "icon-[heroicons--link]" }
-                                    "Link"
-                                }
+                            QrShareCard {
+                                title: "Your Contact QR",
+                                description: "Share this QR code or link so others can add you as a contact.",
+                                svg,
+                                png,
+                                link,
+                                image_filename: "oo-contact.svg",
+                                download_filename: "oo-contact.png",
+                                details: rsx! {
+                                    p { class: "text-center font-bold mt-2", "@{username}" }
+                                },
                             }
                         }
                         div { class: "divider text-sm", "OR" }
@@ -115,24 +91,13 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                     contact_input.set(ev.value());
                                 },
                             }
-                            if can_scan || qr_scanner::can_decode_image_file() {
-                                button {
-                                    class: "btn btn-secondary btn-sm join-item",
-                                    onclick: move |_| {
-                                        show_scanner.set(true);
-                                    },
-                                    span { class: "icon-[line-md--person-add-twotone]" }
-                                }
-                            }
-                        }
-                        if *show_scanner.read() {
-                            QrScannerOverlay {
+                            QrAcquireButtons {
                                 on_result: move |result: String| {
-                                    show_scanner.set(false);
-                                    if !result.is_empty() {
-                                        contact_input.set(result);
-                                    }
-                                }
+                                    scan_error.set(None);
+                                    contact_input.set(result);
+                                },
+                                scan_aria_label: "Scan contact QR",
+                                upload_aria_label: "Upload contact QR",
                             }
                         }
                         if let Some(err) = scan_error() {
