@@ -26,7 +26,6 @@ use crate::helpers::async_utils::sleep_ms;
 #[component]
 pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
     const CANCEL_BUTTON_CLASS: &str = "btn btn-sm";
-    const CANCEL_BUTTON_FULL_CLASS: &str = "btn btn-sm w-full";
 
     // On native targets, delegate to the existing FFI scanner immediately.
     #[cfg(not(target_arch = "wasm32"))]

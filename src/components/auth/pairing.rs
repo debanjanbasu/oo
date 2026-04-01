@@ -88,33 +88,32 @@ pub fn Pairing() -> Element {
         }
         is_generating.set(true);
         last_share_attempt.set(Some(pw.clone()));
+        
         spawn(async move {
             sleep_ms(250).await;
             if share_password.peek().as_str() != pw || share_data.peek().is_some() {
                 is_generating.set(false);
                 return;
             }
-            if let Err(e) = async {
-                let user_guard = USER.read();
-                let current_user = user_guard.as_ref().context("Not logged in")?;
-                let dht_key_str = current_user.dht_key();
-                anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
-                let dht_key = RecordKey::from_str(dht_key_str)
-                    .map_err(|_| anyhow!("Invalid DHT key"))?;
-                let Some(ref keypair) = current_user.keypair else {
-                    return Err(anyhow!("Keypair not decrypted"));
-                };
-                let username = current_user.username().to_string();
-                let kp = keypair.clone();
-                drop(user_guard);
+            
+            let result = async {
+                let (dht_key, kp, username) = {
+                    let user_guard = USER.read();
+                    let current_user = user_guard.as_ref().context("Not logged in")?;
+                    let dht_key_str = current_user.dht_key();
+                    anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
+                    let dht_key = RecordKey::from_str(dht_key_str).map_err(|_| anyhow!("Invalid DHT key"))?;
+                    let kp = current_user.keypair.as_ref().context("Keypair not decrypted")?.clone();
+                    (dht_key, kp, current_user.username().to_string())
+                }; // Guard drops here safely
 
                 if !user::verify_password(&username, &pw).await? {
-                    share_pw_error.set(true);
-                    return Ok::<(), anyhow::Error>(());
+                    return Ok::<bool, anyhow::Error>(false);
                 }
-                share_pw_error.set(false);
+                
                 let (payload, pin) = generate_pairing_payload(&dht_key, &kp, &pw).await?;
                 let (svg, png) = (render_svg(&payload)?, render_png(&payload, 8)?);
+                
                 share_data.set(Some(ShareData {
                     svg,
                     pin,
@@ -123,11 +122,13 @@ pub fn Pairing() -> Element {
                 }));
                 remaining_secs.set(PAIRING_TTL_SECS);
                 generation.with_mut(|g| *g = g.wrapping_add(1));
-                Ok::<(), anyhow::Error>(())
-            }
-            .await
-            {
-                share_gen_error.set(Some(e.to_string()));
+                Ok::<bool, anyhow::Error>(true)
+            }.await;
+
+            match result {
+                Ok(false) => share_pw_error.set(true),
+                Ok(true) => share_pw_error.set(false),
+                Err(e) => share_gen_error.set(Some(e.to_string())),
             }
             is_generating.set(false);
         });
