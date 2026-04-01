@@ -356,14 +356,15 @@ pub fn start_background_processor() {
         return;
     }
     spawn(async move {
+        let queue = get_sync_queue().await;
         loop {
-            get_sync_queue().await.notify().notified().await;
+            queue.notify().notified().await;
             // Drain loop: keep processing while new work arrived during the last run.
             // The `recheck` flag is set by `notify_enqueue` when we're mid-drain.
             loop {
-                get_sync_queue().await.recheck.store(false, Ordering::SeqCst);
-                get_sync_queue().await.process_queue().await;
-                if !get_sync_queue().await.recheck.load(Ordering::SeqCst) {
+                queue.recheck.store(false, Ordering::SeqCst);
+                queue.process_queue().await;
+                if !queue.recheck.load(Ordering::SeqCst) {
                     break;
                 }
             }

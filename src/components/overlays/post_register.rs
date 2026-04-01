@@ -26,25 +26,32 @@ struct OnboardingDraft {
 pub fn PostRegister() -> Element {
     let is_bio_available = biometric::can_check();
 
-    let (username, has_existing_pin, initial_draft) = {
-        let user_guard = USER.read();
-        let Some(ref current) = *user_guard else {
-            return rsx! { "No session found" };
-        };
-        (
-            current.username().to_string(),
-            current.has_pin(),
-            OnboardingDraft {
-                dob: yyyymmdd_to_input(current.dob_yyyymmdd()),
-                dob_confirmed: current.dob_yyyymmdd() != 0,
-                pin: String::new(),
-                terms: current.terms_accepted(),
-                biometric_verified: current.biometrics_enabled(),
-            },
-        )
+    let user_info = use_memo(move || {
+        let guard = USER.read();
+        guard.as_ref().map(|u| {
+            (
+                u.username().to_string(),
+                u.has_pin(),
+                u.dob_yyyymmdd(),
+                u.terms_accepted(),
+                u.biometrics_enabled(),
+            )
+        })
+    });
+
+    let Some((username, has_existing_pin, dob_yyyymmdd_val, terms_accepted, biometrics_enabled)) =
+        user_info()
+    else {
+        return rsx! { "No session found" };
     };
 
-    let draft = use_signal(|| initial_draft);
+    let draft = use_signal(|| OnboardingDraft {
+        dob: yyyymmdd_to_input(dob_yyyymmdd_val),
+        dob_confirmed: dob_yyyymmdd_val != 0,
+        pin: String::new(),
+        terms: terms_accepted,
+        biometric_verified: biometrics_enabled,
+    });
 
     let is_pin_valid = use_memo(move || has_existing_pin || validate_pin(&draft.read().pin));
     let dob_error = use_memo(move || {
@@ -61,13 +68,11 @@ pub fn PostRegister() -> Element {
     let save_error = use_signal(|| None::<String>);
     let submitting = use_signal(|| false);
 
-    let (terms, dob, dob_confirmed, pin, biometric_verified, dob_yyyymmdd) = {
+    let (terms, dob_confirmed, biometric_verified, dob_yyyymmdd) = {
         let d = draft.read();
         (
             d.terms,
-            d.dob.clone(),
             d.dob_confirmed,
-            d.pin.clone(),
             d.biometric_verified,
             input_to_yyyymmdd(&d.dob),
         )
@@ -78,17 +83,23 @@ pub fn PostRegister() -> Element {
     let terms_open = !terms;
     let dob_open = terms && !dob_confirmed;
     let pin_open = terms && dob_confirmed && !is_pin_valid();
-    let bio_open = terms && dob_confirmed && is_pin_valid() && is_bio_available && !biometric_verified;
+    let bio_open =
+        terms && dob_confirmed && is_pin_valid() && is_bio_available && !biometric_verified;
 
     rsx! {
         CenteredPage {
             div { class: "w-full max-w-md text-xs",
-                Header { username: username.clone() }
+                div { class: "text-center",
+                    h1 { class: "text-base font-bold tracking-tight mb-4", "Finish Setup" }
+                    p { class: "text-base-content/60",
+                        "Welcome, "
+                        strong { class: "text-base-content font-bold", "{username}" }
+                    }
+                }
 
                 div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
                     TermsStep { terms, draft, open: terms_open }
                     DobStep {
-                        dob,
                         dob_confirmed,
                         dob_error: dob_error(),
                         dob_confirmation_disabled,
@@ -96,7 +107,6 @@ pub fn PostRegister() -> Element {
                         open: dob_open,
                     }
                     PinStep {
-                        pin,
                         is_pin_valid: is_pin_valid(),
                         is_bio_available,
                         draft,
@@ -114,7 +124,6 @@ pub fn PostRegister() -> Element {
                 CompleteSetupButton {
                     can_continue: can_continue(),
                     submitting,
-                    username,
                     draft,
                     save_error,
                 }
@@ -122,19 +131,6 @@ pub fn PostRegister() -> Element {
                 if let Some(ref err) = *save_error.read() {
                     p { class: "text-error text-center mt-2", "{err}" }
                 }
-            }
-        }
-    }
-}
-
-#[component]
-fn Header(username: String) -> Element {
-    rsx! {
-        div { class: "text-center",
-            h1 { class: "text-base font-bold tracking-tight mb-4", "Finish Setup" }
-            p { class: "text-base-content/60",
-                "Welcome, "
-                strong { class: "text-base-content font-bold", "{username}" }
             }
         }
     }
@@ -179,7 +175,6 @@ fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, open: bool) -> Element
 
 #[component]
 fn DobStep(
-    dob: String,
     dob_confirmed: bool,
     dob_error: Option<&'static str>,
     dob_confirmation_disabled: bool,
@@ -195,7 +190,7 @@ fn DobStep(
                 input {
                     r#type: "date",
                     required: true,
-                    value: dob,
+                    value: "{draft.read().dob}",
                     onchange: move |ev| {
                         let mut d = draft.write();
                         d.dob = ev.value();
@@ -230,7 +225,6 @@ fn DobStep(
 
 #[component]
 fn PinStep(
-    pin: String,
     is_pin_valid: bool,
     is_bio_available: bool,
     draft: Signal<OnboardingDraft>,
@@ -252,7 +246,7 @@ fn PinStep(
                         placeholder: "PIN",
                         required: true,
                         pattern: "[0-9]{{6,}}",
-                        value: pin,
+                        value: "{draft.read().pin}",
                         oninput: move |ev| {
                             draft.write().pin = ev.value();
                         },
@@ -265,11 +259,7 @@ fn PinStep(
 }
 
 #[component]
-fn BiometricsStep(
-    biometric_verified: bool,
-    draft: Signal<OnboardingDraft>,
-    open: bool,
-) -> Element {
+fn BiometricsStep(biometric_verified: bool, draft: Signal<OnboardingDraft>, open: bool) -> Element {
     rsx! {
         StepCollapse {
             title: "Biometric Identity",
@@ -303,7 +293,6 @@ fn BiometricsStep(
 fn CompleteSetupButton(
     can_continue: bool,
     submitting: Signal<bool>,
-    username: String,
     draft: Signal<OnboardingDraft>,
     mut save_error: Signal<Option<String>>,
 ) -> Element {
@@ -314,12 +303,13 @@ fn CompleteSetupButton(
             class: "btn btn-secondary btn-sm w-full mt-6",
             disabled: !can_continue || submitting(),
             onclick: move |_| {
-                let name = username.clone();
                 async move {
                     submitting.set(true);
-                    let (dob_val, pin_val, terms, bio) = {
+                    let (name, dob_val, pin_val, terms, bio) = {
                         let d = draft.read();
+                        let name = USER.read().as_ref().map(|u| u.username().to_owned()).unwrap_or_default();
                         (
+                            name,
                             input_to_yyyymmdd(&d.dob).unwrap_or_default(),
                             d.pin.clone(),
                             d.terms,
@@ -353,12 +343,7 @@ fn CompleteSetupButton(
 }
 
 #[component]
-fn StepCollapse(
-    title: &'static str,
-    open: bool,
-    completed: bool,
-    children: Element,
-) -> Element {
+fn StepCollapse(title: &'static str, open: bool, completed: bool, children: Element) -> Element {
     rsx! {
         details {
             class: "collapse collapse-arrow join-item border-b border-base-content/5",

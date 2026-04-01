@@ -71,9 +71,7 @@ pub fn Pairing() -> Element {
             return;
         }
         payload_input.set(
-            parse_pairing_url(&pending)
-                .map(String::from)
-                .unwrap_or(pending),
+            parse_pairing_url(&pending).unwrap_or(&pending).to_owned()
         );
     });
 
@@ -104,7 +102,7 @@ pub fn Pairing() -> Element {
                     anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
                     let dht_key = RecordKey::from_str(dht_key_str).map_err(|_| anyhow!("Invalid DHT key"))?;
                     let kp = current_user.keypair.as_ref().context("Keypair not decrypted")?.clone();
-                    (dht_key, kp, current_user.username().to_string())
+                    (dht_key, kp, current_user.username().to_owned())
                 }; // Guard drops here safely
 
                 if !user::verify_password(&username, &pw).await? {
@@ -184,10 +182,8 @@ pub fn Pairing() -> Element {
                 return;
             }
             if let Err(e) = async {
-                let data = parse_pairing_url(&payload)
-                    .map(String::from)
-                    .unwrap_or(payload);
-                let (dht_key, keypair) = decrypt_pairing_payload(&data, &pin, &password).await?;
+                let data = parse_pairing_url(&payload).unwrap_or(&payload);
+                let (dht_key, keypair) = decrypt_pairing_payload(data, &pin, &password).await?;
                 let user = user::new_device_login(dht_key, keypair, &password, true).await?;
                 admit_user(user).await;
                 Ok::<(), anyhow::Error>(())
@@ -284,11 +280,7 @@ pub fn Pairing() -> Element {
             scan_error.set(None);
             pair_error.set(None);
             last_pair_attempt.set(None);
-            payload_input.set(
-              parse_pairing_url(&result)
-                .map(String::from)
-                .unwrap_or(result),
-            );
+            payload_input.set(parse_pairing_url(&result).unwrap_or(&result).to_owned());
           },
           scan_aria_label: "Scan pairing QR code",
           upload_aria_label: "Upload pairing QR image",
