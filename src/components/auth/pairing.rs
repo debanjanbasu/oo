@@ -7,6 +7,7 @@ use crate::{
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::{
         auth::admit_user,
+        async_utils::sleep_ms,
         deep_link,
         hooks::use_countdown,
         pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS},
@@ -46,12 +47,14 @@ pub fn Pairing() -> Element {
     let mut share_gen_error = use_signal(|| None::<String>);
     let mut remaining_secs = use_countdown(0);
     let mut is_generating = use_signal(|| false);
+    let mut last_share_attempt = use_signal(|| None::<String>);
 
     // Clear share data when countdown expires
     use_effect(move || {
         if remaining_secs() == 0 {
             share_data.set(None);
             share_password.set(String::new());
+            last_share_attempt.set(None);
         }
     });
     let mut generation = use_signal(|| 0u32);
@@ -77,47 +80,57 @@ pub fn Pairing() -> Element {
     // Auto-generate pairing code when share password is valid.
     use_effect(move || {
         let pw = share_password();
-        if USER.read().is_some() && pw.len() >= 8 && share_data.read().is_none() && !is_generating() {
-            is_generating.set(true);
-            spawn(async move {
-                if let Err(e) = async {
-                    let user_guard = USER.read();
-                    let current_user = user_guard.as_ref().context("Not logged in")?;
-                    let dht_key_str = current_user.dht_key();
-                    anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
-                    let dht_key = RecordKey::from_str(dht_key_str)
-                        .map_err(|_| anyhow!("Invalid DHT key"))?;
-                    let Some(ref keypair) = current_user.keypair else {
-                        return Err(anyhow!("Keypair not decrypted"));
-                    };
-                    let username = current_user.username().to_string();
-                    let kp = keypair.clone();
-                    drop(user_guard);
-
-                    if !user::verify_password(&username, &pw).await? {
-                        share_pw_error.set(true);
-                        return Ok::<(), anyhow::Error>(());
-                    }
-                    share_pw_error.set(false);
-                    let (payload, pin) = generate_pairing_payload(&dht_key, &kp, &pw).await?;
-                    let (svg, png) = (render_svg(&payload)?, render_png(&payload, 8)?);
-                    share_data.set(Some(ShareData {
-                        svg,
-                        pin,
-                        link: format!("oo://pair?data={payload}"),
-                        png: png.into(),
-                    }));
-                    remaining_secs.set(PAIRING_TTL_SECS);
-                    generation.with_mut(|g| *g = g.wrapping_add(1));
-                    Ok::<(), anyhow::Error>(())
-                }
-                .await
-                {
-                    share_gen_error.set(Some(e.to_string()));
-                }
-                is_generating.set(false);
-            });
+        if USER.read().is_none() || pw.len() < 8 || share_data.read().is_some() || is_generating() {
+            return;
         }
+        if last_share_attempt.read().as_ref() == Some(&pw) {
+            return;
+        }
+        is_generating.set(true);
+        last_share_attempt.set(Some(pw.clone()));
+        spawn(async move {
+            sleep_ms(250).await;
+            if share_password.peek().as_str() != pw || share_data.peek().is_some() {
+                is_generating.set(false);
+                return;
+            }
+            if let Err(e) = async {
+                let user_guard = USER.read();
+                let current_user = user_guard.as_ref().context("Not logged in")?;
+                let dht_key_str = current_user.dht_key();
+                anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
+                let dht_key = RecordKey::from_str(dht_key_str)
+                    .map_err(|_| anyhow!("Invalid DHT key"))?;
+                let Some(ref keypair) = current_user.keypair else {
+                    return Err(anyhow!("Keypair not decrypted"));
+                };
+                let username = current_user.username().to_string();
+                let kp = keypair.clone();
+                drop(user_guard);
+
+                if !user::verify_password(&username, &pw).await? {
+                    share_pw_error.set(true);
+                    return Ok::<(), anyhow::Error>(());
+                }
+                share_pw_error.set(false);
+                let (payload, pin) = generate_pairing_payload(&dht_key, &kp, &pw).await?;
+                let (svg, png) = (render_svg(&payload)?, render_png(&payload, 8)?);
+                share_data.set(Some(ShareData {
+                    svg,
+                    pin,
+                    link: format!("oo://pair?data={payload}"),
+                    png: png.into(),
+                }));
+                remaining_secs.set(PAIRING_TTL_SECS);
+                generation.with_mut(|g| *g = g.wrapping_add(1));
+                Ok::<(), anyhow::Error>(())
+            }
+            .await
+            {
+                share_gen_error.set(Some(e.to_string()));
+            }
+            is_generating.set(false);
+        });
     });
 
     // Field-level validation for granular error display
@@ -145,21 +158,26 @@ pub fn Pairing() -> Element {
 
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
     let mut is_pairing = use_signal(|| false);
+    let mut last_pair_attempt = use_signal(|| None::<(String, String, String)>);
 
     // Auto-pair logic: triggers once everything is valid.
     use_effect(move || {
         if !pair_valid() {
             pair_error.set(None);
+            last_pair_attempt.set(None);
             return;
         }
-        if is_pairing() {
-            return;
-        }
-        is_pairing.set(true);
         let payload = payload_input();
         let pin = pin_input();
         let password = password_input();
+        let attempt = (payload.clone(), pin.clone(), password.clone());
+        if is_pairing() || last_pair_attempt.read().as_ref() == Some(&attempt) {
+            return;
+        }
+        is_pairing.set(true);
+        last_pair_attempt.set(Some(attempt));
         spawn(async move {
+            sleep_ms(250).await;
             if payload != *payload_input.peek() || pin != *pin_input.peek() || password != *password_input.peek() {
                 is_pairing.set(false);
                 return;
@@ -227,6 +245,8 @@ pub fn Pairing() -> Element {
                                 value: share_password,
                                 oninput: move |ev| {
                                     share_gen_error.set(None);
+                                    share_pw_error.set(false);
+                                    last_share_attempt.set(None);
                                     share_password.set(ev.value());
                                 },
                             }
@@ -254,6 +274,7 @@ pub fn Pairing() -> Element {
           oninput: move |ev| {
             scan_error.set(None);
             pair_error.set(None);
+            last_pair_attempt.set(None);
             payload_input.set(ev.value());
           },
         }
@@ -261,6 +282,7 @@ pub fn Pairing() -> Element {
           on_result: move |result: String| {
             scan_error.set(None);
             pair_error.set(None);
+            last_pair_attempt.set(None);
             payload_input.set(
               parse_pairing_url(&result)
                 .map(String::from)
@@ -295,6 +317,7 @@ pub fn Pairing() -> Element {
           oninput: move |ev| {
             pin_input.set(ev.value());
             pair_error.set(None);
+            last_pair_attempt.set(None);
           },
         }
         if !pin_valid() && !pin_input.read().is_empty() {
@@ -319,6 +342,7 @@ pub fn Pairing() -> Element {
           oninput: move |ev| {
             password_input.set(ev.value());
             pair_error.set(None);
+            last_pair_attempt.set(None);
           },
         }
         if !password_valid() && !password_input.read().is_empty() {

@@ -9,8 +9,7 @@ use std::sync::Arc;
 use crate::{
     helpers::{
         capnp::{pack, unpack},
-        migration::MIGRATION_REGISTRY,
-        spawn,
+        migration::{enqueue_stale_rewrite, migrate_and_unpack},
     },
     models::generated::user_capnp::User as UserCapnp,
     models::sync::SyncPointers,
@@ -183,23 +182,24 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
         return Ok(None);
     };
 
-    // Apply breaking migrations (if any registered) before deserialization.
-    let data_bytes = MIGRATION_REGISTRY.maybe_migrate(
+    let (user, version) = migrate_and_unpack(
         USER_TYPE_NAME,
         USER_SCHEMA_VERSION,
         bytes,
-        |b| Ok(User::from_packed_capnp(b)?.1),
+        User::from_packed_capnp,
     )?;
-
-    let (user, version) = User::from_packed_capnp(&data_bytes)?;
 
     // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
     if version < USER_SCHEMA_VERSION {
         let cleaned = user.to_packed_capnp()?;
-        let name = username.to_string();
-        spawn(async move {
-            let _ = store::store_user_bytes(&name, &cleaned).await;
-        });
+        enqueue_stale_rewrite(
+            store::USER_TABLE,
+            store::USER_TABLE_COLS,
+            0,
+            username.as_bytes().to_vec(),
+            cleaned,
+            USER_TYPE_NAME,
+        );
     }
 
     Ok(Some(user))

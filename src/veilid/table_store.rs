@@ -26,6 +26,8 @@ const DICTS_COLS: u32 = 1;
 /// eliminating the need to repeat these parameters on every operation.
 #[derive(Clone)]
 pub struct Table {
+    name: String,
+    columns: u32,
     db: Arc<TableDB>,
 }
 
@@ -33,7 +35,11 @@ impl Table {
     /// Open a table and cache the handle.
     pub async fn open(table_name: &str, column_count: u32) -> Result<Self> {
         let db = open_table(table_name, column_count).await?;
-        Ok(Self { db })
+        Ok(Self {
+            name: table_name.to_string(),
+            columns: column_count,
+            db,
+        })
     }
 
     /// Write a compressed value under `key` in the specified column.
@@ -58,6 +64,25 @@ impl Table {
             .await
             .context("failed to delete value")?;
         Ok(())
+    }
+
+    /// Open a table and return the raw `TableDB` handle (for recompression).
+    /// Callers handle compression/decompression themselves.
+    #[must_use]
+    pub fn raw(&self) -> Arc<TableDB> {
+        self.db.clone()
+    }
+
+    /// Table name this handle was opened with.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Column count this handle was opened with.
+    #[must_use]
+    pub const fn columns(&self) -> u32 {
+        self.columns
     }
 }
 
@@ -86,7 +111,7 @@ pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<Table
 /// Open a table and return the raw `TableDB` handle (for recompression).
 /// Callers handle compression/decompression themselves.
 pub async fn open_raw(table_name: &str, column_count: u32) -> Result<Arc<TableDB>> {
-    open_table(table_name, column_count).await
+    Ok(Table::open(table_name, column_count).await?.raw())
 }
 
 /// Deletes the value stored under `key` in the specified table and column.
@@ -96,10 +121,10 @@ pub async fn delete(
     column: u32,
     key: &[u8],
 ) -> Result<()> {
-    Table::open(table_name, column_count)
-        .await?
-        .delete(column, key)
-        .await
+    let table = Table::open(table_name, column_count).await?;
+    debug_assert_eq!(table.name(), table_name);
+    debug_assert_eq!(table.columns(), column_count);
+    table.delete(column, key).await
 }
 
 /// Writes `value` under `key`, zstd + dictionary compressed, in the specified table and column.
@@ -110,10 +135,10 @@ pub async fn store(
     key: &[u8],
     value: &[u8],
 ) -> Result<()> {
-    Table::open(table_name, column_count)
-        .await?
-        .store(column, key, value)
-        .await
+    let table = Table::open(table_name, column_count).await?;
+    debug_assert_eq!(table.name(), table_name);
+    debug_assert_eq!(table.columns(), column_count);
+    table.store(column, key, value).await
 }
 
 /// Loads a value by key, decompressing with structured dictionary. Returns `None` if the key does not exist.
@@ -123,10 +148,10 @@ pub async fn load_opt(
     column: u32,
     key: &[u8],
 ) -> Result<Option<Vec<u8>>> {
-    Table::open(table_name, column_count)
-        .await?
-        .load_opt(column, key)
-        .await
+    let table = Table::open(table_name, column_count).await?;
+    debug_assert_eq!(table.name(), table_name);
+    debug_assert_eq!(table.columns(), column_count);
+    table.load_opt(column, key).await
 }
 
 // ── Dictionary blob storage (plain zstd, no dictionary) ──────────────────────

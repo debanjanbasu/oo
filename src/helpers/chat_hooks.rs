@@ -1,5 +1,6 @@
 use std::{str::FromStr, sync::Arc};
 
+use anyhow::Result;
 use dioxus::{logger::tracing::warn, prelude::*};
 use veilid_core::RecordKey;
 
@@ -30,22 +31,15 @@ async fn fetch_and_merge(
     identity: Option<&(String, Option<veilid_core::KeyPair>, Arc<str>)>,
     mark_read: bool,
     read_info: Option<(u64, u64)>,
-) -> Vec<ChatMessage> {
-    let Ok(mut msg_list) = ChatMessageList::load_local(ck.as_bytes()).await else {
-        return Vec::new();
-    };
+) -> Result<Vec<ChatMessage>> {
+    let mut msg_list = ChatMessageList::load_local(ck.as_bytes()).await?;
 
     if let Some((username, Some(keypair), _)) = identity
         && let Ok(conv_dht_key) = RecordKey::from_str(ck)
         && let Some(secret) = user::dht_secret_for_username(username).await
     {
-        let remote_changed = if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_dht_key.clone(), &secret).await
-            && msg_list.merge(&remote_msgs)
-        {
-            true
-        } else {
-            false
-        };
+        let remote_msgs = ChatMessageList::load_from_dht(conv_dht_key.clone(), &secret).await?;
+        let remote_changed = msg_list.merge(&remote_msgs);
 
         let read_changed = if let Some((read_up_to, read_at)) = read_info
             && msg_list.apply_read_up_to(username, read_up_to, read_at)
@@ -74,7 +68,7 @@ async fn fetch_and_merge(
         }
     }
 
-    msg_list.messages
+    Ok(msg_list.messages)
 }
 
 pub fn use_chat_store(conversation_key: String) -> ChatStore {
@@ -91,7 +85,10 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
     use_resource(move || async move {
         let ck = key_memo();
         let identity = identity_memo();
-        messages.set(fetch_and_merge(&ck, identity.as_ref(), true, None).await);
+        match fetch_and_merge(&ck, identity.as_ref(), true, None).await {
+            Ok(msgs) => messages.set(msgs),
+            Err(e) => warn!("Failed to load/merge chat messages: {e}"),
+        }
     });
 
     // Reload messages when CONVERSATION_META changes (indicates DHT push)
@@ -102,7 +99,10 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
         let ck = key_memo();
         let identity = identity_memo();
         spawn(async move {
-            messages.set(fetch_and_merge(&ck, identity.as_ref(), false, Some((read_up_to, read_at))).await);
+            match fetch_and_merge(&ck, identity.as_ref(), false, Some((read_up_to, read_at))).await {
+                Ok(msgs) => messages.set(msgs),
+                Err(e) => warn!("Failed to apply conversation meta update: {e}"),
+            }
         });
     });
 

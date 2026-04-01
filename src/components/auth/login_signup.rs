@@ -38,6 +38,7 @@ pub fn LoginSignup() -> Element {
     let mut signup_error = use_signal(|| None::<String>);
     let mut auth_generation = use_signal(|| 0u64);
     let mut is_checking = use_signal(|| false);
+    let mut last_auth_attempt = use_signal(|| None::<(String, String, bool)>);
 
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
@@ -48,27 +49,32 @@ pub fn LoginSignup() -> Element {
     // valid), spawn a credential check. Stale results are discarded by comparing
     // current signal values against the captured snapshot.
     use_effect(move || {
-        auth_generation.set(auth_generation().wrapping_add(1));
-        let generation = auth_generation();
         if !is_valid() || submitting() {
             status.set(None);
             is_checking.set(false);
+            last_auth_attempt.set(None);
             return;
         }
         let u = username();
         let p = password();
-        let remember = *remember_me.peek();
+        let remember = remember_me();
+        let attempt = (u.clone(), p.clone(), remember);
+        if is_checking() || last_auth_attempt.read().as_ref() == Some(&attempt) {
+            return;
+        }
+        auth_generation.set(auth_generation().wrapping_add(1));
+        let generation = auth_generation();
+        last_auth_attempt.set(Some(attempt));
         status.set(None);
         spawn(async move {
             sleep_ms(250).await;
             if auth_generation() != generation {
                 return;
             }
-            is_checking.set(true);
-            if username.peek().as_str() != u || password.peek().as_str() != p {
-                is_checking.set(false);
+            if username.peek().as_str() != u || password.peek().as_str() != p || *remember_me.peek() != remember {
                 return;
             }
+            is_checking.set(true);
             match user::check_credentials(&u, &p, remember).await {
                 Ok((CredentialCheck::Success, Some(user))) => {
                     admit_user(user).await;

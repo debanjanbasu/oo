@@ -95,27 +95,24 @@ pub fn Totp() -> Element {
         let username = username();
         async move {
             let mut list = TotpTokenList::load_local(username.as_bytes()).await.unwrap_or_default();
-            let Some(token) = token_data.read().get(idx).cloned() else {
+            let Some((issuer, account_name)) = token_data
+                .read()
+                .get(idx)
+                .map(|token| (token.issuer.clone(), token.account_name.clone()))
+            else {
                 return;
             };
-            if list.remove_token(&token.issuer, &token.account_name) {
+            if list.remove_token(&issuer, &account_name) {
                 if let Err(e) = list.persist_and_sync(&username).await {
                     dioxus::logger::tracing::warn!("Failed to sync TOTP removal: {e}");
                 }
-                let issuer = token.issuer.clone();
-                let account = token.account_name.clone();
-                token_data.write().retain(|t| !(t.issuer == issuer && t.account_name == account));
+                token_data.write().retain(|token| !(token.issuer == issuer && token.account_name == account_name));
             }
         }
     };
 
     // Validation memo - only enable button when URI is valid
-    let uri_valid = use_memo(move || {
-        let uri = scanned_uri.read();
-        uri.is_empty() || validate_totp_uri(&uri)
-    });
-
-    let is_add_enabled = use_memo(move || {
+    let uri_is_valid = use_memo(move || {
         let uri = scanned_uri.read();
         !uri.is_empty() && validate_totp_uri(&uri)
     });
@@ -136,7 +133,7 @@ pub fn Totp() -> Element {
               }
 
         div {
-            class: if uri_valid() { "join w-full" } else { "join w-full validator-error" },
+            class: if scanned_uri.read().is_empty() || uri_is_valid() { "join w-full" } else { "join w-full validator-error" },
                 input {
                   r#type: "text",
                   class: "input input-sm validator join-item w-full",
@@ -156,7 +153,7 @@ pub fn Totp() -> Element {
                   upload_aria_label: "Upload TOTP QR image",
                 }
               }
-              if !uri_valid() && !scanned_uri.read().is_empty() {
+              if !scanned_uri.read().is_empty() && !uri_is_valid() {
                 p { class: "validator-hint text-error",
                   "Invalid TOTP URI format. Must be otpauth://totp/ with a secret parameter."
                 }
@@ -168,7 +165,7 @@ pub fn Totp() -> Element {
 
               button {
                 class: "btn btn-secondary btn-sm w-full",
-                disabled: !is_add_enabled(),
+                disabled: !uri_is_valid(),
                 onclick: move |_| {
                   let uri = scanned_uri();
                   spawn(async move {

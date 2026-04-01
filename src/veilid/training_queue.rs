@@ -67,8 +67,13 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
     }
 
     // Load existing docs once
-    let existing_chat = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT).await?.unwrap_or_default();
-    let existing_struct = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED).await?.unwrap_or_default();
+    let existing_chat = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT)
+        .await?
+        .unwrap_or_default();
+    let existing_struct =
+        table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED)
+            .await?
+            .unwrap_or_default();
 
     // Hydrate aggregated patterns from loaded docs
     let mut aggregated_chat = if existing_chat.is_empty() {
@@ -83,16 +88,18 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
     };
 
     // Merge new patterns
+    let mut existing_templates: HashSet<String> = aggregated_chat.templates.iter().cloned().collect();
     for pattern in chat {
-        merge_chat_pattern(&mut aggregated_chat, pattern);
+        merge_chat_pattern(&mut aggregated_chat, pattern, &mut existing_templates);
     }
     for pattern in structured {
         merge_structured_pattern(&mut aggregated_structured, pattern);
     }
 
     // Update timestamps
-    aggregated_chat.last_updated = now_epoch_millis();
-    aggregated_structured.last_updated = now_epoch_millis();
+    let now = now_epoch_millis();
+    aggregated_chat.last_updated = now;
+    aggregated_structured.last_updated = now;
 
     // Serialize and persist — pass existing doc bytes for CRDT merge
     let chat_bytes = serialize_patterns(&aggregated_chat, if existing_chat.is_empty() { None } else { Some(&existing_chat) })?;
@@ -149,8 +156,11 @@ pub async fn reset_after_training() -> Result<()> {
 // ── Merge helpers ────────────────────────────────────────────────────────────
 
 /// Merge a chat pattern into aggregated patterns.
-fn merge_chat_pattern(aggregated: &mut AggregatedPatterns, pattern: &ChatPattern) {
-    let mut existing_templates: HashSet<String> = aggregated.templates.iter().cloned().collect();
+fn merge_chat_pattern(
+    aggregated: &mut AggregatedPatterns,
+    pattern: &ChatPattern,
+    existing_templates: &mut HashSet<String>,
+) {
     for (word, count) in &pattern.word_freq {
         *aggregated.word_freq.entry(word.clone()).or_default() += count;
     }
@@ -232,7 +242,8 @@ pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<
 
 /// Load all patterns for training.
 pub async fn load_all_patterns() -> Result<(AggregatedPatterns, AggregatedPatterns)> {
-    let chat = load_aggregated(COL_CHAT_PATTERNS, KEY_CHAT).await?;
-    let structured = load_aggregated(COL_STRUCTURED_PATTERNS, KEY_STRUCTURED).await?;
+    let chat_task = load_aggregated(COL_CHAT_PATTERNS, KEY_CHAT);
+    let structured_task = load_aggregated(COL_STRUCTURED_PATTERNS, KEY_STRUCTURED);
+    let (chat, structured) = tokio::try_join!(chat_task, structured_task)?;
     Ok((chat, structured))
 }

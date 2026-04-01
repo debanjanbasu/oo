@@ -44,13 +44,16 @@ pub async fn refresh_sync_status() {
     };
 }
 
-pub fn set_sync_in_progress(in_progress: bool) {
+pub fn mark_sync_processing_started() {
     let current = *SYNC_STATUS.read();
-    let pending = if in_progress {
-        current.pending_count().max(1)
-    } else {
-        current.pending_count()
-    };
+    let pending = current.pending_count().max(1);
+    let dead = current.dead_letter_count();
+    *SYNC_STATUS.write() = SyncPhase::Processing { pending, dead_letter: dead };
+}
+
+pub fn mark_sync_processing_finished() {
+    let current = *SYNC_STATUS.read();
+    let pending = current.pending_count();
     let dead = current.dead_letter_count();
     *SYNC_STATUS.write() = if pending > 0 {
         SyncPhase::Processing { pending, dead_letter: dead }

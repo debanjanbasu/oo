@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::{anyhow, Context};
+use dioxus::prelude::ReadableExt;
 use dioxus::logger::tracing::{debug, warn};
 use tokio::sync::{Notify, OnceCell};
 use veilid_core::{bytes::Bytes, BareSharedSecret, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS};
@@ -23,7 +24,7 @@ use crate::{
         encryption::crypto_system,
         spawn,
         sync::store_trait::DhtSyncableChild,
-        sync_status::{refresh_sync_status, set_sync_in_progress},
+        sync_status::{mark_sync_processing_finished, mark_sync_processing_started, refresh_sync_status},
     },
     models::{
         app_state::AppState,
@@ -34,6 +35,7 @@ use crate::{
         user::{self, get_session_crypto},
     },
     veilid::{dht_context::DhtContext, dht_sync, dict_sync, pending_ops, sync_manager},
+    NETWORK_STATUS,
 };
 
 /// Guard that resets `IS_PROCESSING` flag on drop (panic-safe).
@@ -42,7 +44,7 @@ struct ProcessingGuard;
 impl Drop for ProcessingGuard {
     fn drop(&mut self) {
         IS_PROCESSING.store(false, Ordering::SeqCst);
-        set_sync_in_progress(false);
+        mark_sync_processing_finished();
         spawn(async {
             refresh_sync_status().await;
         });
@@ -86,8 +88,12 @@ impl SyncQueue {
                         sleep_ms(delay).await;
                         if let Some(queue) = SYNC_QUEUE.get() {
                             let loaded = queue.next_wake_ms.load(Ordering::SeqCst);
-                            if loaded != 0 && loaded <= now_epoch_millis() {
-                                queue.next_wake_ms.store(0, Ordering::SeqCst);
+                            if loaded == scheduled_at
+                                && queue
+                                    .next_wake_ms
+                                    .compare_exchange(loaded, 0, Ordering::SeqCst, Ordering::SeqCst)
+                                    .is_ok()
+                            {
                                 queue.notify().notify_one();
                             }
                         }
@@ -100,12 +106,21 @@ impl SyncQueue {
     }
 
     pub async fn process_queue(&self) {
+        let (is_attached, public_internet_ready) = {
+            let status = NETWORK_STATUS.read();
+            (status.is_attached, status.public_internet_ready)
+        };
+        if !should_process_queue(is_attached, public_internet_ready) {
+            refresh_sync_status().await;
+            return;
+        }
+
         if IS_PROCESSING.swap(true, Ordering::SeqCst) {
             return;
         }
 
         let _guard = ProcessingGuard;
-        set_sync_in_progress(true);
+        mark_sync_processing_started();
         refresh_sync_status().await;
 
         let ops = pending_ops::list_pending().await.unwrap_or_default();
@@ -144,13 +159,13 @@ impl SyncQueue {
                 continue;
             }
 
-        if let Err(e) = pending_ops::remove(op.id).await {
-            warn!("Failed to remove completed op: {e}");
+            if let Err(e) = pending_ops::remove(op.id).await {
+                warn!("Failed to remove completed op: {e}");
+            }
+            debug!("Sync operation completed: {:?} for {}", op.op_type, op.username);
         }
-        debug!("Sync operation completed: {:?} for {}", op.op_type, op.username);
+        // Guard drops here, auto-resets is_processing
     }
-    // Guard drops here, auto-resets is_processing
-}
 
     pub fn notify_enqueue(&self) {
         self.recheck.store(true, Ordering::SeqCst);
@@ -275,11 +290,11 @@ async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
             return Err(anyhow!("No DHT secret available"));
         };
 
-// Keypair isn't persisted — get it from session crypto (set during signup)
-let mut user = user;
-if let Some(session) = get_session_crypto(&op.username) {
-    user.keypair = Some(session.keypair);
-}
+        // Keypair isn't persisted — get it from session crypto (set during signup)
+        let mut user = user;
+        if let Some(session) = get_session_crypto(&op.username) {
+            user.keypair = Some(session.keypair);
+        }
         if user.keypair.is_none() {
             return Err(anyhow!("No keypair available for identity creation"));
         }
@@ -290,9 +305,11 @@ if let Some(session) = get_session_crypto(&op.username) {
 
         // Serialize user bytes BEFORE network calls — if this fails, no new DHT record created
         let app_state = AppState::default();
+        let mut created_new_identity = false;
         let dht_key = if let Some(key) = key_from_payload {
             key
         } else {
+            created_new_identity = true;
             let key = dht_sync::create_identity_record(&user, &app_state, &secret).await?;
             let mut updated_op = op.clone();
             updated_op.payload = Bytes::copy_from_slice(key.to_string().as_bytes());
@@ -316,7 +333,15 @@ if let Some(session) = get_session_crypto(&op.username) {
         }
 
         // Create directory entry so other users can find this identity
-        dht_sync::create_directory_entry(&op.username, &dht_key).await?;
+        if let Err(e) = dht_sync::create_directory_entry(&op.username, &dht_key).await {
+            if created_new_identity {
+                return Err(e);
+            }
+            warn!(
+                "Directory entry creation failed for existing identity key {}: {e}",
+                dht_key
+            );
+        }
 
         // Enqueue profile and security sync now that identity exists
         enqueue_profile_and_security(&op.username).await?;
@@ -375,4 +400,8 @@ pub fn notify_sync() {
     if let Some(queue) = SYNC_QUEUE.get() {
         queue.notify_enqueue();
     }
+}
+
+const fn should_process_queue(is_attached: bool, public_internet_ready: bool) -> bool {
+    is_attached && public_internet_ready
 }

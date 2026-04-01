@@ -106,7 +106,7 @@ impl PendingOperation {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         unpack::<pending_operation_capnp::PendingOperation, _>(bytes, |root| {
             let version = root.schema_version();
-            if version == 0 || version > PENDING_OP_SCHEMA_VERSION {
+            if version > PENDING_OP_SCHEMA_VERSION {
                 return Err(anyhow!("Unsupported pending op schema version: {version}"));
             }
             let op_type = OpType::from(

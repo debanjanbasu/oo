@@ -9,9 +9,16 @@
 //! is checked; if stale, `load_local` may trigger background cleanup. Breaking
 //! migrations are registered here and applied during deserialization.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, OnceLock},
+};
 
 use anyhow::Result;
+use dioxus::logger::tracing::warn;
+use tokio::sync::mpsc;
+
+use crate::{helpers::spawn, veilid::table_store};
 
 /// Migration function type: transforms old Cap'n Proto bytes to new bytes.
 pub type MigrationFn = fn(&[u8]) -> Result<Vec<u8>>;
@@ -25,6 +32,73 @@ pub static MIGRATION_REGISTRY: LazyLock<MigrationRegistry> = LazyLock::new(|| {
     register_migrations(&mut registry);
     registry
 });
+
+struct RewriteJob {
+    table: &'static str,
+    cols: u32,
+    col: u32,
+    key: Vec<u8>,
+    bytes: Vec<u8>,
+    type_name: &'static str,
+}
+
+static REWRITE_QUEUE: OnceLock<mpsc::UnboundedSender<RewriteJob>> = OnceLock::new();
+
+fn rewrite_queue() -> &'static mpsc::UnboundedSender<RewriteJob> {
+    REWRITE_QUEUE.get_or_init(|| {
+        let (tx, mut rx) = mpsc::unbounded_channel::<RewriteJob>();
+        spawn(async move {
+            while let Some(job) = rx.recv().await {
+                if let Err(e) =
+                    table_store::store(job.table, job.cols, job.col, &job.key, &job.bytes).await
+                {
+                    warn!(
+                        "Queued stale rewrite failed for {} ({}:{}): {e}",
+                        job.type_name,
+                        job.table,
+                        job.col
+                    );
+                }
+            }
+        });
+        tx
+    })
+}
+
+pub fn enqueue_stale_rewrite(
+    table: &'static str,
+    cols: u32,
+    col: u32,
+    key: Vec<u8>,
+    bytes: Vec<u8>,
+    type_name: &'static str,
+) {
+    if let Err(e) = rewrite_queue().send(RewriteJob {
+        table,
+        cols,
+        col,
+        key,
+        bytes,
+        type_name,
+    }) {
+        warn!("Failed to enqueue stale rewrite for {type_name}: {e}");
+    }
+}
+
+pub fn migrate_and_unpack<T>(
+    type_name: &'static str,
+    current_version: u32,
+    bytes: Vec<u8>,
+    unpack: impl Fn(&[u8]) -> Result<(T, u32)>,
+) -> Result<(T, u32)> {
+    let data_bytes = MIGRATION_REGISTRY.maybe_migrate(
+        type_name,
+        current_version,
+        bytes,
+        |b| Ok(unpack(b)?.1),
+    )?;
+    unpack(&data_bytes)
+}
 
 /// Central registry for breaking schema migrations.
 ///
@@ -169,7 +243,7 @@ const fn register_migrations(_registry: &mut MigrationRegistry) {
     //     let old = unpack::<v2_schema::ChatMessageList, _>(data, |root| { ... })?;
     //     pack::<v3_schema::ChatMessageList>(|mut root| {
     //         root.schema_version().set(3);
-    //         // transform old → new (dropping deprecated fields, changing types)
+    //         // transform old -> new (dropping deprecated fields, changing types)
     //     })
     // });
 }

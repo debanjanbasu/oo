@@ -14,8 +14,7 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 use crate::{
     helpers::{
         automerge::{from_automerge, reconcile_to_automerge},
-        migration::MIGRATION_REGISTRY,
-        spawn,
+        migration::{enqueue_stale_rewrite, migrate_and_unpack},
     },
     models::{
         pending_operation::{OpType, PendingOperation},
@@ -67,25 +66,24 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
             return Ok(Self::default());
         };
 
-        // Apply breaking migrations (if any registered) before deserialization.
-        let data_bytes = MIGRATION_REGISTRY.maybe_migrate(
+        let (data, version) = migrate_and_unpack(
             Self::TYPE_NAME,
             Self::SCHEMA_VERSION,
             bytes,
-            |b| Ok(Self::unpack_capnp(b)?.1),
+            Self::unpack_capnp,
         )?;
-
-        let (data, version) = Self::unpack_capnp(&data_bytes)?;
 
         // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
         if version < Self::SCHEMA_VERSION {
             let cleaned = data.pack_capnp()?;
-            let key = key.to_vec();
-            spawn(async move {
-                if let Ok(table) = Self::table().await {
-                    let _ = table.store(Self::COL, &key, &cleaned).await;
-                }
-            });
+            enqueue_stale_rewrite(
+                Self::TABLE,
+                Self::TABLE_COLS,
+                Self::COL,
+                key.to_vec(),
+                cleaned,
+                Self::TYPE_NAME,
+            );
         }
 
         Ok(data)
@@ -298,17 +296,10 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         let domain = Self::DOMAIN;
         let secret = secret.clone();
         sync_manager::with_record(record_key, keypair, |k| async move {
-            let existing = match crate::veilid::dht_store::load_opt(
+            let existing = crate::veilid::dht_store::load_opt(
                 &k, subkey, &secret, true, domain,
             )
-            .await
-            {
-                Ok(data) => data,
-                Err(e) => {
-                    debug!("DHT read during write_to failed, proceeding without merge: {e}");
-                    None
-                }
-            };
+            .await?;
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
             crate::veilid::dht_store::store(&k, subkey, &bytes, &secret, domain).await
         })

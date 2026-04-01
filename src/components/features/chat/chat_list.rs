@@ -20,6 +20,14 @@ enum ContactFilter {
     Pending,
 }
 
+const fn matches_filter(contact: &ChatContact, filter: ContactFilter) -> bool {
+    match filter {
+        ContactFilter::All => true,
+        ContactFilter::Active => !contact.conversation_record_key.is_empty(),
+        ContactFilter::Pending => contact.conversation_record_key.is_empty(),
+    }
+}
+
 /// Main chat page showing contacts list.
 #[component]
 pub fn ChatList() -> Element {
@@ -48,18 +56,12 @@ pub fn ChatList() -> Element {
         }
     });
 
-    let filtered = use_memo(move || {
-        let f = filter();
+    let has_filtered_contacts = use_memo(move || {
+        let active_filter = filter();
         contacts
             .read()
             .iter()
-            .filter(|c| match f {
-                ContactFilter::All => true,
-                ContactFilter::Active => !c.conversation_record_key.is_empty(),
-                ContactFilter::Pending => c.conversation_record_key.is_empty(),
-            })
-            .cloned()
-            .collect::<Vec<_>>()
+            .any(|contact| matches_filter(contact, active_filter))
     });
 
     rsx! {
@@ -115,14 +117,18 @@ class: "btn btn-secondary btn-sm",
                     }
                 }
 
-                if filtered.read().is_empty() {
+                if !has_filtered_contacts() {
                     div { class: "text-center py-8 text-base-content/50",
                         p { "No contacts yet." }
                         p { class: "text-sm mt-2", "Share your QR code to connect with someone." }
                     }
                 } else {
                     div { class: "space-y-1",
-                        for contact in filtered.read().iter() {
+                        for contact in contacts
+                            .read()
+                            .iter()
+                            .filter(|contact| matches_filter(contact, filter()))
+                        {
                             {
                                 let conv_key = &contact.conversation_record_key;
                                 rsx! {

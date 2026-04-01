@@ -9,7 +9,7 @@ use crate::{
         nav_item::NavItemData,
         Route,
     },
-    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, USER,
+    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
 };
 
 use dioxus::prelude::*;
@@ -198,7 +198,6 @@ pub fn NavLayout() -> Element {
         if restored() {
             return;
         }
-        let _is_authenticated = USER.read().is_some();
         let last = LAST_ACTIVE_ROUTE.read().clone();
         if last.is_empty() {
             return;

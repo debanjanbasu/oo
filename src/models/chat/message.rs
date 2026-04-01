@@ -4,7 +4,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, DhtSyncable, MergeableByKey},
+        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
     veilid::compression::CompressionDomain,
@@ -167,36 +167,33 @@ impl ChatMessageList {
     }
 }
 
-impl MergeableByKey for ChatMessageList {
-    type Item = ChatMessage;
-    type Key = String;
+fn message_merge_version(msg: &ChatMessage) -> u64 {
+    let rank = match msg.delivery {
+        DeliveryState::Pending => 0,
+        DeliveryState::Delivered => 1,
+        DeliveryState::Read { .. } => 2,
+    };
+    msg.delivery
+        .read_at()
+        .unwrap_or(msg.timestamp)
+        .max(msg.timestamp)
+        .saturating_mul(4)
+        .saturating_add(rank)
+}
 
-    fn items(&self) -> &[Self::Item] {
-        &self.messages
-    }
-
-    fn items_mut(&mut self) -> &mut Vec<Self::Item> {
-        &mut self.messages
-    }
-
-    fn item_key(item: &Self::Item) -> Self::Key {
-        item.id.clone()
-    }
-
-    fn item_timestamp(item: &Self::Item) -> u64 {
-        item.timestamp
-    }
-
-    fn sort_items(items: &mut [Self::Item]) {
-        items.sort_by_key(|m| m.timestamp);
-    }
-
-    fn last_updated(&self) -> u64 {
-        self.last_updated
-    }
-
-    fn set_last_updated(&mut self, ts: u64) {
-        self.last_updated = ts;
+impl Mergeable for ChatMessageList {
+    fn merge(&mut self, remote: &Self) -> bool {
+        let changed = merge_by_key(
+            &mut self.messages,
+            &remote.messages,
+            |m| m.id.clone(),
+            message_merge_version,
+            |messages| messages.sort_by_key(|m| m.timestamp),
+        );
+        if changed {
+            self.last_updated = self.last_updated.max(remote.last_updated);
+        }
+        changed
     }
 }
 

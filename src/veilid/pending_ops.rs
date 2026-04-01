@@ -51,6 +51,8 @@ struct Indexes {
     dead_letter: BTreeSet<u64>,
     /// Maps (username, `OpType`) → id for dedup on enqueue.
     dedup: HashMap<(Arc<str>, OpType), u64>,
+    /// Reverse index for O(1) dedup cleanup on remove/retry/dead-letter transitions.
+    dedup_by_id: HashMap<u64, (Arc<str>, OpType)>,
 }
 
 fn indexes() -> &'static RwLock<Indexes> {
@@ -61,6 +63,7 @@ fn indexes() -> &'static RwLock<Indexes> {
             pending_by_id: HashMap::new(),
             dead_letter: BTreeSet::new(),
             dedup: HashMap::new(),
+            dedup_by_id: HashMap::new(),
         })
     })
 }
@@ -72,6 +75,7 @@ pub async fn init_indexes() -> Result<()> {
     let mut pending_by_id = HashMap::new();
     let mut dead_letter = BTreeSet::new();
     let mut dedup = HashMap::new();
+    let mut dedup_by_id = HashMap::new();
     let mut max_id = 0u64;
 
     for k in table.get_keys(COL_PENDING).await? {
@@ -84,6 +88,7 @@ pub async fn init_indexes() -> Result<()> {
             pending.insert(entry);
             pending_by_id.insert(id, entry);
             dedup.insert((op.username.clone(), op.op_type), id);
+            dedup_by_id.insert(id, (op.username, op.op_type));
         }
     }
     for k in table.get_keys(COL_DEAD_LETTER).await? {
@@ -100,6 +105,7 @@ pub async fn init_indexes() -> Result<()> {
         idx.pending_by_id = pending_by_id;
         idx.dead_letter = dead_letter;
         idx.dedup = dedup;
+        idx.dedup_by_id = dedup_by_id;
     }
     seed_next_id(max_id.saturating_add(1));
     Ok(())
@@ -158,6 +164,7 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     let old_id_to_delete = if should_squash {
         let mut idx = indexes().write().await;
         idx.dedup.remove(&dedup_key).and_then(|old_id| {
+            idx.dedup_by_id.remove(&old_id);
             idx.pending_by_id
                 .remove(&old_id)
                 .inspect(|entry| {
@@ -191,6 +198,7 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
                 idx.pending.insert(entry);
                 idx.pending_by_id.insert(op.id, entry);
                 idx.dedup.insert(dedup_key, op.id);
+                idx.dedup_by_id.insert(op.id, (op.username, op.op_type));
             }
         } else {
             let entry = (op.scheduled_at, op.sequence_number, op.id);
@@ -242,10 +250,11 @@ pub async fn remove(id: u64) -> Result<()> {
         idx.pending_by_id.remove(&id);
         if let Some(ref op) = old_op {
             idx.pending.remove(&(op.scheduled_at, op.sequence_number, id));
-            let dk = (op.username.clone(), op.op_type);
-            if idx.dedup.get(&dk) == Some(&id) {
-                idx.dedup.remove(&dk);
-            }
+        }
+        if let Some(dk) = idx.dedup_by_id.remove(&id)
+            && idx.dedup.get(&dk) == Some(&id)
+        {
+            idx.dedup.remove(&dk);
         }
     }
 
@@ -265,8 +274,10 @@ pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
         idx.pending.remove(&(op.scheduled_at, op.sequence_number, op.id));
         idx.pending_by_id.remove(&op.id);
         idx.dead_letter.insert(op.id);
-        if idx.dedup.get(&(op.username.clone(), op.op_type)) == Some(&op.id) {
-            let _ = idx.dedup.remove(&(op.username, op.op_type));
+        if let Some(dk) = idx.dedup_by_id.remove(&op.id)
+            && idx.dedup.get(&dk) == Some(&op.id)
+        {
+            idx.dedup.remove(&dk);
         }
     }
 
@@ -291,6 +302,11 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
         let entry = (op.scheduled_at, op.sequence_number, id);
         idx.pending.insert(entry);
         idx.pending_by_id.insert(id, entry);
+        if op.op_type != OpType::Chat {
+            let dk = (op.username.clone(), op.op_type);
+            idx.dedup.insert(dk.clone(), id);
+            idx.dedup_by_id.insert(id, dk);
+        }
     }
 
     refresh_sync_status().await;

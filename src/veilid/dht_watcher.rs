@@ -104,10 +104,21 @@ async fn pull_child_if_resolved<T: DhtSyncableChild + Mergeable>(
     secret: &SharedSecret,
     keypair: &KeyPair,
 ) -> bool {
-    let Some(child_key) = dht_sync::resolve_child_key_for::<T>(
-        user_key.clone(), secret, keypair,
-    ).await.ok() else {
-        return false;
+    let child_key = match dht_sync::resolve_child_key_for::<T>(
+        user_key.clone(),
+        secret,
+        keypair,
+    )
+    .await
+    {
+        Ok(key) => key,
+        Err(e) => {
+            warn!(
+                "Failed to resolve child key for {}: {e}",
+                std::any::type_name::<T>()
+            );
+            return false;
+        }
     };
     pull_child::<T>(username, child_key, secret).await
 }

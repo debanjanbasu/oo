@@ -2,7 +2,11 @@
 //! Veilid's table store via Cap'n Proto.
 
 use crate::{
-    helpers::{capnp::{pack, unpack}, migration::MIGRATION_REGISTRY, spawn},
+    helpers::{
+        capnp::{pack, unpack},
+        migration::{enqueue_stale_rewrite, migrate_and_unpack},
+        spawn,
+    },
     models::generated::app_state_capnp,
     router::nav_item::NavItemData,
     veilid::table_store,
@@ -80,16 +84,9 @@ impl AppState {
             });
         };
 
-        // Apply breaking migrations (if any registered) before deserialization.
-        let data_bytes = MIGRATION_REGISTRY.maybe_migrate(
-            APP_STATE_TYPE_NAME,
-            APP_STATE_SCHEMA_VERSION,
-            bytes,
-            |b| unpack::<app_state_capnp::AppState, _>(b, |root| Ok(root.schema_version())),
-        )?;
-
-        let (stored_labels, last_active_route, version) =
-            unpack::<app_state_capnp::AppState, _>(&data_bytes, |root| {
+        let ((stored_labels, last_active_route), version) =
+            migrate_and_unpack(APP_STATE_TYPE_NAME, APP_STATE_SCHEMA_VERSION, bytes, |b| {
+                unpack::<app_state_capnp::AppState, _>(b, |root| {
                 let labels = root.nav_bar_labels().get();
                 let labels: Vec<String> = (0..labels.len())
                     .filter_map(|i| labels.at(i).get().as_str().ok().map(str::to_string))
@@ -100,7 +97,8 @@ impl AppState {
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
-                Ok((labels, last_active_route, root.schema_version()))
+                Ok(((labels, last_active_route), root.schema_version()))
+                })
             })?;
         // Reconcile: keep saved order, de-duplicate, then append any new canonical items.
         let mut seen = HashSet::new();
@@ -124,23 +122,14 @@ impl AppState {
         // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
         if version < APP_STATE_SCHEMA_VERSION {
             let cleaned = state.to_capnp()?;
-            let name = username.to_string();
-            spawn(async move {
-                if let Err(e) = table_store::store(
-                    APP_STATE_TABLE,
-                    APP_STATE_COLS,
-                    COL_STATE,
-                    name.as_bytes(),
-                    &cleaned,
-                )
-                .await
-                {
-                    dioxus::logger::tracing::warn!(
-                        "Failed to rewrite stale AppState payload for {}: {e}",
-                        name
-                    );
-                }
-            });
+            enqueue_stale_rewrite(
+                APP_STATE_TABLE,
+                APP_STATE_COLS,
+                COL_STATE,
+                username.as_bytes().to_vec(),
+                cleaned,
+                APP_STATE_TYPE_NAME,
+            );
         }
 
         Ok(state)

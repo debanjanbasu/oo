@@ -3,11 +3,14 @@
 //! These structs derive `Reconcile` + `Hydrate` from autosurgeon, enabling
 //! automatic CRDT-based merging when the same identity is modified on
 //! multiple devices.
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::HashMap,
+    error::Error,
+    fmt::{Display, Formatter},
+    str::FromStr,
+};
 
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::warn;
-
 use crate::{
     helpers::sync::store_trait::DhtSubkey, models::user::User,
     veilid::compression::CompressionDomain,
@@ -24,6 +27,17 @@ pub enum FeatureId {
     Conversations,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeatureIdParseError;
+
+impl Display for FeatureIdParseError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unknown feature id")
+    }
+}
+
+impl Error for FeatureIdParseError {}
+
 impl FeatureId {
     /// String representation matching the DHT registry key format.
     #[must_use]
@@ -36,6 +50,12 @@ impl FeatureId {
     }
 }
 
+impl Display for FeatureId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 impl AsRef<str> for FeatureId {
     fn as_ref(&self) -> &str {
         self.as_str()
@@ -43,32 +63,23 @@ impl AsRef<str> for FeatureId {
 }
 
 impl FromStr for FeatureId {
-    type Err = &'static str;
+    type Err = FeatureIdParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "totp" => Ok(Self::Totp),
             "contacts" => Ok(Self::Contacts),
             "conversations" => Ok(Self::Conversations),
-            _ => Err("unknown feature id"),
+            _ => Err(FeatureIdParseError),
         }
     }
 }
 
 impl TryFrom<&str> for FeatureId {
-    type Error = &'static str;
+    type Error = FeatureIdParseError;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         Self::from_str(value)
-    }
-}
-
-impl From<String> for FeatureId {
-    fn from(value: String) -> Self {
-        Self::from_str(&value).unwrap_or_else(|_| {
-            warn!("Unknown feature id in automerge hydration: {value}; defaulting to totp");
-            Self::Totp
-        })
     }
 }
 
@@ -140,6 +151,7 @@ pub struct ChildPointer {
 /// Each entry maps a feature identifier to its child record pointer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct SyncPointers {
+    #[autosurgeon(with = "autosurgeon::map_with_parseable_keys")]
     pub pointers: HashMap<FeatureId, ChildPointer>,
     /// Current dictionary version for compression compatibility.
     /// All devices must have this version to decompress messages correctly.

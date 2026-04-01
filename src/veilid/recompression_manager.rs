@@ -6,7 +6,6 @@
 //! - Recompresses old data reactively when dictionaries are swapped
 //! - Cleans up old dictionary blobs from `TableDB` after migration
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::logger::tracing::{debug, warn};
@@ -41,11 +40,6 @@ static OLD_VERSION_COUNT: AtomicU64 = AtomicU64::new(0);
 /// Notify to wake recompression when dictionaries are swapped.
 pub static RECOMPRESS_NOTIFY: Notify = Notify::const_new();
 
-/// Batch queue for version tracking to reduce overhead.
-static VERSION_QUEUE: std::sync::Mutex<VecDeque<u64>> =
-    std::sync::Mutex::new(VecDeque::new());
-const VERSION_BATCH_SIZE: usize = 100;
-
 // ── Tracking ─────────────────────────────────────────────────────────────────
 
 /// Track that compressed data uses a specific dictionary version.
@@ -73,27 +67,12 @@ pub fn extract_version(data: &[u8]) -> u64 {
         .map_or(1, u64::from_le_bytes)
 }
 
-/// Queue version tracking for batch processing.
-/// This reduces overhead by batching version checks instead of doing them on every read.
+/// Queue version tracking from extracted metadata.
+///
+/// Tracks only version metadata (u64) and increments old-version counter when needed.
 pub fn queue_version_track(version: u64) {
-    let mut queue = match VERSION_QUEUE.lock() {
-        Ok(q) => q,
-        Err(e) => {
-            dioxus::logger::tracing::warn!("VERSION_QUEUE mutex poisoned, recovering: {}", e);
-            e.into_inner()
-        }
-    };
-    queue.push_back(version);
-    // Process batch if it reaches threshold
-    if queue.len() >= VERSION_BATCH_SIZE {
-        let batch: Vec<u64> = queue.drain(..).collect();
-        drop(queue); // Release lock before processing
-        let current = compression::current_version();
-        for version in batch {
-            if version < current {
-                OLD_VERSION_COUNT.fetch_add(1, Ordering::Relaxed);
-            }
-        }
+    if version < compression::current_version() {
+        OLD_VERSION_COUNT.fetch_add(1, Ordering::Relaxed);
     }
 }
 

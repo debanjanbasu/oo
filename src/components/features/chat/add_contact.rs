@@ -27,7 +27,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         let user_guard = USER.read();
         let user = user_guard.as_ref()?;
         let dht_key = user.dht_key_arc();
-        let username = user.username().to_string();
+        let username = user.username().to_owned();
         drop(user_guard);
         if dht_key.is_empty() {
             return None;

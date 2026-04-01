@@ -25,25 +25,47 @@ use crate::helpers::async_utils::sleep_ms;
 /// cancel / camera error.
 #[component]
 pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
+    const CANCEL_BUTTON_CLASS: &str = "btn btn-sm";
+    const CANCEL_BUTTON_FULL_CLASS: &str = "btn btn-sm w-full";
+
     // On native targets, delegate to the existing FFI scanner immediately.
     #[cfg(not(target_arch = "wasm32"))]
     {
+        let mut done = use_signal(|| false);
+
         use_resource(move || async move {
             let result = qr_scanner::scan_async().await;
-            on_result.call(result);
+            if !done() {
+                done.set(true);
+                on_result.call(result);
+            }
         });
+
+        let cancel_click = move |_| {
+            if !done() {
+                done.set(true);
+                on_result.call(String::new());
+            }
+        };
+
+        let cancel_key = move |e: KeyboardEvent| {
+            if e.key() == Key::Escape && !done() {
+                done.set(true);
+                on_result.call(String::new());
+            }
+        };
 
         // Show a minimal overlay while the native scanner is active.
         return rsx! {
-            div { class: "fixed inset-0 z-50 bg-black/80 grid place-items-center",
+            div {
+                class: "fixed inset-0 z-50 bg-black/80 grid place-items-center",
+                onkeydown: cancel_key,
+                tabindex: "0",
+                autofocus: true,
                 div { class: "flex flex-col items-center gap-4",
                     span { class: "icon-[line-md--loading-twotone-loop] text-white size-8" }
                     p { class: "text-white text-sm", "Camera scanner active…" }
-                    button {
-                        class: "btn btn-sm btn-ghost text-white",
-                        onclick: move |_| on_result.call(String::new()),
-                        "Cancel"
-                    }
+                    button { class: CANCEL_BUTTON_CLASS, onclick: cancel_click, "Cancel" }
                 }
             }
         };
@@ -203,9 +225,17 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
             stop_tracks();
         });
 
-        // Cancel handler.
-        let cancel = move |_| {
+        // Cancel handlers.
+        let cancel_click = move |_| {
             if !done() {
+                done.set(true);
+                stop_tracks();
+                on_result.call(String::new());
+            }
+        };
+
+        let cancel_key = move |e: KeyboardEvent| {
+            if e.key() == Key::Escape && !done() {
                 done.set(true);
                 stop_tracks();
                 on_result.call(String::new());
@@ -220,8 +250,8 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
                         p { class: "text-white text-sm font-semibold", "Camera unavailable" }
                         p { class: "text-white/80 text-xs", "{err}" }
                         button {
-                            class: "btn btn-sm btn-ghost text-white w-full",
-                            onclick: cancel,
+                            class: CANCEL_BUTTON_FULL_CLASS,
+                            onclick: cancel_click,
                             "Close"
                         }
                     }
@@ -230,7 +260,11 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
         }
 
         rsx! {
-            div { class: "pair-qr-overlay fixed inset-0 z-50 bg-black overflow-hidden",
+            div {
+                class: "pair-qr-overlay fixed inset-0 z-50 bg-black overflow-hidden",
+                onkeydown: cancel_key,
+                tabindex: "0",
+                autofocus: true,
                 video {
                     id: "oo-qr-video",
                     class: "absolute inset-0 h-full w-full object-cover",
@@ -246,13 +280,9 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
                 div { class: "pointer-events-none absolute inset-0 bg-black/25" }
 
                 // Bottom bar with hint and cancel.
-                div { class: "absolute inset-x-0 bottom-0 z-10 flex items-center justify-between px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/95 via-black/75 to-transparent",
+                div { class: "absolute inset-x-0 bottom-0 z-10 flex items-center justify-between px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-linear-to-t from-black/95 via-black/75 to-transparent",
                     p { class: "text-white/80 text-xs", "Point camera at a QR code" }
-                    button {
-                        class: "btn btn-sm btn-ghost text-white",
-                        onclick: cancel,
-                        "Cancel"
-                    }
+                    button { class: CANCEL_BUTTON_CLASS, onclick: cancel_click, "Cancel" }
                 }
             }
         }
