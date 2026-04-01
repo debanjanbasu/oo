@@ -108,6 +108,7 @@ pub async fn init_indexes() -> Result<()> {
         idx.dedup_by_id = dedup_by_id;
     }
     seed_next_id(max_id.saturating_add(1));
+    refresh_sync_status().await;
     Ok(())
 }
 

@@ -47,8 +47,8 @@ pub fn ActivityModal() -> Element {
         AttachmentQuality::Unknown => "Offline",
     };
 
-    let pending_count = sync.pending_count();
-    let dead_letter_count = sync.dead_letter_count();
+    let pending_count = u32::try_from(pending_items.len()).unwrap_or(u32::MAX);
+    let dead_letter_count = u32::try_from(dl_items.len()).unwrap_or(u32::MAX);
     let has_background_activity = upgrade.is_upgrading() || training.is_training();
     let has_timeline_items = !pending_items.is_empty() || !dl_items.is_empty();
     let last_trained = training.last_trained();
@@ -82,7 +82,7 @@ pub fn ActivityModal() -> Element {
                     network_attached: network.is_attached,
                     connection_text,
                     pending_count,
-                    processing: sync.is_processing(),
+                    processing: sync.is_processing() && pending_count > 0,
                     dead_letter_count,
                 }
 
@@ -133,8 +133,10 @@ fn ActivityStats(
             div { class: "stat px-4 py-2",
                 div { class: "stat-title text-[10px]", "Queue" }
                 div { class: "stat-value text-sm", "{pending_count}" }
-                if processing {
+                if pending_count > 0 && processing {
                     div { class: "stat-desc text-primary", "Syncing…" }
+                } else if pending_count > 0 {
+                    div { class: "stat-desc", "Queued" }
                 } else {
                     div { class: "stat-desc", "Up to date" }
                 }
