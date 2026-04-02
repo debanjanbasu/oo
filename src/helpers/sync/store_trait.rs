@@ -8,7 +8,6 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -26,8 +25,11 @@ use crate::{
 /// A model that can be saved locally (`TableDB`) and synced to DHT via automerge.
 ///
 /// Implementors supply constants plus `pack_capnp` / `unpack_capnp`.
-/// All async methods (`load_local`, `save_local`, `sync_to_dht`, `load_from_dht`,
-/// `save_local_then_enqueue`, `save_local_then_sync`) have default implementations.
+/// All async methods have default implementations.
+///
+/// **Public API:** Use [`DhtContext::persist()`] or [`DhtContext::persist_to()`]
+/// instead of calling trait methods directly. The trait methods are internal
+/// building blocks used by the sync infrastructure.
 pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     /// Local `TableDB` table name.
     const TABLE: &'static str;
@@ -146,28 +148,25 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
         Ok(())
     }
 
+    /// Enqueue a sync operation with an explicit DHT target key.
+    ///
+    /// Used when the DHT record key differs from the identity record
+    /// (e.g. per-conversation chat messages).
+    async fn enqueue_with_target(&self, username: &str, target_key: &str) -> Result<()> {
+        let bytes = self.pack_capnp()?;
+        let seq = crate::veilid::pending_ops::next_sequence_number().await?;
+        let mut op = PendingOperation::new(username, Self::OP_TYPE, bytes, seq);
+        op.target_key = Some(target_key.to_string());
+        pending_ops::enqueue(op).await?;
+        crate::veilid::sync_queue::notify_sync();
+        Ok(())
+    }
+
     /// Returns a cached table handle for this type.
     async fn table() -> Result<Table> {
         Table::open(Self::TABLE, Self::TABLE_COLS).await
     }
 
-    /// Save local + immediate DHT write, queue as fallback on failure.
-    /// Use for real-time data (e.g. chat messages) where remote latency matters.
-    async fn save_local_then_sync(
-        &self,
-        key: &[u8],
-        username: &str,
-        record_key: RecordKey,
-        keypair: KeyPair,
-        secret: &SharedSecret,
-    ) -> Result<()> {
-        self.save_local(key).await?;
-        if let Err(e) = self.sync_to_dht(record_key, keypair, secret).await {
-            debug!("Immediate DHT sync failed, enqueueing: {e}");
-            self.enqueue_sync(username).await?;
-        }
-        Ok(())
-    }
 }
 
 /// A collection that can merge remote state into local state.
