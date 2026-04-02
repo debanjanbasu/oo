@@ -9,9 +9,26 @@ When installing any tool or dependency, ALWAYS search the internet for the lates
 
 When docs conflict with code, **code wins**. Official examples in the repository take precedence over written documentation.
 
-You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer the latest official docs and repository examples over stale snippets. Avoid removed legacy APIs like `cx`, `Scope`, and `use_state`.
+You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer the latest official docs and repository examples over stale snippets.
 
 Provide concise code examples with detailed descriptions
+
+# Documentation Sync Policy
+
+**After every code change, update all affected documentation before committing.** Documentation drift is a bug.
+
+Files to check after any change:
+* **`README.md`** — architecture, features, user flows, DHT structure, global signals, project structure tree
+* **`AGENTS.md`** — coding rules, key components table, conventions, project structure summary
+
+What triggers a doc update:
+* Adding/removing/renaming a route, feature, or component
+* Changing default behavior (e.g., default landing page, auth flow)
+* Adding/removing a global signal or DHT subkey
+* Changing the sync pipeline, compression, or security model
+* Adding/modifying a coding convention or lint rule
+
+**Rule:** Treat the commit as incomplete if docs are stale. Review both files in the same PR/commit as the code change.
 
 # Project Overview
 
@@ -38,174 +55,47 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 
 ## DHT Record Structure
 
-Each user identity is stored in a DFLT(16) record with the following subkeys:
-* **Subkey 0**: Profile data (username, date of birth, terms acceptance) - automerge CRDT
-* **Subkey 1**: Security settings (PIN hash, biometrics flag) - automerge CRDT
-* **Subkey 2**: App state (navigation order) - automerge CRDT
-* **Subkey 3**: Encrypted keypair blob (already password-encrypted, stored compressed)
-* **Subkey 4**: Feature Registry (TOTP, Chat, future features) - automerge CRDT map
-* **Subkey 5**: Dictionary metadata (automerge CRDT with `dict_version`)
-* **Subkey 6**: Chat dictionary blob (encrypt-only, no dict-compression)
-* **Subkey 7**: Structured dictionary blob (encrypt-only, no dict-compression)
-* **Subkeys 8–15**: Reserved for future use
+See `README.md § DHT Record Structure` for the full subkey map (0–15).
 
-Each subkey is independently encrypted and compressed. Features resolve via `dht_sync::resolve_child_key_for::<T>()`.
+**Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `dht_sync::resolve_child_key_for::<T>()`. New features must claim the next available subkey and update both README.md and this file.
 
 ## Key Components
 
-* `veilid/veilid_core.rs` - Veilid initialization and lifecycle management
-* `veilid/config.rs` - Platform-specific Veilid data directory
-* `veilid/startup.rs` - Pre-network initialization (compression + samples)
-* `veilid/dht_store.rs` - Generic DHT CRUD (compress + encrypt internally; encrypt-only variants for dictionary blobs)
-* `veilid/dht_sync.rs` - Identity-specific layer with automerge
-* `veilid/dht_watcher.rs` - DHT ValueChange watcher for remote updates
-* `veilid/table_store.rs` - Local key-value storage with compression and handle caching
-* `veilid/sync_manager.rs` - Background sync orchestrator with watch channel
-* `veilid/sync_queue.rs` - Drain-loop sync queue with `OnceLock<Notify>` + `ProcessingGuard` RAII
-* `veilid/dict_sync.rs` - DHT dictionary synchronization (subkeys 5-7)
-* `veilid/dict_trainer.rs` - Background dictionary training (1hr min interval)
-* `veilid/dht_context.rs` - DHT operation context
-* `veilid/recompression_manager.rs` - Migrate old-version compressed data
-* `router/helpers.rs` - Route persistence (`route_update_config`, `persist_nav_order`, `current_path`)
-* `veilid/pending_ops.rs` - Pending operations queue with BTreeSet indexes and dedup-on-enqueue
-* `veilid/task_orchestrator.rs` - System state machine via watch channel
-* `models/sync.rs` - Models derive `Reconcile` + `Hydrate` (autosurgeon) for conflict-free CRDT merging
+| File | Purpose |
+|------|---------|
+| `veilid/veilid_core.rs` | Veilid initialization and lifecycle management |
+| `veilid/config.rs` | Platform-specific Veilid data directory |
+| `veilid/startup.rs` | Pre-network initialization (compression + samples) |
+| `veilid/dht_store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs) |
+| `veilid/dht_sync.rs` | Identity-specific layer with automerge |
+| `veilid/dht_context.rs` | Universal sync context + drain dispatch (`sync_subkey`, `sync_child`, `sync_messages`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
+| `veilid/dht_watcher.rs` | DHT ValueChange watcher for remote updates |
+| `veilid/table_store.rs` | Local key-value storage with compression + handle caching |
+| `veilid/sync_manager.rs` | Background sync orchestrator with watch channel |
+| `veilid/sync_queue.rs` | Background drain loop with retry, DLQ, and DhtContext dispatch |
+| `veilid/pending_ops.rs` | Queue persistence with dedup indexes and dead letter queue |
+| `veilid/task_orchestrator.rs` | System state machine via watch channel |
+| `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5-7) |
+| `veilid/dict_trainer.rs` | Background dictionary training (1hr min interval) |
+| `veilid/compression.rs` | Versioned zstd with trained dictionaries (Structured, Chat, Plain) |
+| `veilid/recompression_manager.rs` | Migrate old-version compressed data |
+| `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
+| `models/sync.rs` | CRDT types — `Reconcile` + `Hydrate` via autosurgeon |
 
 # Project Structure
 
-```
-src/
-├── main.rs                    # App entry, global signals (USER, PENDING_USER, NAV_BAR_ITEMS, LAST_ACTIVE_ROUTE, NETWORK_STATUS, CONVERSATION_META, WATCHED_CONVERSATIONS)
-├── router/                    # Routing, navigation layout, routes
-│   ├── mod.rs
-│   ├── routes.rs              # AuthRoute, OnboardingRoute, Route
-│   ├── nav_item.rs            # Navigation item definitions
-│   ├── nav_layout.rs          # Navigation layout component
-│   ├── account_layout.rs      # Account page layout
-│   ├── helpers.rs             # Route persistence (route_update_config, persist_nav_order, current_path)
-├── components/
-│   ├── auth/                  # Login/signup, pairing
-│   │   ├── login_signup.rs
-│   │   ├── pairing.rs
-│   │   ├── pin_gate.rs
-│   │   └── mod.rs
-│   ├── settings/              # Account, security, onboarding
-│   │   ├── account.rs
-│   │   ├── profile.rs
-│   │   ├── security/
-│   │   │   ├── biometric_toggle.rs
-│   │   │   ├── password_change.rs
-│   │   │   ├── pin_change.rs
-│   │   │   └── mod.rs
-│   │   └── mod.rs
-│   ├── features/              # TOTP, AI, calendar, calls, chat
-│   │   ├── totp.rs
-│   │   ├── ai.rs
-│   │   ├── calendar.rs
-│   │   ├── calls.rs
-│   │   ├── chat/
-│   │   │   ├── chat_list.rs
-│   │   │   ├── conversation_view.rs
-│   │   │   ├── add_contact.rs
-│   │   │   └── mod.rs
-│   │   └── mod.rs
-│ ├── shared/ # Reusable widgets
-│ │ ├── shared_widgets.rs (CenteredPage, OrDividerLink)
-│ │ ├── qr_scanner_overlay.rs # Fullscreen camera QR scanner
-│ │ ├── page_not_found.rs
-│   │   ├── placeholder.rs
-│   │   ├── glitch_text.rs
-│   │   └── mod.rs
-│   └── overlays/              # Modals, status indicators, toasts
-│       ├── activity_line.rs
-│       ├── error_toast.rs
-│       ├── network_status_bar.rs
-│       ├── post_register.rs
-│       ├── sync_status.rs
-│       └── mod.rs
-├── helpers/
-│   ├── crypto/                # Encryption, pairing, auth
-│   │   ├── encryption.rs      # Pepper-based password hashing
-│   │   ├── pairing.rs
-│   │   ├── auth.rs
-│   │   ├── biometric.rs
-│   │   └── mod.rs
-│   ├── platform/              # QR scanner, share, biometrics (platform-specific)
-│   │   ├── qr.rs
-│   │   ├── qr_scanner.rs
-│   │   ├── share.rs
-│   │   ├── deep_link.rs
-│   │   └── mod.rs
-│   ├── sync/                  # Store traits, sync status, automerge helpers
-│   │   ├── store_trait.rs
-│   │   ├── sync_status.rs
-│   │   ├── upgrade_status.rs
-│   │   ├── automerge.rs
-│   │   └── mod.rs
-│   ├── validation/            # Login/signup validation
-│   │   ├── login_signup.rs
-│   │   ├── post_register.rs
-│   │   └── mod.rs
-│   ├── async_utils.rs         # Cross-platform sleep, timeout, time helpers
-│   ├── capnp.rs               # Generic pack/unpack for Cap'n Proto
-│   ├── chat.rs                # Chat helper utilities (add contact flow)
-│   ├── chat_hooks.rs          # Chat-related hooks (use_chat_store)
-│   ├── hooks.rs               # General hooks (use_countdown)
-│   ├── migration.rs           # Central migration registry for schema versioning
-│   ├── network.rs             # Network status helpers
-│   ├── totp.rs                # TOTP helper utilities
-│   └── mod.rs
-├── models/
-│   ├── user/                  # User model submodules
-│   │   ├── auth.rs
-│   │   ├── store.rs
-│   │   ├── sync.rs
-│   │   ├── pairing.rs
-│   │   ├── password.rs
-│   │   ├── session_crypto.rs
-│   │   ├── onboarding.rs
-│   │   └── mod.rs
-│   ├── chat/                  # Chat model submodules
-│   │   ├── contact.rs         # ContactList, ChatContact (DhtSyncableChild)
-│   │   ├── conversation.rs    # ConversationMeta, ConversationIndex
-│   │   ├── message.rs         # ChatMessage, ChatMessageList
-│   │   └── mod.rs
-│   ├── app_state.rs           # App navigation state
-│   ├── pending_operation.rs   # DHT sync operation model
-│   ├── totp.rs                # TOTP token model and storage
-│   ├── sync.rs                # Autosurgeon CRDT types (SyncPointers, ChildPointer)
-│   └── mod.rs
-├── veilid/                    # Veilid integration
-│   ├── veilid_core.rs         # Initialization and lifecycle
-│   ├── compression.rs         # Versioned zstd compression with trained dictionaries
-│   ├── config.rs              # Platform-specific Veilid data directory
-│   ├── dht_store.rs           # Generic DHT CRUD (compress + encrypt internally; encrypt-only variants for dictionary blobs)
-│   ├── dht_sync.rs            # Identity-specific DHT sync with automerge
-│   ├── dht_watcher.rs         # DHT ValueChange watcher
-│   ├── dht_context.rs         # DHT operation context
-│   ├── table_store.rs         # Local key-value storage
-│   ├── startup.rs             # Pre-network initialization (compression + samples)
-│   ├── sync_manager.rs        # Background sync orchestrator
-│   ├── sync_queue.rs          # Sync queue with tokio::sync::Notify
-│   ├── pending_ops.rs         # Pending operations queue
-│   ├── task_orchestrator.rs   # System state machine
-│   ├── dict_trainer.rs        # Background dictionary training task
-│   ├── dict_sync.rs           # DHT dictionary synchronization
-│   ├── training_queue.rs      # Pattern persistence with automerge
-│   ├── pattern_extractor.rs   # N-gram, emoji, template extraction
-│   ├── sample_collector.rs    # LRU cache for training samples
-│   ├── recompression_manager.rs # Migrate old-version compressed data
-│   └── mod.rs
-├── schemas/                   # Cap'n Proto .capnp schema files
-│   ├── user.capnp
-│   ├── totp.capnp
-│   ├── chat.capnp
-│   ├── pending_operation.capnp
-│   ├── app_state.capnp
-│   └── learned_samples.capnp
-└── bin/
-    └── sample_generator.rs    # Generates binary training samples for dictionaries
-```
+See `README.md § Project Structure` for the full annotated directory tree.
+
+Key directories for coding context:
+
+| Directory | What lives here |
+|-----------|----------------|
+| `src/router/` | Route enums (`AuthRoute`, `OnboardingRoute`, `Route`), nav layout, route persistence |
+| `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` |
+| `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, `validation/`, plus standalone utils |
+| `src/models/` | Data models: `user/`, `chat/`, `totp.rs`, `sync.rs`, `pending_operation.rs` |
+| `src/veilid/` | All Veilid integration: DHT ops, sync pipeline, compression, dictionary training |
+| `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
 
 # Rust Coding Standards
 
@@ -275,21 +165,9 @@ Only use `Instant` or `SystemTime::now()` inside `#[cfg(not(target_arch = "wasm3
 
 # Dioxus Dependency
 
-Your project uses Dioxus from the git repository with specific features:
+Key deps are git-based: `dioxus` (with `router`), `manganis`, `veilid-core`, `recapn`. See `Cargo.toml` for exact revisions.
 
-```toml
-[dependencies]
-dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
-    "router",
-] }
-manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
-
-[features]
-default = ["mobile"]
-web = ["dioxus/web", "veilid-core/default-wasm"]
-desktop = ["dioxus/desktop", "veilid-core/default-tokio"]
-mobile = ["dioxus/mobile", "veilid-core/default-tokio"]
-```
+Platform features: `default = ["mobile"]`, plus `web`, `desktop`. Each feature gates the Dioxus renderer and Veilid backend (`default-wasm` vs `default-tokio`).
 
 This project is client-side only. Do not introduce SSR/fullstack/server-function patterns unless explicitly requested.
 
@@ -300,7 +178,6 @@ Follow current Dioxus patterns used in docs and repo examples:
 * Prefer `use_signal`, `use_memo`, `use_effect`, and `use_resource` for state and async data.
 * Keep `#[component]` functions simple and use `?` in component bodies when falling through to an `ErrorBoundary`.
 * Use `asset!` and `document::Stylesheet` for styles and static assets.
-* Do not use removed APIs like `cx`, `Scope`, or `use_state`.
 * For async data in this client-only app, prefer `use_resource` and browser/client APIs.
 
 ---
@@ -321,28 +198,7 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
 
 ## Setup
 
-```css
-@import "tailwindcss";
-@plugin "@tailwindcss/typography";
-@plugin "daisyui" {
-    themes:
-        bumblebee --default,
-        bumblebee --prefersdark;
-}
-@plugin "@iconify/tailwind4" {
-    prefixes: "line-md", "heroicons";
-    scale: 1.2;
-}
-@source "./src/**/*.{rs,html,css}";
-
-@theme {
-    --font-base: "IBM3270", ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, "DejaVu Sans Mono", monospace;
-    --font-display: var(--font-base);
-    --font-mono: var(--font-base);
-    --font-sans: var(--font-base);
-    --font-serif: var(--font-base);
-}
-```
+See `tailwind.css` for the full config. Key plugins: `@tailwindcss/typography`, `daisyui` (bumblebee theme), `@iconify/tailwind4` (line-md, heroicons). Source scanning: `@source "./src/**/*.{rs,html,css}"`. Font: IBM3270 monospace family.
 
 ## Guidance
 
@@ -427,7 +283,11 @@ rsx! {
 
 # DHT Sync & Device Pairing
 
-* Background sync fires after local mutations (`update_onboarding`, `update_security`, `update_dob`).
+* **Unified sync pipeline**: All mutations follow: save local → enqueue `PendingOperation` → background drain loop → DHT. There is no immediate DHT write path.
+* **Drain loop**: `sync_queue.rs` pops operations one at a time, builds a `DhtContext` once per operation, and dispatches via type-specific methods (`sync_subkey`, `sync_child`, `sync_messages`, etc.).
+* **Retry & DLQ**: Failed operations retry up to 5 times with backoff, then move to a dead letter queue persisted in TableDB. Dead-lettered ops are retryable from the UI.
+* **`enqueue_user_sync`**: Single entry point in `models/user/sync.rs` accepting `(username, dht_key, op_type, payload)`. All user-level ops route through it.
+* **`enqueue_with_target`**: For conversation-specific records, sets `target_key` on `PendingOperation` so the drain loop opens the correct DHT record.
 * Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
 * Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
 * Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
@@ -453,20 +313,7 @@ Two primary spawn patterns, designed for simplicity and safety:
 
 ### Global Signals (require Dioxus runtime)
 
-All of these are `GlobalSignal`s that **cannot** be accessed from `tokio::spawn`:
-
-| Signal | File | Description |
-|--------|------|-------------|
-| `USER` | `main.rs` | Current authenticated user |
-| `PENDING_USER` | `main.rs` | User awaiting PIN verification |
-| `NAV_BAR_ITEMS` | `main.rs` | Reordered nav bar items |
-| `LAST_ACTIVE_ROUTE` | `main.rs` | Last viewed route for restore |
-| `NETWORK_STATUS` | `main.rs` | Veilid attachment state |
-| `CONVERSATION_META` | `main.rs` | Latest ConversationMeta for watched conversations |
-| `WATCHED_CONVERSATIONS` | `main.rs` | Vec of watched conversation keys (Mutex, requires Dioxus runtime) |
-| `SYNC_STATUS` | `helpers/sync/sync_status.rs` | Pending sync count, in-progress flag |
-| `SHOW_SYNC_MODAL` | `components/overlays/mod.rs` | Sync modal visibility |
-| `UPGRADE_STATUS` | `helpers/sync/upgrade_status.rs` | Background upgrade/recompression progress |
+See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `NETWORK_STATUS`, `SYNC_STATUS`, `CONVERSATION_META`, `WATCHED_CONVERSATIONS`.
 
 # Logging
 
