@@ -14,10 +14,10 @@ pub(super) fn activity_modal_visible() -> bool {
     *SHOW_ACTIVITY_MODAL.read()
 }
 
-pub fn show_activity_modal() {
+pub(super) fn show_activity_modal() {
     *SHOW_ACTIVITY_MODAL.write() = true;
 }
 
-pub fn hide_activity_modal() {
+pub(super) fn hide_activity_modal() {
     *SHOW_ACTIVITY_MODAL.write() = false;
 }

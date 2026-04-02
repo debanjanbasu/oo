@@ -136,6 +136,7 @@ impl SyncQueue {
 
                 // If this op was squashed while executing, don't persist stale error state
                 if !pending_ops::is_current(op.id, &op.username, op.op_type).await {
+                    debug!("Skipping squashed op {} ({:?}) for {}", op.id, op.op_type, op.username);
                     continue;
                 }
 

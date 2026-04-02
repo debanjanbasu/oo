@@ -79,9 +79,13 @@ pub async fn clear_last_active() -> Result<()> {
     table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await
 }
 
+fn pin_key(username: &str) -> Vec<u8> {
+    [PIN_ATTEMPTS_PREFIX, username.as_bytes()].concat()
+}
+
 /// Loads persisted PIN brute-force attempt count for a given username.
 pub async fn load_pin_attempts(username: &str) -> Result<u32> {
-    let key = [PIN_ATTEMPTS_PREFIX, username.as_bytes()].concat();
+    let key = pin_key(username);
     let Some(bytes) = table_store::load_opt(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &key).await? else {
         return Ok(0);
     };
@@ -94,14 +98,12 @@ pub async fn load_pin_attempts(username: &str) -> Result<u32> {
 
 /// Persists PIN brute-force attempt count for a given username.
 pub async fn store_pin_attempts(username: &str, count: u32) -> Result<()> {
-    let key = [PIN_ATTEMPTS_PREFIX, username.as_bytes()].concat();
-    table_store::store(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &key, &count.to_le_bytes()).await
+    table_store::store(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pin_key(username), &count.to_le_bytes()).await
 }
 
 /// Clears persisted PIN brute-force attempt count for a given username.
 pub async fn clear_pin_attempts(username: &str) -> Result<()> {
-    let key = [PIN_ATTEMPTS_PREFIX, username.as_bytes()].concat();
-    table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &key).await
+    table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pin_key(username)).await
 }
 
 /// Deletes ALL local data for a user across every table store table.
@@ -135,8 +137,8 @@ pub async fn delete_all_user_data(username: &str) {
     if let Err(e) = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await {
         warn!("delete_all_user_data failed for last active: {e}");
     }
-    let pin_key: Vec<u8> = [PIN_ATTEMPTS_PREFIX, key].concat();
-    if let Err(e) = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pin_key).await {
+    let pk = pin_key(username);
+    if let Err(e) = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pk).await {
         warn!("delete_all_user_data failed for pin attempts: {e}");
     }
 
