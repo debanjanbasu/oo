@@ -60,15 +60,20 @@ pub fn spawn_trainer() {
         loop {
             tokio::select! {
                 () = TRAIN_NOTIFY.notified() => {
-                    let _ = maybe_train().await.map_err(|e| debug!("Training check failed: {:?}", e));
+                    if let Err(e) = maybe_train().await {
+                        warn!("Dictionary training failed: {e}");
+                    }
                 }
                 res = state_rx.changed() => {
-                    if res.is_ok() {
-                        let _ = maybe_train().await;
+                    if res.is_ok()
+                        && let Err(e) = maybe_train().await {
+                            warn!("Dictionary training failed: {e}");
                     }
                 }
                 () = sleep_ms(FALLBACK_INTERVAL_MS) => {
-                    let _ = maybe_train().await;
+                    if let Err(e) = maybe_train().await {
+                        warn!("Dictionary training failed: {e}");
+                    }
                 }
             }
         }

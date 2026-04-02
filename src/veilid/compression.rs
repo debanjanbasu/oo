@@ -38,8 +38,10 @@ pub const ZSTD_LEVEL: i32 = 22;
 /// Number of bytes used for dictionary version header.
 pub const VERSION_HEADER_BYTES: usize = size_of::<u64>();
 
-/// Maximum number of dictionary versions to keep in memory.
-const MAX_DICT_VERSIONS: usize = 5;
+/// Maximum dictionary versions kept in memory.
+/// Set to 8 so recompression can finish migrating old blobs before eviction
+/// removes a version still referenced by stored data.
+const MAX_DICT_VERSIONS: usize = 8;
 
 /// Maximum decompressed size for any single blob.
 const MAX_DECOMPRESSED_BYTES: usize = 10 * 1024 * 1024;
@@ -131,6 +133,7 @@ impl DictionaryRegistry {
             let Some(oldest) = map.keys().min().copied() else {
                 break;
             };
+            warn!("Evicting dictionary v{oldest} for {domain:?} (max {MAX_DICT_VERSIONS} versions)");
             map.remove(&oldest);
         }
     }

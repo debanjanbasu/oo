@@ -129,12 +129,20 @@ async fn pull_child<T: DhtSyncable + Mergeable>(
     child_key: RecordKey,
     secret: &SharedSecret,
 ) -> bool {
-    let Ok(remote) = T::load_from_dht(child_key, secret).await else {
-        return false;
+    let remote = match T::load_from_dht(child_key, secret).await {
+        Ok(r) => r,
+        Err(e) => {
+            warn!("Failed to load {} from DHT: {e}", std::any::type_name::<T>());
+            return false;
+        }
     };
 
-    let Ok(mut local) = T::load_local(username.as_bytes()).await else {
-        return false;
+    let mut local = match T::load_local(username.as_bytes()).await {
+        Ok(l) => l,
+        Err(e) => {
+            warn!("Failed to load local {}: {e}", std::any::type_name::<T>());
+            return false;
+        }
     };
 
     if !local.merge(&remote) {
