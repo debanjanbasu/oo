@@ -40,11 +40,13 @@ pub enum OnboardingRoute {
 #[rustfmt::skip]
 pub enum Route {
     #[layout(NavLayout)]
-        #[redirect("/", ||Route::Totp)]
+        #[redirect("/", || Route::Ai)]
         #[redirect("/pair", || Route::Pairing)]
-        #[redirect("/login", || Route::Totp)]
-        #[route("/totp")]
+        #[redirect("/login", || Route::Ai)]
+        #[route("/ai")]
         #[default]
+        Ai,
+        #[route("/totp")]
         Totp,
         #[nest("/account")]
         #[layout(AccountLayout)]
@@ -62,8 +64,6 @@ pub enum Route {
         Chat,
         #[route("/chat/:conversation_key")]
         ChatConversation { conversation_key: String },
-        #[route("/ai")]
-        Ai,
         #[route("/calendar")]
         Calendar,
         #[route("/calls")]
