@@ -48,11 +48,10 @@ pub fn PinGate() -> Element {
     let mut state = use_signal(PinState::default);
     let mut lock_remaining = use_countdown(0);
 
-    let username = PENDING_USER
-        .read()
-        .as_ref()
-        .map(|u| u.username().to_string())
-        .unwrap_or_default();
+    let username = {
+        let guard = PENDING_USER.read();
+        guard.as_ref().map_or_else(String::new, |u| u.username().to_string())
+    };
 
     // Load persisted attempt count on mount so brute-force tracking
     // survives app restarts.

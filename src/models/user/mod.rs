@@ -33,7 +33,7 @@ macro_rules! crypto {
 mod auth;
 mod onboarding;
 mod pairing;
-mod password;
+pub mod password;
 mod session_crypto;
 pub mod store;
 mod sync;

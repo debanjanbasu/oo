@@ -1,6 +1,9 @@
 //! Password change sub-component for the security settings page.
 
-use crate::{helpers::login_signup::validate_password, models::user};
+use crate::{
+    helpers::login_signup::validate_password,
+    models::user::{self, password::PasswordChangeError},
+};
 use dioxus::prelude::*;
 
 use super::CredentialDraft;
@@ -25,16 +28,18 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                         fieldset { class: "fieldset list-col-grow gap-2",
                             {
                                 let d = draft.read();
+                                let is_error = matches!(d.state, super::FormState::Error { .. });
+                                let cur_val = d.cur.clone();
                                 rsx! {
                                     div { class: "w-full",
                                         label {
                                             class: "input input-sm validator w-full",
-                                            class: if matches!(d.state, super::FormState::Error { .. }) { "validator-error" },
+                                            class: if is_error { "validator-error" },
                                             input {
                                                 r#type: "password",
                                                 placeholder: "Current Password",
                                                 required: true,
-                                                value: d.cur.clone(),
+                                                value: cur_val,
                                                 oninput: move |ev| {
                                                     let mut d = draft.write();
                                                     d.cur = ev.value();
@@ -43,7 +48,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                             }
                                         }
                                         p { class: "validator-hint",
-                                            if matches!(d.state, super::FormState::Error { .. }) {
+                                            if is_error {
                                                 "Incorrect current password"
                                             } else {
                                                 "Required"
@@ -69,6 +74,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                             {
                                 let d = draft.read();
                                 let pw_mismatch = !d.confirm.is_empty() && d.confirm != d.next;
+                                let confirm_val = d.confirm.clone();
                                 rsx! {
                                     div { class: "w-full",
                                         label {
@@ -78,7 +84,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                                 r#type: "password",
                                                 placeholder: "Confirm Password",
                                                 required: true,
-                                                value: d.confirm.clone(),
+                                                value: confirm_val,
                                                 oninput: move |ev| {
                                                     draft.write().confirm = ev.value();
                                                 },
@@ -113,7 +119,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                                 d.confirm.clear();
                                                 d.state = super::FormState::Saved;
                                             }
-                                            Err(e) if e.to_string().contains("Incorrect password") => {
+                                            Err(e) if e.downcast_ref::<PasswordChangeError>().is_some() => {
                                                 draft.write().state = super::FormState::Error { message: "Incorrect current password" };
                                             }
                                             Err(e) => {

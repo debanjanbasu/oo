@@ -1,5 +1,7 @@
 //! Conversation view with `DaisyUI` chat bubbles.
 
+use std::cell::Cell;
+
 use dioxus::prelude::*;
 
 use crate::{
@@ -15,7 +17,7 @@ use crate::{
 #[component]
 pub fn ConversationView(conversation_key: String) -> Element {
     let mut input_text = use_signal(String::new);
-    let mut last_typing_sent = use_signal(|| 0u64);
+    let last_typing_sent = use_hook(|| Cell::new(0u64));
     
     // Initialize chat store
     let chat_store = use_chat_store(conversation_key);
@@ -125,7 +127,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         oninput: move |ev| {
                             input_text.set(ev.value());
                             let now = now_epoch_millis();
-                            if now - last_typing_sent() > 3000 {
+                            if now - last_typing_sent.get() > 3000 {
                                 last_typing_sent.set(now);
                                 send_typing.call(());
                             }

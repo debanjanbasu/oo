@@ -16,12 +16,18 @@ use super::show_activity_modal;
 
 #[component]
 pub fn ActivityBar() -> Element {
-    let network = NETWORK_STATUS.read();
-    let sync = SYNC_STATUS.read();
-    let upgrade = UPGRADE_STATUS.read();
-    let training = TRAINING_STATUS.read();
+    let attachment_quality = {
+        let network = NETWORK_STATUS.read();
+        network.attachment_quality
+    };
+    let (pending_count, dead_letter_count, is_processing) = {
+        let sync = SYNC_STATUS.read();
+        (sync.pending_count(), sync.dead_letter_count(), sync.is_processing())
+    };
+    let is_upgrading = UPGRADE_STATUS.read().is_upgrading();
+    let is_training = TRAINING_STATUS.read().is_training();
 
-    let tooltip = match network.attachment_quality {
+    let tooltip = match attachment_quality {
         AttachmentQuality::FullyAttached | AttachmentQuality::OverAttached => "Fully connected",
         AttachmentQuality::Strong | AttachmentQuality::Good => "Connected",
         AttachmentQuality::Weak => "Weak connection",
@@ -29,7 +35,7 @@ pub fn ActivityBar() -> Element {
     };
 
     // Network icon element - using static class names for Tailwind detection
-    let network_icon = match network.attachment_quality {
+    let network_icon = match attachment_quality {
         AttachmentQuality::FullyAttached | AttachmentQuality::OverAttached => rsx! {
             span { class: "icon-[heroicons--wifi] text-secondary" }
         },
@@ -44,23 +50,20 @@ pub fn ActivityBar() -> Element {
         },
     };
 
-    let pending_count = sync.pending_count();
-    let dead_letter_count = sync.dead_letter_count();
-
     // Activity icon element - priority: dead letters > recompression > training > syncing > pending
     let activity_icon = if dead_letter_count > 0 {
         Some(rsx! {
             span { class: "icon-[line-md--alert-circle] text-error" }
         })
-    } else if upgrade.is_upgrading() {
+    } else if is_upgrading {
         Some(rsx! {
             span { class: "icon-[heroicons--arrow-path] text-primary" }
         })
-    } else if training.is_training() {
+    } else if is_training {
         Some(rsx! {
             span { class: "icon-[line-md--cog-loop] text-primary" }
         })
-    } else if sync.is_processing() {
+    } else if is_processing {
         Some(rsx! {
             span { class: "icon-[line-md--loading-twotone-loop] text-primary" }
         })

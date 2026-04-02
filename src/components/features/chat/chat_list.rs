@@ -40,13 +40,12 @@ pub fn ChatList() -> Element {
         USER.read().as_ref().map(|u| u.username().to_string())
     });
 
+    let mut reload_trigger = use_signal(|| 0u32);
+
     // Load contacts when identity changes or after add-contact dialog closes
     use_resource(move || async move {
-        // Subscribe to show_add so contacts reload when the dialog closes
-        let adding = show_add();
-        if adding {
-            return;
-        }
+        // Subscribe to reload_trigger (bumped when dialog closes)
+        let _ = reload_trigger();
         let Some(username) = username_memo() else {
             return;
         };
@@ -86,7 +85,10 @@ class: "btn btn-secondary btn-sm",
 
                 if *show_add.read() {
                     AddContact {
-                        on_close: move |()| show_add.set(false),
+                        on_close: move |()| {
+                            show_add.set(false);
+                            reload_trigger += 1;
+                        },
                     }
                 }
 

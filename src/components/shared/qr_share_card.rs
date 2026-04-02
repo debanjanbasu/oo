@@ -1,5 +1,7 @@
 //! Shared QR display card with download and share actions.
 
+use std::sync::Arc;
+
 use bytes::Bytes;
 use dioxus::prelude::*;
 
@@ -18,8 +20,8 @@ pub fn QrShareCard(
     #[props(default = true)] show_actions: bool,
 ) -> Element {
     let download_png = png;
-    let share_svg = svg.clone();
-    let share_link = link;
+    let share_svg: Arc<str> = Arc::from(svg.as_str());
+    let share_link: Arc<str> = Arc::from(link.as_str());
 
     rsx! {
         div { class: "card bg-base-200 shadow-sm",
@@ -45,8 +47,8 @@ pub fn QrShareCard(
                             class: "btn btn-sm btn-ghost",
                             "aria-label": "Share QR image",
                             onclick: move |_| {
-                                let share_svg = share_svg.clone();
-                                async move { share::share_image_svg(&share_svg, image_filename).await; }
+                                let svg = Arc::clone(&share_svg);
+                                async move { share::share_image_svg(&svg, image_filename).await; }
                             },
                             span { class: "icon-[heroicons--photo]" }
                             "Image"
@@ -55,8 +57,8 @@ pub fn QrShareCard(
                             class: "btn btn-sm btn-ghost",
                             "aria-label": "Share QR link",
                             onclick: move |_| {
-                                let share_link = share_link.clone();
-                                async move { share::share_text(&share_link).await; }
+                                let link = Arc::clone(&share_link);
+                                async move { share::share_text(&link).await; }
                             },
                             span { class: "icon-[heroicons--link]" }
                             "Link"

@@ -22,7 +22,8 @@ pub fn GlitchText(
     #[props(default = 2)] cycles: usize,
     #[props(default = "")] class: &'static str,
 ) -> Element {
-    let mut out = use_signal(|| text.read().clone());
+    let initial = text.peek().clone();
+    let mut out = use_signal(|| initial);
     let cycles = cycles.max(1);
 
     use_resource(move || async move {

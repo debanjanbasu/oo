@@ -78,13 +78,13 @@ pub fn PostRegister() -> Element {
         )
     };
     let dob_confirmation_disabled = dob_yyyymmdd.is_none() || dob_error().is_some();
+    let pin_valid = is_pin_valid();
 
     // Calculate which step should be open based on progress
     let terms_open = !terms;
     let dob_open = terms && !dob_confirmed;
-    let pin_open = terms && dob_confirmed && !is_pin_valid();
-    let bio_open =
-        terms && dob_confirmed && is_pin_valid() && is_bio_available && !biometric_verified;
+    let pin_open = terms && dob_confirmed && !pin_valid;
+    let bio_open = terms && dob_confirmed && pin_valid && is_bio_available && !biometric_verified;
 
     rsx! {
         CenteredPage {

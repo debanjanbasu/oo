@@ -35,12 +35,24 @@ pub fn ActivityModal() -> Element {
     }
 
     let (pending_items, dl_items) = activity_data.read().as_ref().cloned().unwrap_or((vec![], vec![]));
-    let sync = SYNC_STATUS.read();
-    let network = NETWORK_STATUS.read();
-    let upgrade = UPGRADE_STATUS.read();
-    let training = TRAINING_STATUS.read();
+    let sync_processing = {
+        let sync = SYNC_STATUS.read();
+        sync.is_processing()
+    };
+    let (net_attached, attachment_quality) = {
+        let network = NETWORK_STATUS.read();
+        (network.is_attached, network.attachment_quality)
+    };
+    let (is_upgrading, upgrade_progress) = {
+        let upgrade = UPGRADE_STATUS.read();
+        (upgrade.is_upgrading(), upgrade.progress())
+    };
+    let (is_training, last_trained) = {
+        let training = TRAINING_STATUS.read();
+        (training.is_training(), training.last_trained())
+    };
 
-    let connection_text = match network.attachment_quality {
+    let connection_text = match attachment_quality {
         AttachmentQuality::FullyAttached | AttachmentQuality::OverAttached => "Fully connected",
         AttachmentQuality::Strong | AttachmentQuality::Good => "Connected",
         AttachmentQuality::Weak => "Weak",
@@ -49,9 +61,8 @@ pub fn ActivityModal() -> Element {
 
     let pending_count = u32::try_from(pending_items.len()).unwrap_or(u32::MAX);
     let dead_letter_count = u32::try_from(dl_items.len()).unwrap_or(u32::MAX);
-    let has_background_activity = upgrade.is_upgrading() || training.is_training();
+    let has_background_activity = is_upgrading || is_training;
     let has_timeline_items = !pending_items.is_empty() || !dl_items.is_empty();
-    let last_trained = training.last_trained();
 
     rsx! {
         div {
@@ -79,10 +90,10 @@ pub fn ActivityModal() -> Element {
 
                 h3 { class: "font-bold text-sm mb-3", "Activity" }
                 ActivityStats {
-                    network_attached: network.is_attached,
+                    network_attached: net_attached,
                     connection_text,
                     pending_count,
-                    processing: sync.is_processing() && pending_count > 0,
+                    processing: sync_processing && pending_count > 0,
                     dead_letter_count,
                 }
 
@@ -90,13 +101,13 @@ pub fn ActivityModal() -> Element {
 
                 if has_background_activity {
                     BackgroundTasks {
-                        training_active: training.is_training(),
-                        upgrading: upgrade.is_upgrading(),
-                        upgrade_progress: upgrade.progress(),
+                        training_active: is_training,
+                        upgrading: is_upgrading,
+                        upgrade_progress,
                     }
                 }
 
-                if !training.is_training() && last_trained.is_some() {
+                if !is_training && last_trained.is_some() {
                     IdleTrainingStatus { last_trained: last_trained.unwrap_or(0) }
                 }
 
@@ -165,7 +176,7 @@ fn ActivityTimeline(pending_items: Vec<PendingOperation>, dl_items: Vec<PendingO
                 h5 { class: "text-[10px] uppercase tracking-wide text-base-content/50 mb-2", "Queued" }
                 ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon mb-3",
                     for op in pending_items {
-                        PendingTimelineRow { op }
+                        PendingTimelineRow { key: "{op.id}", op }
                     }
                 }
             }
@@ -173,7 +184,7 @@ fn ActivityTimeline(pending_items: Vec<PendingOperation>, dl_items: Vec<PendingO
                 h5 { class: "text-[10px] uppercase tracking-wide text-error/80 mb-2", "Failed (DLQ)" }
                 ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon",
                     for op in dl_items {
-                        DeadLetterTimelineRow { op }
+                        DeadLetterTimelineRow { key: "{op.id}", op }
                     }
                 }
             }

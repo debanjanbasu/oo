@@ -57,44 +57,48 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                     }
                                 }
                             }
-                            div { class: "w-full",
-                                label { class: "input input-sm validator w-full",
-                                    input {
-                                        r#type: "password",
-                                        inputmode: "numeric",
-                                        placeholder: "New PIN",
-                                        required: true,
-                                        pattern: "[0-9]{{6,}}",
-                                        value: draft.read().next.clone(),
-                                        oninput: move |ev| {
-                                            let mut d = draft.write();
-                                            d.next = ev.value();
-                                            d.state = super::FormState::Editing;
-                                        }
-                                    }
-                                }
-                                p { class: "validator-hint", "6 or more digits" }
-                            }
                             {
+                                let d = draft.read();
+                                let next_val = d.next.clone();
+                                let confirm_val = d.confirm.clone();
+                                let confirm_mismatch = mismatch();
                                 rsx! {
+                                    div { class: "w-full",
+                                        label { class: "input input-sm validator w-full",
+                                            input {
+                                                r#type: "password",
+                                                inputmode: "numeric",
+                                                placeholder: "New PIN",
+                                                required: true,
+                                                pattern: "[0-9]{{6,}}",
+                                                value: next_val,
+                                                oninput: move |ev| {
+                                                    let mut d = draft.write();
+                                                    d.next = ev.value();
+                                                    d.state = super::FormState::Editing;
+                                                }
+                                            }
+                                        }
+                                        p { class: "validator-hint", "6 or more digits" }
+                                    }
                                     div { class: "w-full",
                                         label {
                                             class: "input input-sm validator w-full",
-                                            class: if mismatch() { "validator-error" },
+                                            class: if confirm_mismatch { "validator-error" },
                                             input {
                                                 r#type: "password",
                                                 inputmode: "numeric",
                                                 placeholder: "Confirm PIN",
                                                 required: true,
                                                 pattern: "[0-9]{{6,}}",
-                                                value: draft.read().confirm.clone(),
+                                                value: confirm_val,
                                                 oninput: move |ev| {
                                                     draft.write().confirm = ev.value();
                                                 },
                                             }
                                         }
                                         p { class: "validator-hint",
-                                            if mismatch() {
+                                            if confirm_mismatch {
                                                 "PINs do not match"
                                             } else {
                                                 "6 or more digits"
