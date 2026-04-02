@@ -162,13 +162,25 @@ fn merge_chat_pattern(
     existing_templates: &mut HashSet<String>,
 ) {
     for (word, count) in &pattern.word_freq {
-        *aggregated.word_freq.entry(word.clone()).or_default() += count;
+        if let Some(v) = aggregated.word_freq.get_mut(word) {
+            *v += count;
+        } else {
+            aggregated.word_freq.insert(word.clone(), *count);
+        }
     }
     for (emoji, count) in &pattern.emoji_freq {
-        *aggregated.emoji_freq.entry(emoji.clone()).or_default() += count;
+        if let Some(v) = aggregated.emoji_freq.get_mut(emoji) {
+            *v += count;
+        } else {
+            aggregated.emoji_freq.insert(emoji.clone(), *count);
+        }
     }
     for (msg_type, count) in &pattern.type_freq {
-        *aggregated.type_freq.entry(msg_type.clone()).or_default() += count;
+        if let Some(v) = aggregated.type_freq.get_mut(msg_type) {
+            *v += count;
+        } else {
+            aggregated.type_freq.insert(msg_type.clone(), *count);
+        }
     }
     for template in &pattern.templates {
         if existing_templates.insert(template.clone()) {

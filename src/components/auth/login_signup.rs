@@ -71,9 +71,6 @@ pub fn LoginSignup() -> Element {
             if auth_generation() != generation {
                 return;
             }
-            if username.peek().as_str() != u || password.peek().as_str() != p || *remember_me.peek() != remember {
-                return;
-            }
             is_checking.set(true);
             match user::check_credentials(&u, &p, remember).await {
                 Ok((CredentialCheck::Success, Some(user))) => {

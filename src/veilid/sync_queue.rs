@@ -20,7 +20,7 @@ use veilid_core::{bytes::Bytes, BareSharedSecret, Nonce, RecordKey, SharedSecret
 use crate::{
     helpers::{
         async_utils::{now_epoch_millis, sleep_ms},
-        automerge::from_automerge,
+        automerge::{from_automerge, reconcile_to_automerge},
         encryption::crypto_system,
         spawn,
         sync::store_trait::DhtSyncableChild,
@@ -34,7 +34,11 @@ use crate::{
         totp::TotpTokenList,
         user::{self, get_session_crypto},
     },
-    veilid::{dht_context::DhtContext, dht_sync, dict_sync, pending_ops, sync_manager},
+    veilid::{
+        compression::CompressionDomain,
+        dht_context::DhtContext,
+        dht_store, dht_sync, dict_sync, pending_ops, sync_manager,
+    },
     NETWORK_STATUS,
 };
 
@@ -217,12 +221,12 @@ impl SyncQueue {
         let pointers = from_automerge::<SyncPointers>(&op.payload)?;
         let secret = ctx.secret.clone();
         sync_manager::with_record(ctx.key, Some(ctx.keypair), |key| async move {
-            let existing = crate::veilid::dht_store::load_opt(
-                &key, 4, &secret, true, crate::veilid::compression::CompressionDomain::Structured,
+            let existing = dht_store::load_opt(
+                &key, 4, &secret, true, CompressionDomain::Structured,
             ).await?;
-            let bytes = crate::helpers::automerge::reconcile_to_automerge(existing.as_deref(), &pointers)?;
-            crate::veilid::dht_store::store(
-                &key, 4, &bytes, &secret, crate::veilid::compression::CompressionDomain::Structured,
+            let bytes = reconcile_to_automerge(existing.as_deref(), &pointers)?;
+            dht_store::store(
+                &key, 4, &bytes, &secret, CompressionDomain::Structured,
             ).await
         }).await
     }

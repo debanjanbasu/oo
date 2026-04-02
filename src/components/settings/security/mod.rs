@@ -29,14 +29,16 @@ pub(super) enum FormState {
 
 #[component]
 pub fn Security() -> Element {
-    let user_guard = USER.read();
-    let Some(user) = user_guard.as_ref() else {
+    if USER.read().is_none() {
         return rsx! {};
-    };
+    }
 
-    let username = use_signal(|| user.username().to_string());
+    let username = use_memo(|| {
+        USER.read()
+            .as_ref()
+            .map_or_else(String::new, |u| u.username().to_string())
+    });
     let is_bio_available = biometric::can_check();
-    drop(user_guard);
 
     let bio_enabled = use_memo(|| {
         USER.read()

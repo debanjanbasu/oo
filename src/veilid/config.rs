@@ -18,6 +18,9 @@ pub fn get_base_dir() -> String {
             let project_name = "com.oo";
             #[cfg(target_os = "macos")]
             {
+                // APPDATA is checked first for cross-platform portability (e.g. CI or
+                // Wine-like environments), then XDG_DATA_HOME for users who override
+                // the default, and finally HOME as the standard macOS fallback.
                 std::env::var("APPDATA")
                     .or_else(|_| std::env::var("XDG_DATA_HOME"))
                     .or_else(|_| std::env::var("HOME"))

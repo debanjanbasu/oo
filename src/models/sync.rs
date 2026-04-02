@@ -75,13 +75,6 @@ impl FromStr for FeatureId {
     }
 }
 
-impl TryFrom<&str> for FeatureId {
-    type Error = FeatureIdParseError;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::from_str(value)
-    }
-}
 
 /// Profile data synced across devices (DHT subkey 0).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]

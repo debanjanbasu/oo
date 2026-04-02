@@ -179,7 +179,13 @@ pub async fn reload_from_tablestore() -> Result<()> {
         return Ok(());
     };
     let version_str = String::from_utf8(version_bytes)?;
-    let table_version: u64 = version_str.trim().parse().unwrap_or(1);
+    let table_version: u64 = match version_str.trim().parse() {
+        Ok(v) => v,
+        Err(e) => {
+            warn!("Failed to parse dictionary version '{version_str}', defaulting to 1: {e}");
+            1
+        }
+    };
 
     let start = table_version
         .saturating_sub(MAX_DICT_VERSIONS as u64 - 1)

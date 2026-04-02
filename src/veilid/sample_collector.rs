@@ -69,7 +69,11 @@ impl PatternHash {
     }
 }
 
-/// Simple LRU cache implementation.
+/// Simple hand-rolled LRU cache for zero-dependency simplicity.
+///
+/// Limitations: O(n) eviction lookup via `VecDeque` scan on existing keys;
+/// acceptable here because cache hits are rare relative to pushes, and the
+/// capacity is bounded by `LRU_CAPACITY`.
 struct LruCache<K, V> {
     entries: HashMap<K, V>,
     order: VecDeque<K>,
@@ -145,11 +149,11 @@ impl SampleCollector {
         self.structured_cache.clear();
         PENDING_COUNT.store(0, Ordering::Relaxed);
     }
+}
 
-    #[allow(clippy::unused_self)]
-    fn pending_count(&self) -> usize {
-        PENDING_COUNT.load(Ordering::Relaxed)
-    }
+/// Returns the number of pending samples in the collector.
+fn pending_count() -> usize {
+    PENDING_COUNT.load(Ordering::Relaxed)
 }
 
 /// Acquire the global collector lock, returning an error on poison.
@@ -171,7 +175,7 @@ fn with_collector(f: impl FnOnce(&mut SampleCollector)) -> Result<()> {
     let mut guard = lock_collector()?;
     if let Some(collector) = guard.as_mut() {
         f(collector);
-        if collector.pending_count() >= FLUSH_THRESHOLD {
+        if pending_count() >= FLUSH_THRESHOLD {
             drop(guard);
             spawn(async {
                 if let Err(e) = flush().await {

@@ -41,13 +41,9 @@ async fn fetch_and_merge(
         let remote_msgs = ChatMessageList::load_from_dht(conv_dht_key.clone(), &secret).await?;
         let remote_changed = msg_list.merge(&remote_msgs);
 
-        let read_changed = if let Some((read_up_to, read_at)) = read_info
-            && msg_list.apply_read_up_to(username, read_up_to, read_at)
-        {
-            true
-        } else {
-            false
-        };
+        let read_changed = read_info.is_some_and(|(read_up_to, read_at)| {
+            msg_list.apply_read_up_to(username, read_up_to, read_at)
+        });
 
         let changed = remote_changed || read_changed;
 
