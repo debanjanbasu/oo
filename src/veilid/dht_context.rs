@@ -47,6 +47,15 @@ impl DhtContext {
         let key = RecordKey::from_str(user.dht_key())
             .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
 
+        // Defense-in-depth: Veilid's from_str accepts any base64 length;
+        // validation only happens at open_dht_record. Catch short keys early.
+        let key_len = key.ref_value().ref_key().len();
+        if key_len != 32 {
+            return Err(anyhow!(
+                "DHT key has invalid length {key_len} (expected 32) — likely corrupted"
+            ));
+        }
+
         let session = get_session_crypto(username);
         let keypair = session
             .as_ref()

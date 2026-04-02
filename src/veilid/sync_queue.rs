@@ -252,9 +252,16 @@ impl SyncQueue {
             return Err(anyhow!("No keypair available for identity creation"));
         }
 
-        let key_from_payload = str::from_utf8(&op.payload)
-            .ok()
-            .and_then(|s| RecordKey::from_str(s).ok());
+        // On retry, the payload contains the provisioned RecordKey from the prior run.
+        // Empty payload means first attempt — must NOT parse (RecordKey::from_str("")
+        // succeeds in Veilid, returning a default/empty key that later fails validation).
+        let key_from_payload = if op.payload.is_empty() {
+            None
+        } else {
+            str::from_utf8(&op.payload)
+                .ok()
+                .and_then(|s| RecordKey::from_str(s).ok())
+        };
 
         // Serialize user bytes BEFORE network calls — if this fails, no new DHT record created
         let app_state = AppState::default();
