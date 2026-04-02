@@ -76,9 +76,10 @@ pub fn ActivityBar() -> Element {
     };
 
     rsx! {
-        div {
-            class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] right-2 z-50 flex items-center gap-2 bg-base-100/80 backdrop-blur-sm rounded-full px-3 py-1 shadow-sm cursor-pointer",
+        button {
+            class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] right-2 z-50 flex items-center gap-2 bg-base-100/80 backdrop-blur-sm rounded-full px-3 py-1 shadow-sm cursor-pointer border-none",
             title: tooltip,
+            "aria-label": "Show activity status",
             onclick: move |_| show_activity_modal(),
 
             {network_icon}

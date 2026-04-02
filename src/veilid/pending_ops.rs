@@ -309,7 +309,14 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
 
 pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
     table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &id_to_key(id)).await?;
-    indexes().write().await.dead_letter.remove(&id);
+    let mut idx = indexes().write().await;
+    idx.dead_letter.remove(&id);
+    if let Some(dk) = idx.dedup_by_id.remove(&id)
+        && idx.dedup.get(&dk) == Some(&id)
+    {
+        idx.dedup.remove(&dk);
+    }
+    drop(idx);
     refresh_sync_status().await;
     Ok(())
 }

@@ -143,7 +143,7 @@ impl ChatMessageList {
         content: &str,
     ) -> Result<ChatMessage> {
         let msg = self.prepare_text_message(sender, content);
-        let target = String::from_utf8_lossy(conversation_key).to_string();
+        let target = String::from_utf8_lossy(conversation_key);
         self.save_local(conversation_key).await?;
         self.enqueue_with_target(sender, &target).await?;
         Ok(msg)

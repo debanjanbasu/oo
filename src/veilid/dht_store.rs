@@ -201,7 +201,7 @@ pub async fn load_opt(
 /// owned data across the await boundary. `compressed.to_vec()` is required
 /// because `set_dht_value` accepts `Vec<u8>`, not `Bytes` or `&[u8]`.
 pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
-    let compressed = compression::compress(data.to_vec(), CompressionDomain::Structured).await?;
+    let compressed = compression::compress(data.to_vec(), CompressionDomain::Plain).await?;
     let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, compressed.to_vec(), None)
         .await
