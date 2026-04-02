@@ -13,12 +13,13 @@ use dioxus::{document::eval, prelude::*};
 /// Account & settings page.
 #[component]
 pub fn Account() -> Element {
-    let user = USER.read();
-    let Some(user) = user.as_ref() else {
-        return rsx! {};
+    let (username, dht_key) = {
+        let guard = USER.read();
+        let Some(user) = guard.as_ref() else {
+            return rsx! {};
+        };
+        (user.username().to_owned(), user.dht_key().to_owned())
     };
-    let username = user.username();
-    let dht_key = user.dht_key();
     let mut logging_out = use_signal(|| false);
     let mut deleting = use_signal(|| false);
     let busy = logging_out() || deleting();

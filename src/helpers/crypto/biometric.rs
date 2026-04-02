@@ -16,6 +16,8 @@
 // FFI function names (canCheck, authenticate) use camelCase per their native language conventions.
 #![allow(non_snake_case)]
 
+use crate::helpers::spawn_blocking;
+use dioxus::logger::tracing::warn;
 #[cfg(target_os = "windows")]
 use crate::helpers::async_utils::block_on_winrt;
 #[cfg(target_os = "windows")]
@@ -147,18 +149,16 @@ fn authenticate_sync(reason: &str) -> bool {
     }
 }
 
-/// Async biometric authentication. On native platforms, runs the blocking FFI
-/// call via `spawn_blocking`; on WASM, calls synchronously (single-threaded).
+/// Async biometric authentication. Runs the blocking FFI call via the
+/// project's `spawn_blocking` helper (background thread on native, inline on
+/// WASM). Join/panic errors are logged, not silently discarded.
 pub async fn authenticate_async(reason: &str) -> bool {
     let reason = reason.to_owned();
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        tokio::task::spawn_blocking(move || authenticate_sync(&reason))
-            .await
-            .unwrap_or(false)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        authenticate_sync(&reason)
+    match spawn_blocking(move || authenticate_sync(&reason)).await {
+        Ok(result) => result,
+        Err(e) => {
+            warn!("biometric authenticate_async failed: {e}");
+            false
+        }
     }
 }

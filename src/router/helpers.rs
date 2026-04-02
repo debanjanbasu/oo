@@ -8,7 +8,10 @@ use dioxus_router::RouterConfig;
 use crate::{models::app_state::AppState, router::Route, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, USER};
 
 /// Returns the current URL pathname without subscribing to any signal.
-#[allow(clippy::missing_const_for_fn)]
+///
+/// On **web** this reads `window.location.pathname`.
+/// On **native** (desktop/mobile) there is no URL bar, so we peek at
+/// `LAST_ACTIVE_ROUTE` which the router `on_update` callback keeps current.
 pub fn current_path() -> String {
     #[cfg(target_arch = "wasm32")]
     {
@@ -18,7 +21,7 @@ pub fn current_path() -> String {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        String::new()
+        LAST_ACTIVE_ROUTE.peek().clone()
     }
 }
 

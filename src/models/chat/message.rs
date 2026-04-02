@@ -58,15 +58,7 @@ impl From<DeliveryState> for chat_capnp::DeliveryState {
     }
 }
 
-impl From<chat_capnp::DeliveryState> for DeliveryState {
-    fn from(state: chat_capnp::DeliveryState) -> Self {
-        match state {
-            chat_capnp::DeliveryState::Pending => Self::Pending,
-            chat_capnp::DeliveryState::Delivered => Self::Delivered,
-            chat_capnp::DeliveryState::Read => Self::Read { at: 0 },
-        }
-    }
-}
+
 
 /// A single chat message.
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
@@ -262,8 +254,9 @@ fn unpack_message_list(bytes: &[u8]) -> Result<(ChatMessageList, u32)> {
         for i in 0..list.len() {
             let msg = list.at(i);
             let delivery = match msg.delivery()? {
+                chat_capnp::DeliveryState::Pending => DeliveryState::Pending,
+                chat_capnp::DeliveryState::Delivered => DeliveryState::Delivered,
                 chat_capnp::DeliveryState::Read => DeliveryState::Read { at: msg.read_at() },
-                state => DeliveryState::from(state),
             };
             messages.push(ChatMessage {
                 id: msg.id().get().as_str()?.to_string(),
