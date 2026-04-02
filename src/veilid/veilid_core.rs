@@ -261,8 +261,12 @@ pub async fn cancel_all_watches() {
         let subkeys = ValueSubkeyRangeSet::single(0);
         for key_str in &keys {
             if let Ok(record_key) = RecordKey::from_str(key_str) {
-                let _ = ctx.cancel_dht_watch(record_key.clone(), Some(subkeys.clone())).await;
-                let _ = ctx.close_dht_record(record_key).await;
+                if let Err(e) = ctx.cancel_dht_watch(record_key.clone(), Some(subkeys.clone())).await {
+                    warn!("Failed to cancel DHT watch: {e}");
+                }
+                if let Err(e) = ctx.close_dht_record(record_key).await {
+                    warn!("Failed to close DHT record: {e}");
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 use crate::veilid::table_store;
 use anyhow::Result;
+use dioxus::logger::tracing::warn;
 
 pub const USER_TABLE: &str = "oo_users";
 pub const USER_TABLE_COLS: u32 = 2;
@@ -123,35 +124,35 @@ pub async fn delete_all_user_data(username: &str) {
     let key = username.as_bytes();
 
     // User table: both columns
-    let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_USER, key).await;
-    let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, key).await;
+    if let Err(e) = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_USER, key).await {
+        warn!("delete_all_user_data failed for user blob: {e}");
+    }
+    if let Err(e) = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, key).await {
+        warn!("delete_all_user_data failed for password hash: {e}");
+    }
 
     // Session: last active + PIN attempts
-    let _ = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await;
+    if let Err(e) = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await {
+        warn!("delete_all_user_data failed for last active: {e}");
+    }
     let pin_key: Vec<u8> = [PIN_ATTEMPTS_PREFIX, key].concat();
-    let _ = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pin_key).await;
+    if let Err(e) = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pin_key).await {
+        warn!("delete_all_user_data failed for pin attempts: {e}");
+    }
 
-    // App state
-    let _ = table_store::delete("oo_app_state", 1, 0, key).await;
-
-    // TOTP
-    let _ = table_store::delete("oo_totp", 1, 0, key).await;
-
-    // Chat: contacts, conversation index, messages
-    let _ = table_store::delete("oo_chat_contacts", 1, 0, key).await;
-    let _ = table_store::delete("oo_chat_conv_idx", 1, 0, key).await;
-    let _ = table_store::delete("oo_chat_messages", 1, 0, key).await;
-
-    // Learned samples
-    let _ = table_store::delete("oo_learned_samples", 1, 0, key).await;
-
-    // Directory entry
-    let _ = table_store::delete("oo_directory", 1, 0, key).await;
-
-    // Pending operations: keyed by u64 op ID, not username — cannot
-    // selectively delete per-user without scanning.  The queue drains
-    // naturally once the identity record is gone, so skip here.
-
-    // Compression dictionaries (user-scoped keys)
-    let _ = table_store::delete("oo_dicts", 1, 0, key).await;
+    // Feature tables (all single-column, keyed by username)
+    for table in [
+        "oo_app_state",
+        "oo_totp",
+        "oo_chat_contacts",
+        "oo_chat_conv_idx",
+        "oo_chat_messages",
+        "oo_learned_samples",
+        "oo_directory",
+        "oo_dicts",
+    ] {
+        if let Err(e) = table_store::delete(table, 1, 0, key).await {
+            warn!("delete_all_user_data failed for {table}: {e}");
+        }
+    }
 }

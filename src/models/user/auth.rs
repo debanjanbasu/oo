@@ -119,8 +119,12 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
 /// Clears the remembered session for the given user (password hash + last-active).
 pub async fn logout(username: &str) {
     super::session_crypto::clear_session_crypto(username);
-    let _ = store::delete_password_hash(username).await;
-    let _ = store::clear_last_active().await;
+    if let Err(e) = store::delete_password_hash(username).await {
+        warn!("Failed to delete password hash on logout: {e}");
+    }
+    if let Err(e) = store::clear_last_active().await {
+        warn!("Failed to clear last active on logout: {e}");
+    }
 }
 
 /// Permanently deletes all local data for a user and attempts to close DHT records.
