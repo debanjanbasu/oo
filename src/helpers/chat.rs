@@ -138,9 +138,8 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         .map_err(ChatInputError::SaveFailed)?;
 
     // Create conversation record on DHT if we have a keypair
-    if let Some(ref kp) = keypair
+    if keypair.is_some()
         && !my_dht_key_str.is_empty()
-        && let Ok(my_dht_key) = RecordKey::from_str(&my_dht_key_str)
         && let Some(secret) = user::dht_secret_for_username(&current_username).await
     {
         match dht_sync::create_conversation_record(&username, &secret).await {
@@ -160,27 +159,22 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
                 }
 
                 // Add conversation to our conversations child record
-                if let Ok(conv_child_key) =
-                    dht_sync::resolve_child_key_for::<ConversationIndex>(my_dht_key, &secret, kp).await
+                let mut conv_index = ConversationIndex::load_local(current_username.as_bytes())
+                    .await
+                    .unwrap_or_default();
+
+                let entry = ConversationEntry::new(
+                    &conversation_key,
+                    &username,
+                    &username,
+                );
+                conv_index.add_entry(entry);
+
+                if let Err(e) = conv_index
+                    .save_local_then_enqueue(current_username.as_bytes(), &current_username)
+                    .await
                 {
-                    let mut conv_index = ConversationIndex::load_local(current_username.as_bytes())
-                        .await
-                        .unwrap_or_default();
-
-                    let entry = ConversationEntry::new(
-                        &conversation_key,
-                        &username,
-                        &username,
-                    );
-                    conv_index.add_entry(entry);
-
-                    if let Err(e) = conv_index.save_local(current_username.as_bytes()).await {
-                        warn!("Failed to save conversation index locally: {e}");
-                    }
-                    if let Err(e) = conv_index.sync_to_dht(conv_child_key, kp.clone(), &secret).await
-                    {
-                        warn!("Failed to sync conversation index to DHT: {e}");
-                    }
+                    warn!("Failed to save conversation index: {e}");
                 }
 
                 // Upgrade contact from Pending → Active with conversation key

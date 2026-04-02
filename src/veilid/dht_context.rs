@@ -3,18 +3,22 @@
 use std::str::FromStr;
 
 use anyhow::{anyhow, Context, Result};
-use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
-    helpers::sync::store_trait::DhtSyncable,
+    helpers::{
+        automerge::{from_automerge, reconcile_to_automerge},
+        sync::store_trait::{DhtSyncable, DhtSyncableChild, DhtSubkey},
+    },
     models::{
-        pending_operation::{OpType, PendingOperation},
+        pending_operation::PendingOperation,
+        sync::SyncPointers,
         user::User,
     },
     user::{dht_secret_for_username, get_session_crypto, load_user},
-    veilid::{pending_ops, sync_queue},
 };
+
+use super::{compression::CompressionDomain, dht_store, dht_sync, dict_sync, sync_manager};
 
 /// Bundles every value DHT operations need: record key, writer keypair,
 /// encryption secret, and the loaded user. Constructed once per sync cycle
@@ -63,50 +67,81 @@ impl DhtContext {
         Ok(Self { user, key, keypair, secret })
     }
 
-    /// Username as string slice.
-    pub fn username(&self) -> &str {
-        self.user.username()
-    }
-
-    /// Username as bytes — the standard local TableDB key.
+    /// Username as bytes — the standard local `TableDB` key.
     pub fn key_bytes(&self) -> &[u8] {
         self.user.username().as_bytes()
     }
 
-    /// The primary public write method for all `DhtSyncable` types.
-    ///
-    /// Pipeline: save local → enqueue for background DHT sync.
-    /// Uses username bytes as the local storage key.
-    pub async fn persist<T: DhtSyncable>(&self, data: &T) -> Result<()> {
-        data.save_local_then_enqueue(self.key_bytes(), self.username()).await
-    }
+    // ── Drain-loop methods (used by sync_queue only) ─────────────────
 
-    /// Persist with a custom local storage key and DHT target.
-    ///
-    /// Used for conversation-specific data (e.g. `ChatMessageList`) where
-    /// the local key and DHT record key differ from the identity record.
-    pub async fn persist_to<T: DhtSyncable>(
+    /// Sync a `DhtSubkey` type (Profile, Security, `AppState`) to DHT.
+    pub(crate) async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
         &self,
-        data: &T,
-        local_key: &[u8],
-        target_key: &str,
     ) -> Result<()> {
-        data.save_local(local_key).await?;
-        data.enqueue_with_target(self.username(), target_key).await
+        dht_sync::sync_subkey::<T>(self.key.clone(), &self.user, &self.secret).await
     }
 
-    /// Enqueue a user-level sync operation (profile, security, etc.).
-    ///
-    /// No data payload — the drain loop loads the latest User from local storage.
-    pub async fn enqueue_user(&self, op_type: OpType) -> Result<()> {
-        if self.user.dht_key().is_empty() {
-            return Ok(());
-        }
-        let seq = pending_ops::next_sequence_number().await?;
-        let op = PendingOperation::new(self.username(), op_type, Vec::new(), seq);
-        pending_ops::enqueue(op).await?;
-        sync_queue::notify_sync();
-        debug!("enqueued {op_type:?} for {}", self.username());
-        Ok(())
+    /// Sync profile AND security in parallel.
+    pub(crate) async fn sync_profile_and_security(&self) -> Result<()> {
+        dht_sync::sync_profile_and_security(self.key.clone(), &self.user, &self.secret).await
+    }
+
+    /// Resolve child record key, load local data, sync to child DHT record.
+    pub(crate) async fn sync_child<T: DhtSyncableChild>(&self) -> Result<()> {
+        let child_key = dht_sync::resolve_child_key_for::<T>(
+            self.key.clone(),
+            &self.secret,
+            &self.keypair,
+        )
+        .await?;
+        T::load_local(self.key_bytes())
+            .await?
+            .sync_to_dht(child_key, self.keypair.clone(), &self.secret)
+            .await
+    }
+
+    /// Sync chat messages to a conversation-specific DHT record.
+    pub(crate) async fn sync_messages(&self, op: &PendingOperation) -> Result<()> {
+        let target = op
+            .target_key
+            .as_deref()
+            .context("ChatMessages op missing target_key")?;
+        let record_key =
+            RecordKey::from_str(target).map_err(|e| anyhow!("Invalid target_key: {e}"))?;
+        crate::models::chat::message::ChatMessageList::load_local(target.as_bytes())
+            .await?
+            .sync_to_dht(record_key, self.keypair.clone(), &self.secret)
+            .await
+    }
+
+    /// Sync `SyncPointers` to DHT subkey 4.
+    pub(crate) async fn sync_pointers(&self, payload: &[u8]) -> Result<()> {
+        let pointers = from_automerge::<SyncPointers>(payload)?;
+        let secret = self.secret.clone();
+        sync_manager::with_record(self.key.clone(), Some(self.keypair.clone()), |key| {
+            async move {
+                let existing = dht_store::load_opt(
+                    &key,
+                    4,
+                    &secret,
+                    true,
+                    CompressionDomain::Structured,
+                )
+                .await?;
+                let bytes = reconcile_to_automerge(existing.as_deref(), &pointers)?;
+                dht_store::store(&key, 4, &bytes, &secret, CompressionDomain::Structured).await
+            }
+        })
+        .await
+    }
+
+    /// Write encrypted keypair blob to DHT subkey 3.
+    pub(crate) async fn write_keypair(&self) -> Result<()> {
+        dht_sync::write_keypair_blob(&self.key, &self.user).await
+    }
+
+    /// Publish trained dictionaries to DHT.
+    pub(crate) async fn publish_dicts(&self) -> Result<()> {
+        dict_sync::publish_to_dht(self.key.clone(), self.keypair.clone(), &self.secret).await
     }
 }

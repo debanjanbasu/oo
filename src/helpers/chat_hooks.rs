@@ -142,25 +142,17 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
             // Re-load to ensure we append to latest
             let mut msg_list = ChatMessageList::load_local(ck.as_bytes()).await.unwrap_or_default();
 
-            // Resolve DHT context — ck IS the conversation DHT record key
-            let dht_ctx = if let Some(ref kp) = keypair
+            let new_msg = msg_list.send_and_sync_text(
+                ck.as_bytes(), &username, &text,
+            ).await;
+
+            // Clear typing indicator if DHT context is available
+            if let Some(ref kp) = keypair
                 && let Ok(conv_dht_key) = RecordKey::from_str(&ck)
                 && let Some(secret) = user::dht_secret_for_username(&username).await
             {
-                Some((conv_dht_key, kp.clone(), secret))
-            } else {
-                None
-            };
-
-            let new_msg = if let Some((conv_dht_key, kp, secret)) = dht_ctx {
-                 let msg = msg_list.send_and_sync_text(
-                    ck.as_bytes(), &username, &text, conv_dht_key.clone(), kp.clone(), &secret
-                ).await;
-                let _ = dht_sync::clear_typing_indicator(conv_dht_key, Some(kp), &secret).await;
-                 msg
-            } else {
-                msg_list.send_text_message(ck.as_bytes(), &username, &text).await
-            };
+                let _ = dht_sync::clear_typing_indicator(conv_dht_key, Some(kp.clone()), &secret).await;
+            }
 
             if let Ok(msg) = new_msg {
                 messages.write().push(msg);

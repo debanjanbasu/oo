@@ -12,7 +12,6 @@ use crate::{
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use std::sync::{OnceLock, atomic::{AtomicU64, Ordering}};
-use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 /// Subkey index for local messages in conversation record.
 pub const SUBKEY_LOCAL_MESSAGES: u32 = 1;
@@ -133,30 +132,20 @@ impl ChatMessageList {
         msg
     }
 
-    /// Appends a new text message and persists locally.
-    pub async fn send_text_message(
-        &mut self,
-        conversation_key: &[u8],
-        sender: &str,
-        content: &str,
-    ) -> Result<ChatMessage> {
-        let msg = self.prepare_text_message(sender, content);
-        self.save_local(conversation_key).await?;
-        Ok(msg)
-    }
-
-    /// Appends a new text message and attempts immediate DHT sync with local fallback.
+    /// Appends a new text message and persists via the sync pipeline.
+    ///
+    /// Saves locally first (immediate UI update), then enqueues for
+    /// background DHT sync to the conversation record.
     pub async fn send_and_sync_text(
         &mut self,
         conversation_key: &[u8],
         sender: &str,
         content: &str,
-        conv_dht_key: RecordKey,
-        keypair: KeyPair,
-        secret: &SharedSecret,
     ) -> Result<ChatMessage> {
         let msg = self.prepare_text_message(sender, content);
-        self.save_local_then_sync(conversation_key, sender, conv_dht_key, keypair, secret).await?;
+        let target = String::from_utf8_lossy(conversation_key).to_string();
+        self.save_local(conversation_key).await?;
+        self.enqueue_with_target(sender, &target).await?;
         Ok(msg)
     }
 }
@@ -199,7 +188,7 @@ impl_dht_syncable!(ChatMessageList {
     col: 0,
     subkey: 1, // Subkey 1 for messages in conversation record
     domain: CompressionDomain::Chat,
-    op_type: OpType::Chat,
+    op_type: OpType::ChatMessages,
     schema_version: SCHEMA_VERSION,
     type_name: "ChatMessageList",
     pack: pack_message_list,

@@ -331,7 +331,7 @@ pub async fn sync_from_dht(
     .await
 }
 
-async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
+pub async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
@@ -345,14 +345,6 @@ async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
         dht_store::store(&key, T::SUBKEY, &bytes, &secret, T::DOMAIN).await
     })
     .await
-}
-
-pub async fn sync_profile(dht_key: RecordKey, user: &User, password_secret: &SharedSecret) -> Result<()> {
-    sync_subkey::<SyncProfile>(dht_key, user, password_secret).await
-}
-
-pub async fn sync_security(dht_key: RecordKey, user: &User, password_secret: &SharedSecret) -> Result<()> {
-    sync_subkey::<SyncSecurity>(dht_key, user, password_secret).await
 }
 
 /// Syncs both profile and security subkeys to DHT in parallel.

@@ -20,7 +20,7 @@ use crate::{
 
 /// Current schema version for the `PendingOperation` Cap'n Proto struct.
 /// Stamped on serialization and validated on read.
-const PENDING_OP_SCHEMA_VERSION: u32 = 2;
+const PENDING_OP_SCHEMA_VERSION: u32 = 1;
 
 /// Monotonic counter to guarantee unique IDs even when multiple operations
 /// are created within the same millisecond.

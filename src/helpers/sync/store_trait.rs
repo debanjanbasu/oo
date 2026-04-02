@@ -138,16 +138,6 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
         Ok(())
     }
 
-    /// Internal helper to enqueue a sync operation with a fresh sequence number.
-    async fn enqueue_sync(&self, username: &str) -> Result<()> {
-        let bytes = self.pack_capnp()?;
-        let seq = crate::veilid::pending_ops::next_sequence_number().await?;
-        let op = PendingOperation::new(username, Self::OP_TYPE, bytes, seq);
-        pending_ops::enqueue(op).await?;
-        crate::veilid::sync_queue::notify_sync();
-        Ok(())
-    }
-
     /// Enqueue a sync operation with an explicit DHT target key.
     ///
     /// Used when the DHT record key differs from the identity record

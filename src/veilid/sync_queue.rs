@@ -20,25 +20,19 @@ use veilid_core::{bytes::Bytes, BareSharedSecret, Nonce, RecordKey, SharedSecret
 use crate::{
     helpers::{
         async_utils::{now_epoch_millis, sleep_ms},
-        automerge::{from_automerge, reconcile_to_automerge},
         encryption::crypto_system,
         spawn,
-        sync::store_trait::DhtSyncableChild,
         sync_status::{mark_sync_processing_finished, mark_sync_processing_started, refresh_sync_status},
     },
     models::{
         app_state::AppState,
         chat::{contact::ContactList, conversation::ConversationIndex},
         pending_operation::{OpType, PendingOperation},
-        sync::SyncPointers,
+        sync::{SyncProfile, SyncSecurity},
         totp::TotpTokenList,
         user::{self, get_session_crypto},
     },
-    veilid::{
-        compression::CompressionDomain,
-        dht_context::DhtContext,
-        dht_store, dht_sync, dict_sync, pending_ops, sync_manager,
-    },
+    veilid::{dht_context::DhtContext, dht_sync, pending_ops},
     NETWORK_STATUS,
 };
 
@@ -177,36 +171,30 @@ impl SyncQueue {
     }
 
     pub async fn execute_operation(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        // Special cases that don't need full DhtContext
         match op.op_type {
-            OpType::Profile => self.sync_profile(op).await,
-            OpType::Security => self.sync_security(op).await,
-            OpType::ProfileAndSecurity => self.sync_profile_and_security(op).await,
-            OpType::AppState | OpType::ChatMessages => Ok(()),
-            OpType::Directory => self.sync_directory(op).await,
-            OpType::Pointers => self.sync_pointers(op).await,
-            OpType::Totp => self.sync_child::<TotpTokenList>(op).await,
-            OpType::Chat => self.sync_child::<ConversationIndex>(op).await,
-            OpType::ChatContacts => self.sync_child::<ContactList>(op).await,
-            OpType::CreateIdentity => self.create_identity(op).await,
-            OpType::Keypair => self.sync_keypair(op).await,
-            OpType::ReencryptSubkeys => self.reencrypt_subkeys(op).await,
-            OpType::DictPublish => self.sync_dict_publish(op).await,
+            OpType::AppState => return Ok(()),
+            OpType::Directory => return self.sync_directory(op).await,
+            OpType::CreateIdentity => return self.create_identity(op).await,
+            _ => {}
         }
-    }
 
-    async fn sync_profile(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let ctx = DhtContext::for_user(&op.username).await?;
-        dht_sync::sync_profile(ctx.key, &ctx.user, &ctx.secret).await
-    }
 
-    async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let ctx = DhtContext::for_user(&op.username).await?;
-        dht_sync::sync_security(ctx.key, &ctx.user, &ctx.secret).await
-    }
-
-    async fn sync_profile_and_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let ctx = DhtContext::for_user(&op.username).await?;
-        dht_sync::sync_profile_and_security(ctx.key, &ctx.user, &ctx.secret).await
+        match op.op_type {
+            OpType::Profile => ctx.sync_subkey::<SyncProfile>().await,
+            OpType::Security => ctx.sync_subkey::<SyncSecurity>().await,
+            OpType::ProfileAndSecurity => ctx.sync_profile_and_security().await,
+            OpType::Pointers => ctx.sync_pointers(&op.payload).await,
+            OpType::Totp => ctx.sync_child::<TotpTokenList>().await,
+            OpType::Chat => ctx.sync_child::<ConversationIndex>().await,
+            OpType::ChatContacts => ctx.sync_child::<ContactList>().await,
+            OpType::ChatMessages => ctx.sync_messages(op).await,
+            OpType::Keypair => ctx.write_keypair().await,
+            OpType::ReencryptSubkeys => self.reencrypt_subkeys(op, &ctx).await,
+            OpType::DictPublish => ctx.publish_dicts().await,
+            OpType::AppState | OpType::Directory | OpType::CreateIdentity => unreachable!(),
+        }
     }
 
     async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
@@ -216,54 +204,14 @@ impl SyncQueue {
         dht_sync::create_directory_entry(&op.username, &identity_key).await
     }
 
-    async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let ctx = DhtContext::for_user(&op.username).await?;
-        let pointers = from_automerge::<SyncPointers>(&op.payload)?;
-        let secret = ctx.secret.clone();
-        sync_manager::with_record(ctx.key, Some(ctx.keypair), |key| async move {
-            let existing = dht_store::load_opt(
-                &key, 4, &secret, true, CompressionDomain::Structured,
-            ).await?;
-            let bytes = reconcile_to_automerge(existing.as_deref(), &pointers)?;
-            dht_store::store(
-                &key, 4, &bytes, &secret, CompressionDomain::Structured,
-            ).await
-        }).await
-    }
-
-    async fn sync_child<T: DhtSyncableChild>(
-        &self,
-        op: &PendingOperation,
-    ) -> anyhow::Result<()> {
-        let ctx = DhtContext::for_user(&op.username).await?;
-        let child_key = dht_sync::resolve_child_key_for::<T>(
-            ctx.key, &ctx.secret, &ctx.keypair,
-        ).await?;
-        T::load_local(op.username.as_bytes()).await?
-            .sync_to_dht(child_key, ctx.keypair, &ctx.secret).await
-    }
-
-    /// Syncs the re-encrypted keypair blob (subkey 3) to DHT after a password change.
-    async fn sync_keypair(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let ctx = DhtContext::for_user(&op.username).await?;
-        dht_sync::write_keypair_blob(&ctx.key, &ctx.user).await
-    }
-
-    /// Publishes trained dictionaries to DHT subkeys 5-7.
-    async fn sync_dict_publish(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let ctx = DhtContext::for_user(&op.username).await?;
-        dict_sync::publish_to_dht(ctx.key, ctx.keypair, &ctx.secret).await
-    }
-
     /// Re-encrypts all AEAD-encrypted subkeys with the new password-derived secret.
     /// The payload contains the old secret encrypted with the new secret (nonce + ciphertext)
     /// to avoid storing key material in plaintext in the persistent queue.
-    async fn reencrypt_subkeys(&self, op: &PendingOperation) -> anyhow::Result<()> {
+    async fn reencrypt_subkeys(&self, op: &PendingOperation, ctx: &DhtContext) -> anyhow::Result<()> {
         let nonce_len = Nonce::default().bytes().len();
         if op.payload.len() <= nonce_len {
             return Err(anyhow!("Invalid encrypted old secret payload length"));
         }
-        let ctx = DhtContext::for_user(&op.username).await?;
         // Decrypt the old secret: payload = nonce || encrypt_aead(old_secret_bytes)
         let nonce = Nonce::new(&op.payload[..nonce_len]);
         crypto_system!(crypto);
