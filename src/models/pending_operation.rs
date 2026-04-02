@@ -20,7 +20,7 @@ use crate::{
 
 /// Current schema version for the `PendingOperation` Cap'n Proto struct.
 /// Stamped on serialization and validated on read.
-const PENDING_OP_SCHEMA_VERSION: u32 = 1;
+const PENDING_OP_SCHEMA_VERSION: u32 = 2;
 
 /// Monotonic counter to guarantee unique IDs even when multiple operations
 /// are created within the same millisecond.
@@ -47,6 +47,7 @@ pub enum OpType {
     Keypair,
     ReencryptSubkeys,
     DictPublish,
+    ChatMessages,
 }
 
 use veilid_core::bytes::Bytes;
@@ -62,6 +63,7 @@ pub struct PendingOperation {
     pub attempts: u32,
     pub last_error: String,
     pub scheduled_at: u64,
+    pub target_key: Option<String>,
 }
 
 impl PendingOperation {
@@ -85,6 +87,7 @@ impl PendingOperation {
             attempts: 0,
             last_error: String::new(),
             scheduled_at: 0,
+            target_key: None,
         }
     }
 
@@ -100,6 +103,9 @@ impl PendingOperation {
             root.attempts().set(self.attempts);
             root.last_error().set_str(&self.last_error);
             root.scheduled_at().set(self.scheduled_at);
+            if let Some(ref tk) = self.target_key {
+                root.target_key().set_str(tk);
+            }
         })
     }
 
@@ -123,6 +129,10 @@ impl PendingOperation {
                 attempts: root.attempts(),
                 last_error: root.last_error().get().as_str()?.to_string(),
                 scheduled_at: root.scheduled_at(),
+                target_key: {
+                    let tk = root.target_key().get().as_str().unwrap_or_default();
+                    if tk.is_empty() { None } else { Some(tk.to_string()) }
+                },
             })
         })
     }
@@ -142,4 +152,5 @@ capnp_enum_convert!(OpType => pending_operation_capnp::OpType {
     Keypair,
     ReencryptSubkeys,
     DictPublish,
+    ChatMessages,
 });

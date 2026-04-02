@@ -124,6 +124,7 @@ const fn op_type_name(op_type: OpType) -> &'static str {
         OpType::Keypair => "Keypair",
         OpType::ReencryptSubkeys => "Re-encrypt",
         OpType::DictPublish => "Dictionary sync",
+        OpType::ChatMessages => "Chat messages",
     }
 }
 

@@ -14,6 +14,7 @@ enum OpType {
   keypair @10;
   reencryptSubkeys @11;
   dictPublish @12;
+  chatMessages @13;
 }
 
 struct PendingOperation {
@@ -27,4 +28,5 @@ struct PendingOperation {
 	attempts @7 :UInt32;
 	lastError @8 :Text;
 	scheduledAt @9 :UInt64;
+	targetKey @10 :Text;
 }

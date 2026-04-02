@@ -181,7 +181,7 @@ impl SyncQueue {
             OpType::Profile => self.sync_profile(op).await,
             OpType::Security => self.sync_security(op).await,
             OpType::ProfileAndSecurity => self.sync_profile_and_security(op).await,
-            OpType::AppState => Ok(()),
+            OpType::AppState | OpType::ChatMessages => Ok(()),
             OpType::Directory => self.sync_directory(op).await,
             OpType::Pointers => self.sync_pointers(op).await,
             OpType::Totp => self.sync_child::<TotpTokenList>(op).await,
