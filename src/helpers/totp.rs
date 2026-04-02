@@ -20,6 +20,12 @@ pub struct TotpToken {
 /// Decodes percent-encoded (URL-encoded) strings.
 ///
 /// Handles `%XX` hex sequences, `+` as space, and multi-byte UTF-8.
+///
+/// Custom implementation instead of `percent_encoding::percent_decode` because
+/// otpauth URIs use form-style encoding where `+` represents a space. The
+/// standard `percent_encoding` crate does NOT decode `+` as space — it only
+/// handles `%20`. Using it here would corrupt issuer/account names that
+/// contain `+`-encoded spaces.
 fn percent_decode(s: &str) -> String {
     let mut bytes = Vec::with_capacity(s.len());
     let mut chars = s.as_bytes().iter();

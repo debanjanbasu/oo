@@ -27,10 +27,17 @@ pub fn current_path() -> String {
 
 /// Persists the current nav state (items + last active route) to storage.
 pub fn persist_nav_order() {
+    persist_with_route(LAST_ACTIVE_ROUTE.peek().clone());
+}
+
+/// Inner persistence helper that accepts a pre-computed route string,
+/// avoiding a redundant `LAST_ACTIVE_ROUTE` read when the caller already
+/// holds the value.
+fn persist_with_route(last_active_route: String) {
     if let Some(username) = USER.peek().as_ref().map(|u| u.username().to_string()) {
         AppState {
             nav_bar_items: NAV_BAR_ITEMS.peek().clone(),
-            last_active_route: LAST_ACTIVE_ROUTE.peek().clone(),
+            last_active_route,
         }
         .enqueue_persist(username);
     }
@@ -45,23 +52,18 @@ pub fn route_update_config() -> Callback<(), RouterConfig<Route>> {
         static CONFIG: RefCell<Option<Callback<(), RouterConfig<Route>>>> = const { RefCell::new(None) };
     }
     CONFIG.with(|c| {
-        let mut borrow = c.borrow_mut();
-        if borrow.is_none() {
-            *borrow = Some(Callback::new(|(): ()| {
+        *c.borrow_mut().get_or_insert_with(|| {
+            Callback::new(|(): ()| {
                 RouterConfig::default().on_update(|ctx| {
-                    let new_route: Route = ctx.current();
-                    let path = new_route.to_string();
+                    let route: Route = ctx.current();
+                    let path = route.to_string();
                     if path != "/" && *LAST_ACTIVE_ROUTE.peek() != path {
-                        *LAST_ACTIVE_ROUTE.write() = path;
-                        persist_nav_order();
+                        LAST_ACTIVE_ROUTE.write().clone_from(&path);
+                        persist_with_route(path);
                     }
                     None
                 })
-            }));
-        }
-        borrow
-            .as_ref()
-            .copied()
-            .unwrap_or_else(|| unreachable!("route callback must be initialized before first use"))
+            })
+        })
     })
 }

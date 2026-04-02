@@ -9,6 +9,11 @@ use crate::helpers::async_utils::sleep_ms;
 /// Returns a `Signal<u64>` with the remaining seconds.
 /// When the countdown reaches zero, the signal stays at 0 and the timer pauses.
 /// Setting the signal to a non-zero value resumes the countdown.
+///
+/// Uses 1-second polling rather than timer-based scheduling. This is intentional:
+/// the hook is client-side only, fires at most once per second, and the polling
+/// approach avoids platform-specific timer APIs while staying trivially
+/// cancellable via the Dioxus future lifecycle.
 #[allow(clippy::future_not_send)]
 pub fn use_countdown(initial_secs: u64) -> Signal<u64> {
     let mut remaining = use_signal(|| initial_secs);

@@ -55,23 +55,13 @@ fn displace_item(from_label: &str, to_label: &str) {
 }
 
 /// Parses a path string into its corresponding Route enum variant.
-/// Returns None for unrecognized paths.
+/// Delegates to the `Routable`-derived `FromStr` so the route table is
+/// defined in one place (`routes.rs`).
 fn parse_route_from_path(path: &str) -> Option<Route> {
-    Some(match path {
-        "/totp" => Route::Totp,
-        "/chat" => Route::Chat,
-        "/ai" => Route::Ai,
-        "/calendar" => Route::Calendar,
-        "/calls" => Route::Calls,
-        "/account" | "/account/" => Route::Account,
-        "/account/profile" => Route::Profile,
-        "/account/security" => Route::Security,
-        "/account/pair" => Route::Pairing,
-        other if other.starts_with("/chat/") => Route::ChatConversation {
-            conversation_key: other.trim_start_matches("/chat/").to_string(),
-        },
-        _ => return None,
-    })
+    match path.parse::<Route>() {
+        Ok(route) if !matches!(route, Route::PageNotFound { .. }) => Some(route),
+        _ => None,
+    }
 }
 
 /// A single draggable navigation link.

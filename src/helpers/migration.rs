@@ -117,19 +117,6 @@ impl MigrationRegistry {
         }
     }
 
-    /// Register a breaking migration from one version to the next.
-    #[allow(dead_code)]
-    pub fn register(
-        &mut self,
-        type_name: &'static str,
-        from_version: u32,
-        to_version: u32,
-        migration_fn: MigrationFn,
-    ) {
-        self.migrations
-            .insert((type_name, from_version, to_version), migration_fn);
-    }
-
     /// Returns `true` if any breaking migrations are registered for `type_name`
     /// in the range `[from_version, to_version)` (step-wise: checks each
     /// `v → v+1` step from `from_version` up to but not including `to_version`).

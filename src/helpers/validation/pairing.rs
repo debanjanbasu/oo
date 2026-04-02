@@ -21,12 +21,14 @@ pub fn validate_pairing_payload(payload: &str) -> bool {
         return false;
     }
 
-    // Check for deep link format and extract payload
-    let payload_only = if let Some(stripped) = payload.strip_prefix("oo://pair?data=") {
-        stripped
-    } else if payload.starts_with("oo://pair?") {
-        // Has query but no data param - likely invalid
-        return payload.contains("data=");
+    // Check for deep link format and extract the `data` query parameter
+    let payload_only = if let Some(query) = payload.strip_prefix("oo://pair?") {
+        // Parse query parameters properly so `data=` is matched as a key, not a substring
+        if let Some(value) = query.split('&').find_map(|p| p.strip_prefix("data=")) {
+            value
+        } else {
+            return false;
+        }
     } else {
         payload
     };

@@ -36,7 +36,6 @@ pub fn input_to_yyyymmdd(value: &str) -> Option<i32> {
 /// Returns the number of days in a given month, accounting for leap years.
 const fn days_in_month(year: i32, month: i32) -> i32 {
     match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
         2 => {
             if (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0) {
@@ -45,7 +44,8 @@ const fn days_in_month(year: i32, month: i32) -> i32 {
                 28
             }
         }
-        _ => unreachable!(),
+        // 31-day months (1, 3, 5, 7, 8, 10, 12) and out-of-range safe fallback
+        _ => 31,
     }
 }
 

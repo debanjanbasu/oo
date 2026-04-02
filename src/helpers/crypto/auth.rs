@@ -35,8 +35,11 @@ pub async fn admit_user(user: User) {
     if try_biometric(&user).await {
         USER.with_mut(|state| *state = Some(user));
 
-        let status = NETWORK_STATUS.read();
-        if status.is_attached && status.public_internet_ready {
+        let should_sync = {
+            let status = NETWORK_STATUS.read();
+            status.is_attached && status.public_internet_ready
+        };
+        if should_sync {
             spawn(async {
                 get_sync_queue().await.notify_enqueue();
             });
