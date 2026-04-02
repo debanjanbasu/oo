@@ -75,7 +75,7 @@ impl ContactList {
         if self.contacts.iter().any(|c| c.username == contact.username) {
             return;
         }
-        self.last_updated = contact.added_at;
+        self.last_updated = now_epoch_millis();
         self.contacts.push(contact);
     }
 

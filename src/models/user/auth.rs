@@ -7,8 +7,10 @@ use crate::helpers::{
     login_signup::{validate_password, validate_username},
 };
 use anyhow::{Result, bail};
+use dioxus::logger::tracing::warn;
 use std::{str, str::FromStr, sync::Arc};
 use veilid_core::{KeyPair, Nonce, SharedSecret, bytes::Bytes};
+use zeroize::Zeroize;
 
 use super::User;
 
@@ -40,15 +42,17 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     let keypair = crypto.generate_keypair().await;
     let nonce = crypto.random_nonce().await;
     let dht_secret = derive_dht_secret_from_password(password).await?;
+    let mut plaintext_bytes = keypair.to_string().into_bytes();
     let keypair_encrypted = crypto
         .encrypt_aead(
-            Bytes::from(keypair.to_string().into_bytes()),
+            Bytes::copy_from_slice(&plaintext_bytes),
             &nonce,
             &dht_secret,
             None,
         )
         .await?
         .to_vec();
+    plaintext_bytes.zeroize();
     let user = User {
         username: username.into(),
         keypair_encrypted: keypair_encrypted.into(),
@@ -103,9 +107,13 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     let Some(password_hash) = store::load_password_hash_opt(&username).await? else {
         return Ok(None);
     };
-    login_with_password_hash(&username, &password_hash, true)
-        .await
-        .map(Some)
+    match login_with_password_hash(&username, &password_hash, true).await {
+        Ok(user) => Ok(Some(user)),
+        Err(e) => {
+            warn!("Remembered-user hydration failed for {username}, degrading to login: {e}");
+            Ok(None)
+        }
+    }
 }
 
 /// Clears the remembered session for the given user (password hash + last-active).
@@ -175,12 +183,14 @@ pub(super) async fn decrypt_keypair(
         .derive_shared_secret(Bytes::copy_from_slice(password_hash), pepper.into())
         .await?;
     let nonce = Nonce::new(nonce_bytes);
-    let decrypted = crypto
+    let mut decrypted = crypto
         .decrypt_aead(encrypted.clone(), &nonce, &shared_secret, None)
         .await
-        .map_err(|_| anyhow::anyhow!("decryption failed"))?;
-    let keypair = KeyPair::from_str(str::from_utf8(&decrypted)?)?;
-    Ok((keypair, shared_secret))
+        .map_err(|_| anyhow::anyhow!("decryption failed"))?
+        .to_vec();
+    let result = KeyPair::from_str(str::from_utf8(&decrypted)?);
+    decrypted.zeroize();
+    Ok((result?, shared_secret))
 }
 
 /// Decrypts the stored keypair using the password hash and AEAD.

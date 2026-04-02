@@ -2,7 +2,7 @@
 
 use crate::{
     helpers::{
-        async_utils::now_epoch_secs,
+        async_utils::{now_epoch_millis, now_epoch_secs},
         capnp::{pack, unpack},
         sync::store_trait::{impl_dht_syncable, DhtSyncable, DhtSyncableChild, MergeableByKey},
         totp::TotpToken,
@@ -170,6 +170,7 @@ impl TotpTokenList {
         if self.tokens.iter().any(|t| t.issuer == token.issuer && t.account_name == token.account_name) {
             return;
         }
+        self.last_updated = now_epoch_millis();
         self.tokens.push(token);
     }
 

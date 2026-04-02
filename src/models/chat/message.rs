@@ -91,11 +91,13 @@ pub struct ChatMessageList {
 
 impl ChatMessageList {
     pub fn add_message(&mut self, msg: ChatMessage) {
-        if !self.messages.iter().any(|m| m.id == msg.id) {
-            self.last_updated = self.last_updated.max(msg.timestamp);
-            self.messages.push(msg);
-            self.messages.sort_by_key(|m| m.timestamp);
+        let start = self.messages.partition_point(|m| m.timestamp < msg.timestamp);
+        let end = self.messages.partition_point(|m| m.timestamp <= msg.timestamp);
+        if self.messages[start..end].iter().any(|m| m.id == msg.id) {
+            return;
         }
+        self.last_updated = self.last_updated.max(msg.timestamp);
+        self.messages.insert(end, msg);
     }
 
     /// Marks outgoing messages as read up to `read_up_to` timestamp.

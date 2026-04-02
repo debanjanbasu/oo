@@ -13,6 +13,7 @@ use crate::{
 use anyhow::{Result, bail};
 use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, bytes::Bytes};
+use zeroize::Zeroize;
 
 /// Creates a local user from a pairing payload (DHT key + keypair + password).
 ///
@@ -37,20 +38,22 @@ pub async fn new_device_login(
 
     // Re-encrypt the keypair with this device's password
     let nonce = crypto.random_nonce().await;
+    let mut plaintext_bytes = keypair.to_string().into_bytes();
     let keypair_encrypted = crypto
         .encrypt_aead(
-            Bytes::from(keypair.to_string().into_bytes()),
+            Bytes::copy_from_slice(&plaintext_bytes),
             &nonce,
             &dht_secret,
             None,
         )
         .await?;
+    plaintext_bytes.zeroize();
 
     let user = User {
         username: profile.username.into(),
         keypair_encrypted,
         nonce: nonce.bytes(),
-        dht_key: Arc::from(dht_key.to_string().as_str()),
+        dht_key: Arc::from(dht_key.to_string()),
         dob: profile.dob,
         pin_hash: security.pin_hash,
         terms_accepted: profile.terms_accepted,
