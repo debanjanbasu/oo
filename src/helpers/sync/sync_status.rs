@@ -45,21 +45,23 @@ pub async fn refresh_sync_status() {
 }
 
 pub fn mark_sync_processing_started() {
-    let current = *SYNC_STATUS.read();
-    let pending = current.pending_count().max(1);
-    let dead = current.dead_letter_count();
-    *SYNC_STATUS.write() = SyncPhase::Processing { pending, dead_letter: dead };
+    SYNC_STATUS.with_mut(|phase| {
+        let pending = phase.pending_count().max(1);
+        let dead = phase.dead_letter_count();
+        *phase = SyncPhase::Processing { pending, dead_letter: dead };
+    });
 }
 
 pub fn mark_sync_processing_finished() {
-    let current = *SYNC_STATUS.read();
-    let pending = current.pending_count();
-    let dead = current.dead_letter_count();
-    *SYNC_STATUS.write() = if pending > 0 {
-        SyncPhase::Processing { pending, dead_letter: dead }
-    } else if dead > 0 {
-        SyncPhase::Drained { dead_letter: dead }
-    } else {
-        SyncPhase::Idle
-    };
+    SYNC_STATUS.with_mut(|phase| {
+        let pending = phase.pending_count();
+        let dead = phase.dead_letter_count();
+        *phase = if pending > 0 {
+            SyncPhase::Processing { pending, dead_letter: dead }
+        } else if dead > 0 {
+            SyncPhase::Drained { dead_letter: dead }
+        } else {
+            SyncPhase::Idle
+        };
+    });
 }

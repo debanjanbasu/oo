@@ -39,17 +39,25 @@ const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[Na
 }
 
 /// Moves item at `from_label` to the position of `to_label`, shifting others.
+///
+/// Uses `peek()` first to avoid opening a write guard (and the rerender it
+/// triggers on drop) when no mutation is actually needed.
 fn displace_item(from_label: &str, to_label: &str) {
     if from_label == to_label {
         return;
     }
-    let mut items = NAV_BAR_ITEMS.write();
+    let items = NAV_BAR_ITEMS.peek();
     let Some(from) = items.iter().position(|i| i.label == from_label) else {
         return;
     };
     let Some(to) = items.iter().position(|i| i.label == to_label) else {
         return;
     };
+    if from == to {
+        return;
+    }
+    drop(items);
+    let mut items = NAV_BAR_ITEMS.write();
     let item = items.remove(from);
     items.insert(to, item);
 }
@@ -173,12 +181,100 @@ fn NavItem(
     }
 }
 
-/// Root layout wrapping all authenticated routes with a responsive dock nav.
+/// Dock navigation section — isolated so drag-induced `NAV_BAR_ITEMS` writes
+/// only re-render the dock, not the full layout (Outlet, `ActivityBar`, etc.).
 #[component]
-pub fn NavLayout() -> Element {
+fn DockSection() -> Element {
     let dragging = use_signal(NavItemData::default);
     let is_dragging = use_signal(bool::default);
     let mut dock_rect: Signal<Option<DockRect>> = use_signal(|| None);
+
+    let nav_bar_items = &*NAV_BAR_ITEMS.read();
+    let (dock_items, more_items) = split_nav_items(nav_bar_items);
+    let has_more = !more_items.is_empty();
+
+    rsx! {
+        // `display: contents` keeps children as direct flex items of the parent
+        // while isolating signal subscriptions in this component.
+        div {
+            class: "contents",
+            class: if is_dragging() { "nav-reordering" },
+            // Hidden checkbox for the "More" popup. A <label for="show-more-toggle">
+            // toggles it; `peer-checked:` classes on siblings control visibility
+            // of the overflow panel and its backdrop, all without Rust signals.
+            input {
+                id: "show-more-toggle",
+                r#type: "checkbox",
+                class: "peer hidden",
+                "aria-hidden": "true",
+                tabindex: "-1",
+            }
+            {has_more.then(|| rsx! {
+                // Backdrop: invisible by default, becomes visible + pointer-active via peer-checked.
+                label {
+                    r#for: "show-more-toggle",
+                    class: "fixed inset-0 z-1 bg-black/0 cursor-default opacity-0 invisible peer-checked:opacity-100 peer-checked:visible pointer-events-none peer-checked:pointer-events-auto transition-opacity duration-100",
+                }
+                // Overflow panel: positioned with bottom/inset instead of translate to avoid ghost offset.
+                div { class: "fixed inset-x-0 mx-auto w-full landscape:w-sm z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-16 landscape:peer-checked:bottom-0 rounded-t-2xl border-2 border-dotted border-b-0 border-base-content pt-2 bg-base-100",
+                    div { class: "dock grid grid-cols-5 auto-rows-[3.5rem] gap-2 w-full pointer-events-auto",
+                        {more_items.iter().map(|item| rsx! {
+                            NavItem {
+                                key: "{item.label}",
+                                nav_item_data: *item,
+                                dragging,
+                                is_dragging,
+                                dock_rect,
+                            }
+                        })}
+                    }
+                }
+            })}
+            // Primary dock: portrait=bottom, landscape=left sidebar.
+            nav {
+                class: "dock z-3 landscape:order-first landscape:absolute landscape:top-0 landscape:left-0 landscape:h-full landscape:w-16 landscape:flex landscape:flex-col",
+                "aria-label": "Main navigation",
+                onmounted: move |e: MountedEvent| {
+                    let data = e.data();
+                    spawn(async move {
+                        if let Ok(rect) = data.get_client_rect().await {
+                            dock_rect.set(Some(DockRect {
+                                x: rect.origin.x,
+                                y: rect.origin.y,
+                                w: rect.size.width,
+                                h: rect.size.height,
+                            }));
+                        }
+                    });
+                },
+                {dock_items.iter().map(|item| rsx! {
+                    NavItem {
+                        key: "{item.label}",
+                        nav_item_data: *item,
+                        dragging,
+                        is_dragging,
+                        dock_rect,
+                    }
+                })}
+                { has_more
+                    .then(|| rsx! {
+                        label {
+                            r#for: "show-more-toggle",
+                            class: "relative landscape:max-h-16 cursor-pointer flex flex-col items-center justify-center",
+                            "aria-label": "Show more navigation items",
+                            span { class: "icon-[line-md--list-3-filled]", "aria-hidden": "true" }
+                            span { class: "dock-label text-center", "More" }
+                        }
+                    })}
+                div { class: "hidden landscape:block landscape:flex-1" }
+            }
+        }
+    }
+}
+
+/// Root layout wrapping all authenticated routes with a responsive dock nav.
+#[component]
+pub fn NavLayout() -> Element {
     let nav = use_navigator();
 
     // One-time route restoration: navigate to the last active route from the
@@ -204,92 +300,19 @@ pub fn NavLayout() -> Element {
     // Route persistence is handled by the router's on_update callback
     // (configured in main.rs via route_update_config()).
 
-    let nav_bar_items = &*NAV_BAR_ITEMS.read();
-    let (dock_items, more_items) = split_nav_items(nav_bar_items);
-    let has_more = !more_items.is_empty();
-
     rsx! {
-                div {
-                    class: "flex flex-col h-dvh overflow-hidden landscape:flex-row",
-                    class: if is_dragging() { "nav-reordering" },
-                    // Hidden checkbox for the "More" popup. A <label for="show-more-toggle">
-                    // toggles it; `peer-checked:` classes on siblings control visibility
-                    // of the overflow panel and its backdrop, all without Rust signals.
-                    input {
-                        id: "show-more-toggle",
-                        r#type: "checkbox",
-                        class: "peer hidden",
-                        "aria-hidden": "true",
-                        tabindex: "-1",
-                    }
-                    {has_more.then(|| rsx! {
-                        // Backdrop: invisible by default, becomes visible + pointer-active via peer-checked.
-                        label {
-                            r#for: "show-more-toggle",
-                            class: "fixed inset-0 z-1 bg-black/0 cursor-default opacity-0 invisible peer-checked:opacity-100 peer-checked:visible pointer-events-none peer-checked:pointer-events-auto transition-opacity duration-100",
-                        }
-                        // Overflow panel: positioned with bottom/inset instead of translate to avoid ghost offset.
-                        div { class: "fixed inset-x-0 mx-auto w-full landscape:w-sm z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-16 landscape:peer-checked:bottom-0 rounded-t-2xl border-2 border-dotted border-b-0 border-base-content pt-2 bg-base-100",
-                            div { class: "dock grid grid-cols-5 auto-rows-[3.5rem] gap-2 w-full pointer-events-auto",
-                                {more_items.iter().map(|item| rsx! {
-                                    NavItem {
-                                        key: "{item.label}",
-                                        nav_item_data: *item,
-                                        dragging,
-                                        is_dragging,
-                                        dock_rect,
-                                    }
-                                })}
-                            }
-                        }
-                    })}
-                    // Primary dock: portrait=bottom, landscape=left sidebar.
-                    nav {
-                        class: "dock z-3 landscape:order-first landscape:absolute landscape:top-0 landscape:left-0 landscape:h-full landscape:w-16 landscape:flex landscape:flex-col",
-                        "aria-label": "Main navigation",
-                        onmounted: move |e: MountedEvent| {
-                            let data = e.data();
-                            spawn(async move {
-                                if let Ok(rect) = data.get_client_rect().await {
-                                    dock_rect.set(Some(DockRect {
-                                        x: rect.origin.x,
-                                        y: rect.origin.y,
-                                        w: rect.size.width,
-                                        h: rect.size.height,
-                                    }));
-                                }
-                            });
+        div {
+            class: "flex flex-col h-dvh overflow-hidden landscape:flex-row",
+            DockSection {}
+            div { class: "flex-1 overflow-y-auto landscape:pl-16 pt-[env(safe-area-inset-top)] pb-16 landscape:pb-0",
+                main {
+                    ErrorBoundary {
+                        handle_error: move |error: ErrorContext| rsx! {
+                            ErrorToast { error }
                         },
-                        {dock_items.iter().map(|item| rsx! {
-                            NavItem {
-                                key: "{item.label}",
-                                nav_item_data: *item,
-                                dragging,
-                                is_dragging,
-                                dock_rect,
-                            }
-                        })}
-                        { has_more
-                            .then(|| rsx! {
-                                label {
-                                    r#for: "show-more-toggle",
-                                    class: "relative landscape:max-h-16 cursor-pointer flex flex-col items-center justify-center",
-                                    "aria-label": "Show more navigation items",
-                                    span { class: "icon-[line-md--list-3-filled]", "aria-hidden": "true" }
-                                    span { class: "dock-label text-center", "More" }
-                                }
-                            })}
-                        div { class: "hidden landscape:block landscape:flex-1" }
+                        Outlet::<Route> {}
                     }
-                    div { class: "flex-1 overflow-y-auto landscape:pl-16 pt-[env(safe-area-inset-top)] pb-16 landscape:pb-0",
-                        main {
-                            ErrorBoundary {
-                                handle_error: move |error: ErrorContext| rsx! {
-                                    ErrorToast { error }
-                                },
-                                Outlet::<Route> {}
-                            }
-                        }
+                }
             }
             ActivityBar {}
             ActivityModal {}

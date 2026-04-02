@@ -198,7 +198,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     let (cached_pointers, is_current_user) = {
         let guard = USER.read();
         guard.as_ref().map_or((None, false), |user| {
-            if user.dht_key() == dht_key.to_string() {
+            if user.dht_key().parse::<RecordKey>().ok().as_ref() == Some(&dht_key) {
                 (user.sync_pointers.clone(), true)
             } else {
                 (None, false)
@@ -429,27 +429,4 @@ pub async fn reencrypt_subkeys(
         Ok(())
     })
     .await
-}
-
-#[allow(dead_code, unused_variables)]
-pub async fn with_record_mut<T, F>(
-    key_str: &str,
-    kp: &KeyPair,
-    pw: &str,
-    subkeys: &[&str],
-    mut_fn: F,
-) -> Result<SyncPointers>
-where
-    F: FnOnce(&mut T) -> Result<()>,
-    T: autosurgeon::Reconcile + autosurgeon::Hydrate + Default + Clone,
-{
-    use crate::helpers::encryption::derive_dht_secret_from_password;
-    let secret = derive_dht_secret_from_password(pw).await?;
-    let key = RecordKey::from_str(key_str).context("invalid record key")?;
-    
-    let mut data = T::default();
-    mut_fn(&mut data)?;
-    
-    let (_, _, _, pointers) = sync_from_dht(key, &secret).await?;
-    Ok(pointers)
 }

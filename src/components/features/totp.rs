@@ -38,7 +38,7 @@ pub fn Totp() -> Element {
     use_resource(move || async move {
         loop {
             sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
-            tick.set(tick().wrapping_add(1));
+            tick.with_mut(|t| *t = t.wrapping_add(1));
         }
     });
 
