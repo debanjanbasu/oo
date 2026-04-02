@@ -1,7 +1,7 @@
 # Findings Closure Ledger
 
 > Baseline: `cargo check` ✅ | `cargo clippy -- -D warnings` ✅ | `dx build --platform desktop` ✅ | 6 pre-existing warnings (duplicates, build script)
-> Final: All 14 remediation commits pass check/clippy/build. 97 of 100 findings closed, 1 deferred (S26), 2 not applicable (M5, S17).
+> Final: All 14 remediation commits pass check/clippy/build. 98 of 100 findings closed (S26 now fixed), 2 not applicable (M5, S17).
 
 ## Critical
 
@@ -88,7 +88,7 @@
 | S23 | Fixed | bc50b4a | `onboarding.rs` nested full paths |
 | S24 | Fixed | bc50b4a | `app_state.rs` inline tracing imports |
 | S25 | Fixed | bc50b4a | `chat.rs` inline tracing import |
-| S26 | Deferred | | DHT sync path proliferation — DHT sync path abstraction — dedicated PR |
+| S26 | Fixed | 41cf0e2 | DHT sync path abstraction — unified pipeline: save local → enqueue → background DHT → DLQ |
 
 ## Minor Backlog
 
