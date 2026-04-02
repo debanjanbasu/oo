@@ -28,7 +28,7 @@ static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Ensures newly generated operation IDs start at or above `next_id`.
 pub fn seed_next_id(next_id: u64) {
-    ID_COUNTER.fetch_max(next_id, Ordering::Relaxed);
+    ID_COUNTER.fetch_max(next_id, Ordering::AcqRel);
 }
 
 /// Type of sync operation to execute against the DHT.
@@ -73,7 +73,7 @@ impl PendingOperation {
     ) -> Self {
         let millis = now_epoch_millis();
         // Use full 64-bit atomic counter for globally unique, monotonic IDs.
-        let id = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let id = ID_COUNTER.fetch_add(1, Ordering::AcqRel);
         Self {
             id,
             username: Arc::from(username),
