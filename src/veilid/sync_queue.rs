@@ -293,7 +293,7 @@ async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
         // Keypair isn't persisted — get it from session crypto (set during signup)
         let mut user = user;
         if let Some(session) = get_session_crypto(&op.username) {
-            user.keypair = Some(session.keypair);
+            user.keypair = Some(session.keypair.clone());
         }
         if user.keypair.is_none() {
             return Err(anyhow!("No keypair available for identity creation"));

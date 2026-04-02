@@ -17,6 +17,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use dioxus::logger::tracing::warn;
 use veilid_core::{RecordKey, bytes::Bytes};
+use zeroize::Zeroize;
 
 /// Changes the user's password by re-encrypting the keypair.
 ///
@@ -34,19 +35,20 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     let old_dht_secret = dht_secret_for_username(username).await;
 
     // Decrypt keypair with old password
-    let old_hash = hash_password_with_pepper(old_password).await?;
+    let mut old_hash = hash_password_with_pepper(old_password).await?;
     let (keypair, _old_secret) = decrypt_keypair(
         old_hash.as_bytes(), &user.keypair_encrypted, &user.nonce,
     ).await.map_err(|_| anyhow::anyhow!("Incorrect password"))?;
-    drop(old_hash);
-    let decrypted = keypair.to_string().into_bytes();
+    old_hash.zeroize();
+    let mut plaintext_bytes = keypair.to_string().into_bytes();
 
     // Re-encrypt with new password
     let new_secret = derive_dht_secret_from_password(new_password).await?;
     let new_nonce = crypto.random_nonce().await;
     let keypair_encrypted = crypto
-        .encrypt_aead(Bytes::from(decrypted), &new_nonce, &new_secret, None)
+        .encrypt_aead(Bytes::copy_from_slice(&plaintext_bytes), &new_nonce, &new_secret, None)
         .await?;
+    plaintext_bytes.zeroize();
 
     user.keypair_encrypted = keypair_encrypted;
     user.nonce = new_nonce.bytes();

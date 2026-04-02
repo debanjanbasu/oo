@@ -53,7 +53,7 @@ pub async fn update_onboarding(
         Some(h) if !h.is_empty() => h,
     _ => {
         if user.keypair.is_none() {
-            user.keypair = get_session_crypto(username).map(|s| s.keypair);
+            user.keypair = get_session_crypto(username).map(|s| s.keypair.clone());
         }
         return Ok(user);
     }

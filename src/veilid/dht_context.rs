@@ -45,7 +45,7 @@ impl DhtContext {
             .context("No keypair available")?;
 
     let secret = if let Some(ctx) = session {
-        ctx.dht_secret
+        ctx.dht_secret.clone()
     } else {
             dht_secret_for_username(username)
                 .await

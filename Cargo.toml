@@ -33,6 +33,7 @@ thiserror = "2"
 totp-rs = "5.7"
 bytes = { version = "1", features = ["extra-platforms"] }
 dashmap = "6"
+zeroize = { version = "1.8.2", features = ["derive"] }
 
 [build-dependencies]
 anyhow = "1"

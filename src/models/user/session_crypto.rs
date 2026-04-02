@@ -2,25 +2,49 @@ use crate::helpers::async_utils::now_epoch_millis;
 use dioxus::logger::tracing::warn;
 use std::{
     collections::HashMap,
+    hint::black_box,
     sync::{OnceLock, RwLock},
 };
-use veilid_core::{KeyPair, SharedSecret};
+use veilid_core::{BareKeyPair, BareSharedSecret, KeyPair, SharedSecret};
 
 /// In-memory crypto context for the active user session.
 ///
 /// `Clone` is intentionally **not** derived — the single
 /// canonical copy lives in `SESSION_CRYPTO` and callers receive snapshots
 /// via [`SessionSnapshot`].
+///
+/// Implements `Drop` to overwrite key material with zeros before deallocation.
+/// Uses `black_box` to inhibit dead-store elimination by the compiler.
 pub struct SessionCrypto {
     pub keypair: KeyPair,
     pub dht_secret: SharedSecret,
     created_at: u64,
 }
 
+impl Drop for SessionCrypto {
+    fn drop(&mut self) {
+        let kind = self.keypair.kind();
+        self.keypair = KeyPair::new(kind, BareKeyPair::default());
+        self.dht_secret = SharedSecret::new(kind, BareSharedSecret::default());
+        black_box(&self.keypair);
+        black_box(&self.dht_secret);
+    }
+}
+
 /// Read-only snapshot of session crypto for callers.
 pub struct SessionSnapshot {
     pub keypair: KeyPair,
     pub dht_secret: SharedSecret,
+}
+
+impl Drop for SessionSnapshot {
+    fn drop(&mut self) {
+        let kind = self.keypair.kind();
+        self.keypair = KeyPair::new(kind, BareKeyPair::default());
+        self.dht_secret = SharedSecret::new(kind, BareSharedSecret::default());
+        black_box(&self.keypair);
+        black_box(&self.dht_secret);
+    }
 }
 
 /// Session expiry duration (24 hours in milliseconds)
