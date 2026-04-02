@@ -49,6 +49,9 @@ struct ConversationMeta {
     participants @1 :List(Text);
     createdAt @2 :UInt64;
     lastMessageAt @3 :UInt64;
+    typingAt @4 :UInt64;
+    readUpTo @5 :UInt64;
+    readAt @6 :UInt64;
 }
 
 struct ConversationIndex {

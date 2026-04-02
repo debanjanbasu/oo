@@ -13,6 +13,7 @@ use crate::{
 };
 
 use anyhow::Result;
+use dioxus::logger::tracing::warn;
 use std::{
     collections::HashSet,
     sync::OnceLock,
@@ -40,7 +41,7 @@ fn persist_queue() -> &'static mpsc::UnboundedSender<PersistRequest> {
         spawn(async move {
             while let Some(req) = rx.recv().await {
                 if let Err(e) = req.state.persist(&req.username).await {
-                    dioxus::logger::tracing::warn!(
+                    warn!(
                         "Failed to persist enqueued AppState for {}: {e}",
                         req.username
                     );
@@ -91,12 +92,17 @@ impl AppState {
                 let labels: Vec<String> = (0..labels.len())
                     .filter_map(|i| labels.at(i).get().as_str().ok().map(str::to_string))
                     .collect();
-                let last_active_route = root
+                let last_active_route = match root
                     .last_active_route()
                     .get()
                     .as_str()
-                    .unwrap_or_default()
-                    .to_string();
+                {
+                    Ok(s) => s.to_owned(),
+                    Err(e) => {
+                        warn!("Corrupted last_active_route in stored data: {e}");
+                        String::new()
+                    }
+                };
                 Ok(((labels, last_active_route), root.schema_version()))
                 })
             })?;
@@ -151,7 +157,7 @@ impl AppState {
                 &["nav_order", "last_active_route"],
             ),
         ) {
-            dioxus::logger::tracing::warn!(
+            warn!(
                 "Failed to collect AppState structured sample for compression training: {:?}",
                 e
             );

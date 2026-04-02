@@ -51,25 +51,30 @@ fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> 
     raw
 }
 
-fn decode_plaintext(compressed_or_raw: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
-    let bytes: Cow<'_, [u8]> = if compressed_or_raw.first() == Some(&2) {
-        Cow::Owned(zstd::decode_all(compressed_or_raw)?)
-    } else {
-        Cow::Borrowed(compressed_or_raw)
-    };
-    if bytes.len() != 109 {
-        bail!("pairing payload malformed (expected 109 bytes, got {})", bytes.len());
-    }
-    let version = bytes[0];
+fn decode_plaintext(data: &[u8]) -> Result<(RecordKey, KeyPair, u64)> {
+    // Check version byte first, then decide on compression
+    let version = *data.first().context("pairing payload is empty")?;
     if version != 2 && version != PAIRING_VERSION {
         bail!("unsupported pairing payload version {version}");
     }
-    let expires_at = u64::from_le_bytes(bytes[1..9].try_into()?);
-    let kind = CryptoKind::new(bytes[9..13].try_into()?);
-    let dht_bare = BareRecordKey::new(BareOpaqueRecordKey::new(&bytes[13..45]), None);
+    // v2 was always zstd-compressed after the version byte; v3+ is raw
+    let payload: Cow<'_, [u8]> = if version == 2 {
+        Cow::Owned(zstd::decode_all(&data[1..])?)
+    } else {
+        Cow::Borrowed(&data[1..])
+    };
+    if payload.len() != 108 {
+        bail!(
+            "pairing payload malformed (expected 108 bytes, got {})",
+            payload.len()
+        );
+    }
+    let expires_at = u64::from_le_bytes(payload[0..8].try_into()?);
+    let kind = CryptoKind::new(payload[8..12].try_into()?);
+    let dht_bare = BareRecordKey::new(BareOpaqueRecordKey::new(&payload[12..44]), None);
     let bare_kp = BareKeyPair::new(
-        BarePublicKey::new(&bytes[45..77]),
-        BareSecretKey::new(&bytes[77..109]),
+        BarePublicKey::new(&payload[44..76]),
+        BareSecretKey::new(&payload[76..108]),
     );
     Ok((RecordKey::new(kind, dht_bare), KeyPair::new(kind, bare_kp), expires_at))
 }
