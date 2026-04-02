@@ -154,19 +154,23 @@ pub async fn watch_conversation(key: &str) {
         watched.push(key.to_string());
     }
 
-        if let Ok(api) = get_veilid_api().await
-            && let Ok(ctx) = api.routing_context()
-            && let Ok(record_key) = RecordKey::from_str(key)
-        {
-            if let Err(e) = ctx.open_dht_record(record_key.clone(), None).await {
-                warn!("Failed to open DHT record for watching: {e}");
-            }
-            let subkeys = ValueSubkeyRangeSet::single(0);
-            if let Err(e) = ctx.watch_dht_values(record_key, Some(subkeys), None, None).await {
-                warn!("Failed to watch DHT values: {e}");
+    if let Ok(api) = get_veilid_api().await
+        && let Ok(ctx) = api.routing_context()
+        && let Ok(record_key) = RecordKey::from_str(key)
+    {
+        if let Err(e) = ctx.open_dht_record(record_key.clone(), None).await {
+            warn!("Failed to open DHT record for watching: {e}");
+            return;
+        }
+        let subkeys = ValueSubkeyRangeSet::single(0);
+        if let Err(e) = ctx.watch_dht_values(record_key.clone(), Some(subkeys), None, None).await {
+            warn!("Failed to watch DHT values: {e}");
+            if let Err(close_err) = ctx.close_dht_record(record_key).await {
+                warn!("Failed to close DHT record after watch failure: {close_err}");
             }
         }
     }
+}
 
     /// Stop watching a conversation record.
     pub async fn unwatch_conversation(key: &str) {
@@ -218,8 +222,16 @@ async fn reestablish_watches() {
     let subkeys = ValueSubkeyRangeSet::single(0);
     for key_str in &keys {
         if let Ok(record_key) = RecordKey::from_str(key_str) {
-            let _ = ctx.open_dht_record(record_key.clone(), None).await;
-            let _ = ctx.watch_dht_values(record_key, Some(subkeys.clone()), None, None).await;
+            if let Err(e) = ctx.open_dht_record(record_key.clone(), None).await {
+                warn!("Failed to re-open DHT record {key_str}: {e}");
+                continue;
+            }
+            if let Err(e) = ctx.watch_dht_values(record_key.clone(), Some(subkeys.clone()), None, None).await {
+                warn!("Failed to re-watch DHT values {key_str}: {e}");
+                if let Err(close_err) = ctx.close_dht_record(record_key).await {
+                    warn!("Failed to close DHT record after re-watch failure: {close_err}");
+                }
+            }
         }
     }
 

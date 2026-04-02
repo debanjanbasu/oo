@@ -43,8 +43,7 @@ where
     F: FnOnce(RecordKey) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
-    let descriptor = dht_store::open_record(key.clone(), keypair).await?;
-    std::mem::forget(descriptor); // We'll close via close_record below
+    let _descriptor = dht_store::open_record(key.clone(), keypair).await?;
 
     // Ensure close happens regardless of outcome
     let result = timeout(duration, f(key.clone())).await;
