@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use dashmap::DashMap;
-use tokio::sync::OnceCell;
+use tokio::sync::{Mutex, OnceCell};
 use veilid_core::TableDB;
 
 use crate::veilid::{
@@ -90,13 +90,25 @@ async fn init_cache() -> DashMap<String, Arc<TableDB>> {
     DashMap::new()
 }
 
+/// Mutex serialising the slow path of `open_table` to prevent two concurrent
+/// cache-miss openers from both opening the same underlying Veilid table.
+static TABLE_OPEN_LOCK: OnceCell<Mutex<()>> = OnceCell::const_new();
+
 pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<TableDB>> {
     let cache = TABLE_CACHE.get_or_init(init_cache).await;
-    // Fast path
+    // Fast path (lock-free)
     if let Some(db) = cache.get(table_name) {
         return Ok(db.clone());
     }
-    // Slow path
+    // Slow path — serialise opens to prevent duplicate table opens
+    let lock = TABLE_OPEN_LOCK
+        .get_or_init(|| async { Mutex::new(()) })
+        .await;
+    let _guard = lock.lock().await;
+    // Re-check after acquiring lock (another task may have opened it)
+    if let Some(db) = cache.get(table_name) {
+        return Ok(db.clone());
+    }
     let api = get_veilid_api().await?;
     let db = api
         .table_store()?

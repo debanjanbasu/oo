@@ -15,6 +15,15 @@ use crate::{
     veilid::{dht_sync, pending_ops, sync_queue},
 };
 use anyhow::{Context, Result, bail};
+use thiserror::Error;
+
+/// Typed error for password-change failures.
+#[derive(Debug, Error)]
+pub enum PasswordChangeError {
+    #[error("Incorrect password")]
+    IncorrectPassword,
+}
+
 use dioxus::logger::tracing::warn;
 use veilid_core::{RecordKey, bytes::Bytes};
 use zeroize::Zeroize;
@@ -38,7 +47,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     let mut old_hash = hash_password_with_pepper(old_password).await?;
     let (keypair, _old_secret) = decrypt_keypair(
         old_hash.as_bytes(), &user.keypair_encrypted, &user.nonce,
-    ).await.map_err(|_| anyhow::anyhow!("Incorrect password"))?;
+    ).await.map_err(|_| PasswordChangeError::IncorrectPassword)?;
     old_hash.zeroize();
     let mut plaintext_bytes = keypair.to_string().into_bytes();
 

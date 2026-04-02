@@ -26,7 +26,7 @@ use crate::models::{
     chat::message::ChatMessageList,
     user::store::{USER_TABLE, USER_TABLE_COLS},
 };
-use crate::veilid::{pending_ops, table_store, training_queue};
+use crate::veilid::{table_store, training_queue};
 
 /// Fallback check interval (1 hour).
 const CHECK_INTERVAL_MS: u64 = 3_600_000;
@@ -137,11 +137,12 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
 
 /// Recompress data in `TableStore` tables. Returns the number of items migrated.
 async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
-    let tables_to_migrate: [(&str, u32, CompressionDomain); 4] = [
+    // Note: pending_ops table is excluded — recompressing in-flight operations
+    // could corrupt them (they are read-modify-write cycled by the sync queue).
+    let tables_to_migrate: [(&str, u32, CompressionDomain); 3] = [
         (training_queue::SAMPLES_TABLE, training_queue::SAMPLES_TABLE_COLS, CompressionDomain::Structured),
         (USER_TABLE, USER_TABLE_COLS, CompressionDomain::Structured),
         (ChatMessageList::TABLE, ChatMessageList::TABLE_COLS, CompressionDomain::Chat),
-        (pending_ops::PENDING_OPS_TABLE, pending_ops::PENDING_OPS_COLS, CompressionDomain::Structured),
     ];
 
     let mut total_migrated = 0u64;

@@ -184,8 +184,12 @@ pub async fn watch_conversation(key: &str) {
             && let Ok(record_key) = RecordKey::from_str(key)
         {
             let subkeys = ValueSubkeyRangeSet::single(0);
-            let _ = ctx.cancel_dht_watch(record_key.clone(), Some(subkeys)).await;
-            let _ = ctx.close_dht_record(record_key).await;
+            if let Err(e) = ctx.cancel_dht_watch(record_key.clone(), Some(subkeys)).await {
+                warn!("Failed to cancel DHT watch for {key}: {e}");
+            }
+            if let Err(e) = ctx.close_dht_record(record_key).await {
+                warn!("Failed to close DHT record for {key}: {e}");
+            }
         }
     }
 

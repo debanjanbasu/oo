@@ -161,9 +161,13 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     let dedup_key = (op.username.clone(), op.op_type); // Arc clone — O(1)
     let should_squash = op.op_type != OpType::Chat;
 
+    // Hold write lock across dedup check + table I/O + index insert to prevent
+    // TOCTOU races where two concurrent enqueues of the same key both pass the
+    // dedup check and insert, leaving orphaned table entries.
+    let mut idx = indexes().write().await;
+
     // Replace existing op with same (username, op_type) to avoid redundant syncs (squashing)
     let old_id_to_delete = if should_squash {
-        let mut idx = indexes().write().await;
         idx.dedup.remove(&dedup_key).and_then(|old_id| {
             idx.dedup_by_id.remove(&old_id);
             idx.pending_by_id
@@ -180,7 +184,6 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
         None
     };
 
-    // Perform table store I/O outside the lock
     if let Some(old_id) = old_id_to_delete {
         table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(old_id)).await?;
     }
@@ -189,24 +192,14 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     let value = op.to_bytes()?;
     table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
 
-    {
-        // Re-acquire lock and check dedup freshness before inserting
-        let mut idx = indexes().write().await;
-        if should_squash {
-            // Only insert if no one else has already inserted for this dedup key
-            if !idx.dedup.contains_key(&dedup_key) {
-                let entry = (op.scheduled_at, op.sequence_number, op.id);
-                idx.pending.insert(entry);
-                idx.pending_by_id.insert(op.id, entry);
-                idx.dedup.insert(dedup_key, op.id);
-                idx.dedup_by_id.insert(op.id, (op.username, op.op_type));
-            }
-        } else {
-            let entry = (op.scheduled_at, op.sequence_number, op.id);
-            idx.pending.insert(entry);
-            idx.pending_by_id.insert(op.id, entry);
-        }
+    let entry = (op.scheduled_at, op.sequence_number, op.id);
+    idx.pending.insert(entry);
+    idx.pending_by_id.insert(op.id, entry);
+    if should_squash {
+        idx.dedup.insert(dedup_key, op.id);
+        idx.dedup_by_id.insert(op.id, (op.username, op.op_type));
     }
+    drop(idx);
 
     sync_queue::get_sync_queue().await.notify_enqueue();
     refresh_sync_status().await;
@@ -345,6 +338,7 @@ pub async fn list_pending() -> Result<Vec<PendingOperation>> {
 /// If another op was enqueued (squashing replaced this one), returns `false`.
 pub async fn is_current(id: u64, username: &str, op_type: OpType) -> bool {
     let idx = indexes().read().await;
-    let key: Arc<str> = Arc::from(username);
-    idx.dedup.get(&(key, op_type)) == Some(&id)
+    idx.dedup_by_id
+        .get(&id)
+        .is_some_and(|(u, t)| &**u == username && *t == op_type)
 }

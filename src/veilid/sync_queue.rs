@@ -126,12 +126,12 @@ impl SyncQueue {
         let ops = pending_ops::list_pending().await.unwrap_or_default();
         for mut op in ops {
             let now = now_epoch_millis();
-        if op.scheduled_at > now {
-            // All remaining ops are also in the future (sorted by scheduled_at).
-            // Schedule a wake for the earliest future op so it isn't forgotten.
-            self.schedule_wake_if_earlier(op.scheduled_at);
-            break;
-        }
+            if op.scheduled_at > now {
+                // All remaining ops are also in the future (sorted by scheduled_at).
+                // Schedule a wake for the earliest future op so it isn't forgotten.
+                self.schedule_wake_if_earlier(op.scheduled_at);
+                break;
+            }
 
             if let Err(e) = self.execute_operation(&op).await {
                 warn!("Sync operation failed for {}: {e}", op.username);
@@ -144,14 +144,14 @@ impl SyncQueue {
                 op.attempts += 1;
                 op.last_error = e.to_string();
 
-        let now = now_epoch_millis();
-        if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
-            if let Err(e) = pending_ops::move_to_dead_letter(op).await {
-                warn!("Failed to move op to dead letter: {e}");
-            }
-        } else {
+                let backoff_time = now_epoch_millis();
+                if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
+                    if let Err(e) = pending_ops::move_to_dead_letter(op).await {
+                        warn!("Failed to move op to dead letter: {e}");
+                    }
+                } else {
                     let delay = (2u64.pow(op.attempts.min(10)) * 1000).min(3_600_000);
-                    op.scheduled_at = now + delay;
+                    op.scheduled_at = backoff_time + delay;
                     if let Err(e) = pending_ops::update_op(op).await {
                         warn!("Failed to update op backoff: {e}");
                     }
@@ -195,37 +195,37 @@ impl SyncQueue {
         dht_sync::sync_profile(ctx.key, &ctx.user, &ctx.secret).await
     }
 
-async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
+    async fn sync_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let ctx = DhtContext::for_user(&op.username).await?;
         dht_sync::sync_security(ctx.key, &ctx.user, &ctx.secret).await
     }
 
-async fn sync_profile_and_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
+    async fn sync_profile_and_security(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let ctx = DhtContext::for_user(&op.username).await?;
         dht_sync::sync_profile_and_security(ctx.key, &ctx.user, &ctx.secret).await
     }
 
-async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
+    async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
         let payload_str = str::from_utf8(&op.payload).context("Invalid directory payload")?;
         let identity_key = RecordKey::from_str(payload_str)
             .map_err(|e| anyhow!("Invalid identity key: {e}"))?;
         dht_sync::create_directory_entry(&op.username, &identity_key).await
     }
 
-async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
-	let ctx = DhtContext::for_user(&op.username).await?;
-	let pointers = from_automerge::<SyncPointers>(&op.payload)?;
-	let secret = ctx.secret.clone();
-	sync_manager::with_record(ctx.key, Some(ctx.keypair), |key| async move {
-		let existing = crate::veilid::dht_store::load_opt(
-			&key, 4, &secret, true, crate::veilid::compression::CompressionDomain::Structured,
-		).await?;
-		let bytes = crate::helpers::automerge::reconcile_to_automerge(existing.as_deref(), &pointers)?;
-		crate::veilid::dht_store::store(
-			&key, 4, &bytes, &secret, crate::veilid::compression::CompressionDomain::Structured,
-		).await
-	}).await
-}
+    async fn sync_pointers(&self, op: &PendingOperation) -> anyhow::Result<()> {
+        let ctx = DhtContext::for_user(&op.username).await?;
+        let pointers = from_automerge::<SyncPointers>(&op.payload)?;
+        let secret = ctx.secret.clone();
+        sync_manager::with_record(ctx.key, Some(ctx.keypair), |key| async move {
+            let existing = crate::veilid::dht_store::load_opt(
+                &key, 4, &secret, true, crate::veilid::compression::CompressionDomain::Structured,
+            ).await?;
+            let bytes = crate::helpers::automerge::reconcile_to_automerge(existing.as_deref(), &pointers)?;
+            crate::veilid::dht_store::store(
+                &key, 4, &bytes, &secret, crate::veilid::compression::CompressionDomain::Structured,
+            ).await
+        }).await
+    }
 
     async fn sync_child<T: DhtSyncableChild>(
         &self,

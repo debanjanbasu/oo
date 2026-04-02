@@ -228,6 +228,20 @@ This project enforces very strict clippy lints. All new code must comply:
 * `large_futures` — Veilid internal types produce 36+ KB futures, unavoidable
 * `volatile_composites` — false positive with Veilid's crypto types
 
+## Temporary Testing Policy (Greenfield Phase)
+
+Until this section is removed, treat the project as a no-new-tests phase:
+
+* Do **not** add new unit/integration tests by default.
+* Do **not** require TDD or failing-test-first workflows unless explicitly requested by the user.
+* Verify changes with build/lint/runtime checks instead:
+  * `cargo check`
+  * `cargo clippy -- -D warnings`
+  * `dotenvx run -- ~/.cargo/bin/dx build --platform desktop`
+  * `dotenvx run -- ~/.cargo/bin/dx build --platform web` (when web behavior is touched)
+* For behavior changes, provide concise manual verification steps in notes.
+* Only add tests when the user explicitly asks for tests, or when extending an existing test suite already present for the target area.
+
 ## Dead Code Policy
 
 When dead code is discovered during code review:
