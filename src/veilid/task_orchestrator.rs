@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use dioxus::logger::tracing::warn;
 use tokio::sync::{watch, OnceCell};
 
 /// System state that affects task execution
@@ -50,7 +51,9 @@ impl TaskOrchestrator {
 
     /// Update the system state
     pub fn update_system_state(&self, state: SystemState) {
-        let _ = self.state_tx.send(state);
+        if let Err(e) = self.state_tx.send(state) {
+            warn!("Failed to broadcast system state update: {e}");
+        }
     }
 }
 

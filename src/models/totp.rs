@@ -12,6 +12,7 @@ use crate::{
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
+use dioxus::logger::tracing::warn;
 use totp_rs::{Algorithm, Secret, TOTP};
 
 /// Subkey index within the TOTP child DHT record.
@@ -152,8 +153,14 @@ impl From<TotpToken> for TotpTokenData {
             t.account_name,
             t.secret,
             t.algorithm,
-            u32::try_from(t.digits).unwrap_or(6),
-            u32::try_from(t.period).unwrap_or(30),
+            u32::try_from(t.digits).unwrap_or_else(|_| {
+                warn!("TOTP digits value {} overflows u32, defaulting to 6", t.digits);
+                6
+            }),
+            u32::try_from(t.period).unwrap_or_else(|_| {
+                warn!("TOTP period value {} overflows u32, defaulting to 30", t.period);
+                30
+            }),
         )
     }
 }

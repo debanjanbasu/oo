@@ -9,7 +9,11 @@ use crate::{
     },
     models::generated::app_state_capnp,
     router::nav_item::NavItemData,
-    veilid::table_store,
+    veilid::{
+        pattern_extractor::extract_structured_pattern,
+        sample_collector::collect_structured,
+        table_store,
+    },
 };
 
 use anyhow::Result;
@@ -152,14 +156,13 @@ impl AppState {
             &buf,
         )
         .await?;
-        if let Err(e) = crate::veilid::sample_collector::collect_structured(
-            crate::veilid::pattern_extractor::extract_structured_pattern(
+        if let Err(e) = collect_structured(
+            extract_structured_pattern(
                 &["nav_order", "last_active_route"],
             ),
         ) {
             warn!(
-                "Failed to collect AppState structured sample for compression training: {:?}",
-                e
+                "Failed to collect AppState structured sample for compression training: {e}",
             );
         }
         Ok(())
@@ -171,9 +174,8 @@ impl AppState {
             username,
             state: self.clone(),
         }) {
-            dioxus::logger::tracing::warn!(
-                "Failed to enqueue AppState persist request: {:?}",
-                e
+            warn!(
+                "Failed to enqueue AppState persist request: {e}",
             );
         }
     }
@@ -181,10 +183,16 @@ impl AppState {
     fn to_capnp(&self) -> Result<Vec<u8>> {
         pack::<app_state_capnp::AppState>(|mut root| {
             root.schema_version().set(APP_STATE_SCHEMA_VERSION);
-            let len = u32::try_from(self.nav_bar_items.len()).unwrap_or(u32::MAX);
+            let len = u32::try_from(self.nav_bar_items.len()).unwrap_or_else(|_| {
+                warn!("nav_bar_items length overflows u32, clamping to u32::MAX");
+                u32::MAX
+            });
             let mut labels_builder = root.nav_bar_labels().init(len);
             for (i, item) in self.nav_bar_items.iter().enumerate() {
-                let idx = u32::try_from(i).unwrap_or(u32::MAX);
+                let idx = u32::try_from(i).unwrap_or_else(|_| {
+                    warn!("nav_bar_items index {i} overflows u32, clamping to u32::MAX");
+                    u32::MAX
+                });
                 labels_builder.at(idx).set_str(item.label);
             }
             root.last_active_route().set_str(&self.last_active_route);

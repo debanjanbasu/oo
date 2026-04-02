@@ -239,7 +239,7 @@ fn IdleTrainingStatus(last_trained: u64) -> Element {
 fn EmptyActivityState() -> Element {
     rsx! {
         div { class: "text-center py-6 text-xs text-base-content/60",
-            span { class: "icon-[line-md--check-circle] text-2xl text-secondary" }
+            span { class: "icon-[line-md--check-circle] text-lg text-secondary" }
             p { class: "mt-2", "All clear — nothing in the queue" }
         }
     }

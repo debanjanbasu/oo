@@ -117,17 +117,17 @@ pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
         .get_or_try_init(|| async {
             let (sender, receiver) = mpsc::channel(100);
             UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
-            
-    change_dispatcher::init();
-    spawn(process_updates(receiver));
 
-    let api = api_startup(Arc::new(update_callback), create_config()).await?;
-    api.attach().await?;
-    sync_queue::get_sync_queue().await;
-    sync_queue::start_background_processor();
+            change_dispatcher::init();
+            spawn(process_updates(receiver));
 
-    Ok(api)
-})
+            let api = api_startup(Arc::new(update_callback), create_config()).await?;
+            api.attach().await?;
+            sync_queue::get_sync_queue().await;
+            sync_queue::start_background_processor();
+
+            Ok(api)
+        })
         .await
 }
 

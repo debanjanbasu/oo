@@ -69,12 +69,12 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
         Ok((profile, security, app_state, _pointers)) => {
             let user_changed = merge_and_notify(&username, profile, security, app_state).await;
 
-        let Some(kp) = keypair.as_ref() else {
-            if user_changed {
-                refresh_sync_status().await;
-            }
-            return;
-        };
+            let Some(kp) = keypair.as_ref() else {
+                if user_changed {
+                    refresh_sync_status().await;
+                }
+                return;
+            };
 
             let (totp_changed, chat_changed, contacts_changed) = tokio::join!(
                 pull_child_if_resolved::<TotpTokenList>(&username, &user_key, &secret, kp),
@@ -87,9 +87,9 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 debug!("Dictionary sync check failed: {e}");
             }
 
-        if user_changed || totp_changed || chat_changed || contacts_changed {
-            refresh_sync_status().await;
-        }
+            if user_changed || totp_changed || chat_changed || contacts_changed {
+                refresh_sync_status().await;
+            }
         }
         Err(e) => {
             warn!("Failed to pull from DHT: {e}");

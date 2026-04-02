@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use crate::helpers::async_utils::sleep_ms;
+use crate::helpers::{async_utils::sleep_ms, encryption::get_cached_async_crypto_system};
 use dioxus::prelude::*;
 use veilid_core::bytes::Bytes;
 
@@ -35,7 +35,7 @@ pub fn GlitchText(
         }
         let mut buffer = String::with_capacity(current_text.len());
         // Get random bytes from Veilid's crypto for the entire animation
-        let crypto = crate::helpers::encryption::get_cached_async_crypto_system().await;
+        let crypto = get_cached_async_crypto_system().await;
         let Ok(crypto) = crypto else { return };
         let bytes_needed = (len * cycles + 1) * len;
         let random_bytes: Bytes = crypto.random_bytes(bytes_needed).await;

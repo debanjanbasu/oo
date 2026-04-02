@@ -7,13 +7,13 @@ use crate::veilid;
 pub fn init() -> anyhow::Result<()> {
     // Initialize compression dictionaries from embedded bytes
     if let Err(e) = veilid::compression::init() {
-        tracing::error!("Failed to init compression: {:?}", e);
+        tracing::error!("Failed to init compression: {e}");
         return Err(e);
     }
-    
+
     // Initialize sample collector for dictionary training
     if let Err(e) = veilid::sample_collector::init() {
-        tracing::error!("Failed to init sample collector: {:?}", e);
+        tracing::error!("Failed to init sample collector: {e}");
         return Err(e);
     }
     

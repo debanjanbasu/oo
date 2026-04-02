@@ -20,7 +20,8 @@ pub fn render_png(data: &str, scale: u32) -> Result<Vec<u8>> {
     let modules = code.to_colors();
     let qr_width = code.width();
     let quiet = 1_u32;
-    let img_width = (qr_width as u32 + quiet * 2) * scale;
+    let qr_width_u32 = u32::try_from(qr_width).unwrap_or(0);
+    let img_width = (qr_width_u32 + quiet * 2) * scale;
     let img_height = img_width;
 
     // Build raw grayscale (1 byte per pixel) image

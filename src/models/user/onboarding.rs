@@ -7,7 +7,11 @@ use super::{
     store, store_user,
     sync::{enqueue_user_sync, enqueue_create_identity},
 };
-use crate::{helpers::post_register::validate_pin, models::pending_operation::OpType};
+use crate::{
+    helpers::post_register::validate_pin,
+    models::pending_operation::OpType,
+    veilid::{pattern_extractor::extract_structured_pattern, sample_collector::collect_structured},
+};
 use anyhow::{Context, Result, bail};
 
 /// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
@@ -33,8 +37,8 @@ pub async fn update_onboarding(
     user.biometrics_enabled = biometrics_enabled;
 
     store_user(&user).await?;
-    let _ = crate::veilid::sample_collector::collect_structured(
-        crate::veilid::pattern_extractor::extract_structured_pattern(&[
+    let _ = collect_structured(
+        extract_structured_pattern(&[
             "username",
             "dob",
             "terms_accepted",
@@ -74,8 +78,8 @@ pub async fn update_security(username: &str, pin: &str, biometrics_enabled: bool
     }
     user.biometrics_enabled = biometrics_enabled;
     store_user(&user).await?;
-    let _ = crate::veilid::sample_collector::collect_structured(
-        crate::veilid::pattern_extractor::extract_structured_pattern(&[
+    let _ = collect_structured(
+        extract_structured_pattern(&[
             "pin_hash",
             "biometrics_enabled",
         ]),
@@ -95,8 +99,8 @@ pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
     let mut user = load_user(username).await?.context("user not found")?;
     user.dob = dob_yyyymmdd;
     store_user(&user).await?;
-    let _ = crate::veilid::sample_collector::collect_structured(
-        crate::veilid::pattern_extractor::extract_structured_pattern(&[
+    let _ = collect_structured(
+        extract_structured_pattern(&[
             "username",
             "dob",
             "terms_accepted",

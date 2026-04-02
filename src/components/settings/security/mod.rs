@@ -4,7 +4,7 @@ mod biometric_toggle;
 mod password_change;
 mod pin_change;
 
-use crate::{helpers::biometric, USER};
+use crate::{helpers::biometric, models::user::User, USER};
 use dioxus::prelude::*;
 
 /// Shared draft state for credential-change forms (password, PIN).
@@ -43,7 +43,7 @@ pub fn Security() -> Element {
     let bio_enabled = use_memo(|| {
         USER.read()
             .as_ref()
-            .is_some_and(crate::models::user::User::biometrics_enabled)
+            .is_some_and(User::biometrics_enabled)
     });
 
     rsx! {

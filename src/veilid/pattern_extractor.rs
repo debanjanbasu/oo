@@ -107,8 +107,8 @@ fn extract_emojis(text: &str) -> Vec<&str> {
                 if is_emoji_modifier(next) || next == '\u{200D}' {
                     // ZWJ - join with next emoji
                     i += 1;
-                    // After ZWJ, look for next emoji within 2 chars max
-                    // to avoid eating non-emoji characters
+                    // After ZWJ, skip up to 2 non-emoji modifiers (e.g. variation
+                    // selectors) but only if followed by an actual emoji char.
                     let mut skip_count = 0;
                     while i < chars.len()
                         && !is_emoji_char(chars[i])
@@ -117,6 +117,16 @@ fn extract_emojis(text: &str) -> Vec<&str> {
                     {
                         i += 1;
                         skip_count += 1;
+                    }
+                    // If we didn't land on an emoji, the ZWJ sequence is broken;
+                    // rewind the skipped non-emoji chars so they aren't included.
+                    if i < chars.len() && !is_emoji_char(chars[i]) && !is_emoji_modifier(chars[i]) {
+                        i -= skip_count;
+                        break;
+                    }
+                    if i >= chars.len() {
+                        i -= skip_count;
+                        break;
                     }
                 } else if is_emoji_char(next) {
                     // Might be part of a sequence

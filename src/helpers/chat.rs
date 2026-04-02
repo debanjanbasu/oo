@@ -198,7 +198,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
             }
 
             Err(e) => {
-                dioxus::logger::tracing::warn!("Failed to create conversation record: {e}");
+                warn!("Failed to create conversation record: {e}");
             }
         }
     }

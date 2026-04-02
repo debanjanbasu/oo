@@ -305,10 +305,22 @@ pub async fn sync_from_dht(
 ) -> Result<(SyncProfile, SyncSecurity, SyncAppState, SyncPointers)> {
     sync_manager::with_record(dht_key, None, |key| async move {
         let (profile_bytes, security_bytes, app_state_bytes, pointers_bytes) = tokio::try_join!(
-            async { dht_store::load_opt(&key, SUBKEY_PROFILE, password_secret, true, CompressionDomain::Structured).await },
-            async { dht_store::load_opt(&key, SUBKEY_SECURITY, password_secret, true, CompressionDomain::Structured).await },
-            async { dht_store::load_opt(&key, SUBKEY_APP_STATE, password_secret, true, CompressionDomain::Structured).await },
-            async { dht_store::load_opt(&key, SUBKEY_POINTERS, password_secret, true, CompressionDomain::Structured).await },
+            async {
+                dht_store::load_opt(&key, SUBKEY_PROFILE, password_secret, true, CompressionDomain::Structured)
+                    .await.context("subkey 0 (profile): load failed")
+            },
+            async {
+                dht_store::load_opt(&key, SUBKEY_SECURITY, password_secret, true, CompressionDomain::Structured)
+                    .await.context("subkey 1 (security): load failed")
+            },
+            async {
+                dht_store::load_opt(&key, SUBKEY_APP_STATE, password_secret, true, CompressionDomain::Structured)
+                    .await.context("subkey 2 (app_state): load failed")
+            },
+            async {
+                dht_store::load_opt(&key, SUBKEY_POINTERS, password_secret, true, CompressionDomain::Structured)
+                    .await.context("subkey 4 (pointers): load failed")
+            },
         )?;
         let profile: SyncProfile = profile_bytes.as_deref().map_or_else(|| Ok(SyncProfile::default()), from_automerge)?;
         let security: SyncSecurity = security_bytes.as_deref().map_or_else(|| Ok(SyncSecurity::default()), from_automerge)?;

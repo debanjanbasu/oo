@@ -19,17 +19,10 @@ pub fn use_countdown(initial_secs: u64) -> Signal<u64> {
     let mut remaining = use_signal(|| initial_secs);
     use_future(move || async move {
         loop {
-            let current = *remaining.read();
-            if current == 0 {
-                // Paused — wait for external signal to resume
-                // Use longer sleep when idle (1s instead of 100ms)
-                sleep_ms(1000).await;
-                continue;
-            }
             sleep_ms(1000).await;
-            let now = *remaining.read();
-            if now > 0 {
-                remaining.set(now.saturating_sub(1));
+            let current = *remaining.read();
+            if current > 0 {
+                remaining.set(current.saturating_sub(1));
             }
         }
     });
