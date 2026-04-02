@@ -77,6 +77,19 @@ pub fn extract_chat_pattern(sender: &str, content: &str, msg_type: impl Display)
 fn extract_emojis(text: &str) -> Vec<&str> {
     let mut emojis = Vec::new();
     let chars: Vec<char> = text.chars().collect();
+
+    // Precompute cumulative byte offsets for O(1) char→byte lookups.
+    let byte_offsets: Vec<usize> = {
+        let mut offsets = Vec::with_capacity(chars.len() + 1);
+        let mut offset = 0;
+        for c in &chars {
+            offsets.push(offset);
+            offset += c.len_utf8();
+        }
+        offsets.push(offset);
+        offsets
+    };
+
     let mut i = 0;
 
     while i < chars.len() {
@@ -113,11 +126,8 @@ fn extract_emojis(text: &str) -> Vec<&str> {
                 }
             }
 
-            // Extract the emoji slice
-            let end = i;
-            let start_idx: usize = chars[..start].iter().map(|c| c.len_utf8()).sum();
-            let end_idx: usize = chars[..end].iter().map(|c| c.len_utf8()).sum();
-            if let Some(emoji) = text.get(start_idx..end_idx) {
+            // Extract the emoji slice using precomputed byte offsets
+            if let Some(emoji) = text.get(byte_offsets[start]..byte_offsets[i]) {
                 emojis.push(emoji);
             }
         } else {

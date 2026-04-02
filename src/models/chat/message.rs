@@ -11,7 +11,7 @@ use crate::{
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, atomic::{AtomicU64, Ordering}};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 /// Subkey index for local messages in conversation record.
@@ -180,7 +180,7 @@ impl Mergeable for ChatMessageList {
         let changed = merge_by_key(
             &mut self.messages,
             &remote.messages,
-            |m| m.id.clone(),
+            |m| m.id.as_str(),
             message_merge_version,
             |messages| messages.sort_by_key(|m| m.timestamp),
         );
@@ -218,12 +218,21 @@ fn collect_chat_sample(sender: &str, content: &str) {
 // ── ID generation ────────────────────────────────────────────────────
 
 static INSTANCE_COUNTER: AtomicU64 = AtomicU64::new(0);
+static CACHED_PID: OnceLock<u32> = OnceLock::new();
+
+fn cached_pid() -> u32 {
+    *CACHED_PID.get_or_init(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        { std::process::id() }
+        #[cfg(target_arch = "wasm32")]
+        { 0 }
+    })
+}
 
 fn generate_id() -> String {
     let ts = now_epoch_millis();
     let instance = INSTANCE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    format!("{ts:016x}{pid:08x}{instance:08x}")
+    format!("{ts:016x}{:08x}{instance:08x}", cached_pid())
 }
 
 // ── Cap'n Proto helpers ────────────────────────────────────────────────

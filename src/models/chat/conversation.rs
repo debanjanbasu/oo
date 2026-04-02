@@ -128,7 +128,7 @@ impl Mergeable for ConversationIndex {
         let changed = merge_by_key(
             &mut self.conversations,
             &remote.conversations,
-            |e| e.conversation_record_key.clone(),
+            |e| e.conversation_record_key.as_str(),
             |e| e.last_message_at,
             |conversations| conversations.sort_by_key(|b| Reverse(b.last_message_at)),
         );

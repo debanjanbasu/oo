@@ -178,35 +178,96 @@ pub trait Mergeable {
 }
 
 /// Generic merge: update existing items by key when remote is newer, push new ones, then sort.
-pub fn merge_by_key<T, K>(
+///
+/// Uses a two-phase approach: immutable lookup followed by mutable apply.
+/// Callers pass borrowed keys (e.g. `&str`) to avoid cloning on every item.
+pub fn merge_by_key<T: Clone, K: Eq + std::hash::Hash + ?Sized>(
+    local: &mut Vec<T>,
+    remote: &[T],
+    key: impl for<'a> Fn(&'a T) -> &'a K,
+    timestamp: impl Fn(&T) -> u64,
+    mut sort: impl FnMut(&mut [T]),
+) -> bool {
+    if remote.is_empty() {
+        return false;
+    }
+
+    // Phase 1: build lookup and categorise remote items by index.
+    let key_to_idx: HashMap<&K, usize> =
+        local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
+
+    let mut to_update: Vec<(usize, usize)> = Vec::new();
+    let mut to_add: Vec<usize> = Vec::new();
+
+    for (ri, remote_item) in remote.iter().enumerate() {
+        if let Some(&idx) = key_to_idx.get(key(remote_item)) {
+            if timestamp(remote_item) > timestamp(&local[idx]) {
+                to_update.push((idx, ri));
+            }
+        } else {
+            to_add.push(ri);
+        }
+    }
+
+    // Phase 2: apply mutations after releasing the immutable borrow.
+    drop(key_to_idx);
+
+    let changed = !to_update.is_empty() || !to_add.is_empty();
+    for (local_idx, remote_idx) in to_update {
+        local[local_idx] = remote[remote_idx].clone();
+    }
+    for remote_idx in to_add {
+        local.push(remote[remote_idx].clone());
+    }
+
+    if changed {
+        sort(local);
+    }
+    changed
+}
+
+/// Merge variant for callers that produce owned keys (e.g. tuple composites).
+///
+/// Same two-phase semantics as [`merge_by_key`] but the key function returns
+/// an owned `K` instead of a reference, for types where a borrowed key cannot
+/// be expressed without GATs (e.g. `(String, String)`).
+pub fn merge_by_owned_key<T: Clone, K: Eq + std::hash::Hash>(
     local: &mut Vec<T>,
     remote: &[T],
     key: impl Fn(&T) -> K,
     timestamp: impl Fn(&T) -> u64,
     mut sort: impl FnMut(&mut [T]),
-) -> bool
-where
-    T: Clone,
-    K: Eq + std::hash::Hash,
-{
+) -> bool {
     if remote.is_empty() {
         return false;
     }
-    let key_to_idx: HashMap<K, usize> = local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
-    let mut changed = false;
-    for remote_item in remote {
+
+    let key_to_idx: HashMap<K, usize> =
+        local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
+
+    let mut to_update: Vec<(usize, usize)> = Vec::new();
+    let mut to_add: Vec<usize> = Vec::new();
+
+    for (ri, remote_item) in remote.iter().enumerate() {
         if let Some(&idx) = key_to_idx.get(&key(remote_item)) {
-            let remote_ts = timestamp(remote_item);
-            let local_ts = timestamp(&local[idx]);
-            if remote_ts > local_ts {
-                local[idx] = remote_item.clone();
-                changed = true;
+            if timestamp(remote_item) > timestamp(&local[idx]) {
+                to_update.push((idx, ri));
             }
         } else {
-            local.push(remote_item.clone());
-            changed = true;
+            to_add.push(ri);
         }
     }
+
+    drop(key_to_idx);
+
+    let changed = !to_update.is_empty() || !to_add.is_empty();
+    for (local_idx, remote_idx) in to_update {
+        local[local_idx] = remote[remote_idx].clone();
+    }
+    for remote_idx in to_add {
+        local.push(remote[remote_idx].clone());
+    }
+
     if changed {
         sort(local);
     }
@@ -232,7 +293,7 @@ pub trait MergeableByKey: Mergeable {
 
 impl<T: MergeableByKey> Mergeable for T {
     fn merge(&mut self, remote: &Self) -> bool {
-        let changed = merge_by_key(
+        let changed = merge_by_owned_key(
             self.items_mut(),
             remote.items(),
             T::item_key,

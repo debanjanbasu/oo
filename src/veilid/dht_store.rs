@@ -196,6 +196,10 @@ pub async fn load_opt(
 
 /// Writes raw bytes to a subkey **without** encryption (only zstd + dictionary compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
+///
+/// Note: `data.to_vec()` is required because `compress()` is async and needs
+/// owned data across the await boundary. `compressed.to_vec()` is required
+/// because `set_dht_value` accepts `Vec<u8>`, not `Bytes` or `&[u8]`.
 pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
     let compressed = compression::compress(data.to_vec(), CompressionDomain::Structured).await?;
     let rc = routing_context().await?.clone();
