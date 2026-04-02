@@ -3,7 +3,8 @@
 pub mod compression;
 pub mod change_dispatcher;
 pub mod config;
-pub mod dict_sync;
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) mod dict_sync;
 pub mod dict_trainer;
 pub mod dht_context;
 pub mod dht_store;

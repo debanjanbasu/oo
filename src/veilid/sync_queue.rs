@@ -325,13 +325,11 @@ pub fn start_background_processor() {
 }
 
 async fn enqueue_profile_and_security(username: &str) -> anyhow::Result<()> {
-    let seq = pending_ops::next_sequence_number().await?;
-    pending_ops::enqueue(PendingOperation::new(
-        username, OpType::Profile, Vec::new(), seq,
-    )).await?;
-    pending_ops::enqueue(PendingOperation::new(
-        username, OpType::Security, Vec::new(), seq + 1,
-    )).await?;
+    let user = user::load_user(username)
+        .await?
+        .ok_or_else(|| anyhow!("User not found"))?;
+    user::enqueue_user_sync(user.username(), user.dht_key(), OpType::Profile, Vec::new()).await?;
+    user::enqueue_user_sync(user.username(), user.dht_key(), OpType::Security, Vec::new()).await?;
     Ok(())
 }
 

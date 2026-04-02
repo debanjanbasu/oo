@@ -6,10 +6,7 @@
 use anyhow::Result;
 use veilid_core::SharedSecret;
 
-use super::{
-    session_crypto::get_session_crypto,
-    store, User,
-};
+use super::{session_crypto::get_session_crypto, store};
 use crate::{
     models::pending_operation::{OpType, PendingOperation},
     veilid::pending_ops,
@@ -28,13 +25,20 @@ pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
 }
 
 /// Enqueues a sync operation for background DHT processing.
+///
 /// The queue processor will load the latest User from local storage and sync.
-pub(super) async fn enqueue_user_sync(user: &User, op_type: OpType) -> Result<()> {
-    if user.dht_key().is_empty() {
+/// Skips enqueue if the user has no DHT key (pre-onboarding).
+pub async fn enqueue_user_sync(
+    username: &str,
+    dht_key: &str,
+    op_type: OpType,
+    payload: Vec<u8>,
+) -> Result<()> {
+    if dht_key.is_empty() {
         return Ok(());
     }
     let seq = pending_ops::next_sequence_number().await?;
-    let op = PendingOperation::new(user.username(), op_type, Vec::new(), seq);
+    let op = PendingOperation::new(username, op_type, payload, seq);
     pending_ops::enqueue(op).await
 }
 

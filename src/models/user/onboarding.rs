@@ -50,7 +50,7 @@ pub async fn update_onboarding(
     if user.dht_key().is_empty() {
         enqueue_create_identity(username).await?;
     } else {
-        enqueue_user_sync(&user, OpType::Profile).await?;
+        enqueue_user_sync(user.username(), user.dht_key(), OpType::Profile, Vec::new()).await?;
     }
 
     let password_hash = match store::load_password_hash_opt(username).await? {
@@ -84,7 +84,7 @@ pub async fn update_security(username: &str, pin: &str, biometrics_enabled: bool
             "biometrics_enabled",
         ]),
     );
-    enqueue_user_sync(&user, OpType::Security).await?;
+    enqueue_user_sync(user.username(), user.dht_key(), OpType::Security, Vec::new()).await?;
     Ok(user)
 }
 
@@ -106,6 +106,6 @@ pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
             "terms_accepted",
         ]),
     );
-    enqueue_user_sync(&user, OpType::Profile).await?;
+    enqueue_user_sync(user.username(), user.dht_key(), OpType::Profile, Vec::new()).await?;
     Ok(())
 }

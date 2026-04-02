@@ -4,15 +4,15 @@ use super::{
     load_user, store, store_user,
     auth::decrypt_keypair,
     session_crypto::set_session_crypto,
-    sync::dht_secret_for_username,
+    sync::{dht_secret_for_username, enqueue_user_sync},
 };
 use crate::{
     helpers::{
         encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
         login_signup::validate_password,
     },
-    models::pending_operation::{OpType, PendingOperation},
-    veilid::{dht_sync, pending_ops, sync_queue},
+    models::pending_operation::OpType,
+    veilid::{dht_sync, sync_queue},
 };
 use anyhow::{Context, Result, bail};
 use thiserror::Error;
@@ -80,12 +80,8 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     }
     // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
     if !user.dht_key().is_empty() {
-        let seq1 = pending_ops::next_sequence_number().await?;
-
         // Sync the re-encrypted keypair blob to DHT subkey 3
-        pending_ops::enqueue(PendingOperation::new(
-            username, OpType::Keypair, Vec::new(), seq1,
-        )).await?;
+        enqueue_user_sync(username, user.dht_key(), OpType::Keypair, Vec::new()).await?;
 
         // Re-encrypt AEAD subkeys 0-2, 4 with new secret
         if let Some(old_secret) = old_dht_secret
@@ -108,10 +104,13 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
                 let mut payload = Vec::with_capacity(nonce.bytes().len() + encrypted_old_secret.len());
                 payload.extend_from_slice(&nonce.bytes());
                 payload.extend(encrypted_old_secret);
-                let seq2 = pending_ops::next_sequence_number().await?;
-                pending_ops::enqueue(PendingOperation::new(
-                    username, OpType::ReencryptSubkeys, payload, seq2,
-                )).await?;
+                enqueue_user_sync(
+                    username,
+                    user.dht_key(),
+                    OpType::ReencryptSubkeys,
+                    payload,
+                )
+                .await?;
             }
         }
 
