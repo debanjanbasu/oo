@@ -7,7 +7,8 @@ use crate::{
         sync::store_trait::{impl_dht_syncable, DhtSyncable, DhtSyncableChild, MergeableByKey},
         totp::TotpToken,
     },
-    models::{generated::totp_capnp, pending_operation::OpType, sync::FeatureId},
+    models::{generated::totp_capnp, pending_operation::OpType},
+    identity::models::FeatureId,
     compression::codec::CompressionDomain,
 };
 use anyhow::Result;

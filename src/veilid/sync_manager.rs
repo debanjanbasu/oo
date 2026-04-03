@@ -12,7 +12,7 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 use crate::{
     compression::codec::CompressionDomain,
     helpers::async_utils::timeout,
-    veilid::dht_store,
+    veilid::store,
 };
 
 /// Default timeout for DHT operations (30 seconds).
@@ -44,12 +44,12 @@ where
     F: FnOnce(RecordKey) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
-    let _descriptor = dht_store::open_record(key.clone(), keypair).await?;
+    let _descriptor = store::open_record(key.clone(), keypair).await?;
 
     // Ensure close happens regardless of outcome
     let result = timeout(duration, f(key.clone())).await;
 
-    if let Err(e) = dht_store::close_record(key).await {
+    if let Err(e) = store::close_record(key).await {
         debug!("failed to close DHT record: {:?}", e);
     }
 
@@ -64,7 +64,7 @@ pub async fn read_subkey(
     domain: CompressionDomain,
 ) -> Result<Vec<u8>> {
     with_record(key, None, |k| async move {
-        dht_store::load_opt(&k, subkey, secret, false, domain)
+        store::load_opt(&k, subkey, secret, false, domain)
             .await?
             .context("Subkey not found on DHT")
     })

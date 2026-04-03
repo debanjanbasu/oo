@@ -2,14 +2,12 @@
 
 use std::cell::Cell;
 
-use dioxus::prelude::*;
+use dioxus::{document::eval, prelude::*};
 
 use crate::{
+    chat::hooks::use_chat_store,
     components::shared::CenteredPage,
-    helpers::{
-        async_utils::{format_relative_time, now_epoch_millis},
-        chat_hooks::use_chat_store,
-    },
+    helpers::async_utils::{format_relative_time, now_epoch_millis},
     USER,
 };
 
@@ -37,6 +35,16 @@ pub fn ConversationView(conversation_key: String) -> Element {
         send_message.call(text);
     });
 
+    use_effect(move || {
+        let len = messages.read().len();
+        if len > 0 {
+            eval("
+                let el = document.getElementById('chat-messages');
+                if (el) el.scrollTop = el.scrollHeight;
+            ");
+        }
+    });
+
     rsx! {
         CenteredPage {
             div { class: "w-full max-w-md text-xs flex flex-col h-[calc(100vh-5rem)]",
@@ -51,7 +59,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                 }
 
                 // Messages area
-                div { class: "flex-1 overflow-y-auto space-y-2 p-2",
+                div { id: "chat-messages", class: "flex-1 overflow-y-auto space-y-2 p-2",
                     {
                         let my_username = identity_memo();
                         let message_list = messages.read();

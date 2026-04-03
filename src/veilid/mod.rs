@@ -4,10 +4,7 @@ pub mod change_dispatcher;
 pub mod config;
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) mod dict_sync;
-pub mod dht_store;
-pub mod dht_sync;
-pub mod dht_watcher;
-pub mod peer_signal;
+pub mod store;
 pub mod startup;
 pub mod sync_manager;
 pub mod table_store;

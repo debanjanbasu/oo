@@ -9,7 +9,7 @@ use veilid_core::{
 
 use crate::{
     helpers::spawn,
-    queue::sync_queue,
+    sync::queue as sync_queue,
     veilid::{change_dispatcher, config},
 };
 

@@ -54,16 +54,15 @@ async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
 async fn compress_and_encrypt(
     data: &[u8],
     secret: &SharedSecret,
-    domain: CompressionDomain,
 ) -> Result<Vec<u8>> {
     let secret = secret.clone();
     let data = data.to_vec();
 
     spawn_blocking(move || {
-        // Compression
+        // Compression (domain must be Structured — Plain bypasses this path)
         let compressed = {
             let dict = read_registry()
-                .get_current_dict(domain)
+                .get_current_dict(CompressionDomain::Structured)
                 .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
             let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)
                 .context("failed to create compressor")?;
@@ -147,9 +146,8 @@ pub async fn store(
     subkey: u32,
     data: &[u8],
     secret: &SharedSecret,
-    domain: CompressionDomain,
 ) -> Result<()> {
-    let encrypted = compress_and_encrypt(data, secret, domain).await?;
+    let encrypted = compress_and_encrypt(data, secret).await?;
     let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, encrypted, None)
         .await
@@ -184,16 +182,35 @@ pub async fn load_opt(
 /// Writes raw bytes to a subkey **without** encryption (only zstd + dictionary compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
 ///
-/// Note: `data.to_vec()` is required because `compress()` is async and needs
-/// owned data across the await boundary. `compressed.to_vec()` is required
-/// because `set_dht_value` accepts `Vec<u8>`, not `Bytes` or `&[u8]`.
-pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: &[u8]) -> Result<()> {
-    let compressed = compression::compress(data.to_vec(), CompressionDomain::Plain).await?;
+/// Note: `compressed.to_vec()` is required because `set_dht_value` accepts
+/// `Vec<u8>`, not `Bytes` or `&[u8]`.
+pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: Vec<u8>) -> Result<()> {
+    let compressed = compression::compress(data, CompressionDomain::Plain).await?;
     let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, compressed.to_vec(), None)
         .await
         .context("failed to write unencrypted DHT subkey")?;
     Ok(())
+}
+
+/// Reads raw bytes from a subkey, decompressing with plain zstd (no AEAD decryption).
+/// Counterpart to [`store_unencrypted`]. Returns `None` if the subkey has never been written.
+pub async fn load_unencrypted(
+    key: &RecordKey,
+    subkey: u32,
+    force_refresh: bool,
+) -> Result<Option<Vec<u8>>> {
+    let rc = routing_context().await?.clone();
+    let Some(value) = rc
+        .get_dht_value(key.clone(), subkey, force_refresh)
+        .await
+        .context("failed to read unencrypted DHT subkey")?
+    else {
+        return Ok(None);
+    };
+    let decompressed =
+        compression::decompress(value.data().to_vec(), CompressionDomain::Plain).await?;
+    Ok(Some(decompressed.to_vec()))
 }
 
 /// Writes `data` to the given subkey after encrypting with AEAD but **without**
@@ -202,10 +219,10 @@ pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: &[u8]) -> Res
 pub async fn store_encrypted_no_dict(
     key: &RecordKey,
     subkey: u32,
-    data: &[u8],
+    data: Vec<u8>,
     secret: &SharedSecret,
 ) -> Result<()> {
-    let compressed = compression::compress(data.to_vec(), CompressionDomain::Plain).await?;
+    let compressed = compression::compress(data, CompressionDomain::Plain).await?;
     let encrypted = encrypt(&compressed, secret).await?;
     let rc = routing_context().await?.clone();
     rc.set_dht_value(key.clone(), subkey, encrypted, None)

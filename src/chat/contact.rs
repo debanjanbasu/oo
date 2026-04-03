@@ -6,7 +6,8 @@ use crate::{
         capnp::{capnp_enum_convert, pack, unpack},
         sync::store_trait::{impl_dht_syncable, DhtSyncableChild, MergeableByKey},
     },
-    models::{generated::chat_capnp, pending_operation::OpType, sync::FeatureId},
+    models::{generated::chat_capnp, pending_operation::OpType},
+    identity::models::FeatureId,
     compression::codec::CompressionDomain,
 };
 use anyhow::Result;
@@ -129,7 +130,7 @@ impl_dht_syncable!(ContactList {
     cols: 1,
     col: 0,
     subkey: CONTACTS_SUBKEY,
-    domain: CompressionDomain::Chat,
+    domain: CompressionDomain::Structured,
     op_type: OpType::ChatContacts,
     schema_version: SCHEMA_VERSION,
     type_name: "ChatContactList",

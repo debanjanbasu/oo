@@ -9,7 +9,7 @@ use crate::{
         sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
     },
     models::pending_operation::PendingOperation,
-    queue::pending_ops,
+    sync::pending_ops,
     NETWORK_STATUS,
 };
 use dioxus::prelude::*;

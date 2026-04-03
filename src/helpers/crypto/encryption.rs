@@ -81,6 +81,30 @@ pub async fn derive_dht_secret_from_password(password: &str) -> Result<veilid_co
     Ok(cs.derive_shared_secret(Bytes::copy_from_slice(hash.as_bytes()), pepper.into()).await?)
 }
 
+/// Derives a shared secret for a conversation via DH key exchange.
+///
+/// Both participants compute the same secret:
+/// `compute_dh(alice_public, bob_secret) == compute_dh(bob_public, alice_secret)`
+///
+/// The `their_identity_key` is the other participant's DHT record key,
+/// which encodes their public key.
+pub fn derive_conversation_secret(
+    my_keypair: &veilid_core::KeyPair,
+    their_identity_key: &str,
+) -> Result<veilid_core::SharedSecret> {
+    use std::str::FromStr;
+
+    let cs = crypto_system_sync()?;
+    let their_record_key = veilid_core::RecordKey::from_str(their_identity_key)
+        .map_err(|e| anyhow::anyhow!("invalid identity key: {e}"))?;
+    let their_public = veilid_core::PublicKey::new(
+        their_record_key.kind(),
+        veilid_core::BarePublicKey::new(their_record_key.ref_value().ref_key().as_ref()),
+    );
+    cs.compute_dh(&their_public, &my_keypair.secret())
+        .context("DH key exchange failed")
+}
+
 /// Synchronous crypto system access (for use within `spawn_blocking`).
 ///
 /// Returns a `CryptoSystemGuard` that can be used in blocking contexts
@@ -90,4 +114,61 @@ pub fn crypto_system_sync() -> Result<CryptoSystemGuard<'static>> {
         .get()
         .and_then(|crypto| crypto.get(VALID_CRYPTO_KINDS[0]))
         .context("crypto system not initialized")
+}
+
+/// Generates a random conversation key for encrypting all conversation data.
+pub async fn generate_conversation_key() -> Result<veilid_core::SharedSecret> {
+    let cs = get_cached_crypto_system().await?;
+    Ok(cs.random_shared_secret())
+}
+
+/// Wraps (AEAD-encrypts) a conversation key for a specific member.
+///
+/// Uses DH key exchange to derive a shared secret between `my_keypair` and
+/// the member identified by `their_identity_key`, then encrypts the
+/// conversation key bytes with that DH secret.
+pub async fn wrap_conversation_key(
+    conv_key: &veilid_core::SharedSecret,
+    my_keypair: &veilid_core::KeyPair,
+    their_identity_key: &str,
+) -> Result<Vec<u8>> {
+    let dh_secret = derive_conversation_secret(my_keypair, their_identity_key)?;
+    let cs = get_cached_crypto_system().await?;
+    let nonce = cs.random_nonce();
+    let encrypted = cs
+        .encrypt_aead(&conv_key.value().bytes(), &nonce, &dh_secret, None)
+        .context("failed to wrap conversation key")?;
+    let nonce_bytes = nonce.bytes();
+    let mut out = Vec::with_capacity(nonce_bytes.len() + encrypted.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend(encrypted);
+    Ok(out)
+}
+
+/// Unwraps (AEAD-decrypts) a conversation key wrapped for this member.
+///
+/// Uses DH key exchange to derive the same shared secret that was used
+/// during wrapping, then decrypts the conversation key bytes.
+pub async fn unwrap_conversation_key(
+    wrapped: &[u8],
+    my_keypair: &veilid_core::KeyPair,
+    owner_identity_key: &str,
+) -> Result<veilid_core::SharedSecret> {
+    let dh_secret = derive_conversation_secret(my_keypair, owner_identity_key)?;
+    let cs = get_cached_crypto_system().await?;
+    let nonce_len = cs.nonce_length();
+    if wrapped.len() < nonce_len {
+        bail!("wrapped conversation key too short for nonce");
+    }
+    let nonce = veilid_core::Nonce::new(&wrapped[..nonce_len]);
+    let decrypted = cs
+        .decrypt_aead(&wrapped[nonce_len..], &nonce, &dh_secret, None)
+        .context("failed to unwrap conversation key")?;
+    if decrypted.len() != 32 {
+        bail!("unwrapped key has invalid length");
+    }
+    Ok(veilid_core::SharedSecret::new(
+        veilid_core::VALID_CRYPTO_KINDS[0],
+        veilid_core::BareSharedSecret::new(&decrypted),
+    ))
 }

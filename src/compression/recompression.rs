@@ -225,15 +225,12 @@ async fn maybe_recompress_raw(data: &[u8], domain: CompressionDomain) -> anyhow:
 /// Clean up old dictionary blobs from `TableDB` after migration.
 /// Keeps current and one previous version.
 async fn cleanup_old_dictionaries(current_version: u64) -> anyhow::Result<()> {
-    let domains = [CompressionDomain::Chat, CompressionDomain::Structured];
     for v in 1..current_version.saturating_sub(1) {
-        for domain in domains {
-            let key = format!("{}.v{v}", domain.prefix());
-            if let Err(e) = table_store::delete_dict(key.as_bytes()).await {
-                debug!("Failed to delete old dict {key}: {e:?}");
-            } else {
-                debug!("Deleted old dict {key} from TableDB");
-            }
+        let key = format!("structured.v{v}");
+        if let Err(e) = table_store::delete_dict(key.as_bytes()).await {
+            debug!("Failed to delete old dict {key}: {e:?}");
+        } else {
+            debug!("Deleted old dict {key} from TableDB");
         }
     }
     Ok(())

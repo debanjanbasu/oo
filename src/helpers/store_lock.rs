@@ -3,6 +3,9 @@
 //! Prevents read/modify/write races on `MessagePage`, `ConversationIndex`,
 //! `ContactList`, and other locally stored models. Each unique key (typically
 //! username or conversation key bytes) gets its own lock.
+//!
+//! Stale entries (where the `Arc` has no other holders) are pruned on every
+//! `get` call to prevent unbounded growth.
 
 use std::{
     collections::HashMap,
@@ -25,6 +28,10 @@ impl LockRegistry {
 
     async fn get(&self, key: &[u8]) -> Arc<Mutex<()>> {
         let mut map = self.inner.lock().await;
+
+        // Prune entries where we hold the only reference (no active lock holders)
+        map.retain(|_, v| Arc::strong_count(v) > 1);
+
         Arc::clone(map.entry(key.to_vec()).or_insert_with(|| Arc::new(Mutex::new(()))))
     }
 }

@@ -1,25 +1,25 @@
 //! Shared compression utilities for Veilid storage.
 //!
-//! All runtime data is compressed with zstd level 22 + trained dictionaries.
-//! Dictionaries themselves are stored using plain zstd (no dictionary) to
+//! All runtime data is compressed with zstd level 22 + a trained dictionary.
+//! The dictionary itself is stored using plain zstd (no dictionary) to
 //! avoid circular dependencies — any device can decompress a received dict
 //! blob without already having that dictionary version.
 
-use crate::helpers::spawn_blocking;
+use std::{
+    collections::HashMap,
+    mem::size_of,
+    sync::{Arc, OnceLock},
+};
+
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use dioxus::logger::tracing::{debug, warn};
-use std::{
-  collections::HashMap,
-  mem::size_of,
-  sync::{Arc, OnceLock},
-};
 use zstd::{
-  bulk::{Compressor, Decompressor},
-  dict::from_samples,
+    bulk::{Compressor, Decompressor},
+    dict::from_samples,
 };
 
-use crate::{compression::recompression, veilid::table_store};
+use crate::{compression::recompression, helpers::spawn_blocking, veilid::table_store};
 
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::RwLock;
@@ -28,7 +28,6 @@ use std::sync::RwLock;
 
 /// Embedded dictionary bytes — loaded at startup on all platforms.
 mod embedded {
-    pub const CHAT_ZDICT: &[u8] = include_bytes!("../../assets/dict/chat.zdict");
     pub const STRUCTURED_ZDICT: &[u8] = include_bytes!("../../assets/dict/structured.zdict");
 }
 
@@ -49,23 +48,10 @@ const MAX_DECOMPRESSED_BYTES: usize = 10 * 1024 * 1024;
 /// Domain tag for dictionary selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompressionDomain {
-    /// Chat messages — repetitive text with timestamps and usernames.
-    Chat,
-    /// Structured records — profiles, security settings, config.
+    /// All application data — profiles, chat records, contacts, config.
     Structured,
     /// Plain zstd — no dictionary, just raw compression.
     Plain,
-}
-
-impl CompressionDomain {
-    /// Returns the string prefix used in dictionary key names.
-    pub const fn prefix(self) -> &'static str {
-        match self {
-            Self::Chat => "chat",
-            Self::Structured => "structured",
-            Self::Plain => "plain",
-        }
-    }
 }
 
 // ── Dictionary registry (versioned) ──────────────────────────────────────────
@@ -74,7 +60,7 @@ impl CompressionDomain {
 static REGISTRY: OnceLock<RwLock<DictionaryRegistry>> = OnceLock::new();
 
 fn get_registry() -> &'static RwLock<DictionaryRegistry> {
-  REGISTRY.get_or_init(|| RwLock::new(DictionaryRegistry::default()))
+    REGISTRY.get_or_init(|| RwLock::new(DictionaryRegistry::default()))
 }
 
 /// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
@@ -87,7 +73,7 @@ pub(crate) fn read_registry() -> parking_lot::RwLockReadGuard<'static, Dictionar
 /// Acquire a write lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
 #[cfg(not(target_arch = "wasm32"))]
 fn write_registry() -> parking_lot::RwLockWriteGuard<'static, DictionaryRegistry> {
-  get_registry().write()
+    get_registry().write()
 }
 
 /// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
@@ -102,55 +88,38 @@ pub(crate) fn read_registry() -> std::sync::RwLockReadGuard<'static, DictionaryR
 /// Acquire a write lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
 #[cfg(target_arch = "wasm32")]
 fn write_registry() -> std::sync::RwLockWriteGuard<'static, DictionaryRegistry> {
-  get_registry()
-    .write()
-    .unwrap_or_else(std::sync::PoisonError::into_inner)
+    get_registry()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Registry holding multiple dictionary versions.
 #[derive(Default)]
 pub struct DictionaryRegistry {
     current_version: u64,
-    chat_dicts: HashMap<u64, Arc<[u8]>>,
-    structured_dicts: HashMap<u64, Arc<[u8]>>,
+    dicts: HashMap<u64, Arc<[u8]>>,
 }
 
 impl DictionaryRegistry {
     fn get_dict(&self, domain: CompressionDomain, version: u64) -> Option<Arc<[u8]>> {
-        self.dict_map(domain)?.get(&version).cloned()
+        match domain {
+            CompressionDomain::Structured => self.dicts.get(&version).cloned(),
+            CompressionDomain::Plain => None,
+        }
     }
 
     pub(crate) fn get_current_dict(&self, domain: CompressionDomain) -> Option<Arc<[u8]>> {
         self.get_dict(domain, self.current_version)
     }
 
-    fn add_version(&mut self, domain: CompressionDomain, version: u64, dict: Arc<[u8]>) {
-        let Some(map) = self.dict_map_mut(domain) else {
-            return;
-        };
-        map.insert(version, dict);
-        while map.len() > MAX_DICT_VERSIONS {
-            let Some(oldest) = map.keys().min().copied() else {
+    fn add_version(&mut self, version: u64, dict: Arc<[u8]>) {
+        self.dicts.insert(version, dict);
+        while self.dicts.len() > MAX_DICT_VERSIONS {
+            let Some(oldest) = self.dicts.keys().min().copied() else {
                 break;
             };
-            warn!("Evicting dictionary v{oldest} for {domain:?} (max {MAX_DICT_VERSIONS} versions)");
-            map.remove(&oldest);
-        }
-    }
-
-    const fn dict_map(&self, domain: CompressionDomain) -> Option<&HashMap<u64, Arc<[u8]>>> {
-        match domain {
-            CompressionDomain::Chat => Some(&self.chat_dicts),
-            CompressionDomain::Structured => Some(&self.structured_dicts),
-            CompressionDomain::Plain => None,
-        }
-    }
-
-    const fn dict_map_mut(&mut self, domain: CompressionDomain) -> Option<&mut HashMap<u64, Arc<[u8]>>> {
-        match domain {
-            CompressionDomain::Chat => Some(&mut self.chat_dicts),
-            CompressionDomain::Structured => Some(&mut self.structured_dicts),
-            CompressionDomain::Plain => None,
+            warn!("Evicting dictionary v{oldest} (max {MAX_DICT_VERSIONS} versions)");
+            self.dicts.remove(&oldest);
         }
     }
 }
@@ -160,15 +129,10 @@ impl DictionaryRegistry {
 /// Initialize dictionaries from compile-time embedded bytes.
 #[allow(clippy::unnecessary_wraps)]
 pub fn init() -> Result<()> {
-    debug!("Initializing compression dictionaries...");
+    debug!("Initializing compression dictionary...");
     let mut guard = write_registry();
     guard.current_version = 1;
-    guard.add_version(CompressionDomain::Chat, 1, Arc::from(embedded::CHAT_ZDICT));
-    guard.add_version(
-        CompressionDomain::Structured,
-        1,
-        Arc::from(embedded::STRUCTURED_ZDICT),
-    );
+    guard.add_version(1, Arc::from(embedded::STRUCTURED_ZDICT));
     drop(guard);
     Ok(())
 }
@@ -191,38 +155,22 @@ pub async fn reload_from_tablestore() -> Result<()> {
         .saturating_sub(MAX_DICT_VERSIONS as u64 - 1)
         .max(1);
 
+    // Load dicts outside the lock to avoid holding it across awaits
     #[allow(clippy::cast_possible_truncation)]
-    let capacity = table_version.saturating_sub(start) as usize + 1;
-    let mut chat_dicts: Vec<(u64, Vec<u8>)> = Vec::with_capacity(capacity);
-    let mut struct_dicts: Vec<(u64, Vec<u8>)> = Vec::with_capacity(capacity);
+    let mut loaded: Vec<(u64, Vec<u8>)> = Vec::with_capacity(
+        table_version.saturating_sub(start) as usize + 1,
+    );
     for v in start..=table_version {
-        let chat_key = format!("{}.v{v}", CompressionDomain::Chat.prefix());
-        let struct_key = format!("{}.v{v}", CompressionDomain::Structured.prefix());
-        if let Some(d) = table_store::load_dict_opt(chat_key.as_bytes()).await? {
-            chat_dicts.push((v, d));
-        }
-        if let Some(d) = table_store::load_dict_opt(struct_key.as_bytes()).await? {
-            struct_dicts.push((v, d));
+        let key = format!("structured.v{v}");
+        if let Some(d) = table_store::load_dict_opt(key.as_bytes()).await? {
+            loaded.push((v, d));
         }
     }
 
     let mut guard = write_registry();
-    for (v, dict) in chat_dicts {
-        if guard.get_dict(CompressionDomain::Chat, v).is_none() {
-            guard.add_version(
-                CompressionDomain::Chat,
-                v,
-                Arc::from(dict.into_boxed_slice()),
-            );
-        }
-    }
-    for (v, dict) in struct_dicts {
+    for (v, dict) in loaded {
         if guard.get_dict(CompressionDomain::Structured, v).is_none() {
-            guard.add_version(
-                CompressionDomain::Structured,
-                v,
-                Arc::from(dict.into_boxed_slice()),
-            );
+            guard.add_version(v, Arc::from(dict.into_boxed_slice()));
         }
     }
     if table_version > guard.current_version {
@@ -260,7 +208,7 @@ pub async fn compress(data: impl Into<Bytes>, domain: CompressionDomain) -> Resu
     let version = current_version();
 
     match domain {
-        CompressionDomain::Chat | CompressionDomain::Structured => {
+        CompressionDomain::Structured => {
             let dict = read_registry()
                 .get_current_dict(domain)
                 .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
@@ -299,8 +247,8 @@ pub async fn decompress(
         let decompressed = spawn_blocking(move || {
             match domain {
                 CompressionDomain::Plain => decompress_plain_blocking(&data),
-                CompressionDomain::Chat | CompressionDomain::Structured => {
-                    decompress_with_version_blocking(&data, domain, 1)
+                CompressionDomain::Structured => {
+                    decompress_with_version_blocking(&data, 1)
                 }
             }
         })
@@ -314,8 +262,8 @@ pub async fn decompress(
     let decompressed = spawn_blocking(move || {
         match domain {
             CompressionDomain::Plain => decompress_plain_blocking(&compressed),
-            CompressionDomain::Chat | CompressionDomain::Structured => {
-                decompress_with_version_blocking(&compressed, domain, version)
+            CompressionDomain::Structured => {
+                decompress_with_version_blocking(&compressed, version)
             }
         }
     })
@@ -325,13 +273,12 @@ pub async fn decompress(
 
 fn decompress_with_version_blocking(
     data: &[u8],
-    domain: CompressionDomain,
     version: u64,
 ) -> Result<Vec<u8>> {
     let registry = read_registry();
 
     // Try the requested version first
-    if let Some(dict) = registry.get_dict(domain, version) {
+    if let Some(dict) = registry.get_dict(CompressionDomain::Structured, version) {
         let mut decoder = Decompressor::with_dictionary(&dict)?;
         return decoder
             .decompress(data, MAX_DECOMPRESSED_BYTES)
@@ -340,7 +287,7 @@ fn decompress_with_version_blocking(
 
     // Version not found — fall back to current version
     if version != registry.current_version
-        && let Some(dict) = registry.get_current_dict(domain)
+        && let Some(dict) = registry.get_current_dict(CompressionDomain::Structured)
     {
         warn!("compression: requested dict version {version} not found, falling back to current");
         let mut decoder = Decompressor::with_dictionary(&dict)?;
@@ -363,37 +310,28 @@ pub fn current_version() -> u64 {
     read_registry().current_version
 }
 
-pub async fn swap_both_dicts(
-    version: u64,
-    chat_dict: Vec<u8>,
-    structured_dict: Vec<u8>,
-) -> Result<()> {
-    add_dict_version(CompressionDomain::Chat, version, chat_dict).await?;
-    add_dict_version(CompressionDomain::Structured, version, structured_dict).await?;
+pub async fn swap_dict(version: u64, dict: Vec<u8>) -> Result<()> {
+    add_dict_version(version, dict).await?;
     set_current_version(version).await?;
     recompression::notify_recompress();
     Ok(())
 }
 
-pub async fn add_dict_version(
-    domain: CompressionDomain,
-    version: u64,
-    dict: Vec<u8>,
-) -> Result<()> {
-    if has_version(domain, version) {
+pub async fn add_dict_version(version: u64, dict: Vec<u8>) -> Result<()> {
+    if has_version(CompressionDomain::Structured, version) {
         return Ok(());
     }
 
-    let key = format!("{}.v{version}", domain.prefix());
+    let key = format!("structured.v{version}");
     table_store::store_dict(key.as_bytes(), &dict).await?;
 
-    write_registry().add_version(domain, version, Arc::from(dict.into_boxed_slice()));
+    write_registry().add_version(version, Arc::from(dict.into_boxed_slice()));
     Ok(())
 }
 
-pub fn get_dict_bytes(domain: CompressionDomain, version: u64) -> Option<Vec<u8>> {
+pub fn get_dict_bytes(version: u64) -> Option<Vec<u8>> {
     read_registry()
-        .get_dict(domain, version)
+        .get_dict(CompressionDomain::Structured, version)
         .map(|arc| arc.to_vec())
 }
 

@@ -12,8 +12,8 @@ use crate::{
         login_signup::validate_password,
     },
     models::pending_operation::OpType,
-    queue::sync_queue,
-    veilid::dht_sync,
+    sync::queue as sync_queue,
+    identity::record as identity_record,
 };
 use anyhow::{Context, Result, bail};
 use thiserror::Error;
@@ -89,7 +89,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
             && let Ok(dht_key) = RecordKey::from_str(user.dht_key())
         {
             // Try immediate re-encryption; fall back to queue on failure
-            if let Err(e) = dht_sync::reencrypt_subkeys(&dht_key, &old_secret, &new_secret, &user).await {
+            if let Err(e) = identity_record::reencrypt_subkeys(&dht_key, &old_secret, &new_secret, &user).await {
                 warn!("Immediate re-encryption failed, queueing: {e}");
                 // Encrypt the old secret with the new secret before persisting
                 // to avoid storing key material in plaintext in the queue.

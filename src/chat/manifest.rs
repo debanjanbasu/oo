@@ -6,7 +6,6 @@ use crate::{
         capnp::{capnp_enum_convert, pack, unpack},
     },
     models::generated::group_chat_capnp,
-    veilid::table_store::Table,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
@@ -17,8 +16,8 @@ pub const SUBKEY_MANIFEST: u32 = 0;
 /// Subkey within the manifest record for the member roster.
 pub const SUBKEY_ROSTER: u32 = 1;
 
-/// Expected subkeys for the manifest DHT record (DFLT(4)).
-pub const MANIFEST_EXPECTED_SUBKEYS: u16 = 4;
+/// Subkey within the manifest record for the member key ring.
+pub const SUBKEY_KEY_RING: u32 = 2;
 
 /// Current schema version for `ConversationManifest`.
 const MANIFEST_SCHEMA_VERSION: u32 = 1;
@@ -76,7 +75,6 @@ capnp_enum_convert!(MemberStatus => group_chat_capnp::MemberStatus {
 pub struct MemberEntry {
     pub username: String,
     pub identity_key: String,
-    pub feed_key: String,
     pub role: MemberRole,
     pub status: MemberStatus,
     pub joined_at: u64,
@@ -109,6 +107,30 @@ pub struct ConversationRoster {
     pub last_updated: u64,
 }
 
+/// A single entry in the conversation key ring.
+///
+/// Contains a member's identity key and the conversation key wrapped
+/// (AEAD-encrypted) with the DH secret between the owner and that member.
+#[derive(Debug, Clone, Default, Reconcile, Hydrate)]
+pub struct KeyRingEntry {
+    pub identity_key: String,
+    pub wrapped_key: Vec<u8>,
+}
+
+/// Key ring for a conversation — distributes the shared symmetric key
+/// to each member via per-member DH wrapping.
+#[derive(Debug, Clone, Default, Reconcile, Hydrate)]
+pub struct ConversationKeyRing {
+    pub entries: Vec<KeyRingEntry>,
+}
+
+impl ConversationKeyRing {
+    /// Finds the wrapped key for a given identity key.
+    pub fn find_entry(&self, identity_key: &str) -> Option<&KeyRingEntry> {
+        self.entries.iter().find(|e| e.identity_key == identity_key)
+    }
+}
+
 impl ConversationRoster {
     pub fn add_member(&mut self, entry: MemberEntry) {
         if self.members.iter().any(|m| m.username == entry.username) {
@@ -118,62 +140,6 @@ impl ConversationRoster {
         self.members.push(entry);
     }
 
-    pub fn find_member(&self, username: &str) -> Option<&MemberEntry> {
-        self.members.iter().find(|m| m.username == username)
-    }
-
-    pub fn find_member_mut(&mut self, username: &str) -> Option<&mut MemberEntry> {
-        self.members.iter_mut().find(|m| m.username == username)
-    }
-
-    pub fn active_members(&self) -> impl Iterator<Item = &MemberEntry> {
-        self.members
-            .iter()
-            .filter(|m| m.status == MemberStatus::Active)
-    }
-}
-
-// ── Local storage helpers ──────────────────────────────────────────────────
-
-/// Table name for local manifest data.
-const MANIFEST_TABLE: &str = "oo_chat_manifests";
-/// Table name for local roster data.
-const ROSTER_TABLE: &str = "oo_chat_rosters";
-
-impl ConversationManifest {
-    /// Load manifest from local `TableDB`.
-    pub async fn load_local_manifest(key: &[u8]) -> Result<Self> {
-        let table = Table::open(MANIFEST_TABLE, 1).await?;
-        let Some(bytes) = table.load_opt(0, key).await? else {
-            return Ok(Self::new_direct("", ""));
-        };
-        let (manifest, _version) = unpack_manifest(&bytes)?;
-        Ok(manifest)
-    }
-
-    /// Save manifest to local `TableDB`.
-    pub async fn save_local_manifest(&self, key: &[u8]) -> Result<()> {
-        let buf = pack_manifest(self)?;
-        Table::open(MANIFEST_TABLE, 1).await?.store(0, key, &buf).await
-    }
-}
-
-impl ConversationRoster {
-    /// Load roster from local `TableDB`.
-    pub async fn load_local_roster(key: &[u8]) -> Result<Self> {
-        let table = Table::open(ROSTER_TABLE, 1).await?;
-        let Some(bytes) = table.load_opt(0, key).await? else {
-            return Ok(Self::default());
-        };
-        let (roster, _version) = unpack_roster(&bytes)?;
-        Ok(roster)
-    }
-
-    /// Save roster to local `TableDB`.
-    pub async fn save_local_roster(&self, key: &[u8]) -> Result<()> {
-        let buf = pack_roster(self)?;
-        Table::open(ROSTER_TABLE, 1).await?.store(0, key, &buf).await
-    }
 }
 
 // ── Cap'n Proto helpers ────────────────────────────────────────────────────
@@ -215,7 +181,6 @@ pub fn pack_roster(r: &ConversationRoster) -> Result<Vec<u8>> {
             let mut e = members.at(idx).get();
             e.username().set_str(&member.username);
             e.identity_key().set_str(&member.identity_key);
-            e.feed_key().set_str(&member.feed_key);
             e.role().set(member.role.into());
             e.status().set(member.status.into());
             e.joined_at().set(member.joined_at);
@@ -233,7 +198,6 @@ pub fn unpack_roster(bytes: &[u8]) -> Result<(ConversationRoster, u32)> {
             members.push(MemberEntry {
                 username: e.username().get().as_str()?.to_string(),
                 identity_key: e.identity_key().get().as_str()?.to_string(),
-                feed_key: e.feed_key().get().as_str()?.to_string(),
                 role: MemberRole::from(e.role()?),
                 status: MemberStatus::from(e.status()?),
                 joined_at: e.joined_at(),
@@ -249,3 +213,5 @@ pub fn unpack_roster(bytes: &[u8]) -> Result<(ConversationRoster, u32)> {
         ))
     })
 }
+
+

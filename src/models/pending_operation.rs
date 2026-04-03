@@ -47,10 +47,10 @@ pub enum OpType {
     Keypair,
     ReencryptSubkeys,
     DictPublish,
-    ChatMessages,
-    FeedMessages,
-    ManifestSync,
-    RosterSync,
+    ConvFeedSync,
+    ConvManifestSync,
+    ConvRosterSync,
+    ConvKeyRingSync,
 }
 
 use veilid_core::bytes::Bytes;
@@ -155,8 +155,8 @@ capnp_enum_convert!(OpType => pending_operation_capnp::OpType {
     Keypair,
     ReencryptSubkeys,
     DictPublish,
-    ChatMessages,
-    FeedMessages,
-    ManifestSync,
-    RosterSync,
+    ConvFeedSync,
+    ConvManifestSync,
+    ConvRosterSync,
+    ConvKeyRingSync,
 });

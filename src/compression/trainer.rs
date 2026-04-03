@@ -1,30 +1,32 @@
 //! Background dictionary training task.
 //!
-//! Trains compression dictionaries from learned samples reactively — wakes
-//! via `tokio::sync::Notify` when new samples are flushed, or when network
-//! status changes. CPU-heavy work (zstd training, validation) runs in
-//! `spawn_blocking` to avoid blocking the Dioxus runtime.
+//! Trains a unified compression dictionary from learned samples reactively —
+//! wakes via `tokio::sync::Notify` when new samples are flushed, or when
+//! network status changes. CPU-heavy work runs in `spawn_blocking`.
 
-use dioxus::logger::tracing::{debug, warn};
-use dioxus::prelude::ReadableExt;
+use dioxus::{
+    logger::tracing::{debug, warn},
+    prelude::ReadableExt,
+};
 use tokio::sync::Notify;
 use zstd::bulk::Compressor;
 
-use crate::helpers::{
-    async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
-    spawn, spawn_blocking,
-    sync::{TrainingState, TRAINING_STATUS},
+use crate::{
+    helpers::{
+        async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
+        spawn, spawn_blocking,
+        sync::{TrainingState, TRAINING_STATUS},
+    },
+    models::pending_operation::{OpType, PendingOperation},
+    sync::{orchestrator, pending_ops},
+    NETWORK_STATUS, USER,
 };
+
 use super::{
-    codec::{self, train_dictionary, CompressionDomain},
+    codec::{self, train_dictionary},
     samples,
     training_queue,
 };
-use crate::queue::{
-    orchestrator::{get_task_orchestrator, NetworkStatus},
-    pending_ops,
-};
-use crate::{models::pending_operation::{OpType, PendingOperation}, USER};
 
 /// Minimum samples before training can occur.
 const MIN_SAMPLES: usize = 1000;
@@ -56,17 +58,10 @@ pub fn spawn_trainer() {
 
         debug!("Starting dictionary trainer background task");
 
-        let orchestrator = get_task_orchestrator().await;
-        let mut state_rx = orchestrator.subscribe();
-
         loop {
             tokio::select! {
                 () = TRAIN_NOTIFY.notified() => {}
-                res = state_rx.changed() => {
-                    if res.is_err() {
-                        continue;
-                    }
-                }
+                () = orchestrator::NETWORK_CHANGED.notified() => {}
                 () = sleep_ms(FALLBACK_INTERVAL_MS) => {}
             }
             if let Err(e) = maybe_train().await {
@@ -78,10 +73,7 @@ pub fn spawn_trainer() {
 
 /// Check conditions and train if appropriate.
 async fn maybe_train() -> anyhow::Result<()> {
-    let orchestrator = get_task_orchestrator().await;
-    let state = orchestrator.get_system_state();
-
-    if state.network_status == NetworkStatus::Offline {
+    if !NETWORK_STATUS.read().is_attached {
         return Ok(());
     }
 
@@ -106,11 +98,7 @@ async fn maybe_train() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    debug!(
-        "Training dictionaries from {} chat patterns, {} structured patterns",
-        chat_patterns.word_freq.len(),
-        structured_patterns.word_freq.len()
-    );
+    debug!("Training dictionary from {total} patterns");
 
     // Set training status before starting
     *TRAINING_STATUS.write() = TrainingState::InProgress;
@@ -130,10 +118,10 @@ async fn maybe_train() -> anyhow::Result<()> {
     training_queue::reset_after_training().await
 }
 
-/// Train dictionaries and hot-swap if improvement is significant.
+/// Train a unified dictionary and hot-swap if improvement is significant.
 ///
-/// CPU-bound work (`train_dictionary`, `validate_improvement`) runs in
-/// `spawn_blocking` to avoid blocking the Dioxus runtime.
+/// Both chat and structured patterns are merged into a single training corpus.
+/// CPU-bound work runs in `spawn_blocking`.
 async fn train_and_swap(
     chat_patterns: &training_queue::AggregatedPatterns,
     structured_patterns: &training_queue::AggregatedPatterns,
@@ -144,26 +132,24 @@ async fn train_and_swap(
     let chat_patterns = chat_patterns.clone();
     let structured_patterns = structured_patterns.clone();
 
-    let (chat_dict, struct_dict, improvement) = spawn_blocking(move || {
+    let (dict, improvement) = spawn_blocking(move || {
         let base_chat = load_base_samples(BASE_CHAT_SAMPLES);
         let base_structured = load_base_samples(BASE_STRUCTURED_SAMPLES);
 
         let learned_chat = training_queue::patterns_to_training_samples(&chat_patterns);
         let learned_structured = training_queue::patterns_to_training_samples(&structured_patterns);
 
-        let mut chat_samples = base_chat;
-        chat_samples.extend(learned_chat);
-        let mut structured_samples = base_structured;
-        structured_samples.extend(learned_structured);
+        // Merge all samples into a single training corpus
+        let mut all_samples = base_chat;
+        all_samples.extend(base_structured);
+        all_samples.extend(learned_chat);
+        all_samples.extend(learned_structured);
 
-        let chat_refs: Vec<&[u8]> = chat_samples.iter().map(Vec::as_slice).collect();
-        let struct_refs: Vec<&[u8]> = structured_samples.iter().map(Vec::as_slice).collect();
+        let refs: Vec<&[u8]> = all_samples.iter().map(Vec::as_slice).collect();
+        let dict = train_dictionary(&refs, DICT_SIZE)?;
+        let improvement = compare_improvement(&dict)?;
 
-        let chat_dict = train_dictionary(&chat_refs, DICT_SIZE)?;
-        let struct_dict = train_dictionary(&struct_refs, DICT_SIZE)?;
-        let improvement = compare_improvement(&chat_dict, &struct_dict)?;
-
-        Ok::<_, anyhow::Error>((chat_dict, struct_dict, improvement))
+        Ok::<_, anyhow::Error>((dict, improvement))
     }).await??;
 
     if improvement < MIN_IMPROVEMENT_PERCENT {
@@ -174,13 +160,12 @@ async fn train_and_swap(
         return Ok(());
     }
 
-    let chat_len = chat_dict.len();
-    let struct_len = struct_dict.len();
-    codec::swap_both_dicts(next_version, chat_dict, struct_dict).await?;
+    let dict_len = dict.len();
+    codec::swap_dict(next_version, dict).await?;
 
     debug!(
-        "Dictionary v{} trained and swapped: {:.1}% improvement, {} chat bytes, {} structured bytes",
-        next_version, improvement, chat_len, struct_len
+        "Dictionary v{} trained and swapped: {:.1}% improvement, {} bytes",
+        next_version, improvement, dict_len
     );
 
     Ok(())
@@ -195,10 +180,10 @@ fn load_base_samples(content: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Compare improvement of new dictionaries against current ones.
+/// Compare improvement of new dictionary against current one.
 #[allow(clippy::cast_precision_loss)]
-fn compare_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<f64> {
-    let chat_test: [&[u8]; 10] = [
+fn compare_improvement(new_dict: &[u8]) -> anyhow::Result<f64> {
+    let test_data: [&[u8]; 15] = [
         b"alice: Hey! How's it going?",
         b"bob: Pretty good! Just finished lunch",
         b"alice: Nice! What did you have?",
@@ -209,8 +194,6 @@ fn compare_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<f
         b"alice: How about this weekend?",
         b"bob: Works for me! Saturday afternoon?",
         b"alice: Perfect! I'll send you the address",
-    ];
-    let struct_test: [&[u8]; 5] = [
         b"username\x00alice\x00dob\x0019900101\x00terms_accepted\x00true",
         b"username\x00bob\x00dob\x0019850515\x00terms_accepted\x00true",
         b"issuer\x00Google\x00account_name\x00alice@example.com\x00secret\x00JBSWY3DPEHPK3PXP",
@@ -219,22 +202,13 @@ fn compare_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<f
     ];
 
     let version = codec::current_version();
-    let mut total = 0.0f64;
-    let mut count = 0usize;
 
-    if let Some(current) = codec::get_dict_bytes(CompressionDomain::Chat, version) {
-        let (imp, n) = measure_improvement(&current, chat_dict, &chat_test)?;
-        total += imp;
-        count += n;
-    }
-    if let Some(current) = codec::get_dict_bytes(CompressionDomain::Structured, version) {
-        let (imp, n) = measure_improvement(&current, struct_dict, &struct_test)?;
-        total += imp;
-        count += n;
-    }
+    let Some(current) = codec::get_dict_bytes(version) else {
+        // No existing dictionary — treat new dict as significant improvement
+        return Ok(MIN_IMPROVEMENT_PERCENT + 1.0);
+    };
 
-    // When no existing dictionaries exist (count == 0), treat new dicts as
-    // a significant improvement so the first training is not skipped.
+    let (total, count) = measure_improvement(&current, new_dict, &test_data)?;
     Ok(if count > 0 { total / count as f64 } else { MIN_IMPROVEMENT_PERCENT + 1.0 })
 }
 

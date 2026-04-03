@@ -6,7 +6,6 @@ use dioxus::prelude::*;
 pub enum UpgradeDomain {
     #[default]
     None,
-    Chat,
     Structured,
 }
 

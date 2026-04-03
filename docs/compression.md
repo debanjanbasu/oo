@@ -1,6 +1,6 @@
 # Compression System Architecture
 
-The compression system provides versioned zstd compression with trained dictionaries, optimized for the two primary data shapes in the application: chat messages and structured records (profiles, settings, config).
+The compression system provides versioned zstd compression with trained dictionaries, optimized for structured records (profiles, settings, config, chat data).
 
 ## Key Files
 
@@ -12,19 +12,18 @@ The compression system provides versioned zstd compression with trained dictiona
 | `src/compression/samples.rs` | LRU sample collection with auto-flush |
 | `src/compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `src/compression/recompression.rs` | Migrates old data to current dictionary version |
-| `src/veilid/dict_sync.rs` | Cross-device dictionary sync via DHT subkeys 5–7 |
+| `src/veilid/dict_sync.rs` | Cross-device dictionary sync via DHT subkeys 5–6 |
 
 ## Compression Domains
 
 Every piece of data is assigned a `CompressionDomain` that determines which trained dictionary to use:
 
-| Domain | Prefix | Dictionary | Typical Data |
-|--------|--------|------------|-------------|
-| `Chat` | `chat` | Trained on message patterns, timestamps, usernames | Chat messages, feed pages |
-| `Structured` | `structured` | Trained on key-value field patterns | Profiles, security settings, app state, CRDT metadata |
-| `Plain` | `plain` | None — raw zstd | Data where no dictionary improves compression |
+| Domain | Dictionary | Typical Data |
+|--------|------------|-------------|
+| `Structured` | Trained on key-value field patterns, message patterns | Profiles, security settings, app state, CRDT metadata, chat messages |
+| `Plain` | None — raw zstd | Data where no dictionary improves compression |
 
-`Plain` uses raw zstd at level 22 with no dictionary. `Chat` and `Structured` use trained dictionaries selected from the `DictionaryRegistry`.
+`Plain` uses raw zstd at level 22 with no dictionary. `Structured` uses a trained dictionary selected from the `DictionaryRegistry`.
 
 ## Versioned Blob Format
 
@@ -48,15 +47,14 @@ The `DictionaryRegistry` is a global singleton behind an `RwLock` (`parking_lot`
 ```rust
 pub struct DictionaryRegistry {
     current_version: u64,
-    chat_dicts: HashMap<u64, Arc<[u8]>>,
-    structured_dicts: HashMap<u64, Arc<[u8]>>,
+    dicts: HashMap<u64, Arc<[u8]>>,
 }
 ```
 
 **Key behaviors:**
 
 - Holds up to **8 dictionary versions** per domain (`MAX_DICT_VERSIONS`). When exceeded, the oldest version is evicted.
-- On startup, embedded dictionaries (`assets/dict/chat.zdict`, `assets/dict/structured.zdict`) load as **v1**.
+- On startup, embedded dictionary (`assets/dict/structured.zdict`) loads as **v1**.
 - After Veilid is available, `reload_from_tablestore()` loads trained versions from TableDB, scanning from `max(1, current - 7)` to `current`.
 - Thread-safe reads via `read_registry()`, writes via `write_registry()`.
 
@@ -65,7 +63,7 @@ pub struct DictionaryRegistry {
 ```
 compress(data, domain)
         │
-        ├── domain = Chat | Structured
+        ├── domain = Structured
         │       │
         │       ├── read_registry().get_current_dict(domain)
         │       ├── spawn_blocking: Compressor::with_dictionary(ZSTD_LEVEL=22, &dict)
@@ -91,7 +89,7 @@ decompress(data, domain)
                 │
                 ├── domain = Plain → plain zstd decompress
                 │
-                └── domain = Chat | Structured
+                └── domain = Structured
                         │
                         ├── Try: registry.get_dict(domain, version) → decompress
                         │
@@ -138,7 +136,7 @@ Training is a multi-stage pipeline that runs entirely in the background without 
  │                  │  Guards: ≥1000 samples, ≥1hr since last training.
  │                  │  CPU work in spawn_blocking.
  └────────┬────────┘
-          │ swap_both_dicts()
+          │ swap dict
           ▼
  ┌─────────────────┐
  │ Registry         │  codec.rs
@@ -155,8 +153,8 @@ Training is a multi-stage pipeline that runs entirely in the background without 
           ▼
  ┌─────────────────┐
  │ DHT Publish      │  dict_sync.rs
- │                  │  Publishes dicts to identity record
- │                  │  subkeys 5 (meta), 6 (chat), 7 (structured).
+ │                  │  Publishes dict to identity record
+ │                  │  subkeys 5 (meta) and 6 (blob).
  └─────────────────┘
 ```
 
@@ -212,14 +210,14 @@ A background task spawned via `spawn_trainer()` that loops on three wake sources
 3. Merge base + learned samples.
 4. `spawn_blocking`: call `zstd::dict::from_samples()` with `DICT_SIZE = 16,384` bytes for both domains.
 5. Validate improvement against current dictionaries using fixed test data. Must exceed **1.0%** (`MIN_IMPROVEMENT_PERCENT`).
-6. If improved: `swap_both_dicts(next_version, chat_dict, struct_dict)`.
+6. If improved: swap the dictionary for the new version.
 7. Enqueue `OpType::DictPublish` for DHT sync.
 
 ### Stage 5: Dictionary Swap (`codec.rs`)
 
-`swap_both_dicts(version, chat_dict, structured_dict)`:
+Swaps the trained dictionary to a new version:
 
-1. Persists each dictionary to TableDB under key `{domain}.v{version}`.
+1. Persists the dictionary to TableDB under key `structured.v{version}`.
 2. Updates the `DictionaryRegistry` in-memory (adds new version, evicts oldest if >8).
 3. Writes `current_version` to TableDB.
 4. Fires `RECOMPRESS_NOTIFY` to wake the recompressor.
@@ -250,9 +248,8 @@ Dictionaries sync across devices via DHT identity record subkeys:
 
 | Subkey | Content | Encryption |
 |--------|---------|------------|
-| 5 | `SyncPointers` with `dict_version` (automerge CRDT) | AEAD + zstd (structured dict) |
-| 6 | Chat dictionary blob | AEAD + plain zstd (no dict — avoids circular dependency) |
-| 7 | Structured dictionary blob | AEAD + plain zstd (no dict — avoids circular dependency) |
+| 5 | Dictionary metadata (`dict_version`) | AEAD + zstd (structured dict) |
+| 6 | Trained dictionary blob | AEAD + plain zstd (no dict) |
 
 Dictionary blobs use `store_encrypted_no_dict()` / `load_opt_no_dict()` to avoid the circular dependency of needing a dictionary to decompress a dictionary.
 
@@ -260,21 +257,19 @@ Dictionary blobs use `store_encrypted_no_dict()` / `load_opt_no_dict()` to avoid
 
 Triggered by `OpType::DictPublish` after training. Batches into a single `with_record` call:
 
-1. Read current `SyncPointers` from subkey 5.
+1. Read current metadata from subkey 5.
 2. Update `dict_version` field, reconcile via automerge.
 3. Write updated metadata to subkey 5.
-4. Write chat dict blob to subkey 6 (encrypted, no dict compression).
-5. Write structured dict blob to subkey 7 (encrypted, no dict compression).
+4. Write dict blob to subkey 6 (encrypted, no dict compression).
 
 ### Syncing (`check_and_sync`)
 
 Called by the DHT watcher when identity record changes. Batches into a single `with_record` call:
 
-1. Read remote `SyncPointers` from subkey 5.
+1. Read remote metadata from subkey 5.
 2. Compare `remote.dict_version` vs `local current_version`.
 3. If remote is newer:
-   - Download chat dict from subkey 6 → `add_dict_version(Chat, remote_version, dict)`.
-   - Download structured dict from subkey 7 → `add_dict_version(Structured, remote_version, dict)`.
+   - Download dict from subkey 6 → `add_dict_version(Structured, remote_version, dict)`.
    - `set_current_version(remote_version)`.
 
 ## How to Add a New Compression Domain
@@ -284,7 +279,6 @@ If you need a new dictionary-trained domain (e.g., `Media` for media metadata):
 1. **Add the variant** to `CompressionDomain` in `codec.rs`:
    ```rust
    pub enum CompressionDomain {
-       Chat,
        Structured,
        Media,  // new
        Plain,
@@ -296,12 +290,9 @@ If you need a new dictionary-trained domain (e.g., `Media` for media metadata):
    Self::Media => "media",
    ```
 
-3. **Add a `HashMap` field** to `DictionaryRegistry`:
-   ```rust
-   media_dicts: HashMap<u64, Arc<[u8]>>,
-   ```
+3. **Add entries to the `dicts` field** in `DictionaryRegistry` for the new domain's versions.
 
-4. **Extend `dict_map()` and `dict_map_mut()`** to return the new map for `CompressionDomain::Media`.
+4. **Extend `get_dict()` and `get_current_dict()`** to handle `CompressionDomain::Media`.
 
 5. **Create an embedded base dictionary** at `assets/dict/media.zdict` and load it in `codec::init()`.
 
@@ -309,9 +300,9 @@ If you need a new dictionary-trained domain (e.g., `Media` for media metadata):
 
 7. **Add pattern extraction** in `patterns.rs` for the new data shape.
 
-8. **Update the trainer** (`trainer.rs`) to train a third dictionary alongside chat and structured.
+8. **Update the trainer** (`trainer.rs`) to train a dictionary for the new domain.
 
-9. **Update `swap_both_dicts()`** (or generalize it) to include the new domain.
+9. **Update the dictionary swap** to include the new domain.
 
 10. **Claim a DHT subkey** for the new dictionary blob in `dict_sync.rs` and update both `publish_to_dht` and `check_and_sync`.
 
@@ -335,5 +326,4 @@ If you need a new dictionary-trained domain (e.g., `Media` for media metadata):
 | `MIN_IMPROVEMENT_PERCENT` | 1.0% | `trainer.rs` | Minimum improvement to swap dictionaries |
 | `MIN_OLD_ITEMS` | 50 | `recompression.rs` | Old-version items before recompression triggers |
 | `SUBKEY_DICT_META` | 5 | `dict_sync.rs` | DHT subkey for dictionary version metadata |
-| `SUBKEY_CHAT_DICT` | 6 | `dict_sync.rs` | DHT subkey for chat dictionary blob |
-| `SUBKEY_STRUCT_DICT` | 7 | `dict_sync.rs` | DHT subkey for structured dictionary blob |
+| `SUBKEY_DICT_BLOB` | 6 | `dict_sync.rs` | DHT subkey for dictionary blob |

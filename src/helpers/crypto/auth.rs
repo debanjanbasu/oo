@@ -1,6 +1,7 @@
 //! Authentication helpers: second-factor routing, session signals, and logout.
 
 use crate::{
+    chat::{manager::cancel_all_watches, signal as peer_signal},
     helpers::{
         biometric,
         session,
@@ -8,8 +9,7 @@ use crate::{
         sync::{sync_status::{SyncPhase, SYNC_STATUS}, upgrade_status::clear_upgrade_status},
     },
     models::user::{self, User},
-    queue::sync_queue::get_sync_queue,
-    veilid::{peer_signal, core::cancel_all_watches},
+    sync::queue::get_sync_queue,
     CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS,
     PENDING_USER, USER,
 };
@@ -39,23 +39,32 @@ pub async fn admit_user(user: User) {
     session::advance_epoch();
 
     if try_biometric(&user).await {
-        // Bug #11: clear PENDING_USER when admitting directly
-        PENDING_USER.with_mut(|p| *p = None);
-        USER.with_mut(|state| *state = Some(user));
-
-        let should_sync = {
-            let status = NETWORK_STATUS.read();
-            status.is_attached && status.public_internet_ready
-        };
-        if should_sync {
-            spawn(async {
-                get_sync_queue().await.notify_enqueue();
-            });
-        }
+        finalize_admission(user);
     } else {
         // Bug #11: clear USER when routing to PIN gate
         USER.with_mut(|u| *u = None);
         PENDING_USER.with_mut(|p| *p = Some(user));
+    }
+}
+
+/// Completes admission after second-factor verification (biometric or PIN).
+///
+/// Called by `admit_user` on biometric success and by `PinGate` after PIN
+/// verification. Advances the session epoch, sets the `USER` signal, clears
+/// `PENDING_USER`, and triggers the sync queue.
+pub fn finalize_admission(user: User) {
+    session::advance_epoch();
+    PENDING_USER.with_mut(|p| *p = None);
+    USER.with_mut(|state| *state = Some(user));
+
+    let should_sync = {
+        let status = NETWORK_STATUS.read();
+        status.is_attached && status.public_internet_ready
+    };
+    if should_sync {
+        spawn(async {
+            get_sync_queue().await.notify_enqueue();
+        });
     }
 }
 

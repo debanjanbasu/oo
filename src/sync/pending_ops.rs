@@ -45,6 +45,18 @@ pub fn key_to_id(key: &[u8]) -> Option<u64> {
 // In-memory key indexes
 // ---------------------------------------------------------------------------
 
+/// Dedup key: `(username, op_type, target_key)`. The optional `target_key`
+/// prevents conversation ops for different records from squashing each other.
+type DedupKey = (Arc<str>, OpType, Option<Arc<str>>);
+
+fn dedup_key_for(op: &PendingOperation) -> DedupKey {
+    (
+        op.username.clone(),
+        op.op_type,
+        op.target_key.as_deref().map(Arc::from),
+    )
+}
+
 struct Indexes {
     /// Pending operations sorted by (`scheduled_at`, `sequence_number`, id).
     /// Ready ops (`scheduled_at=0`) always sort before future-scheduled ones,
@@ -53,10 +65,10 @@ struct Indexes {
     /// O(1) lookup from op id -> pending index entry.
     pending_by_id: HashMap<u64, (u64, u64, u64)>,
     dead_letter: BTreeSet<u64>,
-    /// Maps (username, `OpType`) → id for dedup on enqueue.
-    dedup: HashMap<(Arc<str>, OpType), u64>,
+    /// Maps `(username, OpType, target_key)` → id for dedup on enqueue.
+    dedup: HashMap<DedupKey, u64>,
     /// Reverse index for O(1) dedup cleanup on remove/retry/dead-letter transitions.
-    dedup_by_id: HashMap<u64, (Arc<str>, OpType)>,
+    dedup_by_id: HashMap<u64, DedupKey>,
 }
 
 fn indexes() -> &'static RwLock<Indexes> {
@@ -93,8 +105,9 @@ pub async fn init_indexes() -> Result<()> {
             let entry = (op.scheduled_at, op.sequence_number, id);
             pending.insert(entry);
             pending_by_id.insert(id, entry);
-            dedup.insert((op.username.clone(), op.op_type), id);
-            dedup_by_id.insert(id, (op.username, op.op_type));
+            let dk = dedup_key_for(&op);
+            dedup.insert(dk.clone(), id);
+            dedup_by_id.insert(id, dk);
         }
     }
     for k in table.get_keys(COL_DEAD_LETTER).await? {
@@ -152,7 +165,7 @@ pub fn next_sequence_number() -> u64 {
 }
 
 pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
-    let dedup_key = (op.username.clone(), op.op_type); // Arc clone — O(1)
+    let dedup_key = dedup_key_for(&op);
     let should_squash = op.op_type != OpType::Chat;
 
     // Hold write lock across dedup check + table I/O + index insert to prevent
@@ -190,8 +203,8 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     idx.pending.insert(entry);
     idx.pending_by_id.insert(op.id, entry);
     if should_squash {
-        idx.dedup.insert(dedup_key, op.id);
-        idx.dedup_by_id.insert(op.id, (op.username, op.op_type));
+        idx.dedup.insert(dedup_key.clone(), op.id);
+        idx.dedup_by_id.insert(op.id, dedup_key);
     }
     drop(idx);
 
@@ -291,7 +304,7 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
         idx.pending.insert(entry);
         idx.pending_by_id.insert(id, entry);
         if op.op_type != OpType::Chat {
-            let dk = (op.username.clone(), op.op_type);
+            let dk = dedup_key_for(&op);
             idx.dedup.insert(dk.clone(), id);
             idx.dedup_by_id.insert(id, dk);
         }
@@ -336,11 +349,10 @@ pub async fn list_pending() -> Result<Vec<PendingOperation>> {
     load_ops_by_ids(&ids, COL_PENDING).await
 }
 
-/// Returns `true` if this op ID is still the current one for its (username, `op_type`).
+/// Returns `true` if this op ID is still the current one for its dedup key.
 /// If another op was enqueued (squashing replaced this one), returns `false`.
-pub async fn is_current(id: u64, username: &str, op_type: OpType) -> bool {
+pub async fn is_current(op: &PendingOperation) -> bool {
     let idx = indexes().read().await;
-    idx.dedup_by_id
-        .get(&id)
-        .is_some_and(|(u, t)| &**u == username && *t == op_type)
+    let dk = dedup_key_for(op);
+    idx.dedup.get(&dk).copied() == Some(op.id)
 }

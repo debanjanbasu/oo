@@ -4,24 +4,26 @@
 //! Application entry point. Boots the Dioxus runtime, hydrates user state from
 //! Veilid's table store, and selects the appropriate router (auth / onboarding / main).
 
+mod chat;
 mod components;
 mod compression;
 mod helpers;
+mod identity;
 mod models;
-mod queue;
 mod router;
+mod sync;
 mod veilid;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{LazyLock, Mutex},
 };
 
 use crate::{
     components::{CenteredPage, ErrorToast, GlitchText, PinGate},
     helpers::{auth::admit_user, network::NetworkStatus, spawn},
+    chat::conversation::ConversationMetaSnapshot,
     models::{
         app_state::AppState,
-        chat::conversation::ConversationMetaSnapshot,
         user,
         user::User,
     },
@@ -30,7 +32,7 @@ use crate::{
         nav_item::{NavItemData, NAV_ITEMS},
         AuthRoute, OnboardingRoute, Route,
     },
-    queue::pending_ops,
+    sync::pending_ops,
     veilid::core::{get_veilid_api, veilid_shutdown},
 };
 use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*};
@@ -50,15 +52,10 @@ static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 /// Network connectivity status for offline-first behavior.
 static NETWORK_STATUS: GlobalSignal<NetworkStatus> = Signal::global(NetworkStatus::default);
 
-/// Conversation record keys currently being watched for `ValueChange`.
-/// `HashSet` for O(1) lookup on every DHT change event.
-static WATCHED_CONVERSATIONS: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
-
-/// Feed records actively watched for the currently viewed conversation.
-/// Maps `feed_key` → `manifest_key`. Only populated while a conversation view is mounted.
-static ACTIVE_FEED_WATCHES: LazyLock<Mutex<HashMap<String, String>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Active conversations with cached state (roster, key, member index).
+/// Replaces the previous `HashSet<String>` with richer per-conversation data.
+static CONV_MANAGER: LazyLock<Mutex<chat::manager::ConversationManager>> =
+    LazyLock::new(|| Mutex::new(chat::manager::ConversationManager::default()));
 
 /// Latest conversation metadata snapshot for watched records.
 /// Updated by `dht_watcher` when `ValueChange` fires for a watched record.

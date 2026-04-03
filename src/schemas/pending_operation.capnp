@@ -14,10 +14,10 @@ enum OpType {
   keypair @10;
   reencryptSubkeys @11;
   dictPublish @12;
-  chatMessages @13;
-  feedMessages @14;
-  manifestSync @15;
-  rosterSync @16;
+  convFeedSync @13;
+  convManifestSync @14;
+  convRosterSync @15;
+  convKeyRingSync @16;
 }
 
 struct PendingOperation {

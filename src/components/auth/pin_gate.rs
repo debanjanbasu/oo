@@ -9,9 +9,9 @@
 
 use crate::{
     components::shared::CenteredPage,
-    helpers::{async_utils::now_epoch_secs, biometric, hooks::use_countdown, spawn},
+    helpers::{async_utils::now_epoch_secs, auth::finalize_admission, biometric, hooks::use_countdown, spawn},
     models::user::{self, store},
-    PENDING_USER, USER,
+    PENDING_USER,
 };
 use dioxus::prelude::*;
 use dioxus::logger::tracing::warn;
@@ -95,13 +95,12 @@ pub fn PinGate() -> Element {
             }
             if ok {
                 if PENDING_USER.read().is_none() {
-                    return; // Already admitted by the other path
+                    return;
                 }
                 if let Err(e) = store::clear_pin_attempts(&name).await {
                     warn!("Failed to clear PIN attempts after successful PIN verification: {e}");
                 }
-                PENDING_USER.with_mut(|p| *p = None);
-                USER.with_mut(|u| *u = Some(pending));
+                finalize_admission(pending);
             } else {
                 attempts.with_mut(|a| *a += 1);
                 let count = attempts();
@@ -141,13 +140,12 @@ pub fn PinGate() -> Element {
         let success = biometric::authenticate_async("Verify your identity").await;
         if success {
             if PENDING_USER.read().is_none() {
-                return; // Already admitted by the other path
+                return;
             }
             if let Err(e) = store::clear_pin_attempts(user.username()).await {
                 warn!("Failed to clear PIN attempts after biometric auth: {e}");
             }
-            PENDING_USER.with_mut(|p| *p = None);
-            USER.with_mut(|u| *u = Some(user));
+            finalize_admission(user);
         }
     });
 

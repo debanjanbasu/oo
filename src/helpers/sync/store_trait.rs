@@ -15,11 +15,9 @@ use crate::{
         automerge::{from_automerge, reconcile_to_automerge},
         migration::{enqueue_stale_rewrite, migrate_and_unpack},
     },
-    models::{
-        pending_operation::{OpType, PendingOperation},
-        sync::{ChildPointer, FeatureId, SyncPointers},
-    },
-    queue::pending_ops,
+    identity::models::{ChildPointer, FeatureId, SyncPointers},
+    models::pending_operation::{OpType, PendingOperation},
+    sync::pending_ops,
     compression::codec::CompressionDomain,
     veilid::{sync_manager, table_store::Table},
 };
@@ -29,7 +27,7 @@ use crate::{
 /// Implementors supply constants plus `pack_capnp` / `unpack_capnp`.
 /// All async methods have default implementations.
 ///
-/// **Public API:** Use [`DhtContext::persist()`] or [`DhtContext::persist_to()`]
+/// **Public API:** Use [`IdentityContext::persist()`] or [`IdentityContext::persist_to()`]
 /// instead of calling trait methods directly. The trait methods are internal
 /// building blocks used by the sync infrastructure.
 pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
@@ -110,12 +108,12 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
         let domain = Self::DOMAIN;
         let secret = secret.clone();
         sync_manager::with_record(record_key, Some(keypair), |k| async move {
-            let existing = crate::veilid::dht_store::load_opt(
+            let existing = crate::veilid::store::load_opt(
                 &k, subkey, &secret, false, domain,
             )
             .await?;
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-            crate::veilid::dht_store::store(&k, subkey, &bytes, &secret, domain).await
+            crate::veilid::store::store(&k, subkey, &bytes, &secret).await
         })
         .await
     }
@@ -133,10 +131,10 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     async fn save_local_then_enqueue(&self, key: &[u8], username: &str) -> Result<()> {
         let bytes = self.pack_capnp()?;
         Self::table().await?.store(Self::COL, key, &bytes).await?;
-        let seq = crate::queue::pending_ops::next_sequence_number();
+        let seq = crate::sync::pending_ops::next_sequence_number();
         let op = PendingOperation::new(username, Self::OP_TYPE, Vec::new(), seq);
         pending_ops::enqueue(op).await?;
-        crate::queue::sync_queue::notify_sync();
+        crate::sync::queue::notify_sync();
         Ok(())
     }
 
@@ -334,12 +332,12 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         let domain = Self::DOMAIN;
         let secret = secret.clone();
         sync_manager::with_record(record_key, keypair, |k| async move {
-            let existing = crate::veilid::dht_store::load_opt(
+            let existing = crate::veilid::store::load_opt(
                 &k, subkey, &secret, false, domain,
             )
             .await?;
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-            crate::veilid::dht_store::store(&k, subkey, &bytes, &secret, domain).await
+            crate::veilid::store::store(&k, subkey, &bytes, &secret).await
         })
         .await
     }
@@ -356,7 +354,7 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
 ///     cols: 1,
 ///     col: 0,
 ///     subkey: CONTACTS_SUBKEY,
-///     domain: CompressionDomain::Chat,
+///     domain: CompressionDomain::Structured,
 ///     op_type: OpType::ChatContacts,
 ///     schema_version: 1,
 ///     type_name: "ChatContactList",

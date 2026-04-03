@@ -115,7 +115,7 @@ pub async fn clear_pin_attempts(username: &str) -> Result<()> {
 /// - `oo_totp` (TOTP tokens)
 /// - `oo_chat_contacts` (contacts)
 /// - `oo_chat_conv_idx` (conversation index)
-/// - `oo_chat_messages` (messages)
+/// - `oo_conversations` (unified conversation data)
 /// - `oo_learned_samples` (training data)
 /// - `oo_pending_ops` (pending + dead letter)
 /// - `oo_directory` (username→DHT key mapping)
@@ -148,7 +148,7 @@ pub async fn delete_all_user_data(username: &str) {
         "oo_totp",
         "oo_chat_contacts",
         "oo_chat_conv_idx",
-        "oo_chat_messages",
+        "oo_conversations",
         "oo_learned_samples",
         "oo_directory",
         "oo_dicts",

@@ -3,9 +3,9 @@
 use dioxus::prelude::*;
 
 use crate::{
+    chat::chat_helpers::add_contact_from_input,
     components::shared::{QrAcquireButtons, QrShareCard},
     helpers::{
-        chat::add_contact_from_input,
         qr::ShareableQrData,
         share::{compact_identity, contact_share_url},
         spawn,

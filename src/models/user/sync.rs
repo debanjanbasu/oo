@@ -9,7 +9,7 @@ use veilid_core::SharedSecret;
 use super::{session_crypto::get_session_crypto, store};
 use crate::{
     models::pending_operation::{OpType, PendingOperation},
-    queue::pending_ops,
+    sync::pending_ops,
 };
 
 /// Derives a DHT secret for a username from session memory or persisted hash.
@@ -21,7 +21,7 @@ pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
         return Some(session.dht_secret.clone());
     }
     let hash = store::load_password_hash_opt(username).await.ok()??;
-    crate::veilid::dht_sync::derive_dht_secret(&hash).await.ok()
+    crate::identity::record::derive_dht_secret(&hash).await.ok()
 }
 
 /// Enqueues a sync operation for background DHT processing.

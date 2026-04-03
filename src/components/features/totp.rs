@@ -18,7 +18,7 @@ use crate::{
         totp::{TotpTokenData, TotpTokenList},
         user,
     },
-    veilid::dht_sync,
+    identity::record as identity_record,
     USER,
 };
 
@@ -68,7 +68,7 @@ pub fn Totp() -> Element {
                 && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
                 && let Some(secret) = user::dht_secret_for_username(&username).await
                 && let Some(ref kp) = keypair
-                && let Ok(child_key) = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
+                && let Ok(child_key) = identity_record::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
                 && let Ok(remote_list) = TotpTokenList::load_from_dht(child_key, &secret).await
             {
                 list.merge(&remote_list);

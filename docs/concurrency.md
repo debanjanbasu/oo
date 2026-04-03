@@ -62,10 +62,10 @@ USER.with_mut(|u| { /* ... */ });
 
 ### Where it's used
 
-- `veilid/dht_watcher/identity_watcher.rs` — guards identity record merges
-- `veilid/dht_watcher/chat_watcher.rs` — guards feed/manifest change handlers
-- `helpers/chat_hooks.rs` — guards chat store updates and feed watches
-- `veilid/core/app_message.rs` — passes epoch into `PeerSignal` dispatch
+- `identity/watcher.rs` — guards identity record merges
+- `chat/watcher.rs` — guards feed/manifest change handlers
+- `chat/hooks.rs` — guards chat store updates and feed watches
+- `chat/signal.rs` — passes epoch into `PeerSignal` dispatch
 - `main.rs` — guards app-state hydration on startup
 
 ### ⚠ Rules
@@ -119,12 +119,12 @@ data.save_local(key_bytes).await?;
 
 | Call site | Key | Protects |
 |-----------|-----|----------|
-| `chat_watcher.rs` — `handle_feed_change` | feed key bytes | `MessagePage` load/merge/save |
-| `chat_watcher.rs` — `update_conversation_preview_from_feed` | username bytes | `ConversationIndex` update |
-| `identity_watcher.rs` — `pull_child` | username bytes | Child record merge into local state |
-| `chat_hooks.rs` — message send/receive | username bytes | `ConversationIndex` update |
-| `chat.rs` — `add_contact_from_input` | username bytes | Contact list mutation |
-| `invite.rs` — `handle_conversation_invite` | username bytes | Conversation index on invite accept |
+| `chat/watcher.rs` — `handle_member_feed_change` | manifest key bytes | `MessagePage` load/merge/save |
+| `chat/watcher.rs` — `update_conversation_preview` | username bytes | `ConversationIndex` update |
+| `identity/watcher.rs` — `pull_child` | username bytes | Child record merge into local state |
+| `chat/hooks.rs` — message send/receive | username bytes | `ConversationIndex` update |
+| `chat/chat_helpers.rs` — `add_contact_from_input` | username bytes | Contact list mutation |
+| `chat/invite.rs` — `handle_conversation_invite` | username bytes | Conversation index on invite accept |
 
 ### ⚠ Rules
 
@@ -199,6 +199,7 @@ let hash = spawn_blocking(move || argon2_hash(&password)).await?;
 | `LAST_ACTIVE_ROUTE` | `GlobalSignal<String>` | Route restoration across sessions |
 | `NETWORK_STATUS` | `GlobalSignal<NetworkStatus>` | Veilid attachment status |
 | `CONVERSATION_META` | `GlobalSignal<HashMap<String, ConversationMetaSnapshot>>` | Live conversation metadata |
+| `SYNC_STATUS` | `GlobalSignal<SyncPhase>` | Current sync pipeline phase |
 
 ### Rules
 
@@ -231,23 +232,14 @@ USER.with_mut(|state| *state = Some(user));
 
 For data accessed from both Dioxus components and background tasks where `GlobalSignal` doesn't fit (e.g., data needed inside `tokio::spawn` on native for Veilid callbacks).
 
-### `WATCHED_CONVERSATIONS`
+### `CONV_MANAGER`
 
 ```rust
-static WATCHED_CONVERSATIONS: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+static CONV_MANAGER: LazyLock<Mutex<ConversationManager>> =
+    LazyLock::new(|| Mutex::new(ConversationManager::default()));
 ```
 
-O(1) membership test on every `ValueChange` event. Determines whether an incoming DHT change is for a conversation we care about.
-
-### `ACTIVE_FEED_WATCHES`
-
-```rust
-static ACTIVE_FEED_WATCHES: LazyLock<Mutex<HashMap<String, String>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-```
-
-Maps `feed_key → manifest_key`. Populated when a conversation view mounts, drained on unmount. Used to route `ValueChange` events for feed records back to their parent conversation.
+`ConversationManager` wraps a `HashSet<String>` of active conversation manifest keys. O(1) membership test on every `ValueChange` event. Functions: `open()`, `close()`, `is_active()`, `active_keys()`, `drain_keys()`.
 
 ### Rules
 
@@ -255,21 +247,21 @@ Maps `feed_key → manifest_key`. Populated when a conversation view mounts, dra
 2. **Poison recovery** — always use `unwrap_or_else(PoisonError::into_inner)`:
 
 ```rust
-let mut watched = WATCHED_CONVERSATIONS
+let mut mgr = CONV_MANAGER
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner);
-watched.insert(key);
+mgr.open(key);
 ```
 
 3. **Scope the guard** — use block expressions to drop the guard immediately:
 
 ```rust
 {
-    let mut watched = WATCHED_CONVERSATIONS
+    let mut mgr = CONV_MANAGER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !watched.insert(key.to_string()) {
-        return; // Already watching
+    if !mgr.is_active(&key) {
+        return; // Not watching
     }
 }
 // Guard dropped — safe to do async work

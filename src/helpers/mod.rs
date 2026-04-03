@@ -3,8 +3,6 @@
 // Top-level modules
 pub mod async_utils;
 pub mod capnp;
-pub mod chat;
-pub mod chat_hooks;
 pub mod hooks;
 pub mod migration;
 pub mod network;

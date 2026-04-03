@@ -12,7 +12,7 @@ use crate::{
         migration::{enqueue_stale_rewrite, migrate_and_unpack},
     },
     models::generated::user_capnp::User as UserCapnp,
-    models::sync::SyncPointers,
+    identity::models::SyncPointers,
 };
 
 use anyhow::Result;

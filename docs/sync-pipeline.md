@@ -5,20 +5,21 @@
 The sync pipeline implements **offline-first synchronization**: all mutations save locally first, then enqueue a `PendingOperation` for background DHT sync. No code path writes directly to DHT — every mutation flows through the queue.
 
 ```
-local save → enqueue (TableDB) → notify → drain loop → DhtContext dispatch → DHT write
+local save → enqueue (TableDB) → notify → drain loop → IdentityContext / chat_record dispatch → DHT write
 ```
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `src/queue/pending_ops.rs` | Queue persistence, dedup indexes, dead letter queue |
-| `src/queue/sync_queue.rs` | Background drain loop with retry and backoff |
-| `src/queue/context.rs` | `DhtContext` — bundles record key, keypair, secret, user for sync |
-| `src/queue/orchestrator.rs` | System state machine (network status gating) |
+| `src/sync/pending_ops.rs` | Queue persistence, dedup indexes, dead letter queue |
+| `src/sync/queue.rs` | Background drain loop with retry and backoff |
+| `src/identity/context.rs` | `IdentityContext` — bundles record key, keypair, secret, user for sync |
+| `src/sync/orchestrator.rs` | System state machine (network status gating) |
 | `src/helpers/sync/store_trait.rs` | `DhtSyncable` trait providing `save_local_then_enqueue()` |
 | `src/veilid/sync_manager.rs` | `with_record` — opens/closes DHT records with 30s timeout |
-| `src/veilid/dht_sync/identity.rs` | Identity-specific automerge reconciliation |
+| `src/identity/record.rs` | Identity-specific automerge reconciliation |
+| `src/chat/record.rs` | Conversation sync functions (`sync_conv_feed`, `sync_conv_manifest`, etc.) |
 
 ## Flow in Detail
 
@@ -56,36 +57,38 @@ The dedup index maps `(username, OpType) → op_id`. On collision, the old op is
 
 A `ProcessingGuard` ensures the `IS_PROCESSING` flag resets even on panic.
 
-### 5. DhtContext Construction
+### 5. IdentityContext Construction
 
-Built once per operation via `DhtContext::for_user()`. Resolves:
+Built once per operation via `IdentityContext::for_user()`. Resolves:
 
 - User's DHT record key
 - Keypair (from session crypto or stored encrypted keypair)
 - Encryption secret (derived from password)
 - Username
 
-All sync methods are implemented on `DhtContext`.
+Identity sync methods are implemented on `IdentityContext`. Conversation sync functions are standalone in `chat/record.rs` and receive the context as a parameter.
 
 ### 6. Operation Dispatch
 
-`SyncQueue::execute_operation` maps `OpType` to `DhtContext` methods:
+`SyncQueue::execute_operation` maps `OpType` to `IdentityContext` methods or `chat_record` functions:
 
-| OpType | DhtContext Method | Notes |
+| OpType | Method / Function | Notes |
 |--------|-------------------|-------|
-| `Profile` | `sync_subkey::<SyncProfile>()` | Automerge reconcile with DHT |
-| `Security` | `sync_subkey::<SyncSecurity>()` | Automerge reconcile with DHT |
-| `ProfileAndSecurity` | parallel `sync_subkey` via `tokio::try_join!` | Both subkeys in one op |
-| `Totp` | `sync_child::<T>()` | Resolves child record key first |
-| `Chat` / `ChatContacts` | `sync_child::<T>()` | Child record resolution |
-| `FeedMessages` | `sync_feed_messages()` | Writes message page + feed meta |
-| `ManifestSync` | `sync_manifest()` | Writes to manifest DHT record |
-| `RosterSync` | `sync_roster()` | Writes to manifest DHT record |
-| `Keypair` | writes encrypted keypair blob | Direct subkey write |
-| `Pointers` | `sync_subkey` for `SyncPointers` | Registry subkey 4 |
-| `DictPublish` | publishes trained dictionaries | Compression dictionaries |
-| `CreateIdentity` | creates DFLT(16) identity record | One-time setup |
-| `Directory` | creates username→key mapping | One-time setup |
+| `Profile` | `ctx.sync_subkey::<SyncProfile>()` | Automerge reconcile with DHT |
+| `Security` | `ctx.sync_subkey::<SyncSecurity>()` | Automerge reconcile with DHT |
+| `ProfileAndSecurity` | `ctx.sync_profile_and_security()` | Both subkeys in one op |
+| `Totp` | `ctx.sync_child::<T>()` | Resolves child record key first |
+| `Chat` / `ChatContacts` | `ctx.sync_child::<T>()` | Child record resolution |
+| `ConvFeedSync` | `chat_record::sync_conv_feed(op, &ctx)` | Writes head page + feed meta to SMPL record |
+| `ConvManifestSync` | `chat_record::sync_conv_manifest(op, &ctx)` | Writes manifest owner subkey |
+| `ConvRosterSync` | `chat_record::sync_conv_roster(op, &ctx)` | Writes roster owner subkey |
+| `ConvKeyRingSync` | `chat_record::sync_conv_key_ring(op, &ctx)` | Writes key ring owner subkey |
+| `Keypair` | `ctx.write_keypair()` | Encrypted keypair blob |
+| `Pointers` | `ctx.sync_pointers(&op.payload)` | Registry subkey 4 |
+| `DictPublish` | `ctx.publish_dicts()` | Compression dictionaries |
+| `CreateIdentity` | `ctx.create_identity()` | Creates DFLT(16) identity record |
+| `Directory` | `ctx.sync_directory()` | Username→key mapping |
+| `AppState` | early return (no-op) | No DHT write needed |
 | `ReencryptSubkeys` | re-encrypts all subkeys | Password change |
 
 All DHT writes go through `sync_manager::with_record`, which opens/closes the DHT record around the operation with a 30-second timeout.
@@ -120,15 +123,14 @@ After 5 failures (`MAX_RETRIES`), ops move to the dead letter queue (persisted i
 3. Calls `sync_to_dht` on the child record.
 4. On schema validation failure (stale/corrupt record), clears cached pointer so the next attempt re-resolves.
 
-### `sync_feed_messages`
+### Conversation Sync Functions (`chat/record.rs`)
 
-1. Creates head page record if it doesn't exist.
-2. Writes page data (serialized messages) to the page record.
-3. Updates feed meta (message count, latest timestamp) on the participant feed record.
+Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT writes:
 
-### `sync_manifest` / `sync_roster`
-
-Writes directly to the manifest DHT record's subkeys (subkey 0 for manifest, subkey 1 for roster).
+- **`sync_conv_feed`**: Loads feed data from `local_store`, serializes, and writes head page + feed meta to the member's subkeys in the SMPL record via `with_record`.
+- **`sync_conv_manifest`**: Loads manifest from `local_store` and writes to manifest owner subkey.
+- **`sync_conv_roster`**: Loads roster from `local_store` and writes to roster owner subkey.
+- **`sync_conv_key_ring`**: Loads key ring from `local_store` and writes to key ring owner subkey.
 
 ## Important Invariants
 
@@ -142,12 +144,11 @@ Writes directly to the manifest DHT record's subkeys (subkey 0 for manifest, sub
 
 1. **Add the `OpType` variant** in the `OpType` enum (in `pending_ops.rs` or wherever it's defined).
 
-2. **Implement the `DhtContext` method** in `src/queue/context.rs`. Follow existing patterns:
-   - For a new identity subkey: implement like `sync_subkey::<YourType>()`.
-   - For a new child record: implement like `sync_child::<YourType>()`.
-   - For a new conversation-related op: implement a dedicated method.
+2. **Implement the sync method or function**:
+   - For identity ops: add a method on `IdentityContext` in `src/identity/context.rs` (e.g., `sync_subkey::<YourType>()` or `sync_child::<YourType>()`).
+   - For conversation ops: add a standalone function in `src/chat/record.rs` taking `(op, &ctx)`.
 
-3. **Add the dispatch arm** in `SyncQueue::execute_operation` (`sync_queue.rs`). Map your new `OpType` to the `DhtContext` method.
+3. **Add the dispatch arm** in `SyncQueue::execute_operation` (`src/sync/queue.rs`). Map your new `OpType` to the appropriate method or function.
 
 4. **Decide on squashing**: Chat-like ops (each instance is unique) should be excluded from squashing. Most other ops should squash — only the latest state matters.
 

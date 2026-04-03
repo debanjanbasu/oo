@@ -12,14 +12,11 @@ use crate::{
         store_lock::lock_store,
         sync::store_trait::DhtSyncable,
     },
-    models::{
-        chat::{
-            contact::{ChatContact, ContactList, ContactStatus},
-            conversation::{ConversationEntry, ConversationIndex},
-        },
-        user,
+    chat::{
+        contact::{ChatContact, ContactList, ContactStatus},
+        conversation::{ConversationEntry, ConversationIndex},
+        record,
     },
-    veilid::dht_sync,
     USER,
 };
 
@@ -208,12 +205,10 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         .map_err(ChatInputError::SaveFailed)?;
 
     // Create conversation records on DHT if we have a keypair
-    if let Some(ref kp) = keypair
-        && let Some(secret) = user::dht_secret_for_username(&current_username).await
-    {
+    if let Some(ref kp) = keypair {
         setup_conversation_dht(
             &current_username, &my_dht_key_str, &username, &dht_key_str,
-            kp, &secret, &mut contact_list,
+            kp, &mut contact_list,
         )
         .await;
     }
@@ -221,9 +216,9 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     Ok(())
 }
 
-/// Creates DHT records for a new conversation and updates local state.
+/// Creates a SMPL conversation record on DHT and updates local state.
 ///
-/// Steps: create manifest → create feed → update roster → save locally →
+/// Steps: create SMPL record → write initial feed meta → save locally →
 /// add to `ConversationIndex` → upgrade contact to Active.
 async fn setup_conversation_dht(
     current_username: &str,
@@ -231,46 +226,40 @@ async fn setup_conversation_dht(
     username: &str,
     dht_key_str: &str,
     kp: &veilid_core::KeyPair,
-    secret: &veilid_core::SharedSecret,
     contact_list: &mut ContactList,
 ) {
-    let manifest_key = match dht_sync::create_manifest_record(
-        current_username, my_dht_key_str, username, dht_key_str, secret,
+    let (manifest_key, conv_key) = match record::create_smpl_conversation(
+        current_username, my_dht_key_str, username, dht_key_str,
     )
     .await
     {
-        Ok(key) => key,
+        Ok(result) => result,
         Err(e) => {
-            warn!("Failed to create manifest record: {e}");
+            warn!("Failed to create SMPL conversation record: {e}");
             return;
         }
     };
     let manifest_key_str = manifest_key.to_string();
 
-    // Create our own participant feed and update roster
-    if let Ok(feed_key) = dht_sync::create_participant_feed(kp, secret).await {
-        if let Err(e) = dht_sync::update_roster_feed_key(
-            manifest_key.clone(), Some(kp.clone()), secret, current_username, &feed_key.to_string(),
-        )
-        .await
-        {
-            warn!("Failed to update roster feed key: {e}");
-        }
+    // Write initial feed meta to our SMPL subkey (member index 0 = owner)
+    if let Err(e) = record::write_initial_feed_meta(
+        manifest_key.clone(), kp.clone(), 0, &conv_key,
+    ).await {
+        warn!("Failed to write initial feed meta: {e}");
+    }
 
-        // Save manifest + roster locally
-        let manifest = crate::models::chat::manifest::ConversationManifest::new_direct(
-            my_dht_key_str, username,
-        );
-        if let Err(e) = manifest.save_local_manifest(manifest_key_str.as_bytes()).await {
-            warn!("Failed to save manifest locally: {e}");
-        }
-        if let Ok(roster) = dht_sync::load_roster(manifest_key.clone(), secret).await
-            && let Err(e) = roster.save_local_roster(manifest_key_str.as_bytes()).await
-        {
-            warn!("Failed to save roster locally: {e}");
-        }
-    } else {
-        warn!("Failed to create participant feed");
+    // Save manifest + roster locally
+    let manifest = crate::chat::manifest::ConversationManifest::new_direct(
+        my_dht_key_str, username,
+    );
+    let mut conv = crate::chat::local_store::load(&manifest_key_str).await.unwrap_or_default();
+    conv.manifest = manifest;
+    conv.set_conv_key(&conv_key);
+    if let Ok(roster) = record::load_roster(manifest_key.clone(), &conv_key).await {
+        conv.roster = roster;
+    }
+    if let Err(e) = crate::chat::local_store::save(&manifest_key_str, &conv).await {
+        warn!("Failed to save conversation locally: {e}");
     }
 
     // Add to ConversationIndex
@@ -298,9 +287,14 @@ async fn setup_conversation_dht(
         warn!("Failed to save contact list: {e}");
     }
 
-    crate::veilid::peer_signal::send_signal(
-        dht_key_str,
-        &crate::veilid::peer_signal::PeerSignal::ConversationInvite { manifest_key },
-    )
-    .await;
+    if let Ok(my_identity_key) = veilid_core::RecordKey::from_str(my_dht_key_str) {
+        crate::chat::signal::send_signal(
+            dht_key_str,
+            &crate::chat::signal::PeerSignal::ConversationInvite {
+                manifest_key,
+                inviter_key: my_identity_key,
+            },
+        )
+        .await;
+    }
 }

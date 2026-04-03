@@ -2,13 +2,16 @@
 
 use std::cmp::Reverse;
 
+use dioxus::logger::tracing::warn;
+
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
+        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, DhtSyncableChild, Mergeable},
     },
-    models::{generated::chat_capnp, pending_operation::OpType, sync::FeatureId},
+    models::{generated::chat_capnp, pending_operation::OpType},
+    identity::models::FeatureId,
     compression::codec::CompressionDomain,
 };
 use anyhow::Result;
@@ -30,6 +33,13 @@ pub struct ConversationMetaSnapshot {
     pub read_up_to: u64,
     /// Timestamp when `read_up_to` was last updated by the remote user.
     pub read_at: u64,
+    /// Bumped when new messages are merged from a remote feed, so the
+    /// hooks `meta_version` memo triggers a UI refresh.
+    pub last_feed_update: u64,
+    /// Number of peers currently typing. `StopTyping` only clears
+    /// `typing_at` when this drops to zero, preventing one peer's stop
+    /// from cancelling another peer's indicator in group chat.
+    pub typers_count: u32,
 }
 
 /// An entry in the conversation index.
@@ -71,7 +81,36 @@ impl ConversationIndex {
         self.last_updated = now_epoch_millis();
         self.conversations.push(entry);
     }
+}
 
+/// Loads the `ConversationIndex` for `username`, finds the entry matching
+/// `conv_key`, applies `f`, re-sorts by `last_message_at` descending, and saves.
+/// The lock→load→find→mutate→sort→save boilerplate is centralised here.
+pub async fn mutate_entry<F>(username: &str, conv_key: &str, f: F)
+where
+    F: FnOnce(&mut ConversationEntry) -> bool,
+{
+    let _guard = crate::helpers::store_lock::lock_store(username.as_bytes()).await;
+    let Ok(mut conv_index) = ConversationIndex::load_local(username.as_bytes()).await else {
+        return;
+    };
+    let Some(entry) = conv_index
+        .conversations
+        .iter_mut()
+        .find(|c| c.conversation_record_key == conv_key)
+    else {
+        return;
+    };
+    if !f(entry) {
+        return;
+    }
+    conv_index.last_updated = now_epoch_millis();
+    conv_index
+        .conversations
+        .sort_by_key(|c| Reverse(c.last_message_at));
+    if let Err(e) = conv_index.save_local(username.as_bytes()).await {
+        warn!("Failed to save ConversationIndex: {e}");
+    }
 }
 
 impl Mergeable for ConversationIndex {
@@ -102,7 +141,7 @@ impl_dht_syncable!(ConversationIndex {
     cols: 1,
     col: 0,
     subkey: 0,
-    domain: CompressionDomain::Chat,
+    domain: CompressionDomain::Structured,
     op_type: OpType::Chat,
     schema_version: SCHEMA_VERSION,
     type_name: "ConversationIndex",

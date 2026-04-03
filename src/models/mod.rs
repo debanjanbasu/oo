@@ -1,9 +1,7 @@
 //! Domain models and Cap'n Proto generated code.
 
 pub mod app_state;
-pub mod chat;
 pub mod pending_operation;
-pub mod sync;
 pub mod totp;
 
 /// Auto-generated Cap'n Proto bindings produced by `build.rs`.

@@ -13,7 +13,7 @@ use dioxus::logger::tracing::warn;
 use tokio::sync::{mpsc, Semaphore};
 use veilid_core::VeilidValueChange;
 
-use crate::{helpers::spawn, veilid::dht_watcher};
+use crate::{helpers::spawn, identity::watcher};
 
 const CHANNEL_CAPACITY: usize = 256;
 const MAX_CONCURRENT_HANDLERS: usize = 4;
@@ -82,7 +82,7 @@ fn spawn_handler(
             }
         };
 
-        dht_watcher::handle_dht_change(change).await;
+        watcher::handle_dht_change(change).await;
         drop(permit);
 
         if let Err(e) = done_tx.send(key) {

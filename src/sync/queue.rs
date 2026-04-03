@@ -18,23 +18,25 @@ use tokio::sync::{Notify, OnceCell};
 use veilid_core::{bytes::Bytes, BareSharedSecret, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS};
 
 use crate::{
+    chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
     helpers::{
         async_utils::{now_epoch_millis, sleep_ms},
         encryption::crypto_system,
         spawn,
         sync_status::{mark_sync_processing_finished, mark_sync_processing_started, refresh_sync_status},
     },
+    identity::{
+        context::IdentityContext,
+        models::{SyncProfile, SyncSecurity},
+        record as identity_record,
+    },
     models::{
         app_state::AppState,
-        chat::{contact::ContactList, conversation::ConversationIndex},
         pending_operation::{OpType, PendingOperation},
-        sync::{SyncProfile, SyncSecurity},
         totp::TotpTokenList,
         user::{self, get_session_crypto},
     },
-    identity::context::{self, IdentityContext},
     sync::pending_ops,
-    veilid::dht_sync,
     NETWORK_STATUS, USER,
 };
 
@@ -137,7 +139,7 @@ impl SyncQueue {
                 warn!("Sync operation failed for {} ({:?}): {e:#}", op.username, op.op_type);
 
                 // If this op was squashed while executing, don't persist stale error state
-                if !pending_ops::is_current(op.id, &op.username, op.op_type).await {
+                if !pending_ops::is_current(&op).await {
                     debug!("Skipping squashed op {} ({:?}) for {}", op.id, op.op_type, op.username);
                     continue;
                 }
@@ -196,10 +198,10 @@ impl SyncQueue {
             OpType::Keypair => ctx.write_keypair().await,
             OpType::ReencryptSubkeys => self.reencrypt_subkeys(op, &ctx).await,
             OpType::DictPublish => ctx.publish_dicts().await,
-            OpType::ConvFeedSync => context::sync_conv_feed(op, &ctx).await,
-            OpType::ConvManifestSync => context::sync_conv_manifest(op, &ctx).await,
-            OpType::ConvRosterSync => context::sync_conv_roster(op, &ctx).await,
-            OpType::ConvKeyRingSync => context::sync_conv_key_ring(op, &ctx).await,
+            OpType::ConvFeedSync => chat_record::sync_conv_feed(op, &ctx).await,
+            OpType::ConvManifestSync => chat_record::sync_conv_manifest(op, &ctx).await,
+            OpType::ConvRosterSync => chat_record::sync_conv_roster(op, &ctx).await,
+            OpType::ConvKeyRingSync => chat_record::sync_conv_key_ring(op, &ctx).await,
             OpType::AppState | OpType::Directory | OpType::CreateIdentity => unreachable!(),
         }
     }
@@ -208,7 +210,7 @@ impl SyncQueue {
         let payload_str = str::from_utf8(&op.payload).context("Invalid directory payload")?;
         let identity_key = RecordKey::from_str(payload_str)
             .map_err(|e| anyhow!("Invalid identity key: {e}"))?;
-        dht_sync::create_directory_entry(&op.username, &identity_key).await
+        identity_record::create_directory_entry(&op.username, &identity_key).await
     }
 
     /// Re-encrypts all AEAD-encrypted subkeys with the new password-derived secret.
@@ -229,7 +231,7 @@ impl SyncQueue {
             return Err(anyhow!("Decrypted old secret has invalid length"));
         }
         let old_secret = SharedSecret::new(VALID_CRYPTO_KINDS[0], BareSharedSecret::new(&old_secret_bytes));
-        dht_sync::reencrypt_subkeys(&ctx.key, &old_secret, &ctx.secret, &ctx.user).await
+        identity_record::reencrypt_subkeys(&ctx.key, &old_secret, &ctx.secret, &ctx.user).await
     }
 
     /// Creates the DHT identity record for a user with no `dht_key` yet.
@@ -275,7 +277,7 @@ impl SyncQueue {
             key
         } else {
             created_new_identity = true;
-            let key = dht_sync::create_identity_record(&user, &app_state, &secret).await?;
+            let key = identity_record::create_identity_record(&user, &app_state, &secret).await?;
             let mut updated_op = op.clone();
             updated_op.payload = Bytes::copy_from_slice(key.to_string().as_bytes());
             if let Err(e) = pending_ops::update_op(updated_op).await {
@@ -307,7 +309,7 @@ impl SyncQueue {
         });
 
         // Create directory entry so other users can find this identity
-        if let Err(e) = dht_sync::create_directory_entry(&op.username, &dht_key).await {
+        if let Err(e) = identity_record::create_directory_entry(&op.username, &dht_key).await {
             if created_new_identity {
                 return Err(e);
             }

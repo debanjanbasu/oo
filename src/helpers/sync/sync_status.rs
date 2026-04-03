@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 
-use crate::queue::pending_ops;
+use crate::sync::pending_ops;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SyncPhase {

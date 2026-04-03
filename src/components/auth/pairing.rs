@@ -332,6 +332,7 @@ pub fn Pairing() -> Element {
             p { class: "validator-hint", "Your existing account password" }
         }
       }
+      
       if let Some(err) = pair_error() {
         div { class: "text-center text-error", "{err}" }
       }
@@ -339,10 +340,11 @@ pub fn Pairing() -> Element {
                 if is_logged_in() {
                       OrDividerLink { href: "/account", label: "Back to account" }
                   } else {
-                      OrDividerLink { href: "/login", label: "Back to login" }
+                      OrDividerLink { href: "/", label: "Back to login" }
                   }
               }
           }
 
+      
       }
   }

@@ -34,11 +34,10 @@ struct ConversationManifest {
 struct MemberEntry {
   username @0 :Text;
   identityKey @1 :Text;
-  feedKey @2 :Text;
-  role @3 :MemberRole;
-  status @4 :MemberStatus;
-  joinedAt @5 :UInt64;
-  acceptedSeqEnd @6 :UInt64;
+  role @2 :MemberRole;
+  status @3 :MemberStatus;
+  joinedAt @4 :UInt64;
+  acceptedSeqEnd @5 :UInt64;
 }
 
 struct ConversationRoster {
@@ -50,8 +49,7 @@ struct ConversationRoster {
 struct ParticipantFeedMeta {
   schemaVersion @0 :UInt32 = 1;
   lastSeq @1 :UInt64;
-  headPageKey @2 :Text;
-  lastMessageAt @3 :UInt64;
+  lastMessageAt @2 :UInt64;
 }
 
 struct FeedMessage {
