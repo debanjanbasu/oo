@@ -1,0 +1,192 @@
+---
+import Base from '../layouts/Base.astro';
+---
+
+<Base title="oo — Decentralized Messenger">
+  <div class="flex items-center justify-center min-h-dvh p-6">
+    <div class="card bg-base-200 shadow-xl max-w-sm w-full">
+      <div class="card-body items-center text-center text-xs">
+        <h1 class="text-4xl font-bold tracking-widest mb-1">oo</h1>
+        <p class="text-base-content/60 text-sm mb-4">Local-first, decentralized, agentic AI messenger</p>
+
+        <!-- Contact invite -->
+        <div id="contact" class="hidden w-full">
+          <p class="text-sm font-semibold">Connect with</p>
+          <p class="text-secondary text-xl font-bold mb-4" id="display-name"></p>
+          <a id="open-app" class="btn btn-secondary btn-sm w-full mb-3" href="#">Open in oo</a>
+          <div class="divider text-xs text-base-content/40">Or copy identity and paste in the app</div>
+          <div class="join w-full">
+            <code id="identity-str" class="join-item bg-base-300 px-3 py-2 text-xs text-base-content/60 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-left"></code>
+            <button id="copy-btn" class="join-item btn btn-sm btn-ghost bg-base-300">Copy</button>
+          </div>
+        </div>
+
+        <!-- Device pairing -->
+        <div id="pairing" class="hidden w-full">
+          <p class="text-sm font-semibold mb-1">Device Pairing</p>
+          <p class="text-base-content/60 text-xs mb-4">Open this link on your new device with the oo app installed.</p>
+          <a id="pair-app" class="btn btn-secondary btn-sm w-full" href="#">Open in oo</a>
+        </div>
+
+        <!-- Marketing home -->
+        <div id="home" class="hidden w-full">
+          <p class="font-semibold mb-1">Private messaging, no servers.</p>
+          <p class="text-base-content/60 text-xs mb-4">Your data stays on your devices, synced peer-to-peer. AI-enhanced, self-improving, and fully under your control.</p>
+
+          <div class="grid grid-cols-2 gap-2 mb-3">
+            <div class="bg-base-300 rounded-box p-3 text-left">
+              <span class="icon-[line-md--cellphone] text-xl text-secondary"></span>
+              <p class="text-xs font-semibold mt-1">Local-first</p>
+              <p class="text-[0.65rem] text-base-content/50">Offline-capable — works without internet, syncs when connected</p>
+            </div>
+            <div class="bg-base-300 rounded-box p-3 text-left">
+              <span class="icon-[line-md--star-pulsating-filled-loop] text-xl text-secondary"></span>
+              <p class="text-xs font-semibold mt-1">Agentic AI</p>
+              <p class="text-[0.65rem] text-base-content/50">On-device AI agents that work for you, privately</p>
+            </div>
+            <div class="bg-base-300 rounded-box p-3 text-left">
+              <span class="icon-[heroicons--lock-closed] text-xl text-secondary"></span>
+              <p class="text-xs font-semibold mt-1">End-to-end encrypted</p>
+              <p class="text-[0.65rem] text-base-content/50">AEAD encryption — not even we can read your messages</p>
+            </div>
+            <div class="bg-base-300 rounded-box p-3 text-left">
+              <span class="icon-[heroicons--globe-alt] text-xl text-secondary"></span>
+              <p class="text-xs font-semibold mt-1">Decentralized</p>
+              <p class="text-[0.65rem] text-base-content/50">No servers — identity and data live on the Veilid DHT</p>
+            </div>
+            <div class="bg-base-300 rounded-box p-3 text-left">
+              <span class="icon-[line-md--cloud-alt-loop] text-xl text-secondary"></span>
+              <p class="text-xs font-semibold mt-1">Conflict-free sync</p>
+              <p class="text-[0.65rem] text-base-content/50">CRDT-based sync queue with retry and dead letter recovery</p>
+            </div>
+            <div class="bg-base-300 rounded-box p-3 text-left">
+              <span class="icon-[line-md--folder-zip] text-xl text-secondary"></span>
+              <p class="text-xs font-semibold mt-1">Smart compression</p>
+              <p class="text-[0.65rem] text-base-content/50">Trained Zstd dictionaries that improve over time</p>
+            </div>
+            <div class="bg-base-300 rounded-box p-3 text-left">
+              <span class="icon-[line-md--speed-loop] text-xl text-secondary"></span>
+              <p class="text-xs font-semibold mt-1">Native speed</p>
+              <p class="text-[0.65rem] text-base-content/50">Built in Rust — iOS, Android, Desktop, and Web</p>
+            </div>
+            <div class="bg-base-300 rounded-box p-3 text-left">
+              <span class="icon-[line-md--cog-filled-loop] text-xl text-secondary"></span>
+              <p class="text-xs font-semibold mt-1">Self-improving</p>
+              <p class="text-[0.65rem] text-base-content/50">Periodic recompression and optimization in the background</p>
+            </div>
+          </div>
+
+          <div class="divider text-xs text-base-content/40 my-1">Powered by</div>
+          <div class="flex flex-wrap gap-1.5 justify-center">
+            <span class="badge badge-outline badge-sm">Rust</span>
+            <span class="badge badge-outline badge-sm">Dioxus</span>
+            <span class="badge badge-outline badge-sm">Veilid DHT</span>
+            <span class="badge badge-outline badge-sm">Automerge CRDTs</span>
+            <span class="badge badge-outline badge-sm">Cap'n Proto</span>
+            <span class="badge badge-outline badge-sm">Zstd + dictionaries</span>
+            <span class="badge badge-outline badge-sm">Argon2</span>
+          </div>
+        </div>
+
+        <!-- App store buttons (coming soon) -->
+        <div class="flex flex-wrap gap-2 justify-center mt-3">
+          <button class="btn btn-outline btn-xs gap-1" disabled>
+            <span class="icon-[line-md--cellphone]"></span>
+            iOS
+          </button>
+          <button class="btn btn-outline btn-xs gap-1" disabled>
+            <span class="icon-[heroicons--device-phone-mobile]"></span>
+            Android
+          </button>
+          <button class="btn btn-outline btn-xs gap-1" disabled>
+            <span class="icon-[line-md--computer]"></span>
+            macOS
+          </button>
+          <button class="btn btn-outline btn-xs gap-1" disabled>
+            <span class="icon-[line-md--computer]"></span>
+            Windows
+          </button>
+          <button class="btn btn-outline btn-xs gap-1" disabled>
+            <span class="icon-[line-md--computer]"></span>
+            Linux
+          </button>
+        </div>
+        <p class="text-[0.6rem] text-base-content/40 mt-1">Coming soon</p>
+
+        <p id="status" class="mt-3 text-xs text-base-content/50"></p>
+
+        <div class="divider my-1"></div>
+        <nav class="flex gap-4 text-xs text-base-content/40">
+          <a href="/privacy/" class="link link-hover">Privacy</a>
+          <a href="/terms/" class="link link-hover">Terms</a>
+        </nav>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const frag = location.hash.slice(1);
+      const contactEl = document.getElementById('contact');
+      const pairingEl = document.getElementById('pairing');
+      const homeEl = document.getElementById('home');
+
+      if (frag.startsWith('c/')) {
+        const parts = frag.slice(2).split('/');
+        if (parts.length >= 2) {
+          const [username, dhtKey] = parts;
+          const identity = 'oo:' + username + '#' + dhtKey;
+          const deepLink = 'oo://chat?user=' + encodeURIComponent(username) + '&dht=' + encodeURIComponent(dhtKey);
+
+          document.getElementById('display-name')!.textContent = '@' + username;
+          document.getElementById('identity-str')!.textContent = identity;
+          (document.getElementById('open-app') as HTMLAnchorElement).href = deepLink;
+          contactEl!.classList.remove('hidden');
+
+          document.getElementById('open-app')!.addEventListener('click', function (e) {
+            e.preventDefault();
+            tryOpenApp(deepLink);
+          });
+        } else {
+          showHome();
+        }
+      } else if (frag.startsWith('p/')) {
+        const data = frag.slice(2);
+        const deepLink = 'oo://pair?data=' + encodeURIComponent(data);
+        (document.getElementById('pair-app') as HTMLAnchorElement).href = deepLink;
+        pairingEl!.classList.remove('hidden');
+
+        document.getElementById('pair-app')!.addEventListener('click', function (e) {
+          e.preventDefault();
+          tryOpenApp(deepLink);
+        });
+      } else {
+        showHome();
+      }
+
+      function showHome() {
+        homeEl!.classList.remove('hidden');
+      }
+
+      function tryOpenApp(deepLink: string) {
+        const status = document.getElementById('status')!;
+        const start = Date.now();
+        window.location.href = deepLink;
+
+        setTimeout(function () {
+          if (Date.now() - start < 2000) return;
+          status.textContent = "App not installed? Get oo from your app store.";
+        }, 1500);
+      }
+
+      document.getElementById('copy-btn')!.addEventListener('click', function () {
+        const code = document.getElementById('identity-str')!.textContent!;
+        navigator.clipboard.writeText(code).then(function () {
+          const btn = document.getElementById('copy-btn')!;
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 2000);
+        });
+      });
+    })();
+  </script>
+</Base>
