@@ -1,0 +1,339 @@
+# Compression System Architecture
+
+The compression system provides versioned zstd compression with trained dictionaries, optimized for the two primary data shapes in the application: chat messages and structured records (profiles, settings, config).
+
+## Key Files
+
+| File | Purpose |
+|------|---------|
+| `src/compression/codec.rs` | Versioned zstd with trained dictionaries, `DictionaryRegistry`, compress/decompress |
+| `src/compression/trainer.rs` | Background dictionary training (1hr min interval) |
+| `src/compression/training_queue.rs` | Persists aggregated patterns to TableDB (CRDT-based) |
+| `src/compression/samples.rs` | LRU sample collection with auto-flush |
+| `src/compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
+| `src/compression/recompression.rs` | Migrates old data to current dictionary version |
+| `src/veilid/dict_sync.rs` | Cross-device dictionary sync via DHT subkeys 5–7 |
+
+## Compression Domains
+
+Every piece of data is assigned a `CompressionDomain` that determines which trained dictionary to use:
+
+| Domain | Prefix | Dictionary | Typical Data |
+|--------|--------|------------|-------------|
+| `Chat` | `chat` | Trained on message patterns, timestamps, usernames | Chat messages, feed pages |
+| `Structured` | `structured` | Trained on key-value field patterns | Profiles, security settings, app state, CRDT metadata |
+| `Plain` | `plain` | None — raw zstd | Data where no dictionary improves compression |
+
+`Plain` uses raw zstd at level 22 with no dictionary. `Chat` and `Structured` use trained dictionaries selected from the `DictionaryRegistry`.
+
+## Versioned Blob Format
+
+Every compressed blob carries an 8-byte little-endian version header:
+
+```
+┌────────────────────┬──────────────────────────────┐
+│ version: u64 (LE)  │ compressed_data: [u8]        │
+│ 8 bytes            │ variable length              │
+└────────────────────┴──────────────────────────────┘
+```
+
+The version identifies which dictionary was used to compress the data. This allows any device — even one running an older dictionary — to look up the correct dictionary for decompression.
+
+**Constant:** `VERSION_HEADER_BYTES = size_of::<u64>()` (8 bytes).
+
+## Dictionary Registry
+
+The `DictionaryRegistry` is a global singleton behind an `RwLock` (`parking_lot` on native, `std::sync` on WASM).
+
+```rust
+pub struct DictionaryRegistry {
+    current_version: u64,
+    chat_dicts: HashMap<u64, Arc<[u8]>>,
+    structured_dicts: HashMap<u64, Arc<[u8]>>,
+}
+```
+
+**Key behaviors:**
+
+- Holds up to **8 dictionary versions** per domain (`MAX_DICT_VERSIONS`). When exceeded, the oldest version is evicted.
+- On startup, embedded dictionaries (`assets/dict/chat.zdict`, `assets/dict/structured.zdict`) load as **v1**.
+- After Veilid is available, `reload_from_tablestore()` loads trained versions from TableDB, scanning from `max(1, current - 7)` to `current`.
+- Thread-safe reads via `read_registry()`, writes via `write_registry()`.
+
+## Compression Flow
+
+```
+compress(data, domain)
+        │
+        ├── domain = Chat | Structured
+        │       │
+        │       ├── read_registry().get_current_dict(domain)
+        │       ├── spawn_blocking: Compressor::with_dictionary(ZSTD_LEVEL=22, &dict)
+        │       └── prepend version header → Bytes
+        │
+        └── domain = Plain
+                │
+                ├── spawn_blocking: Compressor::new(ZSTD_LEVEL=22)
+                └── prepend version header → Bytes
+```
+
+## Decompression Flow
+
+```
+decompress(data, domain)
+        │
+        ├── empty data → return empty Bytes
+        │
+        ├── data < 8 bytes (no version header)
+        │       └── legacy fallback: decompress with v1 dict or plain
+        │
+        └── read version from first 8 bytes
+                │
+                ├── domain = Plain → plain zstd decompress
+                │
+                └── domain = Chat | Structured
+                        │
+                        ├── Try: registry.get_dict(domain, version) → decompress
+                        │
+                        ├── Fallback: registry.get_current_dict(domain) → decompress
+                        │    (logs warning about missing version)
+                        │
+                        └── Last resort: plain decompress (no dictionary)
+                             (logs warning — data may be pre-versioning)
+```
+
+**Constant:** `MAX_DECOMPRESSED_BYTES = 10 MB` — safety limit for decompression output.
+
+## Dictionary Training Pipeline
+
+Training is a multi-stage pipeline that runs entirely in the background without blocking the UI.
+
+```
+ User data (messages, profile saves)
+        │
+        ▼
+ ┌─────────────────┐
+ │ Pattern          │  patterns.rs
+ │ Extraction       │  Extract n-grams, emojis, templates.
+ │                  │  Privacy-safe: never stores raw content.
+ └────────┬────────┘
+          ▼
+ ┌─────────────────┐
+ │ Sample           │  samples.rs
+ │ Collector        │  LRU cache (10K entries), dedup via hash.
+ │                  │  Auto-flush at 100 pending samples.
+ └────────┬────────┘
+          │ flush()
+          ▼
+ ┌─────────────────┐
+ │ Training         │  training_queue.rs
+ │ Queue            │  Persists AggregatedPatterns to TableDB.
+ │                  │  CRDT merge (autosurgeon) for cross-device sync.
+ └────────┬────────┘
+          │ TRAIN_NOTIFY
+          ▼
+ ┌─────────────────┐
+ │ Trainer          │  trainer.rs
+ │                  │  Wakes on TRAIN_NOTIFY or network status change.
+ │                  │  Guards: ≥1000 samples, ≥1hr since last training.
+ │                  │  CPU work in spawn_blocking.
+ └────────┬────────┘
+          │ swap_both_dicts()
+          ▼
+ ┌─────────────────┐
+ │ Registry         │  codec.rs
+ │ Hot-swap         │  Persists to TableDB, updates DictionaryRegistry,
+ │                  │  bumps current_version.
+ └────────┬────────┘
+          │ RECOMPRESS_NOTIFY
+          ▼
+ ┌─────────────────┐
+ │ Recompressor     │  recompression.rs
+ │                  │  Migrates old-version data in TableDB.
+ └────────┬────────┘
+          │ enqueue DictPublish
+          ▼
+ ┌─────────────────┐
+ │ DHT Publish      │  dict_sync.rs
+ │                  │  Publishes dicts to identity record
+ │                  │  subkeys 5 (meta), 6 (chat), 7 (structured).
+ └─────────────────┘
+```
+
+### Stage 1: Pattern Extraction (`patterns.rs`)
+
+Extracts privacy-safe patterns from raw data:
+
+- **Chat patterns:** Word/n-gram frequencies (1–3 words), emoji frequencies, message type distribution (text, system, stream_chunk), structural templates (e.g., `{sender}:*`).
+- **Structured patterns:** Field key templates (values replaced with wildcards, e.g., `username\0*\0dob\0*`), key frequency maps.
+
+Raw content is never stored — only statistical summaries.
+
+### Stage 2: Sample Collection (`samples.rs`)
+
+The `SampleCollector` is a global singleton behind a `Mutex`:
+
+- **LRU cache** with 10,000 entries per domain (`LRU_CAPACITY`), deduplicating by pattern hash (`DefaultHasher`).
+- **Auto-flush** at 100 pending samples (`FLUSH_THRESHOLD`): spawns an async task that calls `flush()`.
+- **`flush()`** drains the LRU caches, persists patterns to the training queue, clears counters, and notifies `TRAIN_NOTIFY`.
+
+Public API: `collect_chat(pattern)`, `collect_structured(pattern)`.
+
+### Stage 3: Training Queue (`training_queue.rs`)
+
+Persists `AggregatedPatterns` to a TableDB table (`oo_learned_samples`, 3 columns):
+
+| Column | Key | Content |
+|--------|-----|---------|
+| 0 | `chat` | Chat `AggregatedPatterns` (automerge doc) |
+| 1 | `structured` | Structured `AggregatedPatterns` (automerge doc) |
+| 2 | `metadata` | Training metadata (last training timestamp) |
+
+`AggregatedPatterns` is a CRDT type (derives `Reconcile` + `Hydrate` via autosurgeon) with fields: `word_freq`, `emoji_freq`, `type_freq`, `templates`, `last_updated`.
+
+`patterns_to_training_samples()` converts aggregated patterns back into synthetic training samples for zstd's dictionary builder.
+
+### Stage 4: Trainer (`trainer.rs`)
+
+A background task spawned via `spawn_trainer()` that loops on three wake sources:
+
+1. `TRAIN_NOTIFY` — set by sample collector on flush.
+2. Network status change — via `orchestrator.subscribe()`.
+3. Fallback timer — 1 hour (`FALLBACK_INTERVAL_MS`).
+
+**Guards before training:**
+- Network must not be `Offline`.
+- At least 1,000 total samples (`MIN_SAMPLES`).
+- At least 1 hour since last training (`MIN_INTERVAL_SECS`).
+
+**Training (`train_and_swap`):**
+1. Load base samples from embedded text files (`assets/dict/samples/chat.txt`, `assets/dict/samples/structured.txt`).
+2. Convert learned `AggregatedPatterns` into training samples.
+3. Merge base + learned samples.
+4. `spawn_blocking`: call `zstd::dict::from_samples()` with `DICT_SIZE = 16,384` bytes for both domains.
+5. Validate improvement against current dictionaries using fixed test data. Must exceed **1.0%** (`MIN_IMPROVEMENT_PERCENT`).
+6. If improved: `swap_both_dicts(next_version, chat_dict, struct_dict)`.
+7. Enqueue `OpType::DictPublish` for DHT sync.
+
+### Stage 5: Dictionary Swap (`codec.rs`)
+
+`swap_both_dicts(version, chat_dict, structured_dict)`:
+
+1. Persists each dictionary to TableDB under key `{domain}.v{version}`.
+2. Updates the `DictionaryRegistry` in-memory (adds new version, evicts oldest if >8).
+3. Writes `current_version` to TableDB.
+4. Fires `RECOMPRESS_NOTIFY` to wake the recompressor.
+
+All subsequent `compress()` calls immediately use the new dictionary.
+
+## Recompression (`recompression.rs`)
+
+When dictionaries are swapped, data compressed with old versions should be migrated.
+
+**Tracking:** An atomic counter `OLD_VERSION_COUNT` increments whenever decompressed data has a version below `current_version` (via `track_version()` or `queue_version_track()`).
+
+**Background task (`spawn_recompressor`):** Wakes on `RECOMPRESS_NOTIFY` or 1-hour fallback. Runs `run_recompression_cycle()`:
+
+1. Check `OLD_VERSION_COUNT ≥ 50` (`MIN_OLD_ITEMS`). Skip if below threshold.
+2. Set upgrade status UI indicator (`UpgradeDomain`).
+3. Iterate TableDB tables to migrate:
+   - `oo_learned_samples` (training queue) — `Structured` domain
+   - `oo_user_store` (user data) — `Structured` domain
+   - **Excludes** `pending_ops` — recompressing in-flight operations could corrupt the read-modify-write cycle.
+4. For each record: read version header → if older than current → decompress with old dict → recompress with current dict → store back.
+5. Decrement `OLD_VERSION_COUNT` by migrated count.
+6. **Cleanup:** Delete old dictionary blobs from TableDB, keeping current and one previous version.
+
+## Cross-Device Dictionary Sync (`dict_sync.rs`)
+
+Dictionaries sync across devices via DHT identity record subkeys:
+
+| Subkey | Content | Encryption |
+|--------|---------|------------|
+| 5 | `SyncPointers` with `dict_version` (automerge CRDT) | AEAD + zstd (structured dict) |
+| 6 | Chat dictionary blob | AEAD + plain zstd (no dict — avoids circular dependency) |
+| 7 | Structured dictionary blob | AEAD + plain zstd (no dict — avoids circular dependency) |
+
+Dictionary blobs use `store_encrypted_no_dict()` / `load_opt_no_dict()` to avoid the circular dependency of needing a dictionary to decompress a dictionary.
+
+### Publishing (`publish_to_dht`)
+
+Triggered by `OpType::DictPublish` after training. Batches into a single `with_record` call:
+
+1. Read current `SyncPointers` from subkey 5.
+2. Update `dict_version` field, reconcile via automerge.
+3. Write updated metadata to subkey 5.
+4. Write chat dict blob to subkey 6 (encrypted, no dict compression).
+5. Write structured dict blob to subkey 7 (encrypted, no dict compression).
+
+### Syncing (`check_and_sync`)
+
+Called by the DHT watcher when identity record changes. Batches into a single `with_record` call:
+
+1. Read remote `SyncPointers` from subkey 5.
+2. Compare `remote.dict_version` vs `local current_version`.
+3. If remote is newer:
+   - Download chat dict from subkey 6 → `add_dict_version(Chat, remote_version, dict)`.
+   - Download structured dict from subkey 7 → `add_dict_version(Structured, remote_version, dict)`.
+   - `set_current_version(remote_version)`.
+
+## How to Add a New Compression Domain
+
+If you need a new dictionary-trained domain (e.g., `Media` for media metadata):
+
+1. **Add the variant** to `CompressionDomain` in `codec.rs`:
+   ```rust
+   pub enum CompressionDomain {
+       Chat,
+       Structured,
+       Media,  // new
+       Plain,
+   }
+   ```
+
+2. **Add `prefix()`** for the new variant (used in TableDB keys):
+   ```rust
+   Self::Media => "media",
+   ```
+
+3. **Add a `HashMap` field** to `DictionaryRegistry`:
+   ```rust
+   media_dicts: HashMap<u64, Arc<[u8]>>,
+   ```
+
+4. **Extend `dict_map()` and `dict_map_mut()`** to return the new map for `CompressionDomain::Media`.
+
+5. **Create an embedded base dictionary** at `assets/dict/media.zdict` and load it in `codec::init()`.
+
+6. **Create base training samples** at `assets/dict/samples/media.txt`.
+
+7. **Add pattern extraction** in `patterns.rs` for the new data shape.
+
+8. **Update the trainer** (`trainer.rs`) to train a third dictionary alongside chat and structured.
+
+9. **Update `swap_both_dicts()`** (or generalize it) to include the new domain.
+
+10. **Claim a DHT subkey** for the new dictionary blob in `dict_sync.rs` and update both `publish_to_dht` and `check_and_sync`.
+
+11. **Add the new table** to `recompression.rs` `tables_to_migrate` array if the domain has its own TableDB table.
+
+12. **Update documentation:** Update `README.md` DHT subkey map, `AGENTS.md` key components table, and this file.
+
+## Constants Reference
+
+| Constant | Value | Location | Purpose |
+|----------|-------|----------|---------|
+| `ZSTD_LEVEL` | 22 | `codec.rs` | Maximum compression level |
+| `VERSION_HEADER_BYTES` | 8 | `codec.rs` | Size of version prefix on every blob |
+| `MAX_DICT_VERSIONS` | 8 | `codec.rs` | Max dictionary versions kept in memory |
+| `MAX_DECOMPRESSED_BYTES` | 10 MB | `codec.rs` | Safety limit for decompression output |
+| `LRU_CAPACITY` | 10,000 | `samples.rs` | Max entries per domain in sample collector |
+| `FLUSH_THRESHOLD` | 100 | `samples.rs` | Pending samples before auto-flush |
+| `MIN_SAMPLES` | 1,000 | `trainer.rs` | Minimum samples before training runs |
+| `MIN_INTERVAL_SECS` | 3,600 | `trainer.rs` | Minimum seconds between training runs |
+| `DICT_SIZE` | 16,384 | `trainer.rs` | Target dictionary size in bytes |
+| `MIN_IMPROVEMENT_PERCENT` | 1.0% | `trainer.rs` | Minimum improvement to swap dictionaries |
+| `MIN_OLD_ITEMS` | 50 | `recompression.rs` | Old-version items before recompression triggers |
+| `SUBKEY_DICT_META` | 5 | `dict_sync.rs` | DHT subkey for dictionary version metadata |
+| `SUBKEY_CHAT_DICT` | 6 | `dict_sync.rs` | DHT subkey for chat dictionary blob |
+| `SUBKEY_STRUCT_DICT` | 7 | `dict_sync.rs` | DHT subkey for structured dictionary blob |

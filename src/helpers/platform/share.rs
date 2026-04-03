@@ -5,33 +5,12 @@ pub const SHARE_BASE_URL: &str = "https://oo-app.pages.dev";
 
 #[cfg(target_arch = "wasm32")]
 use {
+    dioxus::document::eval,
     js_sys::{Array, Reflect, Uint8Array},
     wasm_bindgen::JsCast,
     wasm_bindgen_futures::JsFuture,
     web_sys::{Blob, BlobPropertyBag, FilePropertyBag, ShareData, Url},
 };
-
-/// Attempts `navigator.share()` with the given text, falling back to clipboard copy.
-/// Returns `true` if the native share dialog was used, `false` if it fell back to clipboard.
-#[cfg(target_arch = "wasm32")]
-pub async fn share_text(text: &str) -> bool {
-    let Some(window) = web_sys::window() else {
-        return false;
-    };
-    let navigator = window.navigator();
-
-    let data = ShareData::new();
-    data.set_text(text);
-
-    if navigator.can_share_with_data(&data) {
-        let promise = navigator.share_with_data(&data);
-        let _ = JsFuture::from(promise).await;
-        return true;
-    }
-
-    copy_to_clipboard(text).await;
-    false
-}
 
 /// Attempts `navigator.share()` with a blob file, falling back to object-URL download.
 /// Returns `true` if the native share dialog was used, `false` if it fell back to download.
@@ -95,7 +74,7 @@ pub async fn copy_to_clipboard(text: &str) {
             }
             doc.body().map(|b| b.append_child(el));
             el.select();
-            let _ = doc.exec_command_with_show_ui("copy", false);
+            eval("document.execCommand('copy')");
             doc.body().map(|b| b.remove_child(el));
         }
     }
@@ -157,12 +136,6 @@ pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) {
 pub const fn download_bytes(_bytes: &[u8], _filename: &str, _mime: &str) {}
 
 // Native stubs — sharing is a web-only feature in this app.
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::unused_async)]
-pub async fn share_text(_text: &str) -> bool {
-    false
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::unused_async)]
 pub async fn share_image_svg(_svg: &str, _filename: &str) -> bool {

@@ -8,6 +8,8 @@ pub mod chat_hooks;
 pub mod hooks;
 pub mod migration;
 pub mod network;
+pub mod session;
+pub mod store_lock;
 pub mod totp;
 
 // Grouped modules

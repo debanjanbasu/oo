@@ -48,6 +48,9 @@ pub enum OpType {
     ReencryptSubkeys,
     DictPublish,
     ChatMessages,
+    FeedMessages,
+    ManifestSync,
+    RosterSync,
 }
 
 use veilid_core::bytes::Bytes;
@@ -153,4 +156,7 @@ capnp_enum_convert!(OpType => pending_operation_capnp::OpType {
     ReencryptSubkeys,
     DictPublish,
     ChatMessages,
+    FeedMessages,
+    ManifestSync,
+    RosterSync,
 });

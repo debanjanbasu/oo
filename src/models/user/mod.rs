@@ -75,6 +75,11 @@ impl User {
     }
 
     #[must_use]
+    pub fn username_arc(&self) -> Arc<str> {
+        Arc::clone(&self.username)
+    }
+
+    #[must_use]
     pub fn dht_key(&self) -> &str {
         &self.dht_key
     }

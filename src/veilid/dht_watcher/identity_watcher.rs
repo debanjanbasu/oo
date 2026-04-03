@@ -1,37 +1,51 @@
-//! DHT `ValueChange` watcher for real-time pull synchronization.
+//! Identity-related DHT change handling.
 //!
-//! Listens for Veilid DHT value changes and pulls updated data from remote devices.
+//! Dispatches incoming `ValueChange` events: chat watchers for manifest/feed
+//! records, identity pull for the user's own DHT record.
 
 use std::str::FromStr;
 
 use anyhow::anyhow;
-use dioxus::{logger::tracing::{debug, warn}, prelude::ReadableExt};
+use dioxus::{
+    logger::tracing::{debug, warn},
+    prelude::ReadableExt,
+};
 use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
     helpers::{
+        session,
+        store_lock::lock_store,
         sync::store_trait::{DhtSyncable, DhtSyncableChild, Mergeable},
         sync_status::refresh_sync_status,
     },
     models::{
-        chat::{
-            contact::ContactList,
-            conversation::{ConversationIndex, ConversationMeta},
-            message::ChatMessageList,
-        },
+        chat::{contact::ContactList, conversation::ConversationIndex},
         sync::{SyncAppState, SyncProfile, SyncSecurity},
         totp::TotpTokenList,
     },
     user,
-    veilid::{dht_sync, dict_sync, veilid_core::is_watched_conversation},
-    CONVERSATION_META, USER,
+    veilid::{dht_sync, dict_sync, core::is_watched_conversation},
+    USER,
 };
 
 pub async fn handle_dht_change(change: VeilidValueChange) {
-    // Check if this is a watched conversation record
+    let epoch = session::current_epoch();
     let change_key_str = change.key.to_string();
+
     if is_watched_conversation(&change_key_str) {
-        handle_conversation_change(change_key_str).await;
+        super::chat_watcher::handle_manifest_change(change_key_str, change.subkeys, epoch).await;
+        return;
+    }
+
+    // Check if this is an actively watched feed record
+    let feed_manifest = crate::ACTIVE_FEED_WATCHES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&change_key_str)
+        .cloned();
+    if let Some(manifest_key_str) = feed_manifest {
+        super::chat_watcher::handle_feed_change(change_key_str, manifest_key_str, change.subkeys, epoch).await;
         return;
     }
 
@@ -53,7 +67,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             return;
         }
 
-        (user.username().to_string(), user_key, user.keypair.clone())
+        (user.username_arc(), user_key, user.keypair.clone())
     };
 
     debug!("DHT value changed for user, pulling changes");
@@ -65,9 +79,14 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
 
     let result = dht_sync::sync_from_dht(user_key.clone(), &secret).await;
 
+    // Discard if session changed during async pull
+    if !session::is_current(epoch) {
+        return;
+    }
+
     match result {
         Ok((profile, security, app_state, _pointers)) => {
-            let user_changed = merge_and_notify(&username, profile, security, app_state).await;
+            let user_changed = merge_and_notify(&username, profile, security, app_state, epoch).await;
 
             let Some(kp) = keypair.as_ref() else {
                 if user_changed {
@@ -124,6 +143,7 @@ async fn pull_child_if_resolved<T: DhtSyncableChild + Mergeable>(
 }
 
 /// Generic pull-and-merge for any `DhtSyncable + Mergeable` child record.
+/// Uses per-key store lock to serialize with concurrent local mutations.
 async fn pull_child<T: DhtSyncable + Mergeable>(
     username: &str,
     child_key: RecordKey,
@@ -136,6 +156,8 @@ async fn pull_child<T: DhtSyncable + Mergeable>(
             return false;
         }
     };
+
+    let _guard = lock_store(username.as_bytes()).await;
 
     let mut local = match T::load_local(username.as_bytes()).await {
         Ok(l) => l,
@@ -161,6 +183,7 @@ async fn merge_and_notify(
     profile: SyncProfile,
     security: SyncSecurity,
     _app_state: SyncAppState,
+    epoch: u64,
 ) -> bool {
     let user_guard = USER.read();
     let Some(user) = user_guard.as_ref() else {
@@ -176,9 +199,13 @@ async fn merge_and_notify(
     drop(user_guard);
 
     if changed {
+        // Discard if session changed during async work
+        if !session::is_current(epoch) {
+            return false;
+        }
         debug!("Merged changes from remote device");
 
-        if let Err(e) = update_local_user(username, profile, security).await {
+        if let Err(e) = update_local_user(username, profile, security, epoch).await {
             warn!("Failed to update local user: {e}");
         }
     }
@@ -190,6 +217,7 @@ async fn update_local_user(
     username: &str,
     profile: SyncProfile,
     security: SyncSecurity,
+    epoch: u64,
 ) -> anyhow::Result<()> {
     let mut user = user::load_user(username)
         .await?
@@ -202,74 +230,10 @@ async fn update_local_user(
 
     user::store::store_user_bytes(username, &user.to_packed_capnp()?).await?;
 
-    USER.write().replace(user);
+    // Only update in-memory signal if session hasn't changed
+    if session::is_current(epoch) {
+        USER.write().replace(user);
+    }
 
     Ok(())
-}
-
-/// Handle `ValueChange` for a watched conversation record.
-/// Pulls `ConversationMeta` and updates the `CONVERSATION_META` signal.
-async fn handle_conversation_change(conv_key_str: String) {
-    let username = {
-        let user_guard = USER.read();
-        let Some(user) = user_guard.as_ref() else {
-            return;
-        };
-        user.username().to_string()
-    };
-
-    let Some(secret) = user::dht_secret_for_username(&username).await else {
-        return;
-    };
-
-    // Parse the actual conversation record key — this IS the record that changed,
-    // not the ConversationIndex parent record.
-    let Ok(conv_key) = RecordKey::from_str(&conv_key_str) else {
-        return;
-    };
-
-    // 1. Update typing status / read receipts (Meta)
-    if let Ok(meta) = ConversationMeta::load_from_dht(conv_key.clone(), &secret).await {
-        let mut map = CONVERSATION_META.write();
-        map.insert(
-            conv_key_str.clone(),
-            (meta.is_typing(), meta.read_up_to, meta.read_at),
-        );
-    }
-
-    // 2. Update Inbox Preview (ConversationIndex)
-    if let Ok(remote_msgs) = ChatMessageList::load_from_dht(conv_key, &secret).await
-        && let Some(last_msg) = remote_msgs.messages.last()
-        && let Ok(mut conv_index) = ConversationIndex::load_local(username.as_bytes()).await
-    {
-        let mut changed = false;
-        if let Some(entry) = conv_index
-            .conversations
-            .iter_mut()
-            .find(|c| c.conversation_record_key == conv_key_str)
-        {
-            // Only update if this message is newer than what we have
-            if last_msg.timestamp > entry.last_message_at {
-                entry.last_message_at = last_msg.timestamp;
-                let truncated: String = last_msg.content
-                    .char_indices()
-                    .take_while(|(i, _)| *i < 50)
-                    .map(|(_, c)| c)
-                    .collect();
-                entry.last_message_preview = truncated;
-                if last_msg.sender_username != username {
-                    entry.unread_count += 1;
-                }
-                changed = true;
-            }
-        }
-
-        if changed {
-            conv_index.last_updated = crate::helpers::async_utils::now_epoch_millis();
-            conv_index.conversations.sort_by_key(|c| std::cmp::Reverse(c.last_message_at));
-            if let Err(e) = conv_index.save_local(username.as_bytes()).await {
-                warn!("Failed to save updated conversation index from watcher: {e}");
-            }
-        }
-    }
 }

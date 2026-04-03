@@ -11,22 +11,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use dioxus::logger::tracing::{debug, warn};
 use tokio::sync::Notify;
 
-use super::compression::{self, CompressionDomain, VERSION_HEADER_BYTES};
+use super::codec::{self, CompressionDomain, VERSION_HEADER_BYTES};
 use crate::helpers::{
     async_utils::sleep_ms,
     spawn,
-    sync::{
-        store_trait::DhtSyncable,
-        upgrade_status::{
-            clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
-        },
+    sync::upgrade_status::{
+        clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
     },
 };
-use crate::models::{
-    chat::message::ChatMessageList,
-    user::store::{USER_TABLE, USER_TABLE_COLS},
-};
-use crate::veilid::{table_store, training_queue};
+use crate::models::user::store::{USER_TABLE, USER_TABLE_COLS};
+use crate::{compression::training_queue, veilid::table_store};
 
 /// Fallback check interval (1 hour).
 const CHECK_INTERVAL_MS: u64 = 3_600_000;
@@ -52,7 +46,7 @@ pub fn track_version(compressed: &[u8]) {
         return;
     };
     let version = u64::from_le_bytes(bytes);
-    if version < compression::current_version() {
+    if version < codec::current_version() {
         OLD_VERSION_COUNT.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -71,7 +65,7 @@ pub fn extract_version(data: &[u8]) -> u64 {
 ///
 /// Tracks only version metadata (u64) and increments old-version counter when needed.
 pub fn queue_version_track(version: u64) {
-    if version < compression::current_version() {
+    if version < codec::current_version() {
         OLD_VERSION_COUNT.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -108,7 +102,7 @@ pub fn spawn_recompressor() {
 
 /// Run one cycle of recompression.
 async fn run_recompression_cycle() -> anyhow::Result<()> {
-    let current_version = compression::current_version();
+    let current_version = codec::current_version();
     let old_count = OLD_VERSION_COUNT.load(Ordering::Relaxed);
 
     if old_count < MIN_OLD_ITEMS as u64 {
@@ -139,10 +133,9 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
 async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
     // Note: pending_ops table is excluded — recompressing in-flight operations
     // could corrupt them (they are read-modify-write cycled by the sync queue).
-    let tables_to_migrate: [(&str, u32, CompressionDomain); 3] = [
+    let tables_to_migrate: [(&str, u32, CompressionDomain); 2] = [
         (training_queue::SAMPLES_TABLE, training_queue::SAMPLES_TABLE_COLS, CompressionDomain::Structured),
         (USER_TABLE, USER_TABLE_COLS, CompressionDomain::Structured),
-        (ChatMessageList::TABLE, ChatMessageList::TABLE_COLS, CompressionDomain::Chat),
     ];
 
     let mut total_migrated = 0u64;
@@ -218,12 +211,12 @@ async fn migrate_table(
 /// Recompress a single raw data blob if it uses an old dictionary.
 async fn maybe_recompress_raw(data: &[u8], domain: CompressionDomain) -> anyhow::Result<Option<Vec<u8>>> {
     let version = extract_version(data);
-    let current = compression::current_version();
+    let current = codec::current_version();
     if version >= current {
         return Ok(None);
     }
-    let decompressed = compression::decompress(data.to_vec(), domain).await?;
-    let recompressed = compression::compress(decompressed, domain).await?;
+    let decompressed = codec::decompress(data.to_vec(), domain).await?;
+    let recompressed = codec::compress(decompressed, domain).await?;
     Ok(Some(recompressed.to_vec()))
 }
 

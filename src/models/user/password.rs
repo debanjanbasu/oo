@@ -12,7 +12,8 @@ use crate::{
         login_signup::validate_password,
     },
     models::pending_operation::OpType,
-    veilid::{dht_sync, sync_queue},
+    queue::sync_queue,
+    veilid::dht_sync,
 };
 use anyhow::{Context, Result, bail};
 use thiserror::Error;

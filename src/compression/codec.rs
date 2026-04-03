@@ -19,7 +19,7 @@ use zstd::{
   dict::from_samples,
 };
 
-use crate::veilid::{recompression_manager, table_store};
+use crate::{compression::recompression, veilid::table_store};
 
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::RwLock;
@@ -371,7 +371,7 @@ pub async fn swap_both_dicts(
     add_dict_version(CompressionDomain::Chat, version, chat_dict).await?;
     add_dict_version(CompressionDomain::Structured, version, structured_dict).await?;
     set_current_version(version).await?;
-    recompression_manager::notify_recompress();
+    recompression::notify_recompress();
     Ok(())
 }
 

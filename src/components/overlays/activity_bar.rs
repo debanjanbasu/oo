@@ -57,19 +57,19 @@ pub fn ActivityBar() -> Element {
         })
     } else if is_upgrading {
         Some(rsx! {
-            span { class: "icon-[heroicons--arrow-path] text-primary" }
+            span { class: "icon-[heroicons--arrow-path] text-secondary" }
         })
     } else if is_training {
         Some(rsx! {
-            span { class: "icon-[line-md--cog-loop] text-primary" }
+            span { class: "icon-[line-md--cog-loop] text-secondary" }
         })
     } else if is_processing {
         Some(rsx! {
-            span { class: "icon-[line-md--loading-twotone-loop] text-primary" }
+            span { class: "icon-[line-md--loading-twotone-loop] text-secondary" }
         })
     } else if pending_count > 0 {
         Some(rsx! {
-            span { class: "icon-[heroicons--cloud-arrow-up] text-primary" }
+            span { class: "icon-[heroicons--cloud-arrow-up] text-secondary" }
         })
     } else {
         None
@@ -90,7 +90,7 @@ pub fn ActivityBar() -> Element {
 
             // Pending count badge
             if pending_count > 0 {
-                span { class: "badge badge-xs badge-primary", "{pending_count}" }
+                span { class: "badge badge-xs badge-secondary", "{pending_count}" }
             }
         }
     }

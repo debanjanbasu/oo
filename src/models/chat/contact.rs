@@ -7,7 +7,7 @@ use crate::{
         sync::store_trait::{impl_dht_syncable, DhtSyncableChild, MergeableByKey},
     },
     models::{generated::chat_capnp, pending_operation::OpType, sync::FeatureId},
-    veilid::compression::CompressionDomain,
+    compression::codec::CompressionDomain,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};

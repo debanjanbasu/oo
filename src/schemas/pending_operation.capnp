@@ -15,6 +15,9 @@ enum OpType {
   reencryptSubkeys @11;
   dictPublish @12;
   chatMessages @13;
+  feedMessages @14;
+  manifestSync @15;
+  rosterSync @16;
 }
 
 struct PendingOperation {

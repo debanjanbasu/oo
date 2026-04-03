@@ -17,11 +17,8 @@ use crate::{
     },
     models::sync::SyncPointers,
 };
-use super::{
-    compression::{self, CompressionDomain},
-    dht_store,
-    sync_manager,
-};
+use crate::compression::codec::{self as compression, CompressionDomain};
+use super::{dht_store, sync_manager};
 
 /// DHT subkey for dictionary metadata in identity record.
 pub const SUBKEY_DICT_META: u32 = 5;

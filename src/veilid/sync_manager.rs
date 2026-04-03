@@ -10,8 +10,9 @@ use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
+    compression::codec::CompressionDomain,
     helpers::async_utils::timeout,
-    veilid::{compression::CompressionDomain, dht_store},
+    veilid::dht_store,
 };
 
 /// Default timeout for DHT operations (30 seconds).
@@ -63,7 +64,7 @@ pub async fn read_subkey(
     domain: CompressionDomain,
 ) -> Result<Vec<u8>> {
     with_record(key, None, |k| async move {
-        dht_store::load_opt(&k, subkey, secret, true, domain)
+        dht_store::load_opt(&k, subkey, secret, false, domain)
             .await?
             .context("Subkey not found on DHT")
     })

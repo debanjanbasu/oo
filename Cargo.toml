@@ -34,6 +34,7 @@ totp-rs = "5.7"
 bytes = { version = "1", features = ["extra-platforms"] }
 dashmap = "6"
 zeroize = { version = "1.8.2", features = ["derive"] }
+getrandom = "0.3"
 
 [build-dependencies]
 anyhow = "1"

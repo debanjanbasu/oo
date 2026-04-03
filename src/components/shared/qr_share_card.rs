@@ -23,6 +23,7 @@ pub fn QrShareCard(
     let download_png = png;
     let share_svg: Arc<str> = Arc::from(svg.as_str());
     let share_link: Arc<str> = Arc::from(link.as_str());
+    let invite_link = Arc::clone(&share_link);
     let share_msg = share_message;
 
     rsx! {
@@ -57,20 +58,32 @@ pub fn QrShareCard(
                         }
                         button {
                             class: "btn btn-sm btn-ghost",
-                            "aria-label": "Share QR link",
+                            "aria-label": "Copy identity to clipboard",
                             onclick: move |_| {
                                 let msg = share_msg.clone();
                                 let link = Arc::clone(&share_link);
                                 async move {
                                     if let Some(text) = msg {
-                                        share::share_with_title(&text, title).await;
+                                        share::copy_to_clipboard(&text).await;
                                     } else {
-                                        share::share_text(&link).await;
+                                        share::copy_to_clipboard(&link).await;
                                     }
                                 }
                             },
-                            span { class: "icon-[heroicons--link]" }
-                            "Link"
+                            span { class: "icon-[heroicons--clipboard-document]" }
+                            "Copy"
+                        }
+                        button {
+                            class: "btn btn-sm btn-secondary",
+                            "aria-label": "Share invite link via another app",
+                            onclick: move |_| {
+                                let link = Arc::clone(&invite_link);
+                                async move {
+                                    share::share_with_title(&link, title).await;
+                                }
+                            },
+                            span { class: "icon-[heroicons--share]" }
+                            "Share"
                         }
                     }
                 }

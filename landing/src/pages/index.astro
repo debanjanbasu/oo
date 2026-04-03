@@ -136,7 +136,8 @@ import Base from '../layouts/Base.astro';
         if (parts.length >= 2) {
           const [username, dhtKey] = parts;
           const identity = 'oo:' + username + '#' + dhtKey;
-          const deepLink = 'oo://chat?user=' + encodeURIComponent(username) + '&dht=' + encodeURIComponent(dhtKey);
+          const payload = btoa(username + '|' + dhtKey).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+          const deepLink = 'oo://chat?data=' + payload;
 
           document.getElementById('display-name')!.textContent = '@' + username;
           document.getElementById('identity-str')!.textContent = identity;
@@ -174,9 +175,9 @@ import Base from '../layouts/Base.astro';
         window.location.href = deepLink;
 
         setTimeout(function () {
-          if (Date.now() - start < 2000) return;
+          if (document.hidden) return;
           status.textContent = "App not installed? Get oo from your app store.";
-        }, 1500);
+        }, 2000);
       }
 
       document.getElementById('copy-btn')!.addEventListener('click', function () {

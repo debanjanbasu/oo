@@ -5,80 +5,31 @@ use std::cmp::Reverse;
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
-        automerge::from_automerge,
         capnp::{pack, unpack},
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncableChild, Mergeable},
     },
     models::{generated::chat_capnp, pending_operation::OpType, sync::FeatureId},
-    veilid::{compression::CompressionDomain, sync_manager},
+    compression::codec::CompressionDomain,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use veilid_core::{RecordKey, SharedSecret};
 
-/// Subkey within conversation record for metadata.
-pub const SUBKEY_CONVERSATION_META: u32 = 0;
-
-/// Expected subkeys for a conversation DHT record.
-pub const CONVERSATION_SUBKEY_COUNT: u16 = 4;
+/// Expected subkeys for the conversation index child DHT record.
+const CONVERSATION_INDEX_SUBKEYS: u16 = 1;
 
 /// Current schema version for the `ConversationIndex` Cap'n Proto struct.
 const SCHEMA_VERSION: u32 = 1;
 
-/// Metadata for a conversation (stored in subkey 0 of the conversation record).
-#[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
-pub struct ConversationMeta {
-    pub title: String,
-    pub participants: Vec<String>,
-    pub created_at: u64,
-    pub last_message_at: u64,
-    /// Timestamp when the other user started typing (0 = not typing).
+/// Lightweight snapshot of conversation metadata for the `CONVERSATION_META`
+/// global signal. Replaces anonymous `(u64, u64, u64)` tuples with named fields.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConversationMetaSnapshot {
+    /// Timestamp when the remote user started typing (0 = not typing).
     pub typing_at: u64,
-    /// Timestamp when the other user last read our messages (0 = never).
+    /// Timestamp up to which the remote user has read our messages.
     pub read_up_to: u64,
-    /// Timestamp when `read_up_to` was last updated by the remote user (0 = unknown).
+    /// Timestamp when `read_up_to` was last updated by the remote user.
     pub read_at: u64,
-}
-
-impl ConversationMeta {
-    pub fn new_direct(other_username: &str) -> Self {
-        Self {
-            title: other_username.to_string(),
-            participants: vec![other_username.to_string()],
-            created_at: now_epoch_millis(),
-            last_message_at: 0,
-            typing_at: 0,
-            read_up_to: 0,
-            read_at: 0,
-        }
-    }
-
-    /// Returns true if the other user is currently typing (within last 5 seconds).
-    pub fn is_typing(&self) -> bool {
-        if self.typing_at == 0 {
-            return false;
-        }
-        let now = now_epoch_millis();
-        now.saturating_sub(self.typing_at) < 5000
-    }
-
-    /// Mark the other user as typing now.
-    pub fn set_typing(&mut self) {
-        self.typing_at = now_epoch_millis();
-    }
-
-    /// Clear typing indicator.
-    pub const fn clear_typing(&mut self) {
-        self.typing_at = 0;
-    }
-
-    /// Mark messages as read up to a timestamp.
-    pub fn mark_read(&mut self, timestamp: u64) {
-        if timestamp > self.read_up_to {
-            self.read_up_to = timestamp;
-            self.read_at = now_epoch_millis();
-        }
-    }
 }
 
 /// An entry in the conversation index.
@@ -141,7 +92,7 @@ impl Mergeable for ConversationIndex {
 
 impl DhtSyncableChild for ConversationIndex {
     const FEATURE_ID: FeatureId = FeatureId::Conversations;
-    const CHILD_SUBKEYS: u16 = CONVERSATION_SUBKEY_COUNT;
+    const CHILD_SUBKEYS: u16 = CONVERSATION_INDEX_SUBKEYS;
 }
 
 // ── DhtSyncable via macro ───────────────────────────────────────────────
@@ -158,19 +109,6 @@ impl_dht_syncable!(ConversationIndex {
     pack: pack_conversation_index,
     unpack: unpack_conversation_index,
 });
-
-// ── DHT Sync for ConversationMeta (read-only, no local storage) ─────
-
-impl ConversationMeta {
-    pub async fn load_from_dht(
-        conversation_key: RecordKey,
-        secret: &SharedSecret,
-    ) -> Result<Self> {
-        let bytes =
-            sync_manager::read_subkey(conversation_key, SUBKEY_CONVERSATION_META, secret, CompressionDomain::Chat).await?;
-        from_automerge(&bytes)
-    }
-}
 
 // ── Cap'n Proto helpers ────────────────────────────────────────────────
 

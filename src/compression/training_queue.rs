@@ -9,7 +9,7 @@ use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use dioxus::logger::tracing::debug;
 
-use super::pattern_extractor::{ChatPattern, StructuredPattern};
+use super::patterns::{ChatPattern, StructuredPattern};
 use crate::{
     helpers::{async_utils::now_epoch_millis, automerge::reconcile_to_automerge},
     veilid::table_store,

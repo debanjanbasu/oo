@@ -10,7 +10,7 @@ use super::{
 use crate::{
     helpers::post_register::validate_pin,
     models::pending_operation::OpType,
-    veilid::{pattern_extractor::extract_structured_pattern, sample_collector::collect_structured},
+    compression::{patterns::extract_structured_pattern, samples::collect_structured},
 };
 use anyhow::{Context, Result, bail};
 

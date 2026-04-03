@@ -5,25 +5,33 @@
 //! Veilid's table store, and selects the appropriate router (auth / onboarding / main).
 
 mod components;
+mod compression;
 mod helpers;
 mod models;
+mod queue;
 mod router;
 mod veilid;
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{LazyLock, Mutex},
+};
 
 use crate::{
     components::{CenteredPage, ErrorToast, GlitchText, PinGate},
     helpers::{auth::admit_user, network::NetworkStatus, spawn},
-    models::{app_state::AppState, user, user::User},
+    models::{
+        app_state::AppState,
+        chat::conversation::ConversationMetaSnapshot,
+        user,
+        user::User,
+    },
     router::{
         helpers::route_update_config,
         nav_item::{NavItemData, NAV_ITEMS},
         AuthRoute, OnboardingRoute, Route,
     },
-    veilid::{
-        pending_ops,
-        veilid_core::{get_veilid_api, veilid_shutdown},
-    },
+    queue::pending_ops,
+    veilid::core::{get_veilid_api, veilid_shutdown},
 };
 use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*};
 
@@ -43,16 +51,18 @@ static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 static NETWORK_STATUS: GlobalSignal<NetworkStatus> = Signal::global(NetworkStatus::default);
 
 /// Conversation record keys currently being watched for `ValueChange`.
-/// Stored as string representations since `TypedRecordKey` is not easily hashable.
-static WATCHED_CONVERSATIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// `HashSet` for O(1) lookup on every DHT change event.
+static WATCHED_CONVERSATIONS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
-/// Latest `ConversationMeta` for watched conversation records.
+/// Feed records actively watched for the currently viewed conversation.
+/// Maps `feed_key` → `manifest_key`. Only populated while a conversation view is mounted.
+static ACTIVE_FEED_WATCHES: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Latest conversation metadata snapshot for watched records.
 /// Updated by `dht_watcher` when `ValueChange` fires for a watched record.
-/// Maps conversation key string → (`is_typing`, `read_up_to`, `read_at`).
-///
-/// `read_up_to` is the remote-side read watermark over message timestamps.
-/// `read_at` is when that remote read event was observed.
-static CONVERSATION_META: GlobalSignal<HashMap<String, (bool, u64, u64)>> =
+static CONVERSATION_META: GlobalSignal<HashMap<String, ConversationMetaSnapshot>> =
     Signal::global(HashMap::new);
 
 fn main() {
@@ -119,8 +129,8 @@ fn App() -> Element {
     // for fire-and-forget tasks that don't depend on rendered state.
     use_hook(|| {
         models::app_state::init_persist_queue();
-        veilid::dict_trainer::spawn_trainer();
-        veilid::recompression_manager::spawn_recompressor();
+        compression::trainer::spawn_trainer();
+        compression::recompression::spawn_recompressor();
     });
 
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
@@ -129,7 +139,7 @@ fn App() -> Element {
         get_veilid_api().await?;
         // Load dictionaries, indexes, and hydrate user sequentially
         // (sequential to avoid tokio::try_join! which panics on WASM)
-        veilid::compression::reload_from_tablestore().await?;
+        compression::codec::reload_from_tablestore().await?;
         pending_ops::init_indexes().await?;
         if let Some(user) = user::hydrate_remembered_user().await? {
             admit_user(user).await;
@@ -139,13 +149,18 @@ fn App() -> Element {
 
     // Reactive: hydrate nav signals when user identity changes. Memo
     // deduplicates by username so field-only writes skip re-hydration.
+    // Captures session epoch to discard stale hydrations after logout/login.
     let identity = use_memo(move || {
-        USER.read().as_ref().map(|u| u.username().to_string())
+        USER.read().as_ref().map(crate::models::user::User::username_arc)
     });
     use_resource(move || async move {
-        let username = identity.cloned();
+        let username = identity();
+        let epoch = helpers::session::current_epoch();
         if let Some(ref username) = username {
             let state = AppState::hydrate(username, &NAV_ITEMS).await?;
+            if !helpers::session::is_current(epoch) {
+                return Ok(());
+            }
             *NAV_BAR_ITEMS.write() = state.nav_bar_items;
             // Only restore the persisted route if the router hasn't already
             // seeded `LAST_ACTIVE_ROUTE` from the browser URL (see NavLayout).

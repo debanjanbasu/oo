@@ -110,7 +110,14 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     match login_with_password_hash(&username, &password_hash, true).await {
         Ok(user) => Ok(Some(user)),
         Err(e) => {
-            warn!("Remembered-user hydration failed for {username}, degrading to login: {e}");
+            warn!("Remembered-user hydration failed for {username}, clearing stale session: {e}");
+            // Bug #16: clear bad remembered state so we don't retry on every startup
+            if let Err(clear_err) = store::delete_password_hash(&username).await {
+                warn!("Failed to clear stale password hash: {clear_err}");
+            }
+            if let Err(clear_err) = store::clear_last_active().await {
+                warn!("Failed to clear stale last active: {clear_err}");
+            }
             Ok(None)
         }
     }

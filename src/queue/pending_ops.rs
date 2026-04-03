@@ -18,7 +18,8 @@ use veilid_core::TableDB;
 use crate::{
     helpers::sync_status::refresh_sync_status,
     models::pending_operation::{seed_next_id, OpType, PendingOperation},
-    veilid::{sync_queue, table_store},
+    queue::sync_queue,
+    veilid::table_store,
 };
 
 pub const PENDING_OPS_TABLE: &str = "oo_pending_ops";
@@ -297,7 +298,7 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
     }
 
     refresh_sync_status().await;
-    crate::veilid::sync_queue::notify_sync();
+    crate::queue::sync_queue::notify_sync();
     Ok(())
 }
 

@@ -16,11 +16,13 @@ use crate::helpers::{
     sync::{TrainingState, TRAINING_STATUS},
 };
 use super::{
-    compression::{self, train_dictionary, CompressionDomain},
-    pending_ops,
-    sample_collector,
-    task_orchestrator::{get_task_orchestrator, NetworkStatus},
+    codec::{self, train_dictionary, CompressionDomain},
+    samples,
     training_queue,
+};
+use crate::queue::{
+    orchestrator::{get_task_orchestrator, NetworkStatus},
+    pending_ops,
 };
 use crate::{models::pending_operation::{OpType, PendingOperation}, USER};
 
@@ -91,7 +93,7 @@ async fn maybe_train() -> anyhow::Result<()> {
     }
 
     // Drain any remaining in-flight samples
-    sample_collector::flush().await?;
+    samples::flush().await?;
 
     // Load patterns ONCE
     let (chat_patterns, structured_patterns) = training_queue::load_all_patterns().await?;
@@ -136,7 +138,7 @@ async fn train_and_swap(
     chat_patterns: &training_queue::AggregatedPatterns,
     structured_patterns: &training_queue::AggregatedPatterns,
 ) -> anyhow::Result<()> {
-    let next_version = compression::current_version() + 1;
+    let next_version = codec::current_version() + 1;
 
     // Clone data for spawn_blocking (must be 'static)
     let chat_patterns = chat_patterns.clone();
@@ -174,7 +176,7 @@ async fn train_and_swap(
 
     let chat_len = chat_dict.len();
     let struct_len = struct_dict.len();
-    compression::swap_both_dicts(next_version, chat_dict, struct_dict).await?;
+    codec::swap_both_dicts(next_version, chat_dict, struct_dict).await?;
 
     debug!(
         "Dictionary v{} trained and swapped: {:.1}% improvement, {} chat bytes, {} structured bytes",
@@ -216,16 +218,16 @@ fn compare_improvement(chat_dict: &[u8], struct_dict: &[u8]) -> anyhow::Result<f
         b"nav_order\x00TOTP\x00AI\x00Chat\x00Calendar\x00Calls\x00Account",
     ];
 
-    let version = compression::current_version();
+    let version = codec::current_version();
     let mut total = 0.0f64;
     let mut count = 0usize;
 
-    if let Some(current) = compression::get_dict_bytes(CompressionDomain::Chat, version) {
+    if let Some(current) = codec::get_dict_bytes(CompressionDomain::Chat, version) {
         let (imp, n) = measure_improvement(&current, chat_dict, &chat_test)?;
         total += imp;
         count += n;
     }
-    if let Some(current) = compression::get_dict_bytes(CompressionDomain::Structured, version) {
+    if let Some(current) = codec::get_dict_bytes(CompressionDomain::Structured, version) {
         let (imp, n) = measure_improvement(&current, struct_dict, &struct_test)?;
         total += imp;
         count += n;
@@ -243,8 +245,8 @@ fn measure_improvement(
     new_dict: &[u8],
     test_data: &[&[u8]],
 ) -> anyhow::Result<(f64, usize)> {
-    let mut baseline_compressor = Compressor::with_dictionary(compression::ZSTD_LEVEL, baseline_dict)?;
-    let mut new_compressor = Compressor::with_dictionary(compression::ZSTD_LEVEL, new_dict)?;
+    let mut baseline_compressor = Compressor::with_dictionary(codec::ZSTD_LEVEL, baseline_dict)?;
+    let mut new_compressor = Compressor::with_dictionary(codec::ZSTD_LEVEL, new_dict)?;
     let mut total = 0.0f64;
     let mut count = 0usize;
 

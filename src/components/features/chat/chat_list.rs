@@ -3,13 +3,13 @@
 use dioxus::prelude::*;
 
 use crate::{
-components::{
-features::chat::add_contact::AddContact,
-shared::CenteredPage,
-},
-helpers::sync::store_trait::DhtSyncable,
-models::chat::contact::{ChatContact, ContactList},
-USER,
+    components::{
+        features::chat::add_contact::AddContact,
+        shared::CenteredPage,
+    },
+    helpers::sync::store_trait::DhtSyncable,
+    models::chat::contact::{ChatContact, ContactList},
+    CONVERSATION_META, USER,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -37,15 +37,21 @@ pub fn ChatList() -> Element {
     let mut filter = use_signal(ContactFilter::default);
 
     let username_memo = use_memo(move || {
-        USER.read().as_ref().map(|u| u.username().to_string())
+        USER.read().as_ref().map(crate::models::user::User::username_arc)
     });
 
     let mut reload_trigger = use_signal(|| 0u32);
 
-    // Load contacts when identity changes or after add-contact dialog closes
+    // Reactive version derived from CONVERSATION_META — changes when the
+    // DHT watcher merges remote data, triggering a contact list reload
+    // without timers or polling.
+    let meta_version = use_memo(move || CONVERSATION_META.read().len());
+
+    // Load contacts when identity changes, after add-contact dialog closes,
+    // or when the watcher merges new conversation data from DHT.
     use_resource(move || async move {
-        // Subscribe to reload_trigger (bumped when dialog closes)
         let _ = reload_trigger();
+        let _ = meta_version();
         let Some(username) = username_memo() else {
             return;
         };

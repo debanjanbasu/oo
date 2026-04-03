@@ -3,12 +3,12 @@
 //! encryption are handled transparently.
 
 use crate::{
-    helpers::{encryption::crypto_system, spawn_blocking},
-    veilid::{
-        compression::{self, CompressionDomain, read_registry, ZSTD_LEVEL, current_version},
-        recompression_manager,
-        veilid_core::get_veilid_api,
+    compression::{
+        codec::{self as compression, CompressionDomain, read_registry, ZSTD_LEVEL, current_version},
+        recompression,
     },
+    helpers::{encryption::crypto_system, spawn_blocking},
+    veilid::core::get_veilid_api,
 };
 use anyhow::{Context, Result, bail};
 use tokio::sync::OnceCell;
@@ -101,27 +101,14 @@ async fn routing_context() -> Result<&'static RoutingContext> {
             get_veilid_api()
                 .await?
                 .routing_context()
-                .context("failed to get routing context")
+                .context("failed to get routing context")?
+                .with_default_safety()
+                .context("failed to enable safety routing")
         })
         .await
 }
 
 // ── Public API ───────────────────────────────────────────────────────
-
-/// Creates a new DHT record with the given schema.
-/// Returns the record key and the owner keypair.
-pub async fn create_record(schema: DHTSchema) -> Result<(RecordKey, KeyPair)> {
-    let rc = routing_context().await?.clone();
-    let descriptor = rc
-        .create_dht_record(VALID_CRYPTO_KINDS[0], schema, None)
-        .await
-        .context("failed to create DHT record")?;
-    let key = descriptor.key();
-    let owner = descriptor
-        .owner_keypair()
-        .context("no owner keypair on newly created record")?;
-    Ok((key, owner))
-}
 
 /// Creates a new DHT record with a specific owner keypair.
 /// The record is owned by `keypair`, so all writes with this keypair are authorized.
@@ -188,8 +175,8 @@ pub async fn load_opt(
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
-    let version = recompression_manager::extract_version(&decrypted);
-    recompression_manager::queue_version_track(version);
+    let version = recompression::extract_version(&decrypted);
+    recompression::queue_version_track(version);
     let decompressed = compression::decompress(decrypted, domain).await?;
     Ok(Some(decompressed.to_vec()))
 }

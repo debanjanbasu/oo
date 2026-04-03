@@ -59,28 +59,45 @@ See `README.md § DHT Record Structure` for the full subkey map (0–15).
 
 **Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `dht_sync::resolve_child_key_for::<T>()`. New features must claim the next available subkey and update both README.md and this file.
 
+Subkey 5 also carries the active route blob for direct `app_message` delivery.
+
 ## Key Components
 
 | File | Purpose |
 |------|---------|
-| `veilid/veilid_core.rs` | Veilid initialization and lifecycle management |
+| `veilid/core/api.rs` | Veilid API singleton lifecycle (`get_veilid_api`, `veilid_shutdown`) |
+| `veilid/core/updates.rs` | Veilid update callback, attachment handler |
+| `veilid/core/watches.rs` | DHT watch lifecycle (watch/unwatch/renew/reestablish/cancel) |
+| `veilid/core/app_message.rs` | `PeerSignal` dispatch from incoming `app_message` |
+| `veilid/core/invite.rs` | Conversation invite/join handlers, route publishing |
 | `veilid/config.rs` | Platform-specific Veilid data directory |
 | `veilid/startup.rs` | Pre-network initialization (compression + samples) |
 | `veilid/dht_store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs) |
-| `veilid/dht_sync.rs` | Identity-specific layer with automerge |
-| `veilid/dht_context.rs` | Universal sync context + drain dispatch (`sync_subkey`, `sync_child`, `sync_messages`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
-| `veilid/dht_watcher.rs` | DHT ValueChange watcher for remote updates |
+| `veilid/dht_sync/identity.rs` | Identity-specific layer with automerge; child record management |
+| `veilid/dht_sync/chat_records.rs` | Manifest/feed record creation and roster management |
+| `veilid/dht_watcher/identity_watcher.rs` | DHT ValueChange watcher for identity record updates |
+| `veilid/dht_watcher/chat_watcher.rs` | DHT ValueChange watcher for feed + manifest changes |
 | `veilid/table_store.rs` | Local key-value storage with compression + handle caching |
-| `veilid/sync_manager.rs` | Background sync orchestrator with watch channel |
-| `veilid/sync_queue.rs` | Background drain loop with retry, DLQ, and DhtContext dispatch |
-| `veilid/pending_ops.rs` | Queue persistence with dedup indexes and dead letter queue |
-| `veilid/task_orchestrator.rs` | System state machine via watch channel |
+| `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
 | `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5-7) |
-| `veilid/dict_trainer.rs` | Background dictionary training (1hr min interval) |
-| `veilid/compression.rs` | Versioned zstd with trained dictionaries (Structured, Chat, Plain) |
-| `veilid/recompression_manager.rs` | Migrate old-version compressed data |
+| `veilid/peer_signal.rs` | Direct peer signaling: `PeerSignal` enum, route lifecycle, `send_signal()` |
+| `queue/context.rs` | Universal sync context + drain dispatch (`sync_subkey`, `sync_child`, `sync_feed_messages`, `sync_manifest`, `sync_roster`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
+| `queue/sync_queue.rs` | Background drain loop with retry, DLQ, and DhtContext dispatch |
+| `queue/pending_ops.rs` | Queue persistence with dedup indexes and dead letter queue |
+| `queue/orchestrator.rs` | System state machine via watch channel |
+| `compression/codec.rs` | Versioned zstd with trained dictionaries (Structured, Chat, Plain) |
+| `compression/trainer.rs` | Background dictionary training (1hr min interval) |
+| `compression/recompression.rs` | Migrate old-version compressed data |
+| `compression/samples.rs` | Sample collection for dictionary training |
+| `compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
+| `helpers/session.rs` | Session epoch guard — stale async task cancellation |
+| `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
+| `helpers/chat_hooks.rs` | `use_chat_store` hook: messages, typing, send/watch lifecycle |
+| `helpers/chat.rs` | Contact input parsing, `add_contact_from_input` flow |
 | `models/sync.rs` | CRDT types — `Reconcile` + `Hydrate` via autosurgeon |
+| `models/chat/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry) |
+| `models/chat/feed.rs` | Participant feed + message page models (ParticipantFeedMeta, MessagePage, FeedMessage) |
 
 # Project Structure
 
@@ -94,7 +111,9 @@ Key directories for coding context:
 | `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` |
 | `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, `validation/`, plus standalone utils |
 | `src/models/` | Data models: `user/`, `chat/`, `totp.rs`, `sync.rs`, `pending_operation.rs` |
-| `src/veilid/` | All Veilid integration: DHT ops, sync pipeline, compression, dictionary training |
+| `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression |
+| `src/queue/` | Sync pipeline: pending ops, drain loop, DhtContext, task orchestrator |
+| `src/veilid/` | Veilid DHT layer: API lifecycle (`core/`), DHT store, DHT sync (`dht_sync/`), watchers (`dht_watcher/`), peer signaling |
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
 | `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing |
 
@@ -292,6 +311,15 @@ rsx! {
 * Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
 * Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
 * Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
+* **Direct Peer Signaling**: Ephemeral signals (typing, read receipts, "new data" nudges) use Veilid `app_message` via private routes for ~50ms delivery. DHT writes remain the durable fallback for offline peers. Route blobs are published to identity record subkey 5 on attach/reconnect and cached locally with 5-minute TTL.
+* **Privacy routing**: All DHT operations use Veilid safety routes (`with_default_safety()`) for anonymized read/write. DHT storage nodes cannot identify the requesting node.
+* **Watch strategy (O(N+M))**: Manifest records are always watched (one per conversation). Feed records are watched only for the **active conversation** (the one currently mounted in the UI), skipping the user's own feed. `PeerSignal::NewData{conv_key, feed_key}` via `app_message` provides targeted single-feed pulls for instant delivery. `ACTIVE_FEED_WATCHES` maps feed keys → manifest keys and is populated/drained on mount/unmount.
+* **Watch renewal**: DHT watches auto-renew when `ValueChange.count == 0` (watch expired). Subkey filtering avoids unnecessary DHT reads — only changed subkeys are fetched.
+* **Roster diff on manifest change**: When a roster `ValueChange` fires, old and new rosters are diffed — only newly added member feeds are pulled from DHT (not all feeds).
+* **Ephemeral vs durable separation**: Typing indicators are `app_message`-only (no DHT persistence). Read receipts persist via DHT for cross-device sync. `ConversationMeta` no longer stores `typing_at` or `last_message_at`.
+* **Conversation architecture (3-layer)**: Manifest record (DFLT(4), creator-owned: subkey 0 manifest, subkey 1 roster) → Participant Feed record (DFLT(2), member-owned: subkey 0 feed meta) → Message Page records (DFLT(1), member-owned: subkey 0 page data, ~24 KB/page). 1:1 is a 2-member group — no special case. Messages live only in participant-owned feeds, never in shared records. Clients merge all active feeds locally by timestamp. Message ID = `feed_key:seq`.
+* **Conversation records**: Created with the user's identity keypair (not a random one) so future writes are authorized. Uses `DHTSchema::dflt` (single-writer). Future migration to `SMPL` (multi-writer) will give each participant their own subkey range.
+* **Chat OpTypes**: `FeedMessages` (write head page + feed meta to participant feed DHT), `ManifestSync` (write manifest subkey to manifest DHT), `RosterSync` (write roster subkey to manifest DHT). All dispatched via `DhtContext` methods.
 * Error handling: bubble with `?`; use `.context()` only to convert `Option` → `Result`.
 
 # Async Task Conventions

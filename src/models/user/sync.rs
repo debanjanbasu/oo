@@ -9,7 +9,7 @@ use veilid_core::SharedSecret;
 use super::{session_crypto::get_session_crypto, store};
 use crate::{
     models::pending_operation::{OpType, PendingOperation},
-    veilid::pending_ops,
+    queue::pending_ops,
 };
 
 /// Derives a DHT secret for a username from session memory or persisted hash.

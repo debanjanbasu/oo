@@ -9,11 +9,11 @@ use crate::{
     },
     models::generated::app_state_capnp,
     router::nav_item::NavItemData,
-    veilid::{
-        pattern_extractor::extract_structured_pattern,
-        sample_collector::collect_structured,
-        table_store,
+    compression::{
+        patterns::extract_structured_pattern,
+        samples::collect_structured,
     },
+    veilid::table_store,
 };
 
 use anyhow::Result;

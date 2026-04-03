@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use tokio::sync::OnceCell;
 use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidComponentGuard, bytes::Bytes};
 
-use crate::veilid::veilid_core::get_veilid_api;
+use crate::veilid::core::get_veilid_api;
 
 /// Returns the application pepper bytes, or an error if `OO_APP_PEPPER` was not set at build time.
 /// The pepper is expected to be base64-encoded in the environment variable.

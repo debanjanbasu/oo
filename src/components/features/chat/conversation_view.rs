@@ -75,21 +75,8 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                             ("chat chat-start", "chat-bubble")
                                         };
                                         let time_str = format_relative_time(msg.timestamp);
-                                        let read_footer = msg
-                                            .delivery
-                                            .read_at()
-                                            .map_or_else(
-                                                || {
-                                                    if msg.delivery.is_delivered() {
-                                                        "Delivered".to_string()
-                                                    } else {
-                                                        "Sending...".to_string()
-                                                    }
-                                                },
-                                                |read_at| format!("Read {}", format_relative_time(read_at)),
-                                            );
                                         rsx! {
-                                            div { key: "{msg.id}", class: "{bubble_class}",
+                                            div { key: "{msg.sender_username}:{msg.seq}", class: "{bubble_class}",
                                                 if !is_mine {
                                                     div { class: "chat-header",
                                                         "{msg.sender_username}"
@@ -97,9 +84,6 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                                     }
                                                 }
                                                 div { class: "{color_class}", "{msg.content}" }
-                                                if is_mine {
-                                                    div { class: "chat-footer opacity-50", "{read_footer}" }
-                                                }
                                             }
                                         }
                                     }

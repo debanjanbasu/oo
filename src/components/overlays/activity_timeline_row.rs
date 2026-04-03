@@ -5,7 +5,7 @@ use dioxus::{logger::tracing::warn, prelude::*};
 use crate::{
     helpers::async_utils::{format_relative_time, now_epoch_millis},
     models::pending_operation::OpType,
-    veilid::pending_ops,
+    queue::pending_ops,
 };
 
 #[component]
@@ -112,6 +112,9 @@ const fn op_type_name(op_type: OpType) -> &'static str {
         OpType::ReencryptSubkeys => "Re-encrypt",
         OpType::DictPublish => "Dictionary sync",
         OpType::ChatMessages => "Chat messages",
+        OpType::FeedMessages => "Feed messages",
+        OpType::ManifestSync => "Manifest sync",
+        OpType::RosterSync => "Roster sync",
     }
 }
 

@@ -8,10 +8,12 @@ use dashmap::DashMap;
 use tokio::sync::{Mutex, OnceCell};
 use veilid_core::TableDB;
 
-use crate::veilid::{
-    compression::{self, CompressionDomain},
-    recompression_manager,
-    veilid_core::get_veilid_api,
+use crate::{
+    compression::{
+        codec::{self as compression, CompressionDomain},
+        recompression,
+    },
+    veilid::core::get_veilid_api,
 };
 
 static TABLE_CACHE: OnceCell<DashMap<String, Arc<TableDB>>> = OnceCell::const_new();
@@ -52,7 +54,7 @@ impl Table {
     pub async fn load_opt(&self, column: u32, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let Some(compressed) = self.db.load(column, key).await.context("failed to load value")?
         else { return Ok(None); };
-        recompression_manager::track_version(&compressed);
+        recompression::track_version(&compressed);
         let decompressed = compression::decompress(compressed, CompressionDomain::Structured).await?;
         Ok(Some(decompressed.to_vec()))
     }

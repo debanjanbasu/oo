@@ -13,7 +13,7 @@ use std::{
 use autosurgeon::{Hydrate, Reconcile};
 use crate::{
     helpers::sync::store_trait::DhtSubkey, models::user::User,
-    veilid::compression::CompressionDomain,
+    compression::codec::CompressionDomain,
 };
 
 /// Identifies a feature stored in a child DHT record.
@@ -25,6 +25,7 @@ pub enum FeatureId {
     Totp,
     Contacts,
     Conversations,
+    Feeds,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,7 @@ impl FeatureId {
             Self::Totp => "totp",
             Self::Contacts => "contacts",
             Self::Conversations => "conversations",
+            Self::Feeds => "feeds",
         }
     }
 }
@@ -70,6 +72,7 @@ impl FromStr for FeatureId {
             "totp" => Ok(Self::Totp),
             "contacts" => Ok(Self::Contacts),
             "conversations" => Ok(Self::Conversations),
+            "feeds" => Ok(Self::Feeds),
             _ => Err(FeatureIdParseError),
         }
     }

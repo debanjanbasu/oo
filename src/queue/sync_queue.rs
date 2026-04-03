@@ -32,8 +32,9 @@ use crate::{
         totp::TotpTokenList,
         user::{self, get_session_crypto},
     },
-    veilid::{dht_context::DhtContext, dht_sync, pending_ops},
-    NETWORK_STATUS,
+    queue::{context::DhtContext, pending_ops},
+    veilid::dht_sync,
+    NETWORK_STATUS, USER,
 };
 
 /// Guard that resets `IS_PROCESSING` flag on drop (panic-safe).
@@ -151,9 +152,10 @@ impl SyncQueue {
                 } else {
                     let delay = (2u64.pow(op.attempts.min(10)) * 1000).min(3_600_000);
                     op.scheduled_at = backoff_time + delay;
-                    if let Err(e) = pending_ops::update_op(op).await {
+                    if let Err(e) = pending_ops::update_op(op.clone()).await {
                         warn!("Failed to update op backoff: {e}");
                     }
+                    self.schedule_wake_if_earlier(op.scheduled_at);
                 }
                 continue;
             }
@@ -190,10 +192,13 @@ impl SyncQueue {
             OpType::Totp => ctx.sync_child::<TotpTokenList>().await,
             OpType::Chat => ctx.sync_child::<ConversationIndex>().await,
             OpType::ChatContacts => ctx.sync_child::<ContactList>().await,
-            OpType::ChatMessages => ctx.sync_messages(op).await,
+            OpType::ChatMessages => Err(anyhow!("Legacy ChatMessages op type — use FeedMessages")),
             OpType::Keypair => ctx.write_keypair().await,
             OpType::ReencryptSubkeys => self.reencrypt_subkeys(op, &ctx).await,
             OpType::DictPublish => ctx.publish_dicts().await,
+            OpType::FeedMessages => ctx.sync_feed_messages(op).await,
+            OpType::ManifestSync => ctx.sync_manifest(op).await,
+            OpType::RosterSync => ctx.sync_roster(op).await,
             OpType::AppState | OpType::Directory | OpType::CreateIdentity => unreachable!(),
         }
     }
@@ -290,6 +295,15 @@ impl SyncQueue {
             );
             return Err(e);
         }
+
+        // Update in-memory USER signal so the app sees the new dht_key immediately
+        USER.with_mut(|u| {
+            if let Some(current) = u
+                && current.username() == op.username.as_ref()
+            {
+                current.set_dht_key(&dht_key.to_string());
+            }
+        });
 
         // Create directory entry so other users can find this identity
         if let Err(e) = dht_sync::create_directory_entry(&op.username, &dht_key).await {

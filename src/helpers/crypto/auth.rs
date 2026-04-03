@@ -2,11 +2,14 @@
 
 use crate::{
     helpers::{
-        biometric, spawn,
+        biometric,
+        session,
+        spawn,
         sync::{sync_status::{SyncPhase, SYNC_STATUS}, upgrade_status::clear_upgrade_status},
     },
     models::user::{self, User},
-    veilid::{sync_queue::get_sync_queue, veilid_core::cancel_all_watches},
+    queue::sync_queue::get_sync_queue,
+    veilid::{peer_signal, core::cancel_all_watches},
     CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS,
     PENDING_USER, USER,
 };
@@ -31,8 +34,13 @@ async fn try_biometric(user: &User) -> bool {
 
 /// Routes a credential-verified user through second-factor (biometric or PIN gate).
 /// Also triggers processing of any pending sync operations.
+/// Advances the session epoch to invalidate any stale async tasks from prior sessions.
 pub async fn admit_user(user: User) {
+    session::advance_epoch();
+
     if try_biometric(&user).await {
+        // Bug #11: clear PENDING_USER when admitting directly
+        PENDING_USER.with_mut(|p| *p = None);
         USER.with_mut(|state| *state = Some(user));
 
         let should_sync = {
@@ -45,6 +53,8 @@ pub async fn admit_user(user: User) {
             });
         }
     } else {
+        // Bug #11: clear USER when routing to PIN gate
+        USER.with_mut(|u| *u = None);
         PENDING_USER.with_mut(|p| *p = Some(user));
     }
 }
@@ -54,6 +64,8 @@ pub async fn admit_user(user: User) {
 /// Call this **after** async cleanup so the scope that spawned the work
 /// stays mounted until the cleanup finishes.
 fn clear_signals() -> Option<String> {
+    session::advance_epoch();
+
     let username = USER
         .with_mut(Option::take)
         .map(|u| u.username().to_string());
@@ -66,11 +78,25 @@ fn clear_signals() -> Option<String> {
     username
 }
 
-/// Logs out the current user: cancels DHT watches, removes the remembered
-/// session, then clears all global signals.
+/// Extracts the username from whichever auth signal is populated.
+fn active_username() -> Option<String> {
+    if let Some(u) = USER.read().as_ref() {
+        return Some(u.username().to_string());
+    }
+    PENDING_USER
+        .read()
+        .as_ref()
+        .map(|u| u.username().to_string())
+}
+
+/// Logs out the current user: cancels DHT watches, releases routes,
+/// removes the remembered session, then clears all global signals.
+/// Bug #13: reads both `USER` and `PENDING_USER` so logout works from PIN gate.
 pub async fn log_out() {
-    let username = USER.read().as_ref().map(|u| u.username().to_string());
+    let username = active_username();
     cancel_all_watches().await;
+    peer_signal::release_local_route().await;
+    peer_signal::clear_route_cache().await;
     if let Some(ref name) = username {
         user::logout(name).await;
     }
@@ -80,7 +106,7 @@ pub async fn log_out() {
 /// Permanently deletes the current user's account and all local data.
 /// Cancels DHT watches, deletes all local data, then clears global signals.
 pub async fn delete_current_account() {
-    let username = USER.read().as_ref().map(|u| u.username().to_string());
+    let username = active_username();
     cancel_all_watches().await;
     if let Some(ref name) = username {
         user::delete_account(name).await;

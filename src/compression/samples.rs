@@ -19,7 +19,7 @@ use anyhow::Result;
 use std::collections::HashMap;
 use crate::helpers::spawn;
 
-use super::pattern_extractor::{ChatPattern, StructuredPattern};
+use super::patterns::{ChatPattern, StructuredPattern};
 
 /// Maximum entries in each LRU cache.
 const LRU_CAPACITY: NonZeroUsize = match NonZeroUsize::new(10_000) {
@@ -218,7 +218,7 @@ pub async fn flush() -> Result<()> {
     super::training_queue::persist_samples(&chat, &structured).await?;
 
     // Notify trainer that new samples are available
-    super::dict_trainer::TRAIN_NOTIFY.notify_one();
+    super::trainer::TRAIN_NOTIFY.notify_one();
 
     Ok(())
 }

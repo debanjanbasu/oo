@@ -2,4 +2,5 @@
 
 pub mod contact;
 pub mod conversation;
-pub mod message;
+pub mod feed;
+pub mod manifest;

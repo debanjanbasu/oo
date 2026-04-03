@@ -1,4 +1,4 @@
-//! Identity-specific DHT sync operations.
+//! Identity record DHT operations.
 //!
 //! Manages automerge documents for CRDT-based conflict-free merging across
 //! devices. Each identity record uses DFLT(16) with subkeys:
@@ -9,33 +9,24 @@
 //! 4 – Pointers to child DHT records (TOTP, future features)
 //! 5–15 – Reserved for future inline data
 
-use std::{collections::HashMap, convert::From, str::FromStr};
+use std::{collections::HashMap, str::FromStr};
 
 use crate::{
     helpers::{
-        automerge::{reconcile_to_automerge, from_automerge},
-        sync::store_trait::{DhtSubkey, DhtSyncableChild},
+        automerge::{from_automerge, reconcile_to_automerge},
         encryption::{app_pepper, crypto_system},
+        sync::store_trait::{DhtSubkey, DhtSyncableChild},
     },
     models::{
         app_state::AppState,
-        chat::{
-            conversation::{ConversationMeta, SUBKEY_CONVERSATION_META},
-            message::{ChatMessageList, SUBKEY_LOCAL_MESSAGES, SUBKEY_REMOTE_POINTER, CONVERSATION_EXPECTED_SUBKEYS},
-        },
         sync::{ChildPointer, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
         totp::TotpTokenList,
         user::User,
     },
-    veilid::{
-        compression::CompressionDomain,
-        dht_store,
-        sync_manager,
-        veilid_core::get_veilid_api,
-    },
+    compression::codec::CompressionDomain,
+    veilid::{dht_store, sync_manager, core::get_veilid_api},
     USER,
 };
-
 
 use anyhow::{Context, Result};
 use dioxus::{logger::tracing::debug, prelude::ReadableExt};
@@ -53,96 +44,6 @@ pub async fn create_directory_entry(username: &str, key: &RecordKey) -> Result<(
     let table = api.table_store()?.open("oo_directory", 1).await?;
     table.store(0, username.as_bytes(), key.to_string().as_bytes()).await?;
     Ok(())
-}
-
-// ── Chat record management ───────────────────────────────────────────
-
-/// Creates a new child DHT record for a direct conversation.
-pub async fn create_conversation_record(
-    other_username: &str,
-    secret: &SharedSecret,
-) -> Result<RecordKey> {
-    let (key, _owner) = dht_store::create_record(DHTSchema::dflt(CONVERSATION_EXPECTED_SUBKEYS)?).await?;
-
-    let meta = ConversationMeta::new_direct(other_username);
-    let meta_bytes = reconcile_to_automerge(None, &meta)?;
-    dht_store::store(&key, SUBKEY_CONVERSATION_META, &meta_bytes, secret, CompressionDomain::Chat).await?;
-
-    let empty_msgs = ChatMessageList::default();
-    let msg_bytes = reconcile_to_automerge(None, &empty_msgs)?;
-    dht_store::store(&key, SUBKEY_LOCAL_MESSAGES, &msg_bytes, secret, CompressionDomain::Chat).await?;
-
-    // Close the record — create_record leaves it open
-    get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
-
-    Ok(key)
-}
-
-/// Writes a pointer to a remote user's identity record into a conversation record.
-pub async fn write_remote_pointer(
-    conversation_key: RecordKey,
-    remote_identity_key: String,
-    keypair: Option<KeyPair>,
-    secret: &SharedSecret,
-) -> Result<()> {
-    sync_manager::with_record(conversation_key, keypair, |key| async move {
-        dht_store::store(
-            &key,
-            SUBKEY_REMOTE_POINTER,
-            remote_identity_key.as_bytes(),
-            secret,
-            CompressionDomain::Chat,
-        )
-        .await
-    })
-    .await
-}
-
-/// Helper for CRDT reconciliation of conversation metadata.
-async fn update_conversation_meta(
-    key: RecordKey,
-    keypair: Option<KeyPair>,
-    secret: &SharedSecret,
-    transform: impl FnOnce(&mut ConversationMeta),
-) -> Result<()> {
-    sync_manager::with_record(key.clone(), keypair, |key| async move {
-        let existing = dht_store::load_opt(
-            &key, SUBKEY_CONVERSATION_META, secret, false, CompressionDomain::Chat,
-        ).await?;
-        let mut meta: ConversationMeta = match &existing {
-            Some(bytes) => from_automerge(bytes)?,
-            None => return Err(anyhow::anyhow!("Conversation meta not found")),
-        };
-        transform(&mut meta);
-        let bytes = reconcile_to_automerge(existing.as_deref(), &meta)?;
-        dht_store::store(&key, SUBKEY_CONVERSATION_META, &bytes, secret, CompressionDomain::Chat).await
-    })
-    .await
-}
-
-pub async fn set_typing_indicator(
-    conversation_key: RecordKey,
-    keypair: Option<KeyPair>,
-    secret: &SharedSecret,
-) -> Result<()> {
-    update_conversation_meta(conversation_key, keypair, secret, ConversationMeta::set_typing).await
-}
-
-pub async fn clear_typing_indicator(
-    conversation_key: RecordKey,
-    keypair: Option<KeyPair>,
-    secret: &SharedSecret,
-) -> Result<()> {
-    update_conversation_meta(conversation_key, keypair, secret, ConversationMeta::clear_typing).await
-}
-
-pub async fn mark_messages_read(
-    conversation_key: RecordKey,
-    keypair: Option<KeyPair>,
-    secret: &SharedSecret,
-    timestamp: u64,
-) -> Result<()> {
-    update_conversation_meta(conversation_key, keypair, secret, |meta| meta.mark_read(timestamp)).await
 }
 
 /// Creates the initial DFLT(16) identity record for a new user.
@@ -263,7 +164,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
 ///
 /// The child record is created with `owner` as its keypair so that the same
 /// keypair used for identity-level writes can also write to the child.
-pub async fn ensure_child_record(
+pub(super) async fn ensure_child_record(
     pointer: Option<&ChildPointer>,
     expected_count: u16,
     owner: &KeyPair,
@@ -292,10 +193,8 @@ pub async fn ensure_child_record(
     Ok((key, cp, true))
 }
 
-// ── Generic helpers ──────────────────────────────────────────────────
-
 /// Write an automerge document to a subkey for the first time (no DHT read).
-async fn write_initial<T: autosurgeon::Reconcile>(
+pub(super) async fn write_initial<T: autosurgeon::Reconcile>(
     key: &RecordKey,
     subkey: u32,
     data: &T,
@@ -314,19 +213,19 @@ pub async fn sync_from_dht(
     sync_manager::with_record(dht_key, None, |key| async move {
         let (profile_bytes, security_bytes, app_state_bytes, pointers_bytes) = tokio::try_join!(
             async {
-                dht_store::load_opt(&key, SUBKEY_PROFILE, password_secret, true, CompressionDomain::Structured)
+                dht_store::load_opt(&key, SUBKEY_PROFILE, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 0 (profile): load failed")
             },
             async {
-                dht_store::load_opt(&key, SUBKEY_SECURITY, password_secret, true, CompressionDomain::Structured)
+                dht_store::load_opt(&key, SUBKEY_SECURITY, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 1 (security): load failed")
             },
             async {
-                dht_store::load_opt(&key, SUBKEY_APP_STATE, password_secret, true, CompressionDomain::Structured)
+                dht_store::load_opt(&key, SUBKEY_APP_STATE, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 2 (app_state): load failed")
             },
             async {
-                dht_store::load_opt(&key, SUBKEY_POINTERS, password_secret, true, CompressionDomain::Structured)
+                dht_store::load_opt(&key, SUBKEY_POINTERS, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 4 (pointers): load failed")
             },
         )?;

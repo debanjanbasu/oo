@@ -19,7 +19,9 @@ use crate::{
         pending_operation::{OpType, PendingOperation},
         sync::{ChildPointer, FeatureId, SyncPointers},
     },
-    veilid::{compression::CompressionDomain, pending_ops, sync_manager, table_store::Table},
+    queue::pending_ops,
+    compression::codec::CompressionDomain,
+    veilid::{sync_manager, table_store::Table},
 };
 
 /// A model that can be saved locally (`TableDB`) and synced to DHT via automerge.
@@ -127,28 +129,14 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
 
     /// Save local + enqueue for background DHT sync.
     /// This is the default local-first pattern: always persist locally, queue DHT writes.
-    /// Reuses the serialized bytes from `save_local` to avoid double serialization.
+    /// The drain loop loads fresh data from local store, so the payload is empty.
     async fn save_local_then_enqueue(&self, key: &[u8], username: &str) -> Result<()> {
         let bytes = self.pack_capnp()?;
         Self::table().await?.store(Self::COL, key, &bytes).await?;
-        let seq = crate::veilid::pending_ops::next_sequence_number();
-        let op = PendingOperation::new(username, Self::OP_TYPE, bytes, seq);
+        let seq = crate::queue::pending_ops::next_sequence_number();
+        let op = PendingOperation::new(username, Self::OP_TYPE, Vec::new(), seq);
         pending_ops::enqueue(op).await?;
-        crate::veilid::sync_queue::notify_sync();
-        Ok(())
-    }
-
-    /// Enqueue a sync operation with an explicit DHT target key.
-    ///
-    /// Used when the DHT record key differs from the identity record
-    /// (e.g. per-conversation chat messages).
-    async fn enqueue_with_target(&self, username: &str, target_key: &str) -> Result<()> {
-        let bytes = self.pack_capnp()?;
-        let seq = crate::veilid::pending_ops::next_sequence_number();
-        let mut op = PendingOperation::new(username, Self::OP_TYPE, bytes, seq);
-        op.target_key = Some(target_key.to_string());
-        pending_ops::enqueue(op).await?;
-        crate::veilid::sync_queue::notify_sync();
+        crate::queue::sync_queue::notify_sync();
         Ok(())
     }
 
@@ -347,7 +335,7 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         let secret = secret.clone();
         sync_manager::with_record(record_key, keypair, |k| async move {
             let existing = crate::veilid::dht_store::load_opt(
-                &k, subkey, &secret, true, domain,
+                &k, subkey, &secret, false, domain,
             )
             .await?;
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
@@ -394,7 +382,7 @@ macro_rules! impl_dht_syncable {
             const TABLE_COLS: u32 = $cols;
             const COL: u32 = $col;
             const SUBKEY: u32 = $subkey;
-            const DOMAIN: $crate::veilid::compression::CompressionDomain = $domain;
+            const DOMAIN: $crate::compression::codec::CompressionDomain = $domain;
             const OP_TYPE: $crate::models::pending_operation::OpType = $op_type;
             const SCHEMA_VERSION: u32 = $version;
             const TYPE_NAME: &'static str = $type_name;
