@@ -132,7 +132,7 @@ impl SyncQueue {
             }
 
             if let Err(e) = self.execute_operation(&op).await {
-                warn!("Sync operation failed for {}: {e}", op.username);
+                warn!("Sync operation failed for {} ({:?}): {e:#}", op.username, op.op_type);
 
                 // If this op was squashed while executing, don't persist stale error state
                 if !pending_ops::is_current(op.id, &op.username, op.op_type).await {
@@ -209,13 +209,13 @@ impl SyncQueue {
     /// The payload contains the old secret encrypted with the new secret (nonce + ciphertext)
     /// to avoid storing key material in plaintext in the persistent queue.
     async fn reencrypt_subkeys(&self, op: &PendingOperation, ctx: &DhtContext) -> anyhow::Result<()> {
-        let nonce_len = Nonce::default().bytes().len();
+        crypto_system!(crypto);
+        let nonce_len = crypto.nonce_length();
         if op.payload.len() <= nonce_len {
             return Err(anyhow!("Invalid encrypted old secret payload length"));
         }
         // Decrypt the old secret: payload = nonce || encrypt_aead(old_secret_bytes)
         let nonce = Nonce::new(&op.payload[..nonce_len]);
-        crypto_system!(crypto);
         let old_secret_bytes = crypto
             .decrypt_aead(&op.payload[nonce_len..], &nonce, &ctx.secret, None)
             .map_err(|e| anyhow!("Failed to decrypt old secret from payload: {e}"))?;
@@ -233,9 +233,8 @@ impl SyncQueue {
         let user = user::load_user(&op.username).await?
             .ok_or_else(|| anyhow!("User not found"))?;
 
-        // Idempotent: if dht_key already set from a prior run, just enqueue sync ops
+        // Idempotent: if dht_key already set from a prior run, identity exists
         if !user.dht_key().is_empty() {
-            enqueue_profile_and_security(&op.username).await?;
             return Ok(());
         }
 
@@ -303,8 +302,11 @@ impl SyncQueue {
             );
         }
 
-        // Enqueue profile and security sync now that identity exists
-        enqueue_profile_and_security(&op.username).await?;
+        // Profile and security subkeys are already written by
+        // create_identity_record — no need to enqueue redundant sync ops.
+        // Enqueueing them immediately caused AEAD decryption failures on WASM
+        // because force_refresh reads could return stale network data before
+        // the just-created record had propagated.
 
         Ok(())
     }
@@ -330,15 +332,6 @@ pub fn start_background_processor() {
             }
         }
     });
-}
-
-async fn enqueue_profile_and_security(username: &str) -> anyhow::Result<()> {
-    let user = user::load_user(username)
-        .await?
-        .ok_or_else(|| anyhow!("User not found"))?;
-    user::enqueue_user_sync(user.username(), user.dht_key(), OpType::Profile, Vec::new()).await?;
-    user::enqueue_user_sync(user.username(), user.dht_key(), OpType::Security, Vec::new()).await?;
-    Ok(())
 }
 
 impl Default for SyncQueue {

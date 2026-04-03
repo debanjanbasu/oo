@@ -136,13 +136,12 @@ pub async fn decrypt_pairing_payload(
         .decode(base64_payload)
         .context("invalid base64url payload")?;
 
-    let nonce_len = Nonce::default().bytes().len();
+    crypto_system!(crypto);
+    let nonce_len = crypto.nonce_length();
     if data.len() < nonce_len {
         bail!("payload too short");
     }
     let nonce = Nonce::new(&data[..nonce_len]);
-
-    crypto_system!(crypto);
 
     let pepper = app_pepper()?;
     let mut material = pairing_key_material(password, pin);
@@ -161,8 +160,15 @@ pub async fn decrypt_pairing_payload(
     Ok((dht_key, keypair))
 }
 
-/// Extracts the base64 payload from an `oo://pair?data=...` URL.
+/// Extracts the base64 payload from a pairing URL.
+///
+/// Accepts both `oo://pair?data=...` deep links and
+/// `https://oo-app.pages.dev/#p/...` landing page URLs.
 pub fn parse_pairing_url(url: &str) -> Option<&str> {
     url.strip_prefix("oo://pair?data=")
         .or_else(|| url.strip_prefix("oo://pair/?data="))
+        .or_else(|| {
+            let (_, fragment) = url.split_once('#')?;
+            fragment.strip_prefix("p/")
+        })
 }

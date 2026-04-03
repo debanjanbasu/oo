@@ -17,11 +17,8 @@ use crate::{
 };
 
 use anyhow::Result;
-use dioxus::logger::tracing::warn;
-use std::{
-    collections::HashSet,
-    sync::OnceLock,
-};
+use dioxus::{logger::tracing::warn, prelude::*};
+use std::collections::HashSet;
 use tokio::sync::mpsc;
 
 const APP_STATE_TABLE: &str = "oo_app_state";
@@ -37,24 +34,27 @@ struct PersistRequest {
     state: AppState,
 }
 
-static PERSIST_QUEUE: OnceLock<mpsc::UnboundedSender<PersistRequest>> = OnceLock::new();
-
-fn persist_queue() -> &'static mpsc::UnboundedSender<PersistRequest> {
-    PERSIST_QUEUE.get_or_init(|| {
-        let (tx, mut rx) = mpsc::unbounded_channel::<PersistRequest>();
-        spawn(async move {
-            while let Some(req) = rx.recv().await {
-                if let Err(e) = req.state.persist(&req.username).await {
-                    warn!(
-                        "Failed to persist enqueued AppState for {}: {e}",
-                        req.username
-                    );
-                }
+/// Initialises the background persist queue. Must be called once from the
+/// `App` component's `use_hook` so the receiver lives on the Dioxus runtime
+/// and is automatically recreated on hot-reload.
+pub fn init_persist_queue() {
+    let (tx, mut rx) = mpsc::unbounded_channel::<PersistRequest>();
+    spawn(async move {
+        while let Some(req) = rx.recv().await {
+            if let Err(e) = req.state.persist(&req.username).await {
+                warn!(
+                    "Failed to persist enqueued AppState for {}: {e}",
+                    req.username
+                );
             }
-        });
-        tx
-    })
+        }
+    });
+    *PERSIST_TX.write() = Some(tx);
 }
+
+/// Global sender half — set by [`init_persist_queue`].
+static PERSIST_TX: GlobalSignal<Option<mpsc::UnboundedSender<PersistRequest>>> =
+    Signal::global(|| None);
 
 /// Application-level UI state persisted per user.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -170,13 +170,13 @@ impl AppState {
 
     /// Enqueues this state for serialized background persistence.
     pub fn enqueue_persist(&self, username: String) {
-        if let Err(e) = persist_queue().send(PersistRequest {
-            username,
-            state: self.clone(),
-        }) {
-            warn!(
-                "Failed to enqueue AppState persist request: {e}",
-            );
+        if let Some(tx) = PERSIST_TX.read().as_ref()
+            && let Err(e) = tx.send(PersistRequest {
+                username,
+                state: self.clone(),
+            })
+        {
+            warn!("Failed to enqueue AppState persist request: {e}");
         }
     }
 

@@ -96,6 +96,7 @@ Key directories for coding context:
 | `src/models/` | Data models: `user/`, `chat/`, `totp.rs`, `sync.rs`, `pending_operation.rs` |
 | `src/veilid/` | All Veilid integration: DHT ops, sync pipeline, compression, dictionary training |
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
+| `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing |
 
 # Rust Coding Standards
 

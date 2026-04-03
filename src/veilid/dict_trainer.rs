@@ -276,13 +276,7 @@ fn enqueue_dict_publish() {
     };
 
     spawn(async move {
-        let seq = match pending_ops::next_sequence_number().await {
-            Ok(s) => s,
-            Err(e) => {
-                warn!("Failed to get sequence number for DictPublish: {e}");
-                return;
-            }
-        };
+        let seq = pending_ops::next_sequence_number();
         let op = PendingOperation::new(&username, OpType::DictPublish, Vec::new(), seq);
         if let Err(e) = pending_ops::enqueue(op).await {
             warn!("Failed to enqueue DictPublish: {e}");

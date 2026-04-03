@@ -273,6 +273,10 @@ src/
     ├── pending_operation.capnp
     ├── app_state.capnp
     └── learned_samples.capnp
+landing/                       # Astro static site → oo-app.pages.dev
+├── src/pages/                 # /, /privacy/, /terms/ + client-side #c/ #p/ handlers
+├── public/.well-known/        # Apple/Android app association files
+└── dist/                      # Build output (deployed to Cloudflare Pages)
 ```
 
 ---

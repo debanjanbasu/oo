@@ -4,27 +4,30 @@ use dioxus::{logger::tracing::warn, prelude::*};
 
 use crate::{
     helpers::async_utils::{format_relative_time, now_epoch_millis},
-    models::pending_operation::{OpType, PendingOperation},
+    models::pending_operation::OpType,
     veilid::pending_ops,
 };
 
-use super::hide_activity_modal;
-
 #[component]
-pub fn PendingTimelineRow(op: PendingOperation) -> Element {
-    let status_text = if op.scheduled_at > 0 {
-        format_scheduled(op.scheduled_at)
+pub fn PendingTimelineRow(op_type: OpType, attempts: u32, scheduled_at: u64) -> Element {
+    let status_text = if scheduled_at > 0 {
+        format_scheduled(scheduled_at)
     } else {
         Cow::Borrowed("queued")
     };
 
     rsx! {
-        li { key: "p-{op.id}",
+        li {
             div { class: "timeline-middle",
                 span { class: "icon-[heroicons--clock] size-3 text-primary" }
             }
             div { class: "timeline-end bg-base-200 rounded-field px-3 py-2 text-xs ms-4",
-                PendingRowHeader { op_type: op.op_type, attempts: op.attempts }
+                div { class: "flex items-center gap-2",
+                    span { class: "font-medium", "{op_type_name(op_type)}" }
+                    if attempts > 0 {
+                        span { class: "badge badge-xs badge-warning", "attempt {attempts}" }
+                    }
+                }
                 div { class: "text-base-content/40 text-[10px]", "{status_text}" }
             }
             hr {}
@@ -33,46 +36,32 @@ pub fn PendingTimelineRow(op: PendingOperation) -> Element {
 }
 
 #[component]
-pub fn DeadLetterTimelineRow(op: PendingOperation) -> Element {
+pub fn DeadLetterTimelineRow(
+    id: u64,
+    op_type: OpType,
+    created_at: i64,
+    last_error: String,
+) -> Element {
     rsx! {
-        li { key: "d-{op.id}",
+        li {
             div { class: "timeline-middle",
                 span { class: "icon-[line-md--alert-circle] size-3 text-error" }
             }
             div { class: "timeline-end bg-error/5 border border-error/20 rounded-field px-3 py-2 text-xs ms-4",
                 div { class: "flex justify-between items-start",
                     div { class: "flex-1 min-w-0",
-                        DeadLetterRowHeader { op_type: op.op_type, created_at: op.created_at }
-                        if !op.last_error.is_empty() {
-                            p { class: "text-error mt-1 truncate text-[10px]", "{&op.last_error}" }
+                        div { class: "flex items-center gap-2",
+                            span { class: "font-medium", "{op_type_name(op_type)}" }
+                            span { class: "text-base-content/40", "{format_time(created_at)}" }
+                        }
+                        if !last_error.is_empty() {
+                            p { class: "text-error mt-1 truncate text-[10px]", "{last_error}" }
                         }
                     }
-                    DeadLetterActions { id: op.id }
+                    DeadLetterActions { id }
                 }
             }
             hr {}
-        }
-    }
-}
-
-#[component]
-fn PendingRowHeader(op_type: OpType, attempts: u32) -> Element {
-    rsx! {
-        div { class: "flex items-center gap-2",
-            span { class: "font-medium", "{op_type_name(op_type)}" }
-            if attempts > 0 {
-                span { class: "badge badge-xs badge-warning", "attempt {attempts}" }
-            }
-        }
-    }
-}
-
-#[component]
-fn DeadLetterRowHeader(op_type: OpType, created_at: i64) -> Element {
-    rsx! {
-        div { class: "flex items-center gap-2",
-            span { class: "font-medium", "{op_type_name(op_type)}" }
-            span { class: "text-base-content/40", "{format_time(created_at)}" }
         }
     }
 }
@@ -89,7 +78,6 @@ fn DeadLetterActions(id: u64) -> Element {
                             warn!("Failed to retry dead-letter op: {e}");
                         }
                     });
-                    hide_activity_modal();
                 },
                 "Retry"
             }
@@ -101,7 +89,6 @@ fn DeadLetterActions(id: u64) -> Element {
                             warn!("Failed to dismiss dead-letter op: {e}");
                         }
                     });
-                    hide_activity_modal();
                 },
                 "Dismiss"
             }

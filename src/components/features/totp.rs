@@ -9,6 +9,8 @@ use crate::{
     components::shared::{CenteredPage, QrAcquireButtons},
     helpers::{
         async_utils::sleep_ms,
+        share,
+        spawn,
         sync::store_trait::{DhtSyncable, Mergeable},
         validation::totp::validate_totp_uri,
     },
@@ -54,27 +56,26 @@ pub fn Totp() -> Element {
     use_resource(move || {
         let username = username();
         async move {
-            if let Ok(mut list) = TotpTokenList::load_local(username.as_bytes()).await {
-                // Background pull from DHT
-                let dht_info = USER.read().as_ref().map(|u| {
-                    (u.dht_key_arc(), u.keypair.clone())
-                });
+            let mut list = TotpTokenList::load_local(username.as_bytes()).await?;
 
-                if let Some((dht_key_str, keypair)) = dht_info
-                    && !dht_key_str.is_empty()
-                    && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
-                    && let Some(secret) = user::dht_secret_for_username(&username).await
-                    && let Some(ref kp) = keypair
-                    && let Ok(child_key) = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
-                    && let Ok(remote_list) = TotpTokenList::load_from_dht(child_key, &secret).await
-                {
-                    list.merge(&remote_list);
-                    if let Err(e) = list.save_local(username.as_bytes()).await {
-                        dioxus::logger::tracing::warn!("Failed to save merged TOTP list: {e}");
-                    }
-                }
-                token_data.set(mem::take(&mut list.tokens));
+            // Background pull from DHT
+            let dht_info = USER.read().as_ref().map(|u| {
+                (u.dht_key_arc(), u.keypair.clone())
+            });
+
+            if let Some((dht_key_str, keypair)) = dht_info
+                && !dht_key_str.is_empty()
+                && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
+                && let Some(secret) = user::dht_secret_for_username(&username).await
+                && let Some(ref kp) = keypair
+                && let Ok(child_key) = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
+                && let Ok(remote_list) = TotpTokenList::load_from_dht(child_key, &secret).await
+            {
+                list.merge(&remote_list);
+                list.save_local(username.as_bytes()).await?;
             }
+            token_data.set(mem::take(&mut list.tokens));
+            Ok::<(), anyhow::Error>(())
         }
     });
 
@@ -85,7 +86,6 @@ pub fn Totp() -> Element {
             let data = list.add_from_uri(&uri).map_err(|e| e.to_string())?;
             list.persist_and_sync(&username).await.map_err(|e| e.to_string())?;
 
-            // Refresh local state
             token_data.write().push(data);
             Ok::<(), String>(())
         }
@@ -94,20 +94,19 @@ pub fn Totp() -> Element {
     let remove_token = move |idx: usize| {
         let username = username();
         async move {
-            let mut list = TotpTokenList::load_local(username.as_bytes()).await.unwrap_or_default();
+            let mut list = TotpTokenList::load_local(username.as_bytes()).await?;
             let Some((issuer, account_name)) = token_data
                 .read()
                 .get(idx)
                 .map(|token| (token.issuer.clone(), token.account_name.clone()))
             else {
-                return;
+                return Ok(());
             };
             if list.remove_token(&issuer, &account_name) {
-                if let Err(e) = list.persist_and_sync(&username).await {
-                    dioxus::logger::tracing::warn!("Failed to sync TOTP removal: {e}");
-                }
+                list.persist_and_sync(&username).await?;
                 token_data.write().retain(|token| !(token.issuer == issuer && token.account_name == account_name));
             }
+            Ok::<(), anyhow::Error>(())
         }
     };
 
@@ -188,20 +187,20 @@ pub fn Totp() -> Element {
           }
 
 		if token_data.read().is_empty() {
-			div { class: "text-center py-8 text-base-content/50", 
-				p { "No TOTP tokens added yet." } 
-				p { class: "text-sm mt-2", "Scan a QR code to get started." } 
+			div { class: "text-center py-8 text-base-content/50",
+				p { "No TOTP tokens added yet." }
+				p { class: "text-sm mt-2", "Scan a QR code to get started." }
 			}
 		} else {
-			div { class: "space-y-4", 
-				h2 { class: "text-sm font-semibold", "Your Tokens" } 
+			div { class: "space-y-4",
+				h2 { class: "text-sm font-semibold", "Your Tokens" }
                 div { class: "space-y-3",
                     {
                         let _ = tick(); // Subscribe to tick for re-renders
                         let tokens = token_data.read();
                         rsx! {
                             {tokens.iter().enumerate().map(|(idx, token)| {
-                                let code = token.calculate_token().unwrap_or_else(|_| "------".to_string());
+                                let code = token.calculate_token()?;
                                 let seconds_remaining = token.seconds_remaining();
                                 rsx! {
                                     TokenCard {
@@ -210,7 +209,9 @@ pub fn Totp() -> Element {
                                         seconds_remaining,
                                         on_remove: move |()| {
                                             spawn(async move {
-                                                remove_token(idx).await;
+                                                if let Err(e) = remove_token(idx).await {
+                                                    dioxus::core::throw_error(e);
+                                                }
                                             });
                                         },
                                     }
@@ -252,8 +253,19 @@ fn TokenCard(
                 }
 
                 div { class: "mt-3",
-                    div { class: "text-base font-mono font-bold tracking-wider text-center my-2",
-                        "{code}"
+                    button {
+                        class: "btn btn-ghost w-full gap-2",
+                        "aria-label": "Copy code",
+                        onclick: move |_| {
+                            let code = code.clone();
+                            spawn(async move {
+                                share::copy_to_clipboard(&code).await;
+                            });
+                        },
+                        span { class: "text-base font-mono font-bold tracking-wider",
+                            "{code}"
+                        }
+                        span { class: "icon-[heroicons--clipboard-document]" }
                     }
 
                     progress {

@@ -1,5 +1,8 @@
 //! Platform-aware sharing utilities (Web Share API, clipboard, download).
 
+/// Base URL for sharable landing page links.
+pub const SHARE_BASE_URL: &str = "https://oo-app.pages.dev";
+
 #[cfg(target_arch = "wasm32")]
 use {
     js_sys::{Array, Reflect, Uint8Array},
@@ -73,15 +76,35 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
     false
 }
 
-/// Copies text to clipboard via the async Clipboard API.
+/// Copies text to clipboard via the async Clipboard API, falling back to
+/// `document.execCommand("copy")` on insecure contexts (HTTP).
 #[cfg(target_arch = "wasm32")]
 pub async fn copy_to_clipboard(text: &str) {
     let Some(window) = web_sys::window() else {
         return;
     };
-    let clipboard = window.navigator().clipboard();
-    let _ = JsFuture::from(clipboard.write_text(text)).await;
+    if window.is_secure_context() {
+        let _ = JsFuture::from(window.navigator().clipboard().write_text(text)).await;
+    } else if let Some(doc) = window.document() {
+        let ta = doc.create_element("textarea").ok();
+        if let Some(el) = ta.as_ref().and_then(|e| e.dyn_ref::<web_sys::HtmlTextAreaElement>()) {
+            el.set_value(text);
+            if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
+                html_el.style().set_property("position", "fixed").ok();
+                html_el.style().set_property("opacity", "0").ok();
+            }
+            doc.body().map(|b| b.append_child(el));
+            el.select();
+            let _ = doc.exec_command_with_show_ui("copy", false);
+            doc.body().map(|b| b.remove_child(el));
+        }
+    }
 }
+
+/// Native clipboard copy — no-op until a clipboard crate is added.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::unused_async)]
+pub async fn copy_to_clipboard(_text: &str) {}
 
 /// Downloads a blob as a file by creating a temporary object URL and clicking a link.
 #[cfg(target_arch = "wasm32")]
@@ -144,4 +167,47 @@ pub async fn share_text(_text: &str) -> bool {
 #[allow(clippy::unused_async)]
 pub async fn share_image_svg(_svg: &str, _filename: &str) -> bool {
     false
+}
+
+/// Attempts `navigator.share()` with text + title, falling back to clipboard copy.
+#[cfg(target_arch = "wasm32")]
+pub async fn share_with_title(text: &str, title: &str) -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let navigator = window.navigator();
+
+    let data = ShareData::new();
+    data.set_text(text);
+    data.set_title(title);
+
+    if navigator.can_share_with_data(&data) {
+        let promise = navigator.share_with_data(&data);
+        let _ = JsFuture::from(promise).await;
+        return true;
+    }
+
+    copy_to_clipboard(text).await;
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::unused_async)]
+pub async fn share_with_title(_text: &str, _title: &str) -> bool {
+    false
+}
+
+/// Builds a contact share URL: `https://oo-app.pages.dev/#c/{username}/{dht_key}`
+pub fn contact_share_url(username: &str, dht_key: &str) -> String {
+    format!("{SHARE_BASE_URL}/#c/{username}/{dht_key}")
+}
+
+/// Builds a pairing share URL: `https://oo-app.pages.dev/#p/{payload}`
+pub fn pairing_share_url(payload: &str) -> String {
+    format!("{SHARE_BASE_URL}/#p/{payload}")
+}
+
+/// Builds the compact identity format: `oo:username#dht_key`
+pub fn compact_identity(username: &str, dht_key: &str) -> String {
+    format!("oo:{username}#{dht_key}")
 }

@@ -173,19 +173,28 @@ pub struct TotpTokenList {
 }
 
 impl TotpTokenList {
-    pub fn add_token(&mut self, token: TotpTokenData) {
+    /// Adds a token, returning `false` if a duplicate (same issuer + account) already exists.
+    pub fn add_token(&mut self, token: TotpTokenData) -> bool {
         if self.tokens.iter().any(|t| t.issuer == token.issuer && t.account_name == token.account_name) {
-            return;
+            return false;
         }
         self.last_updated = now_epoch_millis();
         self.tokens.push(token);
+        true
     }
 
     /// Parses a URI and adds the token to the list.
+    ///
+    /// Returns the added token, or an error if parsing fails or the token is a duplicate.
     pub fn add_from_uri(&mut self, uri: &str) -> Result<TotpTokenData> {
         let token = crate::helpers::totp::parse_totp_uri(uri)?;
         let data = TotpTokenData::from(token);
-        self.add_token(data.clone());
+        anyhow::ensure!(
+            self.add_token(data.clone()),
+            "Token for {}/{} already exists",
+            data.issuer,
+            data.account_name,
+        );
         Ok(data)
     }
 

@@ -277,6 +277,17 @@ fn DockSection() -> Element {
 pub fn NavLayout() -> Element {
     let nav = use_navigator();
 
+    // Seed `LAST_ACTIVE_ROUTE` with the router's initial URL. The Dioxus
+    // router's `on_update` callback only fires on *navigations*, not on the
+    // initial mount, so without this the signal stays empty until hydration
+    // overwrites it with a potentially stale value from the previous session.
+    use_hook(|| {
+        let path = current_path();
+        if !path.is_empty() && path != "/" && LAST_ACTIVE_ROUTE.peek().is_empty() {
+            *LAST_ACTIVE_ROUTE.write() = path;
+        }
+    });
+
     // One-time route restoration: navigate to the last active route from the
     // previous session after hydration has populated `LAST_ACTIVE_ROUTE`.
     let mut restored = use_signal(|| false);

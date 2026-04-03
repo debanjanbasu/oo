@@ -37,7 +37,7 @@ pub async fn enqueue_user_sync(
     if dht_key.is_empty() {
         return Ok(());
     }
-    let seq = pending_ops::next_sequence_number().await?;
+    let seq = pending_ops::next_sequence_number();
     let op = PendingOperation::new(username, op_type, payload, seq);
     pending_ops::enqueue(op).await
 }
@@ -45,7 +45,7 @@ pub async fn enqueue_user_sync(
 /// Enqueues a `CreateIdentity` operation — no `dht_key` guard.
 /// Called after onboarding when the DHT identity doesn't exist yet.
 pub async fn enqueue_create_identity(username: &str) -> Result<()> {
-    let seq = pending_ops::next_sequence_number().await?;
+    let seq = pending_ops::next_sequence_number();
     let op = PendingOperation::new(username, OpType::CreateIdentity, Vec::new(), seq);
     pending_ops::enqueue(op).await
 }

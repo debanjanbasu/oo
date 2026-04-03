@@ -11,7 +11,8 @@ use crate::{
         deep_link,
         hooks::use_countdown,
         pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS},
-        qr::{render_png, render_svg},
+        qr::ShareableQrData,
+        share::pairing_share_url,
         validation::pairing::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
     },
     models::user,
@@ -19,21 +20,14 @@ use crate::{
 };
 use anyhow::{Context, anyhow};
 use dioxus::prelude::*;
-use std::str::FromStr;
+use std::{borrow::Cow, str::FromStr};
 use veilid_core::RecordKey;
 
-use std::borrow::Cow;
-
 /// Generated pairing payload ready to share with the other device.
-///
-/// Contains the QR code in two formats (SVG for display, PNG for download),
-/// the 6-digit pairing PIN, and the deep link URL.
 #[derive(Clone)]
-struct ShareData {
-    svg: String,
+struct PairingShare {
+    qr: ShareableQrData,
     pin: String,
-    link: String,
-    png: bytes::Bytes,
 }
 
 /// Pairing page shown in the auth flow for new-device login,
@@ -41,7 +35,7 @@ struct ShareData {
 #[component]
 pub fn Pairing() -> Element {
     // Share mode: QR code + pairing PIN once generated
-    let mut share_data = use_signal(|| None::<ShareData>);
+    let mut share_data = use_signal(|| None::<PairingShare>);
     let mut share_password = use_signal(String::new);
     let mut share_pw_error = use_signal(|| false);
     let mut share_gen_error = use_signal(|| None::<String>);
@@ -110,14 +104,9 @@ pub fn Pairing() -> Element {
                 }
                 
                 let (payload, pin) = generate_pairing_payload(&dht_key, &kp, &pw).await?;
-                let (svg, png) = (render_svg(&payload)?, render_png(&payload, 8)?);
-                
-                share_data.set(Some(ShareData {
-                    svg,
-                    pin,
-                    link: format!("oo://pair?data={payload}"),
-                    png: png.into(),
-                }));
+                let link = pairing_share_url(&payload);
+                let qr = ShareableQrData::generate(&payload, link).await?;
+                share_data.set(Some(PairingShare { qr, pin }));
                 remaining_secs.set(PAIRING_TTL_SECS);
                 generation.with_mut(|g| *g = g.wrapping_add(1));
                 Ok::<bool, anyhow::Error>(true)
@@ -207,12 +196,11 @@ pub fn Pairing() -> Element {
                             key: "{generation}",
                             title: "Pairing QR",
                             description: "Share this QR with your other device to log in.",
-                            svg: sd.svg,
-                            png: sd.png,
-                            link: sd.link,
+                            svg: sd.qr.svg,
+                            png: sd.qr.png,
+                            link: sd.qr.link,
                             image_filename: "oo-pairing.svg",
                             download_filename: "oo-pairing.png",
-                            show_actions: false,
                             details: rsx! {
                                 div { class: "flex items-center justify-center gap-3",
                                     p { class: "tracking-widest font-bold", "{sd.pin}" }

@@ -131,7 +131,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     async fn save_local_then_enqueue(&self, key: &[u8], username: &str) -> Result<()> {
         let bytes = self.pack_capnp()?;
         Self::table().await?.store(Self::COL, key, &bytes).await?;
-        let seq = crate::veilid::pending_ops::next_sequence_number().await?;
+        let seq = crate::veilid::pending_ops::next_sequence_number();
         let op = PendingOperation::new(username, Self::OP_TYPE, bytes, seq);
         pending_ops::enqueue(op).await?;
         crate::veilid::sync_queue::notify_sync();
@@ -144,7 +144,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     /// (e.g. per-conversation chat messages).
     async fn enqueue_with_target(&self, username: &str, target_key: &str) -> Result<()> {
         let bytes = self.pack_capnp()?;
-        let seq = crate::veilid::pending_ops::next_sequence_number().await?;
+        let seq = crate::veilid::pending_ops::next_sequence_number();
         let mut op = PendingOperation::new(username, Self::OP_TYPE, bytes, seq);
         op.target_key = Some(target_key.to_string());
         pending_ops::enqueue(op).await?;

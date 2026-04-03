@@ -1,20 +1,19 @@
-//! Add contact dialog with QR code share and scan.
+//! Contact exchange dialog: share your QR and scan/paste others.
 
 use dioxus::prelude::*;
-
-use veilid_core::bytes::Bytes;
 
 use crate::{
     components::shared::{QrAcquireButtons, QrShareCard},
     helpers::{
         chat::add_contact_from_input,
-        qr::{render_png, render_svg},
-        spawn, spawn_blocking,
+        qr::ShareableQrData,
+        share::{compact_identity, contact_share_url},
+        spawn,
     },
     USER,
 };
 
-/// Dialog for adding a new contact via QR code or manual entry.
+/// Dialog for exchanging contacts via QR code or manual entry.
 #[component]
 pub fn AddContact(on_close: EventHandler<()>) -> Element {
     let mut contact_input = use_signal(String::new);
@@ -22,24 +21,19 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
 
     // Generate shareable QR from current user identity
     let share_data = use_resource(move || async move {
-        let user_guard = USER.read();
-        let user = user_guard.as_ref()?;
-        let dht_key = user.dht_key_arc();
-        let username = user.username().to_owned();
-        drop(user_guard);
-        if dht_key.is_empty() {
-            return None;
-        }
+        let (dht_key, username) = {
+            let guard = USER.read();
+            let user = guard.as_ref()?;
+            let dht = user.dht_key_arc();
+            let name = user.username().to_owned();
+            if dht.is_empty() { return None; }
+            (dht, name)
+        };
         let payload = format!("{username}|{dht_key}");
-        let link = format!("oo://chat?dht={dht_key}&user={username}");
-        let (svg, png) = spawn_blocking(move || {
-            let svg = render_svg(&payload).ok()?;
-            let png = Bytes::from(render_png(&payload, 8).ok()?);
-            Some((svg, png))
-        })
-        .await
-        .ok()??;
-        Some((svg, png, link, username))
+        let link = contact_share_url(&username, &dht_key);
+        let msg = compact_identity(&username, &dht_key);
+        let qr = ShareableQrData::generate(&payload, link).await.ok()?;
+        Some((qr, username, msg))
     });
 
     rsx! {
@@ -59,16 +53,17 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                     }
 
                     // Share your QR
-                    if let Some(Some((svg, png, link, username))) = share_data.read().clone() {
+                    if let Some(Some((qr, username, msg))) = share_data.read().clone() {
                         div { class: "mb-6",
                             QrShareCard {
                                 title: "Your Contact QR",
                                 description: "Share this QR code or link so others can add you as a contact.",
-                                svg,
-                                png,
-                                link,
+                                svg: qr.svg,
+                                png: qr.png,
+                                link: qr.link,
                                 image_filename: "oo-contact.svg",
                                 download_filename: "oo-contact.png",
+                                share_message: msg,
                                 details: rsx! {
                                     p { class: "text-center font-bold mt-2", "@{username}" }
                                 },

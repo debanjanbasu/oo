@@ -185,11 +185,6 @@ async fn migrate_table(
     for col in 0..column_count {
         let keys = db.get_keys(col).await?;
         for key in keys {
-            // Skip known metadata keys that are not compressed data
-            if key == b"last_seq" {
-                continue;
-            }
-
             let Some(raw) = db.load(col, &key).await? else {
                 continue;
             };

@@ -1,10 +1,40 @@
-//! QR code rendering: generates an inline SVG string and PNG bytes from arbitrary data.
+//! QR code rendering: generates an inline SVG string and PNG bytes from arbitrary data,
+//! plus a ready-to-display [`ShareableQrData`] bundle used by `QrShareCard`.
 
 use std::io::Cursor;
 
 use anyhow::Result;
+use bytes::Bytes;
 use png::{BitDepth, ColorType, Encoder};
 use qrcode::{render::svg, Color, QrCode};
+
+use crate::helpers::spawn_blocking;
+
+/// Pre-rendered QR code bundle ready for display and sharing.
+#[derive(Clone)]
+pub struct ShareableQrData {
+    /// Inline SVG markup.
+    pub svg: String,
+    /// PNG bytes for download/share.
+    pub png: Bytes,
+    /// Deep-link URL (e.g. `oo://chat?…` or `oo://pair?…`).
+    pub link: String,
+}
+
+impl ShareableQrData {
+    /// Renders `qr_payload` into SVG + PNG and pairs it with `link`.
+    ///
+    /// Must be called from an async context — the heavy rendering is
+    /// offloaded via `spawn_blocking`.
+    pub async fn generate(qr_payload: &str, link: String) -> Result<Self> {
+        let payload = qr_payload.to_owned();
+        let (svg, png) = spawn_blocking(move || {
+            Ok::<_, anyhow::Error>((render_svg(&payload)?, Bytes::from(render_png(&payload, 8)?)))
+        })
+        .await??;
+        Ok(Self { svg, png, link })
+    }
+}
 
 /// Renders `data` as a QR code and returns a complete inline SVG string.
 pub fn render_svg(data: &str) -> Result<String> {

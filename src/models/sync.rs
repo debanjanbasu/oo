@@ -168,6 +168,11 @@ impl SyncPointers {
         );
     }
 
+    /// Removes the cached pointer for a feature so it gets recreated on next resolve.
+    pub fn remove_feature_record(&mut self, id: FeatureId) {
+        self.pointers.remove(&id);
+    }
+
     /// Returns a reference to the child pointer for the given feature.
     #[must_use]
     pub fn pointer_for(&self, id: FeatureId) -> Option<&ChildPointer> {

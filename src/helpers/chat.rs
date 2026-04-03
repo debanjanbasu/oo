@@ -57,6 +57,28 @@ fn parse_legacy_chat_link(input: &str) -> Option<(String, String)> {
 fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> {
     let trimmed = input.trim();
 
+    // Compact identity: oo:username#dht_key
+    if let Some(rest) = trimmed.strip_prefix("oo:") {
+        let Some((username, dht_key)) = rest.split_once('#') else {
+            return Err(ChatInputError::InvalidFormat);
+        };
+        return Ok((username.trim().to_string(), dht_key.trim().to_string()));
+    }
+
+    // Landing page URL: https://oo-app.pages.dev/#c/{username}/{dht_key}
+    if let Some(fragment) = trimmed.split_once('#').map(|(_, f)| f)
+        && let Some(rest) = fragment.strip_prefix("c/")
+    {
+        let mut parts = rest.split('/');
+        let Some(username) = parts.next() else {
+            return Err(ChatInputError::InvalidFormat);
+        };
+        let Some(dht_key) = parts.next() else {
+            return Err(ChatInputError::InvalidFormat);
+        };
+        return Ok((username.trim().to_string(), dht_key.trim().to_string()));
+    }
+
     if trimmed.starts_with("oo://chat?")
         && !trimmed.starts_with("oo://chat?data=")
         && let Some((username, dht_key)) = parse_legacy_chat_link(trimmed)

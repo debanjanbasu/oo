@@ -44,7 +44,7 @@ pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_se
 pub use pairing::new_device_login;
 pub use password::{verify_pin, verify_pin_hash};
 pub use session_crypto::get_session_crypto;
-pub use sync::{dht_secret_for_username, enqueue_user_sync};
+pub use sync::dht_secret_for_username;
 
 use bytes::Bytes;
 

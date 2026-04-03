@@ -29,7 +29,7 @@ use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*}
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
-const FONT_COLLECTION: Asset = asset!("/assets/fonts/3270-Regular.woff2");
+const FONT_WOFF2: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 
 /// The currently authenticated user, or `None` if no session is active.
 static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
@@ -93,12 +93,32 @@ fn active_router() -> Element {
     }
 }
 
+/// Isolated component so `document::Style` is only created once and never
+/// receives "changed props" warnings when the parent `App` re-renders.
+#[component]
+fn FontFace() -> Element {
+    let url = FONT_WOFF2;
+    rsx! {
+        document::Link {
+            rel: "preload",
+            href: FONT_WOFF2,
+            r#as: "font",
+            r#type: "font/woff2",
+            crossorigin: "anonymous",
+        }
+        document::Style {
+            "@font-face {{ font-family: 'IBM3270'; font-style: normal; font-weight: 400; font-display: swap; src: url('{url}') format('woff2'); }}"
+        }
+    }
+}
+
 #[component]
 fn App() -> Element {
     // Spawn persistent background tasks inside the Dioxus runtime context.
     // use_hook runs during init (not after first paint), which is appropriate
     // for fire-and-forget tasks that don't depend on rendered state.
     use_hook(|| {
+        models::app_state::init_persist_queue();
         veilid::dict_trainer::spawn_trainer();
         veilid::recompression_manager::spawn_recompressor();
     });
@@ -127,7 +147,13 @@ fn App() -> Element {
         if let Some(ref username) = username {
             let state = AppState::hydrate(username, &NAV_ITEMS).await?;
             *NAV_BAR_ITEMS.write() = state.nav_bar_items;
-            *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
+            // Only restore the persisted route if the router hasn't already
+            // seeded `LAST_ACTIVE_ROUTE` from the browser URL (see NavLayout).
+            // Without this guard, a stale persisted route (e.g. `/ai`) would
+            // overwrite the current URL the user actually refreshed on.
+            if LAST_ACTIVE_ROUTE.peek().is_empty() {
+                *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
+            }
         }
         Ok::<(), anyhow::Error>(())
     });
@@ -147,24 +173,7 @@ fn App() -> Element {
         }
         document::Link { rel: "icon", href: FAVICON }
         document::Stylesheet { href: TAILWIND_CSS }
-        document::Link {
-            rel: "preload",
-            href: FONT_COLLECTION,
-            r#as: "font",
-            r#type: "font/woff2",
-            crossorigin: "anonymous",
-        }
-        document::Style {
-            r"
-            @font-face {{
-                font-family: 'IBM3270';
-                font-style: normal;
-                font-weight: 400;
-                font-display: swap;
-                src: url('{FONT_COLLECTION}') format('woff2');
-            }}
-            "
-        }
+        FontFace {}
         ErrorBoundary {
             handle_error: move |error: ErrorContext| rsx! {
                 ErrorToast { error }

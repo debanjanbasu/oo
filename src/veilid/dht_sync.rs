@@ -163,7 +163,7 @@ pub async fn create_identity_record(
 
     // Pre-create child record for TOTP (index 4 registry)
     let (totp_key, _totp_cp, _totp_mig) =
-        ensure_child_record(None, TotpTokenList::CHILD_SUBKEYS)
+        ensure_child_record(None, TotpTokenList::CHILD_SUBKEYS, keypair)
             .await?;
 
     let mut pointers = SyncPointers {
@@ -228,6 +228,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     let (key, new_cp, migrated) = ensure_child_record(
         T::child_pointer(&pointers),
         T::CHILD_SUBKEYS,
+        keypair,
     )
     .await?;
 
@@ -259,9 +260,13 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
 }
 
 /// Creates, or migrates if needed, a child DHT record.
+///
+/// The child record is created with `owner` as its keypair so that the same
+/// keypair used for identity-level writes can also write to the child.
 pub async fn ensure_child_record(
     pointer: Option<&ChildPointer>,
     expected_count: u16,
+    owner: &KeyPair,
 ) -> Result<(RecordKey, ChildPointer, bool)> {
     if let Some(cp) = pointer {
         let key = RecordKey::from_str(&cp.key).context("invalid child record key in pointer")?;
@@ -271,14 +276,17 @@ pub async fn ensure_child_record(
         debug!("Migrating child record {} from {} to {} subkeys", cp.key, cp.subkey_count, expected_count);
     }
 
-    let (key, _owner) = dht_store::create_record(DHTSchema::dflt(expected_count)?).await?;
+    let key = dht_store::create_record_with_keypair(
+        DHTSchema::dflt(expected_count)?,
+        owner.clone(),
+    ).await?;
 
     let cp = ChildPointer {
         key: key.to_string(),
         subkey_count: expected_count,
     };
 
-    // Close the record — create_record leaves it open
+    // Close the record — create_record_with_keypair leaves it open
     get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
 
     Ok((key, cp, true))
@@ -340,7 +348,7 @@ pub async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
     let data = T::from(user);
     let secret = password_secret.clone();
     sync_manager::with_record(dht_key, keypair, |key| async move {
-        let existing = dht_store::load_opt(&key, T::SUBKEY, &secret, true, T::DOMAIN).await?;
+        let existing = dht_store::load_opt(&key, T::SUBKEY, &secret, false, T::DOMAIN).await?;
         let bytes = reconcile_to_automerge(existing.as_deref(), &data)?;
         dht_store::store(&key, T::SUBKEY, &bytes, &secret, T::DOMAIN).await
     })

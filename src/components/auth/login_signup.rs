@@ -193,7 +193,7 @@ class: "btn btn-secondary btn-sm btn-square join-item",
                 OrDividerLink {
                     href: "/pair",
                     label: "Pair from another device",
-                    icon_class: "icon-[line-md--link-twotone]",
+                    icon_class: "icon-[line-md--link]",
                 }
             }
         }

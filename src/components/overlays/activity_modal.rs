@@ -6,7 +6,7 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         network::AttachmentQuality,
-        sync::{UPGRADE_STATUS, SYNC_STATUS, TRAINING_STATUS},
+        sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
     },
     models::pending_operation::PendingOperation,
     veilid::pending_ops,
@@ -21,20 +21,35 @@ use super::{
 
 #[component]
 pub fn ActivityModal() -> Element {
-    let activity_data = use_resource(move || async move {
-        if !activity_modal_visible() {
-            return (vec![], vec![]);
+    let activity_data = use_resource(move || {
+        let visible = activity_modal_visible();
+        let _phase = SYNC_STATUS();
+        async move {
+            if !visible {
+                return None;
+            }
+            let (pending, dead_letter) = tokio::join!(
+                pending_ops::list_pending(),
+                pending_ops::list_dead_letter(),
+            );
+            Some((
+                pending.unwrap_or_default(),
+                dead_letter.unwrap_or_default(),
+            ))
         }
-        let pending = pending_ops::list_pending().await.unwrap_or_default();
-        let dead_letter = pending_ops::list_dead_letter().await.unwrap_or_default();
-        (pending, dead_letter)
     });
 
     if !activity_modal_visible() {
         return rsx! {};
     }
 
-    let (pending_items, dl_items) = activity_data.read().as_ref().cloned().unwrap_or((vec![], vec![]));
+    let data = activity_data.read();
+    let loaded = data.as_ref().is_some();
+    let (pending_items, dl_items): (&[PendingOperation], &[PendingOperation]) = data
+        .as_ref()
+        .and_then(Option::as_ref)
+        .map_or((&[], &[]), |(p, d)| (p.as_slice(), d.as_slice()));
+
     let sync_processing = {
         let sync = SYNC_STATUS.read();
         sync.is_processing()
@@ -62,7 +77,7 @@ pub fn ActivityModal() -> Element {
     let pending_count = u32::try_from(pending_items.len()).unwrap_or(u32::MAX);
     let dead_letter_count = u32::try_from(dl_items.len()).unwrap_or(u32::MAX);
     let has_background_activity = is_upgrading || is_training;
-    let has_timeline_items = !pending_items.is_empty() || !dl_items.is_empty();
+    let has_items = !pending_items.is_empty() || !dl_items.is_empty();
 
     rsx! {
         div {
@@ -97,7 +112,38 @@ pub fn ActivityModal() -> Element {
                     dead_letter_count,
                 }
 
-                ActivityTimeline { pending_items, dl_items }
+                if has_items {
+                    div { class: "mb-4",
+                        h4 { class: "text-xs font-semibold mb-3 text-base-content/70", "Timeline" }
+                        if !pending_items.is_empty() {
+                            h5 { class: "text-[10px] uppercase tracking-wide text-base-content/50 mb-2", "Queued" }
+                            ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon mb-3",
+                                for op in pending_items {
+                                    PendingTimelineRow {
+                                        key: "{op.id}",
+                                        op_type: op.op_type,
+                                        attempts: op.attempts,
+                                        scheduled_at: op.scheduled_at,
+                                    }
+                                }
+                            }
+                        }
+                        if !dl_items.is_empty() {
+                            h5 { class: "text-[10px] uppercase tracking-wide text-error/80 mb-2", "Failed (DLQ)" }
+                            ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon",
+                                for op in dl_items {
+                                    DeadLetterTimelineRow {
+                                        key: "{op.id}",
+                                        id: op.id,
+                                        op_type: op.op_type,
+                                        created_at: op.created_at,
+                                        last_error: op.last_error.clone(),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if has_background_activity {
                     BackgroundTasks {
@@ -107,11 +153,11 @@ pub fn ActivityModal() -> Element {
                     }
                 }
 
-                if !is_training && last_trained.is_some() {
-                    IdleTrainingStatus { last_trained: last_trained.unwrap_or(0) }
+                if let Some(ts) = last_trained.filter(|_| !is_training) {
+                    IdleTrainingStatus { last_trained: ts }
                 }
 
-                if !has_timeline_items && !has_background_activity {
+                if loaded && !has_items && !has_background_activity {
                     EmptyActivityState {}
                 }
             }
@@ -157,35 +203,6 @@ fn ActivityStats(
                     div { class: "stat-title text-[10px]", "Failed (DLQ)" }
                     div { class: "stat-value text-sm text-error", "{dead_letter_count}" }
                     div { class: "stat-desc text-error", "Needs attention" }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn ActivityTimeline(pending_items: Vec<PendingOperation>, dl_items: Vec<PendingOperation>) -> Element {
-    if pending_items.is_empty() && dl_items.is_empty() {
-        return rsx! {};
-    }
-
-    rsx! {
-        div { class: "mb-4",
-            h4 { class: "text-xs font-semibold mb-3 text-base-content/70", "Timeline" }
-            if !pending_items.is_empty() {
-                h5 { class: "text-[10px] uppercase tracking-wide text-base-content/50 mb-2", "Queued" }
-                ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon mb-3",
-                    for op in pending_items {
-                        PendingTimelineRow { key: "{op.id}", op }
-                    }
-                }
-            }
-            if !dl_items.is_empty() {
-                h5 { class: "text-[10px] uppercase tracking-wide text-error/80 mb-2", "Failed (DLQ)" }
-                ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon",
-                    for op in dl_items {
-                        DeadLetterTimelineRow { key: "{op.id}", op }
-                    }
                 }
             }
         }
@@ -239,7 +256,7 @@ fn IdleTrainingStatus(last_trained: u64) -> Element {
 fn EmptyActivityState() -> Element {
     rsx! {
         div { class: "text-center py-6 text-xs text-base-content/60",
-            span { class: "icon-[line-md--check-circle] text-lg text-secondary" }
+            span { class: "icon-[line-md--confirm-circle-twotone] text-lg text-secondary" }
             p { class: "mt-2", "All clear — nothing in the queue" }
         }
     }

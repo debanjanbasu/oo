@@ -37,12 +37,12 @@ async fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
 }
 
 async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
-    let nonce_len = Nonce::default().bytes().len();
+    crypto_system!(crypto);
+    let nonce_len = crypto.nonce_length();
     if data.len() < nonce_len {
         bail!("ciphertext too short for nonce");
     }
     let nonce = Nonce::new(&data[..nonce_len]);
-    crypto_system!(crypto);
     crypto
         .decrypt_aead(&data[nonce_len..], &nonce, secret, None)
         .context("AEAD decryption failed")

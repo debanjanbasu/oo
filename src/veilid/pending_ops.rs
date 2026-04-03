@@ -5,11 +5,14 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock,
+    },
 };
 
 use anyhow::Result;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::RwLock;
 use veilid_core::TableDB;
 
 use crate::{
@@ -77,6 +80,7 @@ pub async fn init_indexes() -> Result<()> {
     let mut dedup = HashMap::new();
     let mut dedup_by_id = HashMap::new();
     let mut max_id = 0u64;
+    let mut max_seq = 0u64;
 
     for k in table.get_keys(COL_PENDING).await? {
         if let Some(id) = key_to_id(&k)
@@ -84,6 +88,7 @@ pub async fn init_indexes() -> Result<()> {
             && let Ok(op) = PendingOperation::from_bytes(&bytes)
         {
             max_id = max_id.max(id);
+            max_seq = max_seq.max(op.sequence_number);
             let entry = (op.scheduled_at, op.sequence_number, id);
             pending.insert(entry);
             pending_by_id.insert(id, entry);
@@ -108,6 +113,7 @@ pub async fn init_indexes() -> Result<()> {
         idx.dedup_by_id = dedup_by_id;
     }
     seed_next_id(max_id.saturating_add(1));
+    SEQ_COUNTER.store(max_seq, Ordering::Relaxed);
     refresh_sync_status().await;
     Ok(())
 }
@@ -137,24 +143,11 @@ async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<PendingOperation>>
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Mutex protecting the read-modify-write of the sequence counter.
-fn seq_mutex() -> &'static Mutex<()> {
-    static INSTANCE: OnceLock<Mutex<()>> = OnceLock::new();
-    INSTANCE.get_or_init(|| Mutex::new(()))
-}
+/// Monotonic sequence counter — seeded from `init_indexes` scan, no `TableDB` I/O.
+static SEQ_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-pub async fn next_sequence_number() -> Result<u64> {
-    let _guard = seq_mutex().lock().await;
-    let table = open_table().await?;
-    let key = b"last_seq";
-    let current = table.load(COL_PENDING, key).await?.map_or(0, |b| {
-        <[u8; 8]>::try_from(b.as_slice())
-            .map_or(0, u64::from_le_bytes)
-    });
-    
-    let next = current + 1;
-    table.store(COL_PENDING, key, &next.to_le_bytes()).await?;
-    Ok(next)
+pub fn next_sequence_number() -> u64 {
+    SEQ_COUNTER.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
@@ -304,6 +297,7 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
     }
 
     refresh_sync_status().await;
+    crate::veilid::sync_queue::notify_sync();
     Ok(())
 }
 

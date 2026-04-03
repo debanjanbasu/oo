@@ -18,10 +18,12 @@ pub fn QrShareCard(
     download_filename: &'static str,
     details: Element,
     #[props(default = true)] show_actions: bool,
+    #[props(default)] share_message: Option<String>,
 ) -> Element {
     let download_png = png;
     let share_svg: Arc<str> = Arc::from(svg.as_str());
     let share_link: Arc<str> = Arc::from(link.as_str());
+    let share_msg = share_message;
 
     rsx! {
         div { class: "card bg-base-200 shadow-sm",
@@ -57,8 +59,15 @@ pub fn QrShareCard(
                             class: "btn btn-sm btn-ghost",
                             "aria-label": "Share QR link",
                             onclick: move |_| {
+                                let msg = share_msg.clone();
                                 let link = Arc::clone(&share_link);
-                                async move { share::share_text(&link).await; }
+                                async move {
+                                    if let Some(text) = msg {
+                                        share::share_with_title(&text, title).await;
+                                    } else {
+                                        share::share_text(&link).await;
+                                    }
+                                }
                             },
                             span { class: "icon-[heroicons--link]" }
                             "Link"

@@ -96,17 +96,35 @@ impl DhtContext {
     }
 
     /// Resolve child record key, load local data, sync to child DHT record.
+    ///
+    /// On schema validation failure (stale record with wrong owner), clears
+    /// the cached pointer so the next retry creates a fresh record.
     pub(crate) async fn sync_child<T: DhtSyncableChild>(&self) -> Result<()> {
         let child_key = dht_sync::resolve_child_key_for::<T>(
             self.key.clone(),
             &self.secret,
             &self.keypair,
         )
-        .await?;
-        T::load_local(self.key_bytes())
+        .await
+        .context("resolve_child_key_for failed")?;
+
+        let result = T::load_local(self.key_bytes())
             .await?
             .sync_to_dht(child_key, self.keypair.clone(), &self.secret)
-            .await
+            .await;
+
+        if let Err(ref e) = result
+            && format!("{e:?}").contains("schema validation")
+        {
+            dioxus::logger::tracing::warn!("Stale child record for {}, clearing pointer", std::any::type_name::<T>());
+            if let Some(user) = crate::USER.write().as_mut()
+                && let Some(ref mut ptrs) = user.sync_pointers
+            {
+                ptrs.remove_feature_record(T::FEATURE_ID);
+            }
+        }
+
+        result.context("sync_to_dht failed")
     }
 
     /// Sync chat messages to a conversation-specific DHT record.
