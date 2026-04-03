@@ -72,7 +72,8 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs) |
 | `veilid/table_store.rs` | Local key-value storage with compression + handle caching |
 | `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
-| `veilid/dict_sync.rs` | DHT dictionary synchronization (subkey 6) |
+| `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–6: meta + blob) |
+| `veilid/change_dispatcher.rs` | Coalescing dispatcher for DHT `ValueChange` events (dedup + concurrency limiting) |
 | `identity/record.rs` | Identity-specific layer with automerge; child record management |
 | `identity/watcher.rs` | DHT ValueChange watcher for identity record updates |
 | `identity/context.rs` | Identity sync context (`sync_subkey`, `sync_child`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
@@ -98,9 +99,13 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `compression/recompression.rs` | Migrate old-version compressed data |
 | `compression/samples.rs` | Sample collection for dictionary training |
 | `compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
+| `compression/training_queue.rs` | Training queue persistence + CRDT sync for cross-device dictionary learning |
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
+| `router/nav_item.rs` | `NavItemData` definition + static `NAV_ITEMS` array |
 | `helpers/session.rs` | Session epoch guard — stale async task cancellation |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
+| `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
+| `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
 
 # Project Structure
 
@@ -116,11 +121,12 @@ Key directories for coding context:
 | `src/identity/` | Identity domain: DHT identity record sync, CRDT models, identity watcher, identity sync context |
 | `src/sync/` | Sync pipeline: pending ops, drain loop, network-change orchestrator |
 | `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, `validation/`, plus standalone utils (chat helpers moved to `src/chat/`) |
-| `src/models/` | Data models: `user/`, `totp.rs`, `pending_operation.rs` (chat models merged into `src/chat/`, sync models into `src/identity/`) |
+| `src/models/` | Data models: `user/` (sub-structs: `UserIdentity`, `EncryptedKeypair`, `UserProfile`, `UserSecurity`, `UserRuntime`; `Packable` trait), `totp.rs`, `pending_operation.rs` (chat models merged into `src/chat/`, sync models into `src/identity/`) |
 | `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression |
 | `src/veilid/` | Veilid DHT layer: API lifecycle (`core/`), DHT store, table store, sync manager, dict sync |
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
 | `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing |
+| `src/bin/` | Sample generator binary (`sample_generator.rs`) for dictionary training data |
 
 # Rust Coding Standards
 
@@ -169,7 +175,7 @@ When dead code is discovered during code review:
 
 ## Non-Fatal Error Handling
 
-For secondary operations that should not fail the primary flow, use explicit logging instead of silent `let _ =`:
+For secondary operations that should not fail the primary flow, try to see if we can bubble up the error first. Otherwise, use explicit logging instead of silent `let _ =`:
 
 ```rust
 if let Err(e) = result {
@@ -316,15 +322,15 @@ rsx! {
 * Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
 * Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
 * Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
-* **Direct Peer Signaling**: Ephemeral signals (typing, read receipts, "new data" nudges) use Veilid `app_message` via private routes for ~50ms delivery. DHT writes remain the durable fallback for offline peers. Route blobs are published to identity record subkey 5 on attach/reconnect and cached locally with 5-minute TTL.
+* **Direct Peer Signaling**: Ephemeral signals (typing, read receipts, "new data" nudges) use Veilid `app_message` via private routes for ~50ms delivery. DHT writes remain the durable fallback for offline peers. Route blobs are published to identity record subkey 8 on attach/reconnect and cached locally with 5-minute TTL.
 * **Privacy routing**: All DHT operations use Veilid safety routes (`with_default_safety()`) for anonymized read/write. DHT storage nodes cannot identify the requesting node.
 * **Watch strategy (O(1) per conversation)**: Each conversation is a single SMPL record — one watch covers all subkeys (manifest, roster, key ring, and all member feeds). `PeerSignal::NewData{conv_key, member_subkey}` via `app_message` provides targeted single-subkey pulls for instant delivery.
 * **Watch renewal**: DHT watches auto-renew when `ValueChange.count == 0` (watch expired). Subkey filtering avoids unnecessary DHT reads — only changed subkeys are fetched.
-* **Roster diff on manifest change**: When a roster `ValueChange` fires, old and new rosters are diffed — only newly added member subkeys are read from DHT (not all members).
+* **Roster change handling**: When a roster `ValueChange` fires, the updated manifest and roster are loaded from DHT and saved locally.
 * **Ephemeral vs durable separation**: Typing indicators are `app_message`-only (no DHT persistence). Read receipts persist via DHT for cross-device sync. `ConversationMetaSnapshot` tracks `typing_at` + `typers_count` for group-safe typing (one peer's `StopTyping` won't cancel another's indicator), `read_up_to`/`read_at` for read receipts, and `last_feed_update` to trigger UI refreshes when new messages are merged.
-* **Conversation architecture (SMPL)**: Single `DHTSchema::smpl(4, members)` record per conversation — 4 owner subkeys (0 manifest, 1 roster, 2 key ring, 3 reserved) + 2 subkeys per member (feed meta, head page). 1:1 is a 2-member group — no special case. Messages live in participant-owned subkeys within the SMPL record. Clients merge all active feeds locally by timestamp.
+* **Conversation architecture (SMPL)**: Single `DHTSchema::smpl(3, members)` record per conversation — 3 owner subkeys (0 manifest, 1 roster, 2 key ring) + 2 subkeys per member (feed meta, head page). 1:1 is a 2-member group — no special case. Messages live in participant-owned subkeys within the SMPL record. Clients merge all active feeds locally by timestamp.
 * **Conversation key model (group-first AEAD)**: Owner generates a random `SharedSecret` per conversation. The key is wrapped (AEAD-encrypted) per-member using DH key exchange and stored as a `ConversationKeyRing` in owner subkey 2 (plain-compressed, no AEAD — the wrapping IS the encryption). Each member unwraps via `dh(my_secret, owner_public)`. All conversation subkeys (manifest, roster, feeds, head pages) are encrypted with this single conversation key, enabling any member to decrypt any subkey.
-* **Conversation key cache**: Unwrapped conversation keys are cached in `oo_chat_conv_keys` TableDB. Recovery path: if cache is empty, the key ring is loaded from local storage and re-unwrapped.
+* **Conversation key cache**: Unwrapped conversation keys are cached in the unified `oo_conversations` TableDB (inside `LocalConversation.conv_key_bytes`). Recovery path: if cache is empty, the key ring is loaded from local storage and re-unwrapped.
 * **Conversation records**: Created with `DHTSchema::smpl` (multi-writer). The owner's identity keypair owns the record; each member is added as a SMPL member with their own 2-subkey range for writing feed meta and head page data.
 * **Chat OpTypes**: `ConvFeedSync` (write head page + feed meta to member's subkeys in SMPL record), `ConvManifestSync` (write manifest owner subkey), `ConvRosterSync` (write roster owner subkey), `ConvKeyRingSync` (write key ring owner subkey). All dispatched via `IdentityContext` + `chat::record` functions.
 * Error handling: bubble with `?`; use `.context()` only to convert `Option` → `Result`.
@@ -339,6 +345,8 @@ For architectural details beyond this summary, see `docs/`:
 * **[docs/peer-signaling.md](docs/peer-signaling.md)** — PeerSignal wire format, private route lifecycle, group-aware delivery
 * **[docs/concurrency.md](docs/concurrency.md)** — Session epoch guard, store locks, spawn patterns, GlobalSignal safety
 * **[docs/compression.md](docs/compression.md)** — Versioned zstd, dictionary training pipeline, cross-device dictionary sync
+
+See also: [README.md](README.md) for quick start, features, global signals, and project structure tree.
 
 # Async Task Conventions
 
@@ -360,7 +368,7 @@ Two primary spawn patterns, designed for simplicity and safety:
 
 ### Global Signals (require Dioxus runtime)
 
-See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `NETWORK_STATUS`, `SYNC_STATUS`, `CONVERSATION_META`, `WATCHED_CONVERSATIONS`.
+See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `NETWORK_STATUS`, `CONVERSATION_META`.
 
 # Logging
 
@@ -372,6 +380,13 @@ Use Dioxus's built-in logger via `dioxus::logger::tracing::{info, warn, error, d
 
 When cloning is appropriate: sending across async boundaries (`spawn`), releasing `GlobalSignal` read guards before `.await`, serialization, Veilid API (`RecordKey`, `KeyPair`).
 
+**Crate-specific patterns:**
+* **veilid-core**: Use sync `CryptoSystemGuard` (via `crypto!` macro or `crypto_system!`) for AEAD, hashing, key generation — takes `&[u8]` not owned `Bytes`. Only use async guard for operations that may block.
+* **bytes**: `Bytes::from(vec)` is zero-copy; `Bytes::copy_from_slice(&[u8])` copies. Prefer `Vec<u8>` → `.into()` when you already own the data.
+* **autosurgeon**: Only supports `String` for `Reconcile`/`Hydrate` — cannot use `Arc<str>` in CRDT models.
+* **zeroize**: Wrap password hashes in `Zeroizing<String>` for auto-zeroization on drop. Manual `.zeroize()` for `Vec<u8>` plaintext buffers.
+* **session_crypto**: Uses `HashMap<Arc<str>, SessionCrypto>` — lookups accept `&str` via `Borrow<str>` impl.
+
 # Migration Architecture
 
 All serialized data has a `[schema_version: u32 LE][payload]` header. To add a schema version: add field to `.capnp` schema (next available number, never reuse), bump `CURRENT_VERSION` in model, register migration in `helpers/migration.rs`. CRDT fields (automerge) are backward compatible for additions. See `src/models/user/mod.rs` for the canonical pattern.
@@ -381,11 +396,7 @@ All serialized data has a `[schema_version: u32 LE][payload]` header. To add a s
 This project uses nightly Rust (1.96.0+). Required features:
 
 ```rust
-#![feature(random)]           // std::random for randomness
 #![feature(try_blocks)]       // try { } blocks for error handling
-#![feature(let_chains)]       // if let ... && let ... chains
-#![feature(slice_as_chunks)]  // Zero-copy chunking
-#![feature(btree_extract_if)] // Efficient collection mutation
 ```
 
 # context-mode — MANDATORY routing rules

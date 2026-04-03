@@ -133,7 +133,7 @@ impl ConversationKeyRing {
 
 impl ConversationRoster {
     pub fn add_member(&mut self, entry: MemberEntry) {
-        if self.members.iter().any(|m| m.username == entry.username) {
+        if self.members.iter().any(|m| m.identity_key == entry.identity_key) {
             return;
         }
         self.last_updated = now_epoch_millis();

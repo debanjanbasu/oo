@@ -162,13 +162,13 @@ Subkey 4 acts as a dynamic registry enabling near-infinite growth beyond the 8 K
 
 ### Conversation Records (SMPL Architecture)
 
-Conversations use a single `DHTSchema::smpl(4, members)` record per conversation. 1:1 chats are 2-member groups with no special case. The owner gets 4 subkeys (o_cnt=4); each member gets 2 subkeys. Messages live in participant-owned subkeys within the SMPL record. Clients merge all active feeds locally by timestamp.
+Conversations use a single `DHTSchema::smpl(3, members)` record per conversation. 1:1 chats are 2-member groups with no special case. The owner gets 3 subkeys (o_cnt=3); each member gets 2 subkeys. Messages live in participant-owned subkeys within the SMPL record. Clients merge all active feeds locally by timestamp.
 
 | Subkey range | Writer | Contents |
 |--------------|--------|----------|
-| **0–3** (owner) | Creator's identity keypair | 0 = `ConversationManifest` (title, kind, owner_identity_key, created_at) · 1 = `ConversationRoster` (members list with role, status per member) · 2 = `ConversationKeyRing` (per-member DH-wrapped conversation key) · 3 = Reserved |
-| **4 + (i×2)** | Member _i_'s identity keypair | Feed meta (`ParticipantFeedMeta`: last_seq, last_message_at) |
-| **4 + (i×2) + 1** | Member _i_'s identity keypair | Head page (`MessagePage`: messages Vec, page_seq_start/end). Target ~24 KB. |
+| **0–2** (owner) | Creator's identity keypair | 0 = `ConversationManifest` (title, kind, owner_identity_key, created_at) · 1 = `ConversationRoster` (members list with role, status per member) · 2 = `ConversationKeyRing` (per-member DH-wrapped conversation key) |
+| **3 + (i×2)** | Member _i_'s identity keypair | Feed meta (`ParticipantFeedMeta`: last_seq, last_message_at) |
+| **3 + (i×2) + 1** | Member _i_'s identity keypair | Head page (`MessagePage`: messages Vec, page_seq_start/end). Target ~24 KB. |
 
 ---
 
@@ -217,7 +217,7 @@ Two compression domains, both at zstd level 22:
 | Structured | 0, 1, 2, 4, TOTP children, feed messages, manifests, rosters | All application data — profile, security, app state, pointers, chat |
 | Plain | 3 (keypair blob) | No trained dictionary, raw zstd |
 
-A single trained dictionary serves all structured data (subkey 6). Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkey 6, and versioned for cross-device compatibility. A background trainer (`dict_trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals. The recompression manager migrates data compressed with older dictionary versions.
+A single trained dictionary serves all structured data (subkey 6). Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkey 6, and versioned for cross-device compatibility. A background trainer (`trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals. The recompression manager migrates data compressed with older dictionary versions.
 
 ---
 
@@ -229,13 +229,10 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 |--------|------|---------|
 | `USER` | `Option<User>` | Current authenticated user |
 | `PENDING_USER` | `Option<User>` | User awaiting PIN verification |
-| `NAV_BAR_ITEMS` | `Vec<NavItem>` | Reorderable navigation dock items |
-| `LAST_ACTIVE_ROUTE` | `Option<Route>` | Route restoration across sessions |
-| `NETWORK_STATUS` | `VeilidStateAttachment` | Veilid attachment state |
+| `NAV_BAR_ITEMS` | `Vec<NavItemData>` | Reorderable navigation dock items |
+| `LAST_ACTIVE_ROUTE` | `String` | Route restoration across sessions |
+| `NETWORK_STATUS` | `NetworkStatus` | Veilid attachment state |
 | `CONVERSATION_META` | `HashMap<String, ConversationMetaSnapshot>` | DHT watcher + `app_message` updates: `(read_up_to, read_at, typing_at)` per conversation — `typing_at` is ephemeral (set via `app_message`, not persisted to DHT) |
-| `WATCHED_CONVERSATIONS` | `HashSet<String>` | Active manifest watch set |
-| `SYNC_STATUS` | `SyncStatus` | Pending sync count + processing flag |
-| `SHOW_ACTIVITY_MODAL` | `bool` | Activity overlay visibility |
 
 ---
 
@@ -270,6 +267,7 @@ src/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
 │   ├── nav_layout.rs          # Reorderable dock navigation
 │   ├── account_layout.rs      # Account settings layout
+│   ├── nav_item.rs              # NavItemData definition + static NAV_ITEMS array
 │   └── helpers.rs             # Route persistence
 ├── components/
 │   ├── auth/                  # Login/signup, device pairing, PIN gate
@@ -282,10 +280,16 @@ src/
 │   ├── platform/              # QR scanner, share, deep links (platform-specific)
 │   ├── sync/                  # Store traits (DhtSyncable), sync status, automerge
 │   ├── validation/            # Login/signup + post-register validation
+│   ├── async_utils.rs          # Cross-platform time + sleep helpers (WASM-safe)
+│   ├── capnp.rs               # Cap'n Proto pack/unpack helpers
+│   ├── hooks.rs               # Reusable Dioxus hooks (countdown timer)
+│   ├── migration.rs            # Versioned schema migration registry
+│   ├── network.rs             # Network status monitoring (NetworkStatus type)
 │   ├── session.rs             # Session epoch guard for stale async task cancellation
-│   └── store_lock.rs          # Per-key async mutex for serializing local record mutations
+│   ├── store_lock.rs          # Per-key async mutex for serializing local record mutations
+│   └── totp.rs                # TOTP generation/validation helpers
 ├── models/
-│   ├── user/                  # User model, auth, password, pairing, session crypto
+│   ├── user/                  # User model (sub-structs + Packable trait), auth, password, pairing, session crypto
 │   ├── totp.rs                # TOTP token model
 │   ├── app_state.rs           # Navigation state
 │   └── pending_operation.rs   # Sync queue operation model
@@ -300,9 +304,11 @@ src/
 │   ├── core/                  # API lifecycle, update callbacks
 │   │   ├── api.rs             # get_veilid_api, veilid_shutdown
 │   │   └── updates.rs         # Veilid update callback + attachment handler
+│   ├── config.rs              # Platform-specific Veilid data directory
+│   ├── startup.rs             # Pre-network initialization (compression + samples)
 │   ├── store.rs               # Generic DHT CRUD (compress + encrypt)
 │   ├── change_dispatcher.rs   # DHT ValueChange routing
-│   ├── dict_sync.rs           # Dictionary synchronization (subkey 6)
+│   ├── dict_sync.rs           # Dictionary synchronization (subkeys 5–6: meta + blob)
 │   ├── sync_manager.rs        # DHT record open/close lifecycle
 │   └── table_store.rs         # Local key-value storage with handle caching
 └── schemas/                   # Cap'n Proto schema files
@@ -312,6 +318,7 @@ src/
     ├── totp.capnp
     ├── pending_operation.capnp
     ├── app_state.capnp
+    ├── local_conversation.capnp
     └── learned_samples.capnp
 landing/                       # Astro static site → oo-app.pages.dev
 ├── src/pages/                 # /, /privacy/, /terms/ + client-side #c/ #p/ handlers

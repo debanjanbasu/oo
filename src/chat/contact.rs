@@ -73,7 +73,7 @@ pub struct ContactList {
 
 impl ContactList {
     pub fn add_contact(&mut self, contact: ChatContact) {
-        if self.contacts.iter().any(|c| c.username == contact.username) {
+        if self.contacts.iter().any(|c| c.id == contact.id) {
             return;
         }
         self.last_updated = now_epoch_millis();

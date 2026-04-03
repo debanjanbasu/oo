@@ -163,9 +163,9 @@ Dispatches by changed subkey within the single SMPL record:
 | Subkey | Handler | Action |
 |---|---|---|
 | 1 (roster) | `handle_roster_change()` | Load manifest+roster from DHT, save locally |
-| ≥3 (member subkeys) | `handle_member_feed_change()` | Message merge (deduped by member index) |
+| ≥3 (member subkeys) | Inline in `handle_conversation_change()` | Message merge (deduped by member index) |
 
-### Member Feed Change — `handle_member_feed_change()`
+### Member Feed Change (inline in `handle_conversation_change()`)
 
 ```
 1. Deduplicate by member index (derived from subkey)
@@ -247,7 +247,7 @@ The DHT watch system serves as the **durable fallback** — if the peer is offli
 | File | Responsibility |
 |---|---|
 | `chat/manager.rs` | Watch lifecycle: `watch_conversation`, `unwatch_conversation`, `renew_watch`, `reestablish_watches`, `cancel_all_watches`, `is_watched_conversation` |
-| `chat/watcher.rs` | Change handling: `handle_conversation_change`, `handle_roster_change`, `handle_member_feed_change` |
+| `chat/watcher.rs` | Change handling: `handle_conversation_change`, `handle_roster_change`, `merge_remote_page` |
 | `chat/signal.rs` | `PeerSignal` enum, `send_signal()`, `handle_app_message()` dispatch |
 | `veilid/core/updates.rs` | `VeilidUpdate` processing, renewal trigger, dispatcher handoff |
 | `veilid/change_dispatcher.rs` | Coalescing dispatcher with semaphore concurrency limit |
