@@ -12,8 +12,8 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
-- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), direct peer signaling (typing, read receipts, message nudges via Veilid `app_message`), and contact management via QR or manual exchange
-- **Device Pairing** — Scan a QR code + enter a 6-digit PIN to sync identity across devices
+- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), direct peer signaling (typing, read receipts, message nudges via Veilid `app_message`), and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) and **Share** sends a richer QR + multiline bundle
+- **Device Pairing** — Scan a QR code + enter a 6-digit PIN to sync identity across devices, with **Copy** set to deep-link-only (`oo://pair?data=...`) and **Share** sending QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
 - **AI** — Placeholder (coming soon)
 - **Calendar** — Placeholder (coming soon)
@@ -136,6 +136,11 @@ Password → Argon2 hash (+ pepper) → generate keypair → save locally
 Check credentials → decrypt keypair → biometric check (if enabled)
   → PIN gate (if biometric fails/unavailable) → hydrate user + sync
 ```
+
+### Pairing + Contact Input Normalization
+
+- Pairing intake accepts any of: deep link (`oo://pair?data=...`), landing redirect (`https://oo-app.pages.dev/#p/...`), or raw payload.
+- Add-contact intake accepts compact identity (`oo:username#dht_key`), landing redirect (`#c/{username}/{dht_key}`), encoded deep link (`oo://chat?data=...`), and raw `username|dht_key`.
 
 ---
 

@@ -320,6 +320,9 @@ rsx! {
 * **`enqueue_user_sync`**: Single entry point in `models/user/sync.rs` accepting `(username, dht_key, op_type, payload)`. All user-level ops route through it.
 * **`enqueue_with_target`**: For conversation-specific records, sets `target_key` on `PendingOperation` so the drain loop opens the correct DHT record.
 * Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
+* Pairing copy/share semantics: **Copy** uses deep-link only (`oo://pair?data=...`); **Share** sends a bundle (QR image + multiline details containing PIN, deep link, landing link, raw payload, and remaining time).
+* Add-contact copy/share semantics: **Copy** remains compact identity (`oo:username#dht_key`); **Share** sends a richer bundle (QR image + multiline details with identity + links/payload).
+* Normalization alignment: pairing input accepts deep link, landing `#p/`, or raw payload; add-contact input accepts compact identity, landing `#c/`, `oo://chat?data=...`, legacy chat query, or raw `username|dht_key`.
 * Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
 * Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
 * **Direct Peer Signaling**: Ephemeral signals (typing, read receipts, "new data" nudges) use Veilid `app_message` via private routes for ~50ms delivery. DHT writes remain the durable fallback for offline peers. Route blobs are published to identity record subkey 8 on attach/reconnect and cached locally with 5-minute TTL.

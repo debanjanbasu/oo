@@ -49,9 +49,12 @@ impl ShareBundle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareResult {
+    #[cfg(target_arch = "wasm32")]
     ImageAndText,
+    #[cfg(target_arch = "wasm32")]
     TextOnly,
     ClipboardFallback,
+    #[cfg(target_arch = "wasm32")]
     Failed,
 }
 
@@ -212,12 +215,6 @@ pub async fn share_with_title(text: &str, title: &str) -> bool {
         && JsFuture::from(navigator.share_with_data(&data))
             .await
             .is_ok()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::unused_async)]
-pub async fn share_with_title(_text: &str, _title: &str) -> bool {
-    false
 }
 
 #[cfg(target_arch = "wasm32")]

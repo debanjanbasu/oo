@@ -31,9 +31,18 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         };
         let payload = format!("{username}|{dht_key}");
         let link = contact_share_url(&username, &dht_key);
-        let msg = compact_identity(&username, &dht_key);
+        let compact = compact_identity(&username, &dht_key);
+        let share_text = share::ShareBundle {
+            title: Some("Add me on oo".to_string()),
+            username: Some(username.clone()),
+            compact_identity: Some(compact.clone()),
+            landing_url: Some(link.clone()),
+            raw_payload: Some(payload.clone()),
+            ..share::ShareBundle::default()
+        }
+        .to_multiline_text();
         let qr = ShareableQrData::generate(&payload, link).await.ok()?;
-        Some((qr, username, msg, payload))
+        Some((qr, username, compact, share_text))
     });
 
     rsx! {
@@ -53,29 +62,19 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                     }
 
                     // Share your QR
-                    if let Some(Some((qr, username, msg, payload))) = share_data.read().clone() {
+                    if let Some(Some((qr, username, copy_text, share_text))) = share_data.read().clone() {
                         div { class: "mb-6",
                             QrShareCard {
                                 title: "Your Contact QR",
                                 description: "Share this QR code or link so others can add you as a contact.",
                                 svg: qr.svg,
                                 png: qr.png,
-                                link: qr.link.clone(),
+                                link: qr.link,
                                 image_filename: "oo-contact.svg",
                                 download_filename: "oo-contact.png",
                                 share_message: None,
-                                copy_text: Some(msg.clone()),
-                                share_text: Some({
-                                    let share_bundle = share::ShareBundle {
-                                        title: Some("Add me on oo".to_string()),
-                                        username: Some(username.clone()),
-                                        compact_identity: Some(msg.clone()),
-                                        landing_url: Some(qr.link.clone()),
-                                        raw_payload: Some(payload.clone()),
-                                        ..share::ShareBundle::default()
-                                    };
-                                    share_bundle.to_multiline_text()
-                                }),
+                                copy_text: Some(copy_text),
+                                share_text: Some(share_text),
                                 share_title: Some("Your Contact QR".to_string()),
                                 details: rsx! {
                                     p { class: "text-center font-bold mt-2", "@{username}" }
