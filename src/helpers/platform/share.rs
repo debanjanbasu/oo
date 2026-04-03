@@ -97,8 +97,9 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
         let _ = Reflect::set(&data, &"files".into(), &files);
         if navigator.can_share_with_data(&data) {
             let promise = navigator.share_with_data(&data);
-            let _ = JsFuture::from(promise).await;
-            return true;
+            if JsFuture::from(promise).await.is_ok() {
+                return true;
+            }
         }
     }
 
