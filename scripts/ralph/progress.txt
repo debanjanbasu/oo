@@ -81,6 +81,21 @@ Task ID: 14
 - **Learnings:** When a struct is consumed by a function, extract scalar fields first and move the struct. Reconstructing a small struct inline is cheaper than cloning a Vec.
 ---
 
+## 2026-04-03 - Bug: Fix subkey 5 conflict between SUBKEY_ROUTE and SUBKEY_DICT_META
+Thread: https://ampcode.com/threads/T-019d5347-29f0-76cc-88ec-5ba8056f71d8
+Task ID: 6
+- `SUBKEY_ROUTE` (signal.rs) and `SUBKEY_DICT_META` (dict_sync.rs) both used subkey 5, causing route blob and dictionary metadata to overwrite each other
+- Moved `SUBKEY_ROUTE` from 5 → 8 (next available reserved subkey)
+- Updated all doc comments in signal.rs to reference subkey 8
+- Updated identity/record.rs header comment to document subkeys 5–8 individually
+- Updated README.md DHT Record Structure table: subkey 5 now dict-meta only, subkey 8 = route blob
+- Updated AGENTS.md: "Subkey 8 carries the active route blob"
+- Updated docs/dht-architecture.md: split subkey 5 row, added subkey 8 row, updated Special Subkeys section
+- Updated docs/peer-signaling.md: subkey reference 5 → 8
+- Files changed: `src/chat/signal.rs`, `src/identity/record.rs`, `README.md`, `AGENTS.md`, `docs/dht-architecture.md`, `docs/peer-signaling.md`
+- **Learnings:** When two subsystems share a subkey without coordination, data corruption is silent — always check the subkey map before claiming a slot. Document every subkey assignment in all four places (record.rs header, README, AGENTS, dht-architecture.md).
+---
+
 ## 2026-04-03 - Simplify: Eliminate double signal read in ChatList contact iteration
 Thread: https://ampcode.com/threads/T-019d5336-718c-772a-bf93-69ea6da3281d
 Task ID: 11

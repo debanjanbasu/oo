@@ -12,13 +12,13 @@ All DHT operations go through a cached `RoutingContext` with `with_default_safet
 
 | File | Purpose |
 |------|---------|
-| `veilid/dht_store.rs` | Generic DHT CRUD — compress, encrypt, read, write |
-| `veilid/dht_sync/identity.rs` | Identity record creation, child record resolution, re-encryption |
-| `veilid/dht_sync/chat_records.rs` | Conversation manifest, roster, and feed record CRUD |
+| `veilid/store.rs` | Generic DHT CRUD — compress, encrypt, read, write |
+| `identity/record.rs` | Identity record creation, child record resolution, re-encryption |
+| `chat/record.rs` | SMPL conversation record CRUD + conv sync functions |
 | `veilid/sync_manager.rs` | Record open/close lifecycle with guaranteed cleanup |
-| `models/sync.rs` | CRDT types (`SyncProfile`, `SyncPointers`, `FeatureId`, etc.) |
-| `helpers/sync/store_trait.rs` | `DhtSubkey` and `DhtSyncableChild` traits |
-| `queue/context.rs` | `DhtContext` — bundles key + keypair + secret for drain loop dispatch |
+| `identity/models.rs` | CRDT types (`SyncProfile`, `SyncPointers`, `FeatureId`, etc.) |
+| `helpers/sync/store_trait.rs` | `DhtSyncable` and `DhtSyncableChild` traits |
+| `identity/context.rs` | `IdentityContext` — bundles key + keypair + secret for identity sync |
 
 ---
 
@@ -35,12 +35,13 @@ Each user has exactly one identity record with 16 subkeys. The record is created
 | 2 | App State | AEAD | zstd + Structured dict | Automerge | `SyncAppState`: nav bar order |
 | 3 | Keypair Blob | None (already password-encrypted) | zstd + Plain dict | None | `nonce_len_LE ‖ nonce ‖ encrypted_keypair` |
 | 4 | Registry / Pointers | AEAD | zstd + Structured dict | Automerge | `SyncPointers`: feature_id → child record map + dict_version |
-| 5 | Route Blob | None | None | None | `timestamp_LE ‖ route_blob` for direct peer signaling |
-| 6 | Dict Blob (Chat) | AEAD | zstd + Plain dict (no domain dict) | None | Trained zstd dictionary for Chat domain |
-| 7 | Dict Blob (Structured) | AEAD | zstd + Plain dict (no domain dict) | None | Trained zstd dictionary for Structured domain |
-| 8–15 | Reserved | — | — | — | Future use |
+| 5 | Dict Meta | AEAD | zstd + Structured dict | Automerge | Dictionary version metadata (`SyncPointers.dict_version`) |
+| 6 | Dict Blob (Structured) | AEAD | zstd + Plain dict (no domain dict) | None | Trained zstd dictionary for Structured domain |
+| 7 | Dict Blob (Plain) | AEAD | zstd + Plain dict (no domain dict) | None | Trained zstd dictionary for Plain domain |
+| 8 | Route Blob | Unencrypted | None | None | Active route blob for `app_message` delivery: `[timestamp_ms: 8B LE][route_blob]` |
+| 9–15 | Reserved | — | — | — | Future use |
 
-**Subkey constants** are defined in `veilid/dht_sync/identity.rs`:
+**Subkey constants** are defined in `identity/record.rs`:
 
 ```rust
 const SUBKEY_PROFILE:   u32 = 0;
@@ -53,7 +54,8 @@ const SUBKEY_POINTERS:  u32 = 4;
 ### Special Subkeys
 
 - **Subkey 3 (Keypair Blob)**: The keypair is already encrypted with the user's password before storage. It goes through `store_unencrypted()` which applies only Plain-domain zstd compression — no AEAD layer, since the blob is pre-encrypted.
-- **Subkey 5 (Route Blob)**: Stored without encryption or compression. Contains the Veilid private route blob for `app_message` delivery, prefixed with a timestamp.
+- **Subkey 5 (Dict Meta)**: Dictionary version metadata (`SyncPointers.dict_version`). AEAD-encrypted with Structured dict compression.
+- **Subkey 8 (Route Blob)**: Active private route blob for direct `app_message` delivery. Stored without encryption or compression via `store_unencrypted` with `[timestamp_ms LE][route_blob]`.
 - **Subkeys 6–7 (Dictionary Blobs)**: Use `store_encrypted_no_dict()` / `load_opt_no_dict()` — AEAD-encrypted but compressed with `CompressionDomain::Plain` only. This avoids circular dependency (can't use a trained dictionary to compress the dictionary itself).
 
 ---
@@ -85,7 +87,6 @@ pub enum FeatureId {
     Totp,
     Contacts,
     Conversations,
-    Feeds,
 }
 ```
 
@@ -119,51 +120,33 @@ Default implementations delegate to `SyncPointers::pointer_for(Self::FEATURE_ID)
 
 | Feature | `FeatureId` | Schema | Contents |
 |---------|-------------|--------|----------|
-| TOTP | `Totp` | `DFLT(2)` | TOTP token list |
-| Contacts | `Contacts` | `DFLT(2)` | Contact list |
-| Conversations | `Conversations` | `DFLT(2)` | Conversation index |
+| TOTP | `Totp` | `DFLT(1)` | TOTP token list |
+| Contacts | `Contacts` | `DFLT(1)` | Contact list |
+| Conversations | `Conversations` | `DFLT(1)` | Conversation index |
 
 ---
 
-## 3-Layer Conversation Architecture
+## Conversation Records — SMPL Architecture
 
-Conversations use three independent DHT record types, each owned by a specific participant.
+Conversations use a single `DHTSchema::smpl(3, members)` record per conversation. 1:1 chats are 2-member groups — no special case. The owner gets 3 subkeys (o_cnt=3); each member gets 2 subkeys.
 
-### Layer 1: Manifest Record — `DFLT(4)`
+### Subkey Layout
 
-Created and owned by the conversation initiator.
-
-| Subkey | Type | Contents |
-|--------|------|----------|
-| 0 | `ConversationManifest` | title, `owner_identity_key`, `created_at`, `conv_type` |
-| 1 | `ConversationRoster` | members array (username, identity_key, feed_key, role, status, joined_at, accepted_seq_end) |
-| 2–3 | Reserved | — |
-
-Roles: `Owner`, `Member`. Statuses: `Active`, others TBD. The roster is the single source of truth for who participates and where their feed lives.
-
-### Layer 2: Participant Feed Record — `DFLT(2)`
-
-Each member creates their own feed record using their identity keypair.
-
-| Subkey | Type | Contents |
-|--------|------|----------|
-| 0 | `ParticipantFeedMeta` | `last_seq`, `last_message_at`, `head_page_key` |
-| 1 | Reserved | — |
-
-### Layer 3: Message Page Records — `DFLT(1)`
-
-Each page holds a batch of messages (~24 KB per page). Created by the feed owner.
-
-| Subkey | Type | Contents |
-|--------|------|----------|
-| 0 | `MessagePage` | messages array, `page_seq_start`, `page_seq_end` |
+| Subkey | Writer | Contents |
+|--------|--------|----------|
+| 0 | Owner | `ConversationManifest` (title, kind, owner_identity_key, created_at) |
+| 1 | Owner | `ConversationRoster` (members list with role, status per member) |
+| 2 | Owner | `ConversationKeyRing` (per-member DH-wrapped conversation key) |
+| 3 + i×2 | Member _i_ | `ParticipantFeedMeta` (last_seq, last_message_at) |
+| 3 + i×2 + 1 | Member _i_ | `MessagePage` (messages Vec, page_seq_start/end) |
 
 ### Design Principles
 
 - **1:1 is a 2-member group** — no special case. Every conversation has a manifest with a roster.
-- **Messages live only in participant-owned feeds** — never in shared records. This guarantees write authorization.
-- **Clients merge all feeds locally by timestamp** — each client pulls all active member feeds and sorts.
-- **Message ID** = `feed_key:seq` — globally unique within a conversation.
+- **Messages live only in participant-owned subkeys** — write authorization is enforced by Veilid's SMPL schema.
+- **Clients merge all active feeds locally by timestamp** — each client pulls all member subkeys and sorts.
+- **One watch per conversation** — SMPL puts everything in one record, so a single `watch_dht_values` covers all changes.
+- **Conversation key model** — owner generates a random `SharedSecret`, wraps it per-member via DH key exchange, and stores the `ConversationKeyRing` in subkey 2. All subkeys are encrypted with this shared key.
 
 ---
 
@@ -223,7 +206,6 @@ Trained zstd dictionaries are domain-specific to maximize compression ratio:
 | Domain | Used For |
 |--------|----------|
 | `Structured` | Profile, security, app state, pointers — JSON-like data |
-| `Chat` | Conversation manifests, rosters, feed metadata, messages |
 | `Plain` | Keypair blobs, dictionary blobs, generic data |
 
 ---
@@ -258,13 +240,13 @@ Veilid requires explicit `close_dht_record` calls. Leaked open records consume l
 All mutations flow through the unified sync pipeline:
 
 ```
-save locally → enqueue PendingOperation → background drain loop → DhtContext dispatch → DHT write
+save locally → enqueue PendingOperation → background drain loop → IdentityContext dispatch → DHT write
 ```
 
-The drain loop in `sync_queue.rs` constructs a `DhtContext` once per operation, which bundles:
+The drain loop in `sync/queue.rs` constructs an `IdentityContext` once per operation, which bundles:
 
 ```rust
-pub struct DhtContext {
+pub struct IdentityContext {
     pub user: User,
     pub key: RecordKey,
     pub keypair: KeyPair,
@@ -272,18 +254,17 @@ pub struct DhtContext {
 }
 ```
 
-Dispatch methods on `DhtContext`:
+Dispatch methods on `IdentityContext`:
 
 | Method | OpType | What It Does |
 |--------|--------|-------------|
 | `sync_subkey::<T>()` | Subkey ops | Loads local `T`, reconciles with DHT, writes back |
 | `sync_child::<T>()` | Child ops | Resolves child key, loads local `T`, syncs to child record |
-| `sync_feed_messages()` | `FeedMessages` | Writes head page + feed meta to participant feed |
-| `sync_manifest()` | `ManifestSync` | Writes manifest subkey to manifest record |
-| `sync_roster()` | `RosterSync` | Writes roster subkey to manifest record |
-| `sync_pointers()` | `PointersSync` | Reconciles `SyncPointers` to subkey 4 |
-| `write_keypair()` | `KeypairWrite` | Writes keypair blob via `store_unencrypted` |
+| `sync_pointers()` | `Pointers` | Reconciles `SyncPointers` to subkey 4 |
+| `write_keypair()` | `Keypair` | Writes keypair blob via `store_unencrypted` |
 | `publish_dicts()` | `DictPublish` | Writes dictionary blobs via `store_encrypted_no_dict` |
+
+Conversation sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`) are standalone functions in `chat/record.rs` that take `(&PendingOperation, &IdentityContext)`.
 
 ---
 
@@ -303,14 +284,13 @@ pub struct MyFeatureData {
 
 ### Step 2: Claim a FeatureId
 
-Add a variant to `FeatureId` in `src/models/sync.rs`:
+Add a variant to `FeatureId` in `src/identity/models.rs`:
 
 ```rust
 pub enum FeatureId {
     Totp,
     Contacts,
     Conversations,
-    Feeds,
     MyFeature,  // ← new
 }
 ```
@@ -337,7 +317,7 @@ impl DhtSyncableChild for MyFeatureData {
 
 ### Step 4: Register the OpType
 
-Add a variant to `OpType` in `models/pending_operation.rs` and handle it in the drain loop dispatch in `queue/context.rs`.
+Add a variant to `OpType` in `models/pending_operation.rs` and handle it in the drain loop dispatch in `sync/queue.rs`.
 
 ### Step 5: Wire Up Sync
 
@@ -347,7 +327,7 @@ Use `enqueue_user_sync` from `models/user/sync.rs` to queue mutations:
 enqueue_user_sync(&username, &dht_key, OpType::MyFeatureSync, &payload).await?;
 ```
 
-The drain loop will call `DhtContext::sync_child::<MyFeatureData>()` which handles:
+The drain loop will call `IdentityContext::sync_child::<MyFeatureData>()` which handles:
 1. Resolving the child record key via the registry
 2. Loading local data from TableDB
 3. CRDT-reconciling with existing DHT data

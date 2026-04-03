@@ -7,7 +7,11 @@
 //! 2 – App state (nav order)
 //! 3 – Encrypted keypair blob (already password-encrypted, stored raw)
 //! 4 – Pointers to child DHT records (TOTP, future features)
-//! 5–15 – Reserved for future inline data
+//! 5 – Dictionary metadata (`dict_version`, Automerge CRDT)
+//! 6 – Trained dictionary blob (encrypt-only, no dict-compression)
+//! 7 – Reserved (formerly structured dictionary)
+//! 8 – Active route blob for direct peer signaling (unencrypted)
+//! 9–15 – Reserved for future inline data
 
 use std::{collections::HashMap, str::FromStr};
 

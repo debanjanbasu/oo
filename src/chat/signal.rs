@@ -237,7 +237,7 @@ pub async fn clear_route_cache() {
     }
 }
 
-/// Resolve a peer's route from DHT identity record subkey 5, with caching.
+/// Resolve a peer's route from DHT identity record subkey 8, with caching.
 /// Returns `None` if the peer has no published route.
 async fn resolve_peer_route(identity_key: &str) -> Option<RouteId> {
     let now = crate::helpers::async_utils::now_epoch_millis();
@@ -275,10 +275,10 @@ async fn resolve_peer_route(identity_key: &str) -> Option<RouteId> {
     Some(route_id)
 }
 
-// ── DHT route storage (identity record subkey 5) ────────────────────
+// ── DHT route storage (identity record subkey 8) ────────────────────
 
 /// Subkey index for the route blob in the identity DHT record.
-pub const SUBKEY_ROUTE: u32 = 5;
+pub const SUBKEY_ROUTE: u32 = 8;
 
 /// Writes the local route blob to the user's identity DHT record.
 /// Called on attach/reconnect after creating a new private route.
@@ -300,7 +300,7 @@ pub async fn publish_route_to_dht(
     .await
 }
 
-/// Loads a peer's route blob from their identity DHT record subkey 5.
+/// Loads a peer's route blob from their identity DHT record subkey 8.
 ///
 /// Uses `sync_manager::with_record` to guarantee the record is closed even
 /// if the read fails or the task is cancelled.

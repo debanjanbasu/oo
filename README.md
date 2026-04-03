@@ -12,7 +12,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
-- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) with 3-layer DHT architecture (manifest → participant feed → message pages), direct peer signaling (typing, read receipts, message nudges via Veilid `app_message`), and contact management via QR or manual exchange
+- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), direct peer signaling (typing, read receipts, message nudges via Veilid `app_message`), and contact management via QR or manual exchange
 - **Device Pairing** — Scan a QR code + enter a 6-digit PIN to sync identity across devices
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
 - **AI** — Placeholder (coming soon)
@@ -82,7 +82,7 @@ npx @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css
 | Serialization | recapn (Cap'n Proto) | Binary encoding for TableDB and DHT |
 | Conflict resolution | automerge + autosurgeon | CRDT-based cross-device sync |
 | Encryption | Veilid crypto (AEAD + Argon2) | End-to-end encrypted storage |
-| Compression | zstd (level 22) | Trained dictionaries across 3 domains |
+| Compression | zstd (level 22) | Single trained dictionary (Structured + Plain) |
 
 ### Data Pipeline
 
@@ -100,7 +100,7 @@ Every mutation follows one path:
                                                               └─────────────────────┘
 ```
 
-The drain loop in `sync_queue.rs` builds a single `DhtContext` per operation (user + key + keypair + secret) and dispatches through its methods: `sync_subkey`, `sync_child`, `sync_feed_messages`, `sync_manifest`, `sync_roster`, `sync_pointers`, `write_keypair`, `publish_dicts`.
+The drain loop in `sync/queue.rs` builds a single `DhtContext` per operation (user + key + keypair + secret) and dispatches through its methods: `sync_subkey`, `sync_child`, `sync_feed_messages`, `sync_manifest`, `sync_roster`, `sync_pointers`, `write_keypair`, `publish_dicts`.
 
 ---
 
@@ -152,22 +152,23 @@ Each user identity is stored as a single DFLT(16) DHT record with independently 
 | 2 | App state (navigation order) | Automerge CRDT |
 | 3 | Encrypted keypair blob | Password-encrypted, zstd compressed |
 | 4 | Feature Registry (`feature_id → child record key`) | Automerge CRDT map |
-| 5 | Active route blob (current device's private route for `app_message` delivery) + Dictionary metadata (`dict_version`) | Automerge CRDT |
-| 6 | Chat dictionary blob | Encrypt-only (no dict-compression) |
-| 7 | Structured dictionary blob | Encrypt-only (no dict-compression) |
-| 8–15 | Reserved | — |
+| 5 | Dictionary metadata (`dict_version`) | Automerge CRDT |
+| 6 | Trained dictionary blob | Encrypt-only (no dict-compression) |
+| 7 | Reserved (formerly structured dictionary) | — |
+| 8 | Active route blob (current device's private route for `app_message` delivery) | Unencrypted, timestamped |
+| 9–15 | Reserved | — |
 
-Subkey 4 acts as a dynamic registry enabling near-infinite growth beyond the 8 KB record limit. Features resolve child record keys via `dht_sync::resolve_child_key_for::<T>()`.
+Subkey 4 acts as a dynamic registry enabling near-infinite growth beyond the 8 KB record limit. Features resolve child record keys via `identity::record::resolve_child_key_for::<T>()`.
 
-### Conversation Records (3-Layer Architecture)
+### Conversation Records (SMPL Architecture)
 
-Conversations use a group-capable 3-layer DHT model. 1:1 chats are 2-member groups with no special case. Messages live only in participant-owned feeds, never in shared records. Clients merge all active feeds locally by timestamp. Message ID = `feed_key:seq`.
+Conversations use a single `DHTSchema::smpl(4, members)` record per conversation. 1:1 chats are 2-member groups with no special case. The owner gets 4 subkeys (o_cnt=4); each member gets 2 subkeys. Messages live in participant-owned subkeys within the SMPL record. Clients merge all active feeds locally by timestamp.
 
-| Record | Schema | Owner | Subkeys |
-|--------|--------|-------|---------|
-| **Conversation Manifest** | DFLT(4) | Creator's identity keypair | 0 = `ConversationManifest` (title, kind, owner_identity_key, created_at) · 1 = `ConversationRoster` (members list with feed_key, role, status per member) |
-| **Participant Feed** | DFLT(2) | Member's identity keypair | 0 = `ParticipantFeedMeta` (last_seq, head_page_key, last_message_at) |
-| **Message Page** | DFLT(1) | Member's identity keypair | 0 = `MessagePage` (messages Vec, prev_page_key backward link, page_seq_start/end). Target ~24 KB/page. |
+| Subkey range | Writer | Contents |
+|--------------|--------|----------|
+| **0–3** (owner) | Creator's identity keypair | 0 = `ConversationManifest` (title, kind, owner_identity_key, created_at) · 1 = `ConversationRoster` (members list with role, status per member) · 2 = `ConversationKeyRing` (per-member DH-wrapped conversation key) · 3 = Reserved |
+| **4 + (i×2)** | Member _i_'s identity keypair | Feed meta (`ParticipantFeedMeta`: last_seq, last_message_at) |
+| **4 + (i×2) + 1** | Member _i_'s identity keypair | Head page (`MessagePage`: messages Vec, page_seq_start/end). Target ~24 KB. |
 
 ---
 
@@ -176,7 +177,7 @@ Conversations use a group-capable 3-layer DHT model. 1:1 chats are 2-member grou
 | Mechanism | Detail |
 |-----------|--------|
 | Password hashing | Argon2 with app-level pepper (`OO_APP_PEPPER`, compiled via `option_env!`) |
-| Storage encryption | AEAD encryption on every DHT subkey with password-derived `SharedSecret` |
+| Storage encryption | AEAD encryption on every DHT subkey — identity records use password-derived `SharedSecret`; conversation records use a per-conversation symmetric key distributed via DH-wrapped key ring |
 | Keypair storage | Separately encrypted blob on subkey 3 |
 | Password change | Re-encrypts all AEAD subkeys (0, 1, 2, 4) with new secret |
 | PIN | Argon2 hash stored locally and synced to DHT security subkey |
@@ -193,7 +194,7 @@ All data at rest and in transit is encrypted. The pepper is injected at build ti
 ```
 Local mutation
   → serialize (Cap'n Proto packed)
-  → compress (zstd level 22, domain-specific dictionary)
+  → compress (zstd level 22, trained dictionary)
   → encrypt (AEAD with SharedSecret)
   → store locally (Veilid TableDB)
   → enqueue PendingOperation (persisted, dedup-on-enqueue via BTreeSet indexes)
@@ -203,21 +204,20 @@ Local mutation
   → failure after 5 retries: move to Dead Letter Queue (persisted, retryable from UI)
 ```
 
-Remote updates arrive via `dht_watcher.rs` DHT ValueChange watches and are merged using Automerge CRDTs (models derive `Reconcile` + `Hydrate` via autosurgeon).
+Remote updates arrive via DHT ValueChange watches (`identity/watcher.rs`, `chat/watcher.rs`) and are merged using Automerge CRDTs (models derive `Reconcile` + `Hydrate` via autosurgeon).
 
 ---
 
 ## Compression
 
-Three trained dictionary domains, all at zstd level 22:
+Two compression domains, both at zstd level 22:
 
 | Domain | Subkeys | Content |
 |--------|---------|---------|
-| Structured | 0, 1, 2, 4, TOTP children | Profile, security, app state, pointers — JSON-like patterns |
-| Chat | Feed messages, manifests, rosters | Chat text patterns |
+| Structured | 0, 1, 2, 4, TOTP children, feed messages, manifests, rosters | All application data — profile, security, app state, pointers, chat |
 | Plain | 3 (keypair blob) | No trained dictionary, raw zstd |
 
-Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkeys 5–7, and versioned for cross-device compatibility. A background trainer (`dict_trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals. The recompression manager migrates data compressed with older dictionary versions.
+A single trained dictionary serves all structured data (subkey 6). Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkey 6, and versioned for cross-device compatibility. A background trainer (`dict_trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals. The recompression manager migrates data compressed with older dictionary versions.
 
 ---
 
@@ -234,7 +234,6 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 | `NETWORK_STATUS` | `VeilidStateAttachment` | Veilid attachment state |
 | `CONVERSATION_META` | `HashMap<String, ConversationMetaSnapshot>` | DHT watcher + `app_message` updates: `(read_up_to, read_at, typing_at)` per conversation — `typing_at` is ephemeral (set via `app_message`, not persisted to DHT) |
 | `WATCHED_CONVERSATIONS` | `HashSet<String>` | Active manifest watch set |
-| `ACTIVE_FEED_WATCHES` | `HashMap<String, String>` | Feed watches for the active conversation (`feed_key` → `manifest_key`), populated on mount, drained on unmount |
 | `SYNC_STATUS` | `SyncStatus` | Pending sync count + processing flag |
 | `SHOW_ACTIVITY_MODAL` | `bool` | Activity overlay visibility |
 
@@ -245,6 +244,28 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 ```
 src/
 ├── main.rs                    # App entry, global signals, router selection
+├── chat/                      # ALL conversation logic (models, records, watchers, hooks, signals)
+│   ├── chat_helpers.rs        # Contact input parsing, add-contact flow
+│   ├── contact.rs             # Contact model
+│   ├── conversation.rs        # Conversation model + ConversationIndex mutation helper
+│   ├── feed.rs                # Participant feed + message page models
+│   ├── hooks.rs               # use_chat_store hook: messages, typing, send/watch
+│   ├── invite.rs              # Conversation invite/join handlers
+│   ├── local_store.rs         # Chat local storage helpers
+│   ├── manager.rs             # Conversation manager + DHT watch lifecycle
+│   ├── manifest.rs            # Manifest, roster, key ring models
+│   ├── record.rs              # SMPL conversation record CRUD + conv sync functions
+│   ├── signal.rs              # Direct peer signaling, route management, app_message dispatch
+│   └── watcher.rs             # DHT ValueChange watcher for conversation records
+├── identity/                  # Identity record sync (context, CRUD, watcher, CRDT models)
+│   ├── context.rs             # Identity sync context (profile, security, children, pointers)
+│   ├── models.rs              # CRDT types (SyncProfile, SyncSecurity, SyncPointers)
+│   ├── record.rs              # Identity record CRUD, child record management
+│   └── watcher.rs             # DHT ValueChange watcher for identity records
+├── sync/                      # Shared sync infrastructure
+│   ├── orchestrator.rs        # Network-change Notify for background tasks
+│   ├── pending_ops.rs         # Queue persistence with dedup indexes + DLQ
+│   └── queue.rs               # Background drain loop with retry
 ├── router/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
 │   ├── nav_layout.rs          # Reorderable dock navigation
@@ -262,14 +283,10 @@ src/
 │   ├── sync/                  # Store traits (DhtSyncable), sync status, automerge
 │   ├── validation/            # Login/signup + post-register validation
 │   ├── session.rs             # Session epoch guard for stale async task cancellation
-│   ├── store_lock.rs          # Per-key async mutex for serializing local record mutations
-│   ├── chat_hooks.rs          # use_chat_store hook: messages, typing, send/watch
-│   └── chat.rs                # Contact input parsing, add-contact flow
+│   └── store_lock.rs          # Per-key async mutex for serializing local record mutations
 ├── models/
 │   ├── user/                  # User model, auth, password, pairing, session crypto
-│   ├── chat/                  # Contacts, conversations, manifests, feeds, messages
 │   ├── totp.rs                # TOTP token model
-│   ├── sync.rs                # CRDT types (SyncProfile, SyncSecurity, SyncPointers)
 │   ├── app_state.rs           # Navigation state
 │   └── pending_operation.rs   # Sync queue operation model
 ├── compression/
@@ -279,27 +296,13 @@ src/
 │   ├── samples.rs             # Sample collection for dictionary training
 │   ├── trainer.rs             # Background dictionary training (1hr min)
 │   └── training_queue.rs      # Training queue persistence + CRDT sync
-├── queue/
-│   ├── context.rs             # Universal sync context + drain methods
-│   ├── orchestrator.rs        # System state machine via watch channel
-│   ├── pending_ops.rs         # Queue persistence with dedup indexes + DLQ
-│   └── sync_queue.rs          # Background drain loop with retry
 ├── veilid/
-│   ├── core/                  # API lifecycle, update callbacks, watches
+│   ├── core/                  # API lifecycle, update callbacks
 │   │   ├── api.rs             # get_veilid_api, veilid_shutdown
-│   │   ├── updates.rs         # Veilid update callback + attachment handler
-│   │   ├── app_message.rs     # PeerSignal dispatch
-│   │   ├── invite.rs          # Conversation invite/join handlers
-│   │   └── watches.rs         # DHT watch lifecycle (watch/unwatch/renew)
-│   ├── dht_sync/              # Identity + chat DHT sync
-│   │   ├── identity.rs        # Identity record CRUD, child records
-│   │   └── chat_records.rs    # Manifest, roster, feed CRUD
-│   ├── dht_watcher/           # Real-time DHT change handlers
-│   │   ├── identity_watcher.rs # Identity pull + merge
-│   │   └── chat_watcher.rs    # Feed + manifest change handlers
-│   ├── peer_signal.rs         # Direct peer signaling via app_message
-│   ├── dht_store.rs           # Generic DHT CRUD (compress + encrypt)
-│   ├── dict_sync.rs           # Dictionary synchronization (subkeys 5–7)
+│   │   └── updates.rs         # Veilid update callback + attachment handler
+│   ├── store.rs               # Generic DHT CRUD (compress + encrypt)
+│   ├── change_dispatcher.rs   # DHT ValueChange routing
+│   ├── dict_sync.rs           # Dictionary synchronization (subkey 6)
 │   ├── sync_manager.rs        # DHT record open/close lifecycle
 │   └── table_store.rs         # Local key-value storage with handle caching
 └── schemas/                   # Cap'n Proto schema files
@@ -330,6 +333,17 @@ dotenvx run -- cargo build --release
 If the pepper is missing at compile time, password hashing falls back to no pepper, which weakens the security model. Always ensure `.env` is present and populated before building.
 
 ---
+
+## Deep-Dive Documentation
+
+| Document | Contents |
+|----------|----------|
+| [docs/dht-architecture.md](docs/dht-architecture.md) | Identity record subkey map, child record registry, SMPL conversation layout, encryption pipeline |
+| [docs/sync-pipeline.md](docs/sync-pipeline.md) | Offline-first sync queue, IdentityContext dispatch, retry/DLQ, conversation sync |
+| [docs/watch-system.md](docs/watch-system.md) | DHT ValueChange watches, ConversationManager lifecycle, change dispatcher |
+| [docs/peer-signaling.md](docs/peer-signaling.md) | PeerSignal wire format, private route lifecycle, group-aware signal delivery |
+| [docs/concurrency.md](docs/concurrency.md) | Session epoch guard, store locks, spawn patterns, GlobalSignal safety |
+| [docs/compression.md](docs/compression.md) | Versioned zstd, dictionary training pipeline, cross-device dictionary sync |
 
 ## Contributing
 
