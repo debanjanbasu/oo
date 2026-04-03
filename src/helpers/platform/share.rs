@@ -194,7 +194,8 @@ pub async fn share_image_svg(_svg: &str, _filename: &str) -> bool {
     false
 }
 
-/// Attempts `navigator.share()` with text + title, falling back to clipboard copy.
+/// Attempts `navigator.share()` with text + title.
+/// Returns `true` only when the share promise resolves successfully.
 #[cfg(target_arch = "wasm32")]
 pub async fn share_with_title(text: &str, title: &str) -> bool {
     let Some(window) = web_sys::window() else {
@@ -206,14 +207,10 @@ pub async fn share_with_title(text: &str, title: &str) -> bool {
     data.set_text(text);
     data.set_title(title);
 
-    if navigator.can_share_with_data(&data) {
-        let promise = navigator.share_with_data(&data);
-        let _ = JsFuture::from(promise).await;
-        return true;
-    }
-
-    copy_to_clipboard(text).await;
-    false
+    navigator.can_share_with_data(&data)
+        && JsFuture::from(navigator.share_with_data(&data))
+            .await
+            .is_ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
