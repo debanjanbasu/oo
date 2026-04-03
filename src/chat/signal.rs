@@ -187,9 +187,8 @@ pub async fn create_local_route() -> Result<Vec<u8>> {
     let RouteBlob { route_id, blob } = api.new_private_route().await?;
     debug!("Created private route {route_id}");
 
-    let blob_copy = blob.clone();
     *local_route().write().await = Some(LocalRoute { route_id });
-    Ok(blob_copy)
+    Ok(blob)
 }
 
 /// Releases the current private route (on shutdown/logout).

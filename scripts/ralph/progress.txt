@@ -26,3 +26,10 @@ Task ID: 9
 - Files changed: `src/chat/signal.rs`
 - **Learnings:** All spawned async tasks that read/write signals or local state need epoch guards.
 ---
+
+## 2026-04-03 - Simplify: Remove unnecessary blob clone in create_local_route
+Thread: https://ampcode.com/threads/T-019d532e-6ac3-71ef-967a-38855b1a38ab
+Task ID: 13
+- Removed `blob.clone()` in `create_local_route` — `blob` isn't moved into `LocalRoute`, so return it directly
+- Files changed: `src/chat/signal.rs`
+---
