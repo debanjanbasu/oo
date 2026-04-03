@@ -16,7 +16,10 @@ use crate::{
         migration::{enqueue_stale_rewrite, migrate_and_unpack},
     },
     identity::models::{ChildPointer, FeatureId, SyncPointers},
-    models::pending_operation::{OpType, PendingOperation},
+    models::{
+        pending_operation::{OpType, PendingOperation},
+        user::Packable,
+    },
     sync::pending_ops,
     compression::codec::CompressionDomain,
     veilid::{sync_manager, table_store::Table},
@@ -24,13 +27,13 @@ use crate::{
 
 /// A model that can be saved locally (`TableDB`) and synced to DHT via automerge.
 ///
-/// Implementors supply constants plus `pack_capnp` / `unpack_capnp`.
-/// All async methods have default implementations.
+/// Extends [`Packable`] with DHT-specific storage constants. All async methods
+/// have default implementations.
 ///
 /// **Public API:** Use [`IdentityContext::persist()`] or [`IdentityContext::persist_to()`]
 /// instead of calling trait methods directly. The trait methods are internal
 /// building blocks used by the sync infrastructure.
-pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
+pub trait DhtSyncable: Packable + Default + Reconcile + Hydrate {
     /// Local `TableDB` table name.
     const TABLE: &'static str;
     /// Number of columns in the table.
@@ -39,22 +42,10 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     const COL: u32;
     /// DHT subkey within the record.
     const SUBKEY: u32;
-    /// Compression domain (`Chat` or `Structured`).
+    /// Compression domain (`Structured` or `Plain`).
     const DOMAIN: CompressionDomain;
     /// Pending operation type for queue-based sync.
     const OP_TYPE: OpType;
-    /// Current schema version stamped on write. Old data reads as default `1`.
-    const SCHEMA_VERSION: u32;
-    /// Type name for migration registry lookups.
-    const TYPE_NAME: &'static str;
-
-    /// Serialize to Cap'n Proto packed bytes.
-    /// Must set the embedded `schemaVersion` field to [`Self::SCHEMA_VERSION`].
-    fn pack_capnp(&self) -> Result<Vec<u8>>;
-
-    /// Deserialize from Cap'n Proto packed bytes, returning `(data, schema_version)`.
-    /// The version is read from the embedded `schemaVersion` field in the message.
-    fn unpack_capnp(bytes: &[u8]) -> Result<(Self, u32)>;
 
     /// Load from local `TableDB`. Returns `Default` if no entry exists.
     ///
@@ -72,12 +63,12 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
             Self::TYPE_NAME,
             Self::SCHEMA_VERSION,
             bytes,
-            Self::unpack_capnp,
+            Self::unpack,
         )?;
 
         // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
         if version < Self::SCHEMA_VERSION {
-            let cleaned = data.pack_capnp()?;
+            let cleaned = data.pack()?;
             enqueue_stale_rewrite(
                 Self::TABLE,
                 Self::TABLE_COLS,
@@ -93,7 +84,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
 
     /// Save to local `TableDB`.
     async fn save_local(&self, key: &[u8]) -> Result<()> {
-        let buf = self.pack_capnp()?;
+        let buf = self.pack()?;
         Self::table().await?.store(Self::COL, key, &buf).await
     }
 
@@ -129,7 +120,7 @@ pub trait DhtSyncable: Sized + Default + Reconcile + Hydrate {
     /// This is the default local-first pattern: always persist locally, queue DHT writes.
     /// The drain loop loads fresh data from local store, so the payload is empty.
     async fn save_local_then_enqueue(&self, key: &[u8], username: &str) -> Result<()> {
-        let bytes = self.pack_capnp()?;
+        let bytes = self.pack()?;
         Self::table().await?.store(Self::COL, key, &bytes).await?;
         let seq = crate::sync::pending_ops::next_sequence_number();
         let op = PendingOperation::new(username, Self::OP_TYPE, Vec::new(), seq);
@@ -343,8 +334,8 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
     }
 }
 
-/// Implements [`DhtSyncable`] for a type given its storage constants and
-/// Cap'n Proto pack/unpack functions.
+/// Implements [`Packable`] + [`DhtSyncable`] for a type given its storage
+/// constants and Cap'n Proto pack/unpack functions.
 ///
 /// # Example
 ///
@@ -375,6 +366,19 @@ macro_rules! impl_dht_syncable {
         pack: $pack:expr,
         unpack: $unpack:expr $(,)?
     }) => {
+        impl $crate::models::user::Packable for $type {
+            const SCHEMA_VERSION: u32 = $version;
+            const TYPE_NAME: &'static str = $type_name;
+
+            fn pack(&self) -> ::anyhow::Result<Vec<u8>> {
+                $pack(self)
+            }
+
+            fn unpack(bytes: &[u8]) -> ::anyhow::Result<(Self, u32)> {
+                $unpack(bytes)
+            }
+        }
+
         impl $crate::helpers::sync::store_trait::DhtSyncable for $type {
             const TABLE: &'static str = $table;
             const TABLE_COLS: u32 = $cols;
@@ -382,16 +386,6 @@ macro_rules! impl_dht_syncable {
             const SUBKEY: u32 = $subkey;
             const DOMAIN: $crate::compression::codec::CompressionDomain = $domain;
             const OP_TYPE: $crate::models::pending_operation::OpType = $op_type;
-            const SCHEMA_VERSION: u32 = $version;
-            const TYPE_NAME: &'static str = $type_name;
-
-            fn pack_capnp(&self) -> ::anyhow::Result<Vec<u8>> {
-                $pack(self)
-            }
-
-            fn unpack_capnp(bytes: &[u8]) -> ::anyhow::Result<(Self, u32)> {
-                $unpack(bytes)
-            }
         }
     };
 }

@@ -6,7 +6,7 @@
 use anyhow::Result;
 use veilid_core::SharedSecret;
 
-use super::{session_crypto::get_session_crypto, store};
+use super::{session_crypto::get_session_dht_secret, store};
 use crate::{
     models::pending_operation::{OpType, PendingOperation},
     sync::pending_ops,
@@ -17,8 +17,8 @@ use crate::{
 /// Returns `None` if neither a live session nor a stored password hash is
 /// available for the given username.
 pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
-    if let Some(session) = get_session_crypto(username) {
-        return Some(session.dht_secret.clone());
+    if let Some(secret) = get_session_dht_secret(username) {
+        return Some(secret);
     }
     let hash = store::load_password_hash_opt(username).await.ok()??;
     crate::identity::record::derive_dht_secret(&hash).await.ok()

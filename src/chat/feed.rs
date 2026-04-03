@@ -6,6 +6,7 @@ use crate::{
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
+use dioxus::logger::tracing::warn;
 
 /// Current schema version for `ParticipantFeedMeta`.
 const FEED_SCHEMA_VERSION: u32 = 1;
@@ -69,7 +70,7 @@ impl MessagePage {
 fn collect_chat_sample(sender: &str, content: &str) {
     let pattern = crate::compression::patterns::extract_chat_pattern(sender, content, "text");
     if let Err(e) = crate::compression::samples::collect_chat(pattern) {
-        dioxus::logger::tracing::debug!("failed to collect chat pattern: {:?}", e);
+        warn!("Chat sample collection failed: {e}");
     }
 }
 

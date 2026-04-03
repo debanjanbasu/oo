@@ -167,38 +167,44 @@ pub fn next_sequence_number() -> u64 {
 pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     let dedup_key = dedup_key_for(&op);
     let should_squash = op.op_type != OpType::Chat;
-
-    // Hold write lock across dedup check + table I/O + index insert to prevent
-    // TOCTOU races where two concurrent enqueues of the same key both pass the
-    // dedup check and insert, leaving orphaned table entries.
-    let mut idx = indexes().write().await;
-
-    // Replace existing op with same (username, op_type) to avoid redundant syncs (squashing)
-    let old_id_to_delete = if should_squash {
-        idx.dedup.remove(&dedup_key).and_then(|old_id| {
-            idx.dedup_by_id.remove(&old_id);
-            idx.pending_by_id
-                .remove(&old_id)
-                .inspect(|entry| {
-                    op.sequence_number = entry.1;
-                })
-                .map(|entry| {
-                    idx.pending.remove(&entry);
-                    old_id
-                })
-        })
+    let existing_id = if should_squash {
+        let idx = indexes().read().await;
+        idx.dedup.get(&dedup_key).copied()
     } else {
         None
     };
 
-    if let Some(old_id) = old_id_to_delete {
-        table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(old_id)).await?;
+    // For squashed ops, replace the existing op in-place (same ID) so we never
+    // leave a stale pending row behind.
+    if let Some(old_id) = existing_id {
+        op.id = old_id;
+        if let Some(bytes) = table_store::load_opt(
+            PENDING_OPS_TABLE,
+            PENDING_OPS_COLS,
+            COL_PENDING,
+            &id_to_key(old_id),
+        )
+        .await?
+            && let Ok(old_op) = PendingOperation::from_bytes(&bytes)
+        {
+            op.sequence_number = old_op.sequence_number;
+        }
     }
 
     let key = id_to_key(op.id);
     let value = op.to_bytes()?;
     table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
 
+    let mut idx = indexes().write().await;
+    if should_squash {
+        if let Some(old_id) = idx.dedup.remove(&dedup_key) {
+            idx.dedup_by_id.remove(&old_id);
+        }
+        idx.dedup_by_id.remove(&op.id);
+    }
+    if let Some(old_entry) = idx.pending_by_id.remove(&op.id) {
+        idx.pending.remove(&old_entry);
+    }
     let entry = (op.scheduled_at, op.sequence_number, op.id);
     idx.pending.insert(entry);
     idx.pending_by_id.insert(op.id, entry);
@@ -294,8 +300,14 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
         op.attempts = 0;
         op.last_error = String::new();
 
-        let updated = op.to_bytes()?;
-        table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &updated).await?;
+        table_store::store(
+            PENDING_OPS_TABLE,
+            PENDING_OPS_COLS,
+            COL_PENDING,
+            &key,
+            &op.to_bytes()?,
+        )
+        .await?;
         table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key).await?;
 
         let mut idx = indexes().write().await;

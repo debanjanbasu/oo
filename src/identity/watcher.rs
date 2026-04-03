@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use anyhow::anyhow;
 use dioxus::{
-    logger::tracing::{debug, warn},
+    logger::tracing::warn,
     prelude::ReadableExt,
 };
 use veilid_core::{RecordKey, VeilidValueChange};
@@ -57,13 +57,10 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             return;
         }
 
-        (user.username_arc(), user_key, user.keypair.clone())
+        (user.username_arc(), user_key, user.runtime.keypair.clone())
     };
 
-    debug!("DHT value changed for user, pulling changes");
-
     let Some(secret) = user::dht_secret_for_username(&username).await else {
-        debug!("No DHT secret available for pull");
         return;
     };
 
@@ -97,10 +94,13 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 identity_record::pull_and_merge_child::<ConversationIndex>(&username, &user_key, &secret, kp),
                 identity_record::pull_and_merge_child::<ContactList>(&username, &user_key, &secret, kp),
             );
+            let totp_changed = totp_changed.unwrap_or(false);
+            let chat_changed = chat_changed.unwrap_or(false);
+            let contacts_changed = contacts_changed.unwrap_or(false);
 
             // Check and sync dictionaries from DHT if remote has a newer version
             if let Err(e) = dict_sync::check_and_sync(user_key, &secret).await {
-                debug!("Dictionary sync check failed: {e}");
+                warn!("Dict sync check failed: {e}");
             }
 
             if user_changed || totp_changed || chat_changed || contacts_changed {
@@ -138,8 +138,6 @@ async fn merge_and_notify(
         if !session::is_current(epoch) {
             return false;
         }
-        debug!("Merged changes from remote device");
-
         if let Err(e) = update_local_user(username, profile, security, epoch).await {
             warn!("Failed to update local user: {e}");
         }

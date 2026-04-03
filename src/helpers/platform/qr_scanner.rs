@@ -69,19 +69,22 @@ mod windows_impl {
         }
     }
 
+    async fn init_capture() -> Option<MediaCapture> {
+        let settings = MediaCaptureInitializationSettings::new().ok()?;
+        settings
+            .SetStreamingCaptureMode(StreamingCaptureMode::Video)
+            .ok()?;
+        let capture = MediaCapture::new().ok()?;
+        capture
+            .InitializeWithSettingsAsync(&settings)
+            .ok()?
+            .await
+            .ok()?;
+        Some(capture)
+    }
+
     pub fn canScan(_: &QRScannerPlugin) -> String {
-        let ok = block_on_winrt(async {
-            let settings = MediaCaptureInitializationSettings::new().ok()?;
-            settings
-                .SetStreamingCaptureMode(StreamingCaptureMode::Video)
-                .ok()?;
-            let capture = MediaCapture::new().ok()?;
-            capture
-                .InitializeWithSettingsAsync(&settings)
-                .ok()?
-                .await
-                .ok()
-        })
+        let ok = block_on_winrt(init_capture())
         .flatten()
         .is_some();
         if ok { "true" } else { "false" }.to_string()
@@ -94,30 +97,20 @@ mod windows_impl {
     }
 
     async fn scan_loop() -> Option<String> {
-        let settings = MediaCaptureInitializationSettings::new().ok()?;
-        settings
-            .SetStreamingCaptureMode(StreamingCaptureMode::Video)
-            .ok()?;
-        let capture = MediaCapture::new().ok()?;
-        capture
-            .InitializeWithSettingsAsync(&settings)
-            .ok()?
-            .await
-            .ok()?;
+        let capture = init_capture().await?;
         capture.StartPreviewAsync().ok()?.await.ok()?;
 
-	let deadline = Instant::now() + Duration::from_secs(60);
-	let mut result = None;
-	while Instant::now() < deadline {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline {
             if let Some(code) = try_decode_frame(&capture).await {
-                result = Some(code);
-                break;
+                let _ = capture.StopPreviewAsync().ok()?.await;
+                return Some(code);
             }
             sleep_ms(250).await;
         }
 
         let _ = capture.StopPreviewAsync().ok()?.await;
-        result
+        None
     }
 
     async fn try_decode_frame(capture: &MediaCapture) -> Option<String> {
@@ -395,5 +388,4 @@ pub const fn can_decode_image_file() -> bool {
 pub const fn can_decode_image_file() -> bool {
     false
 }
-
 

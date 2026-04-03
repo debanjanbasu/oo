@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use dioxus::logger::tracing::{debug, warn};
+use dioxus::logger::tracing::warn;
 use zstd::{
     bulk::{Compressor, Decompressor},
     dict::from_samples,
@@ -129,7 +129,6 @@ impl DictionaryRegistry {
 /// Initialize dictionaries from compile-time embedded bytes.
 #[allow(clippy::unnecessary_wraps)]
 pub fn init() -> Result<()> {
-    debug!("Initializing compression dictionary...");
     let mut guard = write_registry();
     guard.current_version = 1;
     guard.add_version(1, Arc::from(embedded::STRUCTURED_ZDICT));

@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result, bail};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::sync::OnceLock;
 use tokio::sync::OnceCell;
-use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidComponentGuard, bytes::Bytes};
+use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidComponentGuard};
 
 use crate::veilid::core::get_veilid_api;
 
@@ -26,11 +26,9 @@ pub fn app_pepper() -> Result<&'static [u8]> {
 
 /// Hashes a password with the application pepper.
 pub async fn hash_password_with_pepper(password: &str) -> Result<String> {
-    let cs = get_cached_crypto_system().await?.as_async();
+    let cs = get_cached_crypto_system().await?;
     let pepper = app_pepper()?;
-    Ok(cs
-        .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
-        .await?)
+    Ok(cs.hash_password(password.as_bytes(), pepper)?)
 }
 
 /// Lazily initialized compile-time pepper for Veilid's `hash_password`.
@@ -73,12 +71,10 @@ pub(crate) use crypto_system;
 ///
 /// Convenience wrapper combining `hash_password_with_pepper` + `derive_shared_secret`.
 pub async fn derive_dht_secret_from_password(password: &str) -> Result<veilid_core::SharedSecret> {
-    let cs = get_cached_crypto_system().await?.as_async();
+    let cs = get_cached_crypto_system().await?;
     let pepper = app_pepper()?;
-    let hash = cs
-        .hash_password(Bytes::copy_from_slice(password.as_bytes()), pepper.into())
-        .await?;
-    Ok(cs.derive_shared_secret(Bytes::copy_from_slice(hash.as_bytes()), pepper.into()).await?)
+    let hash = cs.hash_password(password.as_bytes(), pepper)?;
+    Ok(cs.derive_shared_secret(hash.as_bytes(), pepper)?)
 }
 
 /// Derives a shared secret for a conversation via DH key exchange.

@@ -156,15 +156,11 @@ impl AppState {
             &buf,
         )
         .await?;
-        if let Err(e) = collect_structured(
+        let _ = collect_structured(
             extract_structured_pattern(
                 &["nav_order", "last_active_route"],
             ),
-        ) {
-            warn!(
-                "Failed to collect AppState structured sample for compression training: {e}",
-            );
-        }
+        );
         Ok(())
     }
 
@@ -183,16 +179,12 @@ impl AppState {
     fn to_capnp(&self) -> Result<Vec<u8>> {
         pack::<app_state_capnp::AppState>(|mut root| {
             root.schema_version().set(APP_STATE_SCHEMA_VERSION);
-            let len = u32::try_from(self.nav_bar_items.len()).unwrap_or_else(|_| {
-                warn!("nav_bar_items length overflows u32, clamping to u32::MAX");
-                u32::MAX
-            });
+            #[allow(clippy::cast_possible_truncation)]
+            let len = self.nav_bar_items.len() as u32;
             let mut labels_builder = root.nav_bar_labels().init(len);
             for (i, item) in self.nav_bar_items.iter().enumerate() {
-                let idx = u32::try_from(i).unwrap_or_else(|_| {
-                    warn!("nav_bar_items index {i} overflows u32, clamping to u32::MAX");
-                    u32::MAX
-                });
+                #[allow(clippy::cast_possible_truncation)]
+                let idx = i as u32;
                 labels_builder.at(idx).set_str(item.label);
             }
             root.last_active_route().set_str(&self.last_active_route);

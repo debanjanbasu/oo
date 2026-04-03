@@ -7,7 +7,6 @@
 //! a single `with_record` call to avoid redundant open/close cycles.
 
 use anyhow::Context;
-use dioxus::logger::tracing::debug;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -44,8 +43,6 @@ pub async fn publish_to_dht(
         anyhow::bail!("dictionary v{version} not found");
     };
 
-    let dict_len = dict.len();
-
     sync_manager::with_record(identity_key, Some(keypair), |key| async move {
         // Read current metadata, update dict_version, reconcile
         let existing = store::load_opt(
@@ -65,11 +62,7 @@ pub async fn publish_to_dht(
         store::store_encrypted_no_dict(&key, SUBKEY_DICT_BLOB, dict, secret).await?;
 
         Ok(())
-    }).await?;
-
-    debug!("Published dictionary v{version} to DHT ({dict_len} bytes)");
-
-    Ok(())
+    }).await
 }
 
 // ── Receiving ────────────────────────────────────────────────────────────────
@@ -99,8 +92,6 @@ pub async fn check_and_sync(
 
         set_upgrade_status(UpgradeDomain::Structured, 1);
 
-        debug!("Remote dictionary v{remote_version} > local v{local_version}, syncing...");
-
         let result: anyhow::Result<()> = async {
             if !compression::has_version(CompressionDomain::Structured, remote_version) {
                 let dict = store::load_opt_no_dict(
@@ -109,7 +100,6 @@ pub async fn check_and_sync(
                     .await?
                     .context("Dictionary not found on DHT")?;
                 compression::add_dict_version(remote_version, dict).await?;
-                debug!("Synced dictionary v{remote_version} from DHT");
             }
 
             compression::set_current_version(remote_version).await?;

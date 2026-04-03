@@ -316,12 +316,12 @@ fn CompleteSetupButton(
                             d.biometric_verified,
                         )
                     };
-                    let existing_keypair = USER.read().as_ref().and_then(|u| u.keypair.clone());
+                    let existing_keypair = USER.read().as_ref().and_then(|u| u.runtime.keypair.clone());
 
                     match user::update_onboarding(&name, dob_val, &pin_val, terms, bio).await {
                         Ok(mut updated) => {
-                            if updated.keypair.is_none() {
-                                updated.keypair = existing_keypair;
+                            if updated.runtime.keypair.is_none() {
+                                updated.runtime.keypair = existing_keypair;
                             }
                             let needs = updated.needs_onboarding();
                             USER.with_mut(|state| *state = Some(updated));

@@ -70,26 +70,27 @@ Identity sync methods are implemented on `IdentityContext`. Conversation sync fu
 
 ### 6. Operation Dispatch
 
-`SyncQueue::execute_operation` maps `OpType` to `IdentityContext` methods or `chat_record` functions:
+`SyncQueue::execute_operation` maps `OpType` to `SyncQueue` methods, `IdentityContext` methods, or `chat_record` functions:
 
 | OpType | Method / Function | Notes |
 |--------|-------------------|-------|
+| `AppState` | early return `Ok(())` | No DHT write needed |
+| `Directory` | `self.sync_directory(op)` | Username→key mapping (on `SyncQueue`) |
+| `CreateIdentity` | `self.create_identity(op)` | Creates DFLT(16) identity record (on `SyncQueue`) |
 | `Profile` | `ctx.sync_subkey::<SyncProfile>()` | Automerge reconcile with DHT |
 | `Security` | `ctx.sync_subkey::<SyncSecurity>()` | Automerge reconcile with DHT |
 | `ProfileAndSecurity` | `ctx.sync_profile_and_security()` | Both subkeys in one op |
-| `Totp` | `ctx.sync_child::<T>()` | Resolves child record key first |
-| `Chat` / `ChatContacts` | `ctx.sync_child::<T>()` | Child record resolution |
+| `Pointers` | `ctx.sync_pointers(&op.payload)` | Registry subkey 4 |
+| `Totp` | `ctx.sync_child::<TotpTokenList>()` | Resolves child record key first |
+| `Chat` | `ctx.sync_child::<ConversationIndex>()` | Child record resolution |
+| `ChatContacts` | `ctx.sync_child::<ContactList>()` | Child record resolution |
+| `Keypair` | `ctx.write_keypair()` | Encrypted keypair blob |
+| `ReencryptSubkeys` | `self.reencrypt_subkeys(op, &ctx)` | Password change (on `SyncQueue`) |
+| `DictPublish` | `ctx.publish_dicts()` | Compression dictionaries |
 | `ConvFeedSync` | `chat_record::sync_conv_feed(op, &ctx)` | Writes head page + feed meta to SMPL record |
 | `ConvManifestSync` | `chat_record::sync_conv_manifest(op, &ctx)` | Writes manifest owner subkey |
 | `ConvRosterSync` | `chat_record::sync_conv_roster(op, &ctx)` | Writes roster owner subkey |
 | `ConvKeyRingSync` | `chat_record::sync_conv_key_ring(op, &ctx)` | Writes key ring owner subkey |
-| `Keypair` | `ctx.write_keypair()` | Encrypted keypair blob |
-| `Pointers` | `ctx.sync_pointers(&op.payload)` | Registry subkey 4 |
-| `DictPublish` | `ctx.publish_dicts()` | Compression dictionaries |
-| `CreateIdentity` | `ctx.create_identity()` | Creates DFLT(16) identity record |
-| `Directory` | `ctx.sync_directory()` | Username→key mapping |
-| `AppState` | early return (no-op) | No DHT write needed |
-| `ReencryptSubkeys` | re-encrypts all subkeys | Password change |
 
 All DHT writes go through `sync_manager::with_record`, which opens/closes the DHT record around the operation with a 30-second timeout.
 

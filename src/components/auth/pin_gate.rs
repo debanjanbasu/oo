@@ -9,7 +9,14 @@
 
 use crate::{
     components::shared::CenteredPage,
-    helpers::{async_utils::now_epoch_secs, auth::finalize_admission, biometric, hooks::use_countdown, spawn},
+    helpers::{
+        async_utils::now_epoch_secs,
+        auth::finalize_admission,
+        biometric,
+        hooks::use_countdown,
+        session,
+        spawn,
+    },
     models::user::{self, store},
     PENDING_USER,
 };
@@ -89,7 +96,13 @@ pub fn PinGate() -> Element {
         let name = pending.username().to_string();
         error.set(false);
         spawn(async move {
-            let ok = user::verify_pin_hash(&attempt, &pin_hash).await.unwrap_or(false);
+            let ok = match user::verify_pin_hash(&attempt, &pin_hash).await {
+                Ok(ok) => ok,
+                Err(e) => {
+                    warn!("PIN verification failed due to internal error: {e}");
+                    return;
+                }
+            };
             if pin.peek().as_str() != attempt {
                 return;
             }
@@ -97,29 +110,22 @@ pub fn PinGate() -> Element {
                 if PENDING_USER.read().is_none() {
                     return;
                 }
-                if let Err(e) = store::clear_pin_attempts(&name).await {
-                    warn!("Failed to clear PIN attempts after successful PIN verification: {e}");
-                }
+                let _ = store::clear_pin_attempts(&name).await;
                 finalize_admission(pending);
             } else {
                 attempts.with_mut(|a| *a += 1);
                 let count = attempts();
-                if let Err(e) = store::store_pin_attempts(&name, count).await {
-                    warn!("Failed to persist PIN attempt count: {e}");
-                }
+                let _ = store::store_pin_attempts(&name, count).await;
                 error.set(true);
 
-            if count >= WIPE_THRESHOLD {
-                if let Err(e) = store::clear_pin_attempts(&name).await {
-                    warn!("Failed to clear PIN attempts during session wipe: {e}");
-                }
-                if let Err(e) = store::clear_last_active().await {
-                    warn!("Failed to clear last active user during session wipe: {e}");
-                }
-                // Wipe session — force full password re-entry
-                state.set(PinState::Wiped);
-                PENDING_USER.with_mut(|p| *p = None);
-            } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
+                if count >= WIPE_THRESHOLD {
+                    let _ = store::clear_pin_attempts(&name).await;
+                    let _ = store::clear_last_active().await;
+                    session::advance_epoch();
+                    // Wipe session — force full password re-entry
+                    state.set(PinState::Wiped);
+                    PENDING_USER.with_mut(|p| *p = None);
+                } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
                     let until = now_epoch_secs() + COOLDOWN_SECS;
                     state.set(PinState::Locked { until });
                     lock_remaining.set(COOLDOWN_SECS);
@@ -142,9 +148,7 @@ pub fn PinGate() -> Element {
             if PENDING_USER.read().is_none() {
                 return;
             }
-            if let Err(e) = store::clear_pin_attempts(user.username()).await {
-                warn!("Failed to clear PIN attempts after biometric auth: {e}");
-            }
+            let _ = store::clear_pin_attempts(user.username()).await;
             finalize_admission(user);
         }
     });

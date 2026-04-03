@@ -129,7 +129,7 @@ ConversationInvite:
 2. If cached and < 5 minutes old (TTL = 300,000 ms) → return cached `RouteId`
 3. On cache miss → `load_route_from_dht(identity_key)`:
    - Open peer's identity record read-only
-   - Read subkey 5, extract `[timestamp][blob]`
+   - Read subkey 8, extract `[timestamp][blob]`
    - Discard if timestamp > 10 minutes old (staleness = 600,000 ms)
 4. Import blob via `api.import_remote_private_route(blob)` → `RouteId`
 5. Cache the `RouteId` with current timestamp
@@ -251,13 +251,3 @@ send_signal(
 - Add the variant to the tag table and durability table in this document
 - Update `AGENTS.md` if the signal changes the DHT subkey map or sync pipeline
 - Update `README.md` if it affects the architecture overview
-
-### Checklist
-
-- [ ] New variant added to `PeerSignal` enum
-- [ ] Tag constant assigned (next sequential `0x__`)
-- [ ] `to_bytes()` arm implemented
-- [ ] `from_bytes()` arm implemented
-- [ ] `handle_app_message()` dispatch arm added in `signal.rs`
-- [ ] Send-side integration at call site
-- [ ] Docs updated (this file, AGENTS.md, README.md)

@@ -3,7 +3,7 @@
 
 use std::{collections::HashSet, str::FromStr, sync::MutexGuard};
 
-use dioxus::logger::tracing::{debug, warn};
+use dioxus::logger::tracing::warn;
 use veilid_core::RecordKey;
 
 use crate::veilid::core::get_veilid_api;
@@ -76,8 +76,8 @@ pub async fn watch_conversation(key: &str) {
         if let Err(e) = ctx.watch_dht_values(record_key.clone(), None, None, None).await {
             warn!("Failed to watch DHT values: {e}");
             lock_manager().close(key);
-            if let Err(close_err) = ctx.close_dht_record(record_key).await {
-                warn!("Failed to close DHT record after watch failure: {close_err}");
+            if let Err(e) = ctx.close_dht_record(record_key).await {
+                warn!("Failed to close DHT record after watch failure: {e}");
             }
         }
     }
@@ -97,10 +97,10 @@ pub async fn unwatch_conversation(key: &str) {
         && let Ok(record_key) = RecordKey::from_str(key)
     {
         if let Err(e) = ctx.cancel_dht_watch(record_key.clone(), None).await {
-            warn!("Failed to cancel DHT watch for {key}: {e}");
+            warn!("Failed to cancel DHT watch: {e}");
         }
         if let Err(e) = ctx.close_dht_record(record_key).await {
-            warn!("Failed to close DHT record for {key}: {e}");
+            warn!("Failed to close DHT record: {e}");
         }
     }
 }
@@ -128,14 +128,13 @@ pub async fn reestablish_watches() {
             }
             if let Err(e) = ctx.watch_dht_values(record_key.clone(), None, None, None).await {
                 warn!("Failed to re-watch DHT values {key_str}: {e}");
-                if let Err(close_err) = ctx.close_dht_record(record_key).await {
-                    warn!("Failed to close DHT record after re-watch failure: {close_err}");
+                if let Err(e) = ctx.close_dht_record(record_key).await {
+                    warn!("Failed to close DHT record after re-watch failure: {e}");
                 }
             }
         }
     }
 
-    debug!("Re-established {} conversation watches after reattach", keys.len());
 }
 
 /// Renews an expired watch for a conversation record.
@@ -147,12 +146,11 @@ pub async fn renew_watch(key: &str) {
     let Ok(record_key) = RecordKey::from_str(key) else {
         return;
     };
-    match ctx
+    if let Err(e) = ctx
         .watch_dht_values(record_key, None, None, None)
         .await
     {
-        Ok(_ts) => debug!("Renewed DHT watch for {key}"),
-        Err(e) => warn!("Failed to renew watch for {key}: {e}"),
+        warn!("Failed to renew watch for {key}: {e}");
     }
 }
 
@@ -169,15 +167,10 @@ pub async fn cancel_all_watches() {
     {
         for key_str in &keys {
             if let Ok(record_key) = RecordKey::from_str(key_str) {
-                if let Err(e) = ctx.cancel_dht_watch(record_key.clone(), None).await {
-                    warn!("Failed to cancel DHT watch: {e}");
-                }
-                if let Err(e) = ctx.close_dht_record(record_key).await {
-                    warn!("Failed to close DHT record: {e}");
-                }
+                let _ = ctx.cancel_dht_watch(record_key.clone(), None).await;
+                let _ = ctx.close_dht_record(record_key).await;
             }
         }
     }
 
-    debug!("Cancelled {} conversation watches on logout", keys.len());
 }

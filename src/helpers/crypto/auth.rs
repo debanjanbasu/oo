@@ -34,15 +34,12 @@ async fn try_biometric(user: &User) -> bool {
 
 /// Routes a credential-verified user through second-factor (biometric or PIN gate).
 /// Also triggers processing of any pending sync operations.
-/// Advances the session epoch to invalidate any stale async tasks from prior sessions.
 pub async fn admit_user(user: User) {
-    session::advance_epoch();
-
     if try_biometric(&user).await {
         finalize_admission(user);
     } else {
-        // Bug #11: clear USER when routing to PIN gate
-        USER.with_mut(|u| *u = None);
+        // Entering PIN gate is a session transition; invalidate stale tasks.
+        session::advance_epoch();
         PENDING_USER.with_mut(|p| *p = Some(user));
     }
 }

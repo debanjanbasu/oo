@@ -93,15 +93,18 @@ pub async fn create_smpl_conversation(
     let keypair = USER
         .read()
         .as_ref()
-        .and_then(|u| u.keypair.clone())
+        .and_then(|u| u.runtime.keypair.clone())
         .context("No keypair available for conversation creation")?;
 
-    let my_member_id = identity_to_member_id(my_identity_key)?;
-    let other_member_id = identity_to_member_id(other_identity_key)?;
-
     let members = vec![
-        DHTSchemaSMPLMember { m_key: my_member_id, m_cnt: MEMBER_SUBKEY_COUNT },
-        DHTSchemaSMPLMember { m_key: other_member_id, m_cnt: MEMBER_SUBKEY_COUNT },
+        DHTSchemaSMPLMember {
+            m_key: identity_to_member_id(my_identity_key)?,
+            m_cnt: MEMBER_SUBKEY_COUNT,
+        },
+        DHTSchemaSMPLMember {
+            m_key: identity_to_member_id(other_identity_key)?,
+            m_cnt: MEMBER_SUBKEY_COUNT,
+        },
     ];
 
     let schema = DHTSchema::smpl(OWNER_SUBKEY_COUNT, members)
@@ -111,12 +114,16 @@ pub async fn create_smpl_conversation(
 
     let conv_key = generate_conversation_key().await?;
 
-    let wrapped_owner = wrap_conversation_key(&conv_key, &keypair, my_identity_key).await?;
-    let wrapped_other = wrap_conversation_key(&conv_key, &keypair, other_identity_key).await?;
     let key_ring = ConversationKeyRing {
         entries: vec![
-            KeyRingEntry { identity_key: my_identity_key.to_string(), wrapped_key: wrapped_owner },
-            KeyRingEntry { identity_key: other_identity_key.to_string(), wrapped_key: wrapped_other },
+            KeyRingEntry {
+                identity_key: my_identity_key.to_string(),
+                wrapped_key: wrap_conversation_key(&conv_key, &keypair, my_identity_key).await?,
+            },
+            KeyRingEntry {
+                identity_key: other_identity_key.to_string(),
+                wrapped_key: wrap_conversation_key(&conv_key, &keypair, other_identity_key).await?,
+            },
         ],
     };
     let key_ring_bytes = reconcile_to_automerge(None, &key_ring)?;
@@ -153,10 +160,9 @@ pub async fn create_smpl_conversation(
     store::close_record(key.clone()).await?;
     result?;
 
-    let key_str = key.to_string();
     let mut conv = super::local_store::LocalConversation::with_conv_key(&conv_key);
     conv.key_ring = key_ring;
-    super::local_store::save(&key_str, &conv).await?;
+    super::local_store::save(&key.to_string(), &conv).await?;
 
     Ok((key, conv_key))
 }
@@ -226,24 +232,20 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
     } else {
         conv.conv_secret()
     };
-    let my_key = ctx.user.dht_key();
     let member_index = conv
         .roster
         .members
         .iter()
-        .position(|m| m.identity_key == my_key)
+        .position(|m| m.identity_key == ctx.user.dht_key())
         .context("Not in roster")?;
 
     let feed_subkey = member_feed_subkey(member_index);
-    let page_subkey = member_page_subkey(member_index);
-
     let meta_bytes = reconcile_to_automerge(None, &conv.my_feed_meta)?;
-    let page = conv.as_message_page();
-    let page_bytes = reconcile_to_automerge(None, &page)?;
+    let page_bytes = reconcile_to_automerge(None, &conv.as_message_page())?;
 
     sync_manager::with_record(record_key, Some(ctx.keypair.clone()), |key| async move {
         store::store(&key, feed_subkey, &meta_bytes, &secret).await?;
-        store::store(&key, page_subkey, &page_bytes, &secret).await
+        store::store(&key, member_page_subkey(member_index), &page_bytes, &secret).await
     })
     .await
 }

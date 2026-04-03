@@ -1,6 +1,5 @@
 use crate::veilid::table_store;
 use anyhow::Result;
-use dioxus::logger::tracing::warn;
 
 pub const USER_TABLE: &str = "oo_users";
 pub const USER_TABLE_COLS: u32 = 2;
@@ -121,28 +120,16 @@ pub async fn clear_pin_attempts(username: &str) -> Result<()> {
 /// - `oo_directory` (username→DHT key mapping)
 /// - `oo_dicts` (compression dictionaries, user-scoped keys only)
 ///
-/// Errors are logged but do not prevent other tables from being cleaned.
+/// Errors are silently ignored (delete cascade) to avoid preventing other tables from being cleaned.
 pub async fn delete_all_user_data(username: &str) {
     let key = username.as_bytes();
 
-    // User table: both columns
-    if let Err(e) = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_USER, key).await {
-        warn!("delete_all_user_data failed for user blob: {e}");
-    }
-    if let Err(e) = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, key).await {
-        warn!("delete_all_user_data failed for password hash: {e}");
-    }
-
-    // Session: last active + PIN attempts
-    if let Err(e) = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await {
-        warn!("delete_all_user_data failed for last active: {e}");
-    }
+    let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_USER, key).await;
+    let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, key).await;
+    let _ = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await;
     let pk = pin_key(username);
-    if let Err(e) = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pk).await {
-        warn!("delete_all_user_data failed for pin attempts: {e}");
-    }
+    let _ = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pk).await;
 
-    // Feature tables (all single-column, keyed by username)
     for table in [
         "oo_app_state",
         "oo_totp",
@@ -153,8 +140,6 @@ pub async fn delete_all_user_data(username: &str) {
         "oo_directory",
         "oo_dicts",
     ] {
-        if let Err(e) = table_store::delete(table, 1, 0, key).await {
-            warn!("delete_all_user_data failed for {table}: {e}");
-        }
+        let _ = table_store::delete(table, 1, 0, key).await;
     }
 }

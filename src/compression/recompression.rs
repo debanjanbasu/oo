@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use dioxus::logger::tracing::{debug, warn};
+use dioxus::logger::tracing::warn;
 use tokio::sync::Notify;
 
 use super::codec::{self, CompressionDomain, VERSION_HEADER_BYTES};
@@ -81,14 +81,10 @@ pub fn notify_recompress() {
 /// Wakes reactively when dictionaries are swapped, with a 1-hour fallback timer.
 pub fn spawn_recompressor() {
     spawn(async {
-        debug!("Starting recompression manager background task");
-
         loop {
             tokio::select! {
                 () = RECOMPRESS_NOTIFY.notified() => {
-                    if let Err(e) = run_recompression_cycle().await {
-                        debug!("Recompression cycle failed: {:?}", e);
-                    }
+                    let _ = run_recompression_cycle().await;
                 }
                 () = sleep_ms(CHECK_INTERVAL_MS) => {
                     if let Err(e) = run_recompression_cycle().await {
@@ -110,11 +106,6 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
     }
 
     set_upgrade_status(UpgradeDomain::Structured, old_count);
-
-    debug!(
-        "Recompression cycle: {} items using old dictionaries",
-        old_count
-    );
 
     let total_migrated = recompress_table_store(current_version).await?;
 
@@ -146,19 +137,10 @@ async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
     }
 
     if total_migrated > 0 {
-        // Use fetch_update to clamp at zero instead of wrapping on underflow
-        if let Err(current) = OLD_VERSION_COUNT.fetch_update(
+        let _ = OLD_VERSION_COUNT.fetch_update(
             Ordering::Relaxed,
             Ordering::Relaxed,
             |count| Some(count.saturating_sub(total_migrated)),
-        ) {
-            debug!(
-                "OLD_VERSION_COUNT fetch_update returned current value without update: {}",
-                current
-            );
-        }
-        debug!(
-            "Recompressed {total_migrated} items to dictionary v{current_version}"
         );
     }
 
@@ -201,10 +183,6 @@ async fn migrate_table(
         }
     }
 
-    if migrated > 0 {
-        debug!("Migrated {migrated} items in table {table_name} to v{current_version}");
-    }
-
     Ok(migrated)
 }
 
@@ -227,11 +205,7 @@ async fn maybe_recompress_raw(data: &[u8], domain: CompressionDomain) -> anyhow:
 async fn cleanup_old_dictionaries(current_version: u64) -> anyhow::Result<()> {
     for v in 1..current_version.saturating_sub(1) {
         let key = format!("structured.v{v}");
-        if let Err(e) = table_store::delete_dict(key.as_bytes()).await {
-            debug!("Failed to delete old dict {key}: {e:?}");
-        } else {
-            debug!("Deleted old dict {key} from TableDB");
-        }
+        let _ = table_store::delete_dict(key.as_bytes()).await;
     }
     Ok(())
 }

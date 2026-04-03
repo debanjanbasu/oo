@@ -4,7 +4,7 @@ use std::mem;
 use tokio::sync::mpsc;
 use veilid_core::VeilidUpdate;
 
-use dioxus::logger::tracing::{debug, trace, warn};
+use dioxus::logger::tracing::warn;
 
 use crate::{
     helpers::{network::NetworkStatus as AppNetworkStatus, spawn},
@@ -33,19 +33,10 @@ pub(super) async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) 
     while let Some(update) = receiver.recv().await {
         match update {
             VeilidUpdate::AppMessage(msg) => {
-                handle_app_message(msg.message());
-            }
-            VeilidUpdate::Network(msg) => {
-                trace!(
-                    "Veilid network: peers {}, bytes/sec [{} up] [{} down]",
-                    msg.peers.len(),
-                    msg.bps_up,
-                    msg.bps_down
-                );
+                handle_app_message(msg.message(), msg.sender());
             }
             VeilidUpdate::Attachment(attachment) => handle_attachment(*attachment).await,
             VeilidUpdate::ValueChange(change) => {
-                trace!("DHT value changed: key={}, subkeys={:?}, count={}", change.key, change.subkeys, change.count);
                 let key_str = change.key.to_string();
                 let needs_renewal = change.count == 0
                     && is_watched_conversation(&key_str);
@@ -73,9 +64,4 @@ async fn handle_attachment(attachment: veilid_core::VeilidStateAttachment) {
         reestablish_watches().await;
         publish_local_route().await;
     }
-
-    debug!(
-        "Veilid attachment: state={:?}, public_ready={}, local_ready={}",
-        attachment.state, attachment.public_internet_ready, attachment.local_network_ready
-    );
 }

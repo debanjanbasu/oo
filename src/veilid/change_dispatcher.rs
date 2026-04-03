@@ -75,9 +75,7 @@ fn spawn_handler(
             Ok(permit) => permit,
             Err(e) => {
                 warn!("Failed to acquire change-dispatch permit: {e}");
-                if let Err(send_err) = done_tx.send(key) {
-                    warn!("Failed to notify change-dispatch completion: {send_err}");
-                }
+                let _ = done_tx.send(key);
                 return;
             }
         };
@@ -85,9 +83,7 @@ fn spawn_handler(
         watcher::handle_dht_change(change).await;
         drop(permit);
 
-        if let Err(e) = done_tx.send(key) {
-            warn!("Failed to notify change-dispatch completion: {e}");
-        }
+        let _ = done_tx.send(key);
     });
 }
 

@@ -9,7 +9,7 @@ use crate::{
         auth::admit_user,
         login_signup::{validate_password, validate_username},
     },
-    models::user::{self, CredentialCheck},
+    models::user::{self, AuthOutcome},
 };
 use dioxus::prelude::*;
 
@@ -73,17 +73,14 @@ pub fn LoginSignup() -> Element {
             }
             is_checking.set(true);
             match user::check_credentials(&u, &p, remember).await {
-                Ok((CredentialCheck::Success, Some(user))) => {
-                    admit_user(user).await;
+                Ok(AuthOutcome::Authenticated(user)) => {
+                    admit_user(*user).await;
                 }
-                Ok((CredentialCheck::NotFound, _)) => {
+                Ok(AuthOutcome::NotFound) => {
                     status.set(Some(AuthStatus::NotFound));
                 }
-                Ok((CredentialCheck::Incorrect, _)) => {
+                Ok(AuthOutcome::Incorrect) => {
                     status.set(Some(AuthStatus::Incorrect));
-                }
-                Ok((CredentialCheck::Success, None)) => {
-                    status.set(Some(AuthStatus::Error("internal auth state".into())));
                 }
                 Err(err) => {
                     status.set(Some(AuthStatus::Error(err.to_string().into())));

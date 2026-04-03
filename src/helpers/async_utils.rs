@@ -1,13 +1,22 @@
 //! Platform-agnostic async utilities (sleep, timers, spawning).
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::Context;
 use std::{
     borrow::Cow,
     future::Future,
     io::{Error as IoError, ErrorKind},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_os = "windows")]
+use tokio::{
+    runtime::{Builder, Handle},
+    task::block_in_place,
+};
 #[cfg(target_arch = "wasm32")]
 use std::{pin::pin, task::Poll};
 #[cfg(target_arch = "wasm32")]
@@ -69,6 +78,22 @@ pub async fn sleep_ms(ms: u64) {
 
     #[cfg(not(target_arch = "wasm32"))]
     tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
+/// Runs a WinRT future from synchronous Windows bridge code.
+///
+/// Uses the current Tokio runtime when available, otherwise creates a
+/// temporary current-thread runtime.
+#[cfg(target_os = "windows")]
+pub fn block_on_winrt<F>(future: F) -> Option<F::Output>
+where
+    F: Future,
+{
+    if let Ok(handle) = Handle::try_current() {
+        return Some(block_in_place(|| handle.block_on(future)));
+    }
+    let runtime = Builder::new_current_thread().enable_all().build().ok()?;
+    Some(runtime.block_on(future))
 }
 
 /// Platform-agnostic milliseconds since Unix epoch.

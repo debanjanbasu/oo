@@ -31,7 +31,7 @@ pub struct IdentityContext {
 impl IdentityContext {
     /// Resolve context from a stored user record.
     pub async fn for_user(username: &str) -> Result<Self> {
-        let mut user = user::load_user(username)
+        let user = user::load_user(username)
             .await?
             .ok_or_else(|| anyhow!("User not found: {username}"))?;
 
@@ -53,7 +53,7 @@ impl IdentityContext {
         let keypair = session
             .as_ref()
             .map(|ctx| ctx.keypair.clone())
-            .or_else(|| user.keypair.clone())
+            .or_else(|| user.runtime.keypair.clone())
             .context("No keypair available")?;
 
         let secret = if let Some(ctx) = session {
@@ -63,8 +63,6 @@ impl IdentityContext {
                 .await
                 .context("No DHT secret available")?
         };
-
-        user.keypair = Some(keypair.clone());
 
         Ok(Self { user, key, keypair, secret })
     }
@@ -108,12 +106,12 @@ impl IdentityContext {
         {
             warn!("Stale child record for {}, clearing pointer and persisting", std::any::type_name::<T>());
             if let Some(user) = crate::USER.write().as_mut()
-                && let Some(ref mut ptrs) = user.sync_pointers
+                && let Some(ref mut ptrs) = user.runtime.sync_pointers
             {
                 ptrs.remove_feature_record(T::FEATURE_ID);
             }
             if let Ok(Some(mut persisted_user)) = crate::models::user::load_user(self.user.username()).await {
-                if let Some(ref mut ptrs) = persisted_user.sync_pointers {
+                if let Some(ref mut ptrs) = persisted_user.runtime.sync_pointers {
                     ptrs.remove_feature_record(T::FEATURE_ID);
                 }
                 if let Ok(bytes) = persisted_user.to_packed_capnp()

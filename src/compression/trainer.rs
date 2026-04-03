@@ -5,7 +5,7 @@
 //! network status changes. CPU-heavy work runs in `spawn_blocking`.
 
 use dioxus::{
-    logger::tracing::{debug, warn},
+    logger::tracing::warn,
     prelude::ReadableExt,
 };
 use tokio::sync::Notify;
@@ -55,9 +55,6 @@ pub static TRAIN_NOTIFY: Notify = Notify::const_new();
 /// Spawn the background training task.
 pub fn spawn_trainer() {
     spawn(async {
-
-        debug!("Starting dictionary trainer background task");
-
         loop {
             tokio::select! {
                 () = TRAIN_NOTIFY.notified() => {}
@@ -97,8 +94,6 @@ async fn maybe_train() -> anyhow::Result<()> {
     if total < MIN_SAMPLES {
         return Ok(());
     }
-
-    debug!("Training dictionary from {total} patterns");
 
     // Set training status before starting
     *TRAINING_STATUS.write() = TrainingState::InProgress;
@@ -153,20 +148,10 @@ async fn train_and_swap(
     }).await??;
 
     if improvement < MIN_IMPROVEMENT_PERCENT {
-        debug!(
-            "Skipping swap: only {:.2}% improvement (need {:.1}%)",
-            improvement, MIN_IMPROVEMENT_PERCENT
-        );
         return Ok(());
     }
 
-    let dict_len = dict.len();
     codec::swap_dict(next_version, dict).await?;
-
-    debug!(
-        "Dictionary v{} trained and swapped: {:.1}% improvement, {} bytes",
-        next_version, improvement, dict_len
-    );
 
     Ok(())
 }

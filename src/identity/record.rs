@@ -34,7 +34,7 @@ use crate::{
 };
 
 use anyhow::{Context, Result};
-use dioxus::{logger::tracing::{debug, warn}, prelude::ReadableExt};
+use dioxus::prelude::ReadableExt;
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 const SUBKEY_PROFILE: u32 = 0;
@@ -57,7 +57,7 @@ pub async fn create_identity_record(
     app_state: &AppState,
     password_secret: &SharedSecret,
 ) -> Result<RecordKey> {
-    let keypair = user.keypair.as_ref()
+    let keypair = user.runtime.keypair.as_ref()
         .context("No keypair available for identity creation")?;
     let key = store::create_record_with_keypair(DHTSchema::dflt(16)?, keypair.clone()).await?;
 
@@ -105,7 +105,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
         let guard = USER.read();
         guard.as_ref().map_or((None, false), |user| {
             if user.dht_key().parse::<RecordKey>().ok().as_ref() == Some(&dht_key) {
-                (user.sync_pointers.clone(), true)
+                (user.runtime.sync_pointers.clone(), true)
             } else {
                 (None, false)
             }
@@ -117,7 +117,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     } else {
         let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
         if is_current_user && let Some(user) = USER.write().as_mut()
-            && user.sync_pointers.is_none()
+            && user.runtime.sync_pointers.is_none()
         {
              user.set_sync_pointers(p.clone());
         }
@@ -154,7 +154,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
             // Re-read USER to avoid overwriting concurrent updates (TOCTOU).
             // SyncPointers is additive — only merge our new child pointer.
             if let Some(user) = USER.write().as_mut() {
-                let mut current = user.sync_pointers.clone().unwrap_or(updated);
+                let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
                 current.set_feature_record(T::FEATURE_ID, &child_cp.key, T::CHILD_SUBKEYS);
                 T::set_child_pointer(&mut current, child_cp);
                 user.set_sync_pointers(current);
@@ -179,7 +179,7 @@ pub async fn ensure_child_record(
         if cp.subkey_count == expected_count {
             return Ok((key, cp.clone(), false));
         }
-        debug!("Migrating child record {} from {} to {} subkeys", cp.key, cp.subkey_count, expected_count);
+        // Subkey count changed — create a fresh record with the expected schema
     }
 
     let key = store::create_record_with_keypair(
@@ -249,7 +249,7 @@ pub async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
     password_secret: &SharedSecret,
 ) -> Result<()> {
     T::from(user)
-        .write_to(dht_key, user.keypair.clone(), password_secret)
+        .write_to(dht_key, user.runtime.keypair.clone(), password_secret)
         .await
 }
 
@@ -293,7 +293,7 @@ pub async fn reencrypt_subkeys(
     let old_secret = old_secret.clone();
     let new_secret = new_secret.clone();
     let user = user.clone();
-    sync_manager::with_record(dht_key.clone(), user.keypair.clone(), |key| async move {
+    sync_manager::with_record(dht_key.clone(), user.runtime.keypair.clone(), |key| async move {
         for subkey in [SUBKEY_PROFILE, SUBKEY_SECURITY, SUBKEY_APP_STATE, SUBKEY_POINTERS] {
             let Some(raw_bytes) = store::load_opt(
                 &key, subkey, &old_secret, true, CompressionDomain::Structured,
@@ -320,40 +320,16 @@ pub async fn pull_and_merge_child<T: DhtSyncableChild + Mergeable>(
     user_key: &RecordKey,
     secret: &SharedSecret,
     keypair: &KeyPair,
-) -> bool {
-    let child_key = match resolve_child_key_for::<T>(user_key.clone(), secret, keypair).await {
-        Ok(key) => key,
-        Err(e) => {
-            warn!("Failed to resolve child key for {}: {e}", std::any::type_name::<T>());
-            return false;
-        }
-    };
-
-    let remote = match T::load_from_dht(child_key, secret).await {
-        Ok(r) => r,
-        Err(e) => {
-            warn!("Failed to load {} from DHT: {e}", std::any::type_name::<T>());
-            return false;
-        }
-    };
-
+) -> Result<bool> {
+    let child_key = resolve_child_key_for::<T>(user_key.clone(), secret, keypair).await?;
+    let remote = T::load_from_dht(child_key, secret).await?;
     let _guard = lock_store(username.as_bytes()).await;
-
-    let mut local = match T::load_local(username.as_bytes()).await {
-        Ok(l) => l,
-        Err(e) => {
-            warn!("Failed to load local {}: {e}", std::any::type_name::<T>());
-            return false;
-        }
-    };
+    let mut local = T::load_local(username.as_bytes()).await?;
 
     if !local.merge(&remote) {
-        return false;
+        return Ok(false);
     }
 
-    if let Err(e) = local.save_local(username.as_bytes()).await {
-        warn!("Failed to save merged {}: {e}", std::any::type_name::<T>());
-        return false;
-    }
-    true
+    local.save_local(username.as_bytes()).await?;
+    Ok(true)
 }

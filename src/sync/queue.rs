@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{anyhow, Context};
 use dioxus::prelude::ReadableExt;
-use dioxus::logger::tracing::{debug, warn};
+use dioxus::logger::tracing::warn;
 use tokio::sync::{Notify, OnceCell};
 use veilid_core::{bytes::Bytes, BareSharedSecret, Nonce, RecordKey, SharedSecret, VALID_CRYPTO_KINDS};
 
@@ -140,21 +140,19 @@ impl SyncQueue {
 
                 // If this op was squashed while executing, don't persist stale error state
                 if !pending_ops::is_current(&op).await {
-                    debug!("Skipping squashed op {} ({:?}) for {}", op.id, op.op_type, op.username);
                     continue;
                 }
 
                 op.attempts += 1;
                 op.last_error = e.to_string();
 
-                let backoff_time = now_epoch_millis();
                 if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
                     if let Err(e) = pending_ops::move_to_dead_letter(op).await {
                         warn!("Failed to move op to dead letter: {e}");
                     }
                 } else {
                     let delay = (2u64.pow(op.attempts.min(10)) * 1000).min(3_600_000);
-                    op.scheduled_at = backoff_time + delay;
+                    op.scheduled_at = now_epoch_millis() + delay;
                     if let Err(e) = pending_ops::update_op(op.clone()).await {
                         warn!("Failed to update op backoff: {e}");
                     }
@@ -166,7 +164,6 @@ impl SyncQueue {
             if let Err(e) = pending_ops::remove(op.id).await {
                 warn!("Failed to remove completed op: {e}");
             }
-            debug!("Sync operation completed: {:?} for {}", op.op_type, op.username);
         }
         // Guard drops here, auto-resets is_processing
     }
@@ -207,8 +204,9 @@ impl SyncQueue {
     }
 
     async fn sync_directory(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        let payload_str = str::from_utf8(&op.payload).context("Invalid directory payload")?;
-        let identity_key = RecordKey::from_str(payload_str)
+        let identity_key = RecordKey::from_str(
+            str::from_utf8(&op.payload).context("Invalid directory payload")?,
+        )
             .map_err(|e| anyhow!("Invalid identity key: {e}"))?;
         identity_record::create_directory_entry(&op.username, &identity_key).await
     }
@@ -230,8 +228,13 @@ impl SyncQueue {
         if old_secret_bytes.len() != 32 {
             return Err(anyhow!("Decrypted old secret has invalid length"));
         }
-        let old_secret = SharedSecret::new(VALID_CRYPTO_KINDS[0], BareSharedSecret::new(&old_secret_bytes));
-        identity_record::reencrypt_subkeys(&ctx.key, &old_secret, &ctx.secret, &ctx.user).await
+        identity_record::reencrypt_subkeys(
+            &ctx.key,
+            &SharedSecret::new(VALID_CRYPTO_KINDS[0], BareSharedSecret::new(&old_secret_bytes)),
+            &ctx.secret,
+            &ctx.user,
+        )
+        .await
     }
 
     /// Creates the DHT identity record for a user with no `dht_key` yet.
@@ -253,9 +256,9 @@ impl SyncQueue {
         // Keypair isn't persisted — get it from session crypto (set during signup)
         let mut user = user;
         if let Some(session) = get_session_crypto(&op.username) {
-            user.keypair = Some(session.keypair.clone());
+            user.runtime.keypair = Some(session.keypair.clone());
         }
-        if user.keypair.is_none() {
+        if user.runtime.keypair.is_none() {
             return Err(anyhow!("No keypair available for identity creation"));
         }
 
@@ -287,10 +290,9 @@ impl SyncQueue {
         };
 
         user.set_dht_key(&dht_key.to_string());
-        let user_bytes = user.to_packed_capnp()?;
 
         // Persist dht_key to local storage. On failure, DHT record exists but is orphaned.
-        if let Err(e) = user::store::store_user_bytes(&op.username, &user_bytes).await {
+        if let Err(e) = user::store::store_user_bytes(&op.username, &user.to_packed_capnp()?).await {
             warn!(
                 "DHT identity {} created but local persist failed — \
                  DHT record is orphaned and will not be retried: {e}",

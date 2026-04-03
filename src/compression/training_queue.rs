@@ -7,8 +7,6 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::debug;
-
 use super::patterns::{ChatPattern, StructuredPattern};
 use crate::{
     helpers::{async_utils::now_epoch_millis, automerge::reconcile_to_automerge},
@@ -108,12 +106,6 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT, &chat_bytes).await?;
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED, &struct_bytes).await?;
 
-    debug!(
-        "Persisted {} chat patterns, {} structured patterns",
-        chat.len(),
-        structured.len()
-    );
-
     Ok(())
 }
 
@@ -149,7 +141,6 @@ pub async fn reset_after_training() -> Result<()> {
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, KEY_CHAT, &empty_bytes).await?;
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, KEY_STRUCTURED, &empty_bytes).await?;
 
-    debug!("Reset training queue after training");
     Ok(())
 }
 

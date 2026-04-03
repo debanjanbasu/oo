@@ -69,10 +69,16 @@ fn key_from_wire(bytes: &[u8]) -> Result<(RecordKey, usize)> {
     if bytes.len() < KEY_WIRE_LEN {
         bail!("key wire data too short: {} < {KEY_WIRE_LEN}", bytes.len());
     }
-    let kind = veilid_core::CryptoKind::from(<[u8; 4]>::try_from(&bytes[..4])?);
-    let bare_key = veilid_core::BareOpaqueRecordKey::from(&bytes[4..KEY_WIRE_LEN]);
-    let bare = veilid_core::BareRecordKey::new(bare_key, None);
-    Ok((RecordKey::new(kind, bare), KEY_WIRE_LEN))
+    Ok((
+        RecordKey::new(
+            veilid_core::CryptoKind::from(<[u8; 4]>::try_from(&bytes[..4])?),
+            veilid_core::BareRecordKey::new(
+                veilid_core::BareOpaqueRecordKey::from(&bytes[4..KEY_WIRE_LEN]),
+                None,
+            ),
+        ),
+        KEY_WIRE_LEN,
+    ))
 }
 
 impl PeerSignal {
@@ -360,8 +366,11 @@ pub async fn send_signal(identity_key: &str, signal: &PeerSignal) -> bool {
         return false;
     };
 
-    let target = Target::RouteId(route_id);
-    if rc.app_message(target, signal.to_bytes()).await.is_ok() {
+    if rc
+        .app_message(Target::RouteId(route_id), signal.to_bytes())
+        .await
+        .is_ok()
+    {
         return true;
     }
     evict_route(identity_key).await;
@@ -508,10 +517,9 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
             handle_stop_typing_signal(&conv_key, source_identity);
         }
         PeerSignal::ReadUpTo { conv_key, timestamp } => {
-            let key_str = conv_key.to_string();
             spawn(async move {
                 CONVERSATION_META.with_mut(|map| {
-                    if let Some(entry) = map.get_mut(&key_str)
+                    if let Some(entry) = map.get_mut(&conv_key.to_string())
                         && timestamp > entry.read_up_to
                     {
                         entry.read_up_to = timestamp;
@@ -532,13 +540,19 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
             });
         }
         PeerSignal::ConversationInvite { manifest_key, inviter_key } => {
-            let manifest_key_str = manifest_key.to_string();
             let epoch = crate::helpers::session::current_epoch();
+            let manifest_key_str = manifest_key.to_string();
             spawn(async move {
                 if !crate::helpers::session::is_current(epoch) {
                     return;
                 }
-                if let Err(e) = handle_conversation_invite(manifest_key, &manifest_key_str, inviter_key).await {
+                if let Err(e) = handle_conversation_invite(
+                    manifest_key,
+                    &manifest_key_str,
+                    inviter_key,
+                )
+                .await
+                {
                     warn!("Failed to handle conversation invite: {e}");
                 }
             });

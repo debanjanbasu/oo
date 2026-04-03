@@ -165,7 +165,6 @@ fn lock_collector() -> Result<MutexGuard<'static, Option<SampleCollector>>> {
 
 /// Initialize the global sample collector.
 pub fn init() -> Result<()> {
-    dioxus::logger::tracing::debug!("Initializing sample collector...");
     lock_collector()?.replace(SampleCollector::new());
     Ok(())
 }
@@ -178,9 +177,7 @@ fn with_collector(f: impl FnOnce(&mut SampleCollector)) -> Result<()> {
         if pending_count() >= FLUSH_THRESHOLD {
             drop(guard);
             spawn(async {
-                if let Err(e) = flush().await {
-                    dioxus::logger::tracing::debug!("failed to flush samples: {:?}", e);
-                }
+                let _ = flush().await;
             });
         }
     }

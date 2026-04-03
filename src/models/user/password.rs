@@ -16,6 +16,7 @@ use crate::{
     identity::record as identity_record,
 };
 use anyhow::{Context, Result, bail};
+use dioxus::prelude::ReadableExt;
 use thiserror::Error;
 
 /// Typed error for password-change failures.
@@ -26,8 +27,8 @@ pub enum PasswordChangeError {
 }
 
 use dioxus::logger::tracing::warn;
-use veilid_core::{RecordKey, bytes::Bytes};
-use zeroize::Zeroize;
+use veilid_core::RecordKey;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Changes the user's password by re-encrypting the keypair.
 ///
@@ -45,23 +46,21 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     let old_dht_secret = dht_secret_for_username(username).await;
 
     // Decrypt keypair with old password
-    let mut old_hash = hash_password_with_pepper(old_password).await?;
-    let (keypair, _old_secret) = decrypt_keypair(
-        old_hash.as_bytes(), &user.keypair_encrypted, &user.nonce,
+    let old_hash = Zeroizing::new(hash_password_with_pepper(old_password).await?);
+    let (keypair, old_secret_from_password) = decrypt_keypair(
+        old_hash.as_bytes(), &user.encrypted_keypair.ciphertext, &user.encrypted_keypair.nonce,
     ).await.map_err(|_| PasswordChangeError::IncorrectPassword)?;
-    old_hash.zeroize();
     let mut plaintext_bytes = keypair.to_string().into_bytes();
 
     // Re-encrypt with new password
     let new_secret = derive_dht_secret_from_password(new_password).await?;
-    let new_nonce = crypto.random_nonce().await;
+    let new_nonce = crypto.random_nonce();
     let keypair_encrypted = crypto
-        .encrypt_aead(Bytes::copy_from_slice(&plaintext_bytes), &new_nonce, &new_secret, None)
-        .await?;
+        .encrypt_aead(&plaintext_bytes, &new_nonce, &new_secret, None)?;
     plaintext_bytes.zeroize();
 
-    user.keypair_encrypted = keypair_encrypted;
-    user.nonce = new_nonce.bytes();
+    user.encrypted_keypair.ciphertext = keypair_encrypted.into();
+    user.encrypted_keypair.nonce = new_nonce.bytes();
     store_user(&user).await?;
 
     // Update stored hash if the user has "remember me" active (non-fatal — user
@@ -69,15 +68,9 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     // will prompt for the password again)
     if let Some(hash) = store::load_password_hash_opt(username).await?
         && !hash.is_empty()
+        && let Ok(new_hash) = hash_password_with_pepper(new_password).await.map(Zeroizing::new)
     {
-        match hash_password_with_pepper(new_password).await {
-            Ok(new_hash) => {
-                if let Err(e) = store::store_password_hash(username, new_hash.as_bytes()).await {
-                    warn!("Failed to update stored password hash: {e}");
-                }
-            }
-            Err(e) => warn!("Failed to hash new password for remember-me: {e}"),
-        }
+        let _ = store::store_password_hash(username, new_hash.as_bytes()).await;
     }
     // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
     if !user.dht_key().is_empty() {
@@ -85,23 +78,18 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
         enqueue_user_sync(username, user.dht_key(), OpType::Keypair, Vec::new()).await?;
 
         // Re-encrypt AEAD subkeys 0-2, 4 with new secret
-        if let Some(old_secret) = old_dht_secret
-            && let Ok(dht_key) = RecordKey::from_str(user.dht_key())
+        if let Ok(dht_key) = RecordKey::from_str(user.dht_key())
         {
+            let old_secret = old_dht_secret.unwrap_or_else(|| old_secret_from_password.clone());
             // Try immediate re-encryption; fall back to queue on failure
             if let Err(e) = identity_record::reencrypt_subkeys(&dht_key, &old_secret, &new_secret, &user).await {
                 warn!("Immediate re-encryption failed, queueing: {e}");
                 // Encrypt the old secret with the new secret before persisting
                 // to avoid storing key material in plaintext in the queue.
-                let nonce = crypto.random_nonce().await;
+                let nonce = crypto.random_nonce();
+                let old_secret_bytes = old_secret.value().bytes();
                 let encrypted_old_secret = crypto
-                    .encrypt_aead(
-                        Bytes::from(old_secret.value().bytes().to_vec()),
-                        &nonce,
-                        &new_secret,
-                        None,
-                    )
-                    .await?;
+                    .encrypt_aead(&old_secret_bytes, &nonce, &new_secret, None)?;
                 let mut payload = Vec::with_capacity(nonce.bytes().len() + encrypted_old_secret.len());
                 payload.extend_from_slice(&nonce.bytes());
                 payload.extend(encrypted_old_secret);
@@ -128,10 +116,8 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
 /// Argon2 PHC string in the user profile.
 pub(super) async fn hash_pin(pin: &str) -> Result<String> {
     crypto!(crypto);
-    Ok(crypto.hash_password(
-        Bytes::copy_from_slice(pin.as_bytes()),
-        crypto.random_nonce().await.bytes(),
-    ).await?)
+    let nonce = crypto.random_nonce();
+    Ok(crypto.hash_password(pin.as_bytes(), &nonce.bytes())?)
 }
 
 /// Verifies a plaintext PIN against a stored Argon2 PHC hash.
@@ -140,11 +126,20 @@ pub async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
         return Ok(false);
     }
     crypto!(crypto);
-    Ok(crypto.verify_password(Bytes::copy_from_slice(pin.as_bytes()), pin_hash).await?)
+    Ok(crypto.verify_password(pin.as_bytes(), pin_hash)?)
 }
 
 /// Verifies a PIN against the locally stored user hash.
 pub async fn verify_pin(username: &str, pin: &str) -> Result<bool> {
+    // Fast path: check in-memory signal to avoid TableDB round-trip
+    {
+        let guard = crate::USER.read();
+        if let Some(user) = guard.as_ref()
+            && user.username() == username
+        {
+            return verify_pin_hash(pin, user.pin_hash()).await;
+        }
+    }
     let Some(user) = load_user(username).await? else {
         return Ok(false);
     };

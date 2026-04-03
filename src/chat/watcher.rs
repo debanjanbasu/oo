@@ -4,10 +4,10 @@
 //! (0–2) trigger manifest/roster/key-ring updates. Member subkeys
 //! trigger feed meta + head page merges.
 
-use std::{str::FromStr, sync::Arc};
+use std::{collections::HashSet, str::FromStr, sync::Arc};
 
 use dioxus::{
-    logger::tracing::{debug, warn},
+    logger::tracing::warn,
     prelude::ReadableExt,
 };
 use veilid_core::{RecordKey, ValueSubkeyRangeSet};
@@ -68,7 +68,7 @@ pub async fn handle_conversation_change(
     // Deduplicate by member_index so we only process each member once
     // regardless of whether feed meta or head page (or both) changed.
     let mut page_subkeys = Vec::new();
-    let mut seen_members = Vec::new();
+    let mut seen_members = HashSet::new();
     for subkey in changed_subkeys.iter() {
         if subkey < OWNER_SUBKEYS {
             continue;
@@ -77,7 +77,7 @@ pub async fn handle_conversation_change(
         if seen_members.contains(&member_index) {
             continue;
         }
-        seen_members.push(member_index);
+        seen_members.insert(member_index);
         page_subkeys.push(record::member_feed_subkey(member_index) + 1);
     }
 
@@ -123,11 +123,20 @@ async fn merge_remote_page(manifest_key_str: &str, raw: &[u8], username: &str) {
         let mut local_page = conv.as_message_page();
 
         let old_seq_end = local_page.page_seq_end;
+        let mut seen = local_page
+            .messages
+            .iter()
+            .map(|m| (m.seq, m.sender_username.clone()))
+            .collect::<HashSet<_>>();
         let mut changed = false;
         for msg in &remote_page.messages {
-            if msg.seq > old_seq_end || !local_page.messages.iter().any(|m| m.seq == msg.seq && m.sender_username == msg.sender_username) {
+            let key = (msg.seq, msg.sender_username.clone());
+            if msg.seq > old_seq_end
+                || !seen.contains(&key)
+            {
                 local_page.messages.push(msg.clone());
                 local_page.page_seq_end = local_page.page_seq_end.max(msg.seq);
+                seen.insert(key);
                 changed = true;
             }
         }
@@ -137,7 +146,10 @@ async fn merge_remote_page(manifest_key_str: &str, raw: &[u8], username: &str) {
         }
 
         local_page.messages.sort_by_key(|m| m.timestamp);
-        local_page.messages.dedup_by(|a, b| a.seq == b.seq && a.sender_username == b.sender_username);
+        let mut dedup_seen = HashSet::<(u64, String)>::new();
+        local_page
+            .messages
+            .retain(|m| dedup_seen.insert((m.seq, m.sender_username.clone())));
         conv.messages = local_page.messages.clone();
         if let Err(e) = local_store::save(manifest_key_str, &conv).await {
             warn!("Failed to save merged page: {e}");
@@ -187,11 +199,6 @@ async fn handle_roster_change(manifest_key_str: &str, epoch: u64) {
     if let Err(e) = local_store::save(manifest_key_str, &updated).await {
         warn!("Failed to save updated conversation: {e}");
     }
-
-    debug!(
-        "Roster updated for manifest {manifest_key_str}: {} members",
-        roster.members.len()
-    );
 }
 
 /// Updates the `ConversationIndex` preview from page data.
@@ -204,19 +211,26 @@ async fn update_conversation_preview(
         return;
     };
     let last_ts = last_msg.timestamp;
-    let preview: String = last_msg.content.char_indices().take_while(|(i, _)| *i < 50).map(|(_, c)| c).collect();
-    let new_unread_from: Vec<_> = page.messages.iter().map(|m| (m.timestamp, m.sender_username != username)).collect();
+    let preview: String = last_msg
+        .content
+        .char_indices()
+        .take_while(|(i, _)| *i < 50)
+        .map(|(_, c)| c)
+        .collect();
 
     super::conversation::mutate_entry(username, manifest_key_str, |entry| {
-        if last_ts <= entry.last_message_at {
+        if last_ts < entry.last_message_at
+            || (last_ts == entry.last_message_at && preview == entry.last_message_preview)
+        {
             return false;
         }
         let old_last_at = entry.last_message_at;
         entry.last_message_at = last_ts;
         entry.last_message_preview = preview;
-        let new_unread: u32 = new_unread_from
+        let new_unread: u32 = page
+            .messages
             .iter()
-            .filter(|(ts, is_other)| *ts > old_last_at && *is_other)
+            .filter(|m| m.timestamp > old_last_at && m.sender_username != username)
             .count()
             .try_into()
             .unwrap_or(u32::MAX);

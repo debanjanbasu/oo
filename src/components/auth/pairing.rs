@@ -95,7 +95,7 @@ pub fn Pairing() -> Element {
                     let dht_key_str = current_user.dht_key();
                     anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
                     let dht_key = RecordKey::from_str(dht_key_str).map_err(|_| anyhow!("Invalid DHT key"))?;
-                    let kp = current_user.keypair.as_ref().context("Keypair not decrypted")?.clone();
+                    let kp = current_user.runtime.keypair.as_ref().context("Keypair not decrypted")?.clone();
                     (dht_key, kp, current_user.username().to_owned())
                 }; // Guard drops here safely
 

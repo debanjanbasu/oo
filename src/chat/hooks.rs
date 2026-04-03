@@ -172,7 +172,7 @@ async fn do_send_message(
         return;
     };
 
-    let guard = lock_store(ck.as_bytes()).await;
+    let _guard = lock_store(ck.as_bytes()).await;
 
     let mut conv = local_store::load(ck).await.unwrap_or_default();
     if conv.conv_key_bytes == [0u8; 32] {
@@ -197,9 +197,16 @@ async fn do_send_message(
     meta.last_seq = next_seq;
     meta.last_message_at = timestamp;
 
-    let my_member_subkey = conv.roster.members.iter()
+    let Some(my_member_subkey) = conv
+        .roster
+        .members
+        .iter()
         .position(|m| m.identity_key == dht_key.as_ref())
-        .map_or(0, record::member_feed_subkey);
+        .map(record::member_feed_subkey)
+    else {
+        warn!("Cannot send NewData nudge: sender not found in roster for {ck}");
+        return;
+    };
 
     conv.messages = page.messages;
     conv.my_feed_meta = meta;
@@ -216,8 +223,6 @@ async fn do_send_message(
         warn!("Failed to enqueue conv feed sync: {e}");
     }
     sync_queue::notify_sync();
-
-    drop(guard);
 
     if session::is_current(epoch) {
         messages.write().push(FeedMessage {
@@ -263,7 +268,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
     let identity_memo = use_memo(move || {
         USER.read().as_ref().map(|u| Identity {
             username: u.username_arc(),
-            keypair: u.keypair.clone(),
+            keypair: u.runtime.keypair.clone(),
             dht_key: u.dht_key_arc(),
         })
     });
@@ -311,11 +316,11 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
     let mut prev_watched_key = use_signal(|| Option::<String>::None);
     use_effect(move || {
         let key = key_memo();
-        let old_key = prev_watched_key.replace(Some(key.clone()));
+        let old = prev_watched_key.replace(Some(key.clone()));
         spawn(async move {
-            if let Some(ref old) = old_key {
-                CONVERSATION_META.write().remove(old);
-                unwatch_conversation(old).await;
+            if let Some(old) = old {
+                CONVERSATION_META.write().remove(&old);
+                unwatch_conversation(&old).await;
             }
             watch_conversation(&key).await;
         });

@@ -199,7 +199,6 @@ let hash = spawn_blocking(move || argon2_hash(&password)).await?;
 | `LAST_ACTIVE_ROUTE` | `GlobalSignal<String>` | Route restoration across sessions |
 | `NETWORK_STATUS` | `GlobalSignal<NetworkStatus>` | Veilid attachment status |
 | `CONVERSATION_META` | `GlobalSignal<HashMap<String, ConversationMetaSnapshot>>` | Live conversation metadata |
-| `SYNC_STATUS` | `GlobalSignal<SyncPhase>` | Current sync pipeline phase |
 
 ### Rules
 

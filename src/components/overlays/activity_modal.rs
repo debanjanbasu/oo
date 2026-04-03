@@ -3,9 +3,9 @@
 use std::borrow::Cow;
 
 use crate::{
+    components::overlays::activity_bar::read_activity_summary,
     helpers::{
         async_utils::now_epoch_millis,
-        network::AttachmentQuality,
         sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
     },
     models::pending_operation::PendingOperation,
@@ -21,22 +21,19 @@ use super::{
 
 #[component]
 pub fn ActivityModal() -> Element {
-    let activity_data = use_resource(move || {
-        let visible = activity_modal_visible();
-        let _phase = SYNC_STATUS();
-        async move {
-            if !visible {
-                return None;
-            }
-            let (pending, dead_letter) = tokio::join!(
-                pending_ops::list_pending(),
-                pending_ops::list_dead_letter(),
-            );
-            Some((
-                pending.unwrap_or_default(),
-                dead_letter.unwrap_or_default(),
-            ))
+    let activity_data = use_resource(move || async move {
+        if !activity_modal_visible() {
+            return None;
         }
+        let _phase = SYNC_STATUS();
+        let (pending, dead_letter) = tokio::join!(
+            pending_ops::list_pending(),
+            pending_ops::list_dead_letter(),
+        );
+        Some((
+            pending.unwrap_or_default(),
+            dead_letter.unwrap_or_default(),
+        ))
     });
 
     if !activity_modal_visible() {
@@ -54,10 +51,8 @@ pub fn ActivityModal() -> Element {
         let sync = SYNC_STATUS.read();
         sync.is_processing()
     };
-    let (net_attached, attachment_quality) = {
-        let network = NETWORK_STATUS.read();
-        (network.is_attached, network.attachment_quality)
-    };
+    let net_attached = NETWORK_STATUS.read().is_attached;
+    let summary = read_activity_summary();
     let (is_upgrading, upgrade_progress) = {
         let upgrade = UPGRADE_STATUS.read();
         (upgrade.is_upgrading(), upgrade.progress())
@@ -67,12 +62,7 @@ pub fn ActivityModal() -> Element {
         (training.is_training(), training.last_trained())
     };
 
-    let connection_text = match attachment_quality {
-        AttachmentQuality::FullyAttached | AttachmentQuality::OverAttached => "Fully connected",
-        AttachmentQuality::Strong | AttachmentQuality::Good => "Connected",
-        AttachmentQuality::Weak => "Weak",
-        AttachmentQuality::Unknown => "Offline",
-    };
+    let connection_text = summary.connection_text;
 
     let pending_count = u32::try_from(pending_items.len()).unwrap_or(u32::MAX);
     let dead_letter_count = u32::try_from(dl_items.len()).unwrap_or(u32::MAX);

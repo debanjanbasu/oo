@@ -3,7 +3,8 @@
 use std::str::FromStr;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use dioxus::{logger::tracing::warn, prelude::ReadableExt};
+use dioxus::logger::tracing::warn;
+use dioxus::prelude::ReadableExt;
 use veilid_core::RecordKey;
 
 use crate::{
@@ -169,7 +170,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         let user = guard.as_ref().ok_or(ChatInputError::NotLoggedIn)?;
         (
             user.username().to_string(),
-            user.keypair.clone(),
+            user.runtime.keypair.clone(),
             user.dht_key_arc(),
         )
     };
@@ -205,12 +206,14 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         .map_err(ChatInputError::SaveFailed)?;
 
     // Create conversation records on DHT if we have a keypair
-    if let Some(ref kp) = keypair {
-        setup_conversation_dht(
+    if let Some(ref kp) = keypair
+        && let Err(e) = setup_conversation_dht(
             &current_username, &my_dht_key_str, &username, &dht_key_str,
             kp, &mut contact_list,
         )
-        .await;
+        .await
+    {
+        warn!("Failed to set up conversation DHT: {e}");
     }
 
     Ok(())
@@ -227,28 +230,16 @@ async fn setup_conversation_dht(
     dht_key_str: &str,
     kp: &veilid_core::KeyPair,
     contact_list: &mut ContactList,
-) {
-    let (manifest_key, conv_key) = match record::create_smpl_conversation(
+) -> Result<(), anyhow::Error> {
+    let (manifest_key, conv_key) = record::create_smpl_conversation(
         current_username, my_dht_key_str, username, dht_key_str,
-    )
-    .await
-    {
-        Ok(result) => result,
-        Err(e) => {
-            warn!("Failed to create SMPL conversation record: {e}");
-            return;
-        }
-    };
+    ).await?;
     let manifest_key_str = manifest_key.to_string();
 
-    // Write initial feed meta to our SMPL subkey (member index 0 = owner)
-    if let Err(e) = record::write_initial_feed_meta(
+    record::write_initial_feed_meta(
         manifest_key.clone(), kp.clone(), 0, &conv_key,
-    ).await {
-        warn!("Failed to write initial feed meta: {e}");
-    }
+    ).await?;
 
-    // Save manifest + roster locally
     let manifest = crate::chat::manifest::ConversationManifest::new_direct(
         my_dht_key_str, username,
     );
@@ -258,34 +249,24 @@ async fn setup_conversation_dht(
     if let Ok(roster) = record::load_roster(manifest_key.clone(), &conv_key).await {
         conv.roster = roster;
     }
-    if let Err(e) = crate::chat::local_store::save(&manifest_key_str, &conv).await {
-        warn!("Failed to save conversation locally: {e}");
-    }
+    crate::chat::local_store::save(&manifest_key_str, &conv).await?;
 
-    // Add to ConversationIndex
     let mut conv_index = ConversationIndex::load_local(current_username.as_bytes())
         .await
         .unwrap_or_default();
     conv_index.add_entry(ConversationEntry::new(&manifest_key_str, username, username));
-    if let Err(e) = conv_index
+    conv_index
         .save_local_then_enqueue(current_username.as_bytes(), current_username)
-        .await
-    {
-        warn!("Failed to save conversation index: {e}");
-    }
+        .await?;
 
-    // Upgrade contact to Active with manifest key
     if let Some(c) = contact_list.contacts.iter_mut().find(|c| c.username == username) {
         c.conversation_record_key = manifest_key_str;
         c.status = ContactStatus::Active;
         c.updated_at = now_epoch_millis();
     }
-    if let Err(e) = contact_list
+    contact_list
         .save_local_then_enqueue(current_username.as_bytes(), current_username)
-        .await
-    {
-        warn!("Failed to save contact list: {e}");
-    }
+        .await?;
 
     if let Ok(my_identity_key) = veilid_core::RecordKey::from_str(my_dht_key_str) {
         crate::chat::signal::send_signal(
@@ -297,4 +278,5 @@ async fn setup_conversation_dht(
         )
         .await;
     }
+    Ok(())
 }
