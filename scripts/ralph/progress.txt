@@ -51,3 +51,11 @@ Task ID: 12
 - Files changed: `src/chat/hooks.rs`
 - **Learnings:** `crate::helpers::spawn` returns `()` (no join handle), so for concurrent fire-and-forget patterns, just spawn each task individually.
 ---
+
+## 2026-04-03 - Bug: do_send_message proceeds with uninitialized conversation key
+Thread: https://ampcode.com/threads/T-019d532e-6ac3-71ef-967a-38855b1a38ab
+Task ID: 7
+- Added early bail in `do_send_message` when `conv.conv_key_bytes == [0u8; 32]`
+- Prevents creating messages, enqueuing sync ops with an uninitialized conversation key
+- Files changed: `src/chat/hooks.rs`
+---

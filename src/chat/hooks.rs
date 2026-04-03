@@ -175,6 +175,10 @@ async fn do_send_message(
     let guard = lock_store(ck.as_bytes()).await;
 
     let mut conv = local_store::load(ck).await.unwrap_or_default();
+    if conv.conv_key_bytes == [0u8; 32] {
+        warn!("Cannot send message: conversation key not initialized for {ck}");
+        return;
+    }
     let mut meta = conv.my_feed_meta.clone();
     let mut page = conv.as_message_page();
 
