@@ -100,3 +100,14 @@ Task ID: 5
 - Files changed: `src/chat/watcher.rs`
 - **Learnings:** `with_record` opens+closes per call — batch all reads for the same record key inside one closure to avoid repeated open/close overhead.
 ---
+
+## 2026-04-03 - Simplify: Unify duplicate child pull logic between pairing and watcher
+Thread: https://ampcode.com/threads/T-019d5336-718c-772a-bf93-69ea6da3281d
+Task ID: 8
+- Extracted `pull_and_merge_child<T>` into `identity/record.rs` (public)
+- Removed `pull_child_if_resolved` + `pull_child` from `identity/watcher.rs`
+- Removed `pull_child_on_pair` from `models/user/pairing.rs`
+- Both watcher and pairing now call `identity_record::pull_and_merge_child`
+- Files changed: `src/identity/record.rs`, `src/identity/watcher.rs`, `src/models/user/pairing.rs`
+- **Learnings:** `DhtSyncableChild: DhtSyncable` — so `T: DhtSyncableChild` already implies `DhtSyncable`, no need to import it separately.
+---

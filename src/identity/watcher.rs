@@ -10,7 +10,7 @@ use dioxus::{
     logger::tracing::{debug, warn},
     prelude::ReadableExt,
 };
-use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
+use veilid_core::{RecordKey, VeilidValueChange};
 
 use crate::{
     chat::{
@@ -21,8 +21,6 @@ use crate::{
     },
     helpers::{
         session,
-        store_lock::lock_store,
-        sync::store_trait::{DhtSyncable, DhtSyncableChild, Mergeable},
         sync_status::refresh_sync_status,
     },
     identity::{models::{SyncAppState, SyncProfile, SyncSecurity}, record as identity_record},
@@ -95,9 +93,9 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             };
 
             let (totp_changed, chat_changed, contacts_changed) = tokio::join!(
-                pull_child_if_resolved::<TotpTokenList>(&username, &user_key, &secret, kp),
-                pull_child_if_resolved::<ConversationIndex>(&username, &user_key, &secret, kp),
-                pull_child_if_resolved::<ContactList>(&username, &user_key, &secret, kp),
+                identity_record::pull_and_merge_child::<TotpTokenList>(&username, &user_key, &secret, kp),
+                identity_record::pull_and_merge_child::<ConversationIndex>(&username, &user_key, &secret, kp),
+                identity_record::pull_and_merge_child::<ContactList>(&username, &user_key, &secret, kp),
             );
 
             // Check and sync dictionaries from DHT if remote has a newer version
@@ -113,68 +111,6 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             warn!("Failed to pull from DHT: {e}");
         }
     }
-}
-
-/// Resolve child key for a `DhtSyncableChild` type, then pull-and-merge if successful.
-async fn pull_child_if_resolved<T: DhtSyncableChild + Mergeable>(
-    username: &str,
-    user_key: &RecordKey,
-    secret: &SharedSecret,
-    keypair: &KeyPair,
-) -> bool {
-    let child_key = match identity_record::resolve_child_key_for::<T>(
-        user_key.clone(),
-        secret,
-        keypair,
-    )
-    .await
-    {
-        Ok(key) => key,
-        Err(e) => {
-            warn!(
-                "Failed to resolve child key for {}: {e}",
-                std::any::type_name::<T>()
-            );
-            return false;
-        }
-    };
-    pull_child::<T>(username, child_key, secret).await
-}
-
-/// Generic pull-and-merge for any `DhtSyncable + Mergeable` child record.
-/// Uses per-key store lock to serialize with concurrent local mutations.
-async fn pull_child<T: DhtSyncable + Mergeable>(
-    username: &str,
-    child_key: RecordKey,
-    secret: &SharedSecret,
-) -> bool {
-    let remote = match T::load_from_dht(child_key, secret).await {
-        Ok(r) => r,
-        Err(e) => {
-            warn!("Failed to load {} from DHT: {e}", std::any::type_name::<T>());
-            return false;
-        }
-    };
-
-    let _guard = lock_store(username.as_bytes()).await;
-
-    let mut local = match T::load_local(username.as_bytes()).await {
-        Ok(l) => l,
-        Err(e) => {
-            warn!("Failed to load local {}: {e}", std::any::type_name::<T>());
-            return false;
-        }
-    };
-
-    if !local.merge(&remote) {
-        return false;
-    }
-
-    if let Err(e) = local.save_local(username.as_bytes()).await {
-        warn!("Failed to save merged {}: {e}", std::any::type_name::<T>());
-        return false;
-    }
-    true
 }
 
 async fn merge_and_notify(

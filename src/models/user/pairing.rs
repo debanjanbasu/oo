@@ -1,14 +1,17 @@
 use std::sync::Arc;
 
-use super::{store, store_user, session_crypto::set_session_crypto, User};
+use super::{store, store_user, session_crypto::{get_session_crypto, set_session_crypto}, User};
 use crate::{
+    chat::{contact::ContactList, conversation::ConversationIndex},
     helpers::{
         encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
         login_signup::validate_password,
-        sync::store_trait::{DhtSyncable, Mergeable},
+        spawn,
     },
-    models::totp::TotpTokenList,
-    veilid::dht_sync,
+    identity::record as identity_record,
+    models::{app_state::AppState, totp::TotpTokenList},
+    router::nav_item::NAV_ITEMS,
+    veilid::dict_sync,
 };
 use anyhow::{Result, bail};
 use dioxus::logger::tracing::debug;
@@ -33,8 +36,8 @@ pub async fn new_device_login(
     crypto!(crypto);
 
     // Pull identity from DHT
-    let (profile, security, _app_state, _pointers) =
-        dht_sync::sync_from_dht(dht_key.clone(), &dht_secret).await?;
+    let (profile, security, app_state, pointers) =
+        identity_record::sync_from_dht(dht_key.clone(), &dht_secret).await?;
 
     // Re-encrypt the keypair with this device's password
     let nonce = crypto.random_nonce().await;
@@ -59,7 +62,7 @@ pub async fn new_device_login(
         terms_accepted: profile.terms_accepted,
         biometrics_enabled: security.biometrics_enabled,
         keypair: Some(keypair.clone()),
-        sync_pointers: None,
+        sync_pointers: Some(pointers),
     };
     store_user(&user).await?;
     if remember_me {
@@ -67,38 +70,37 @@ pub async fn new_device_login(
     }
     store::store_last_active(&user.username).await?;
 
-    // Pull TOTP tokens from child record before session crypto consumes keypair/secret
-    pull_totp_on_pair(&user.username, dht_key, &dht_secret, &keypair).await;
-
     set_session_crypto(&user.username, keypair, dht_secret);
+
+    // Background sync: pull child records, app state, and dictionaries.
+    // Runs after session crypto is set so the user can use the app immediately.
+    // Automerge CRDTs ensure concurrent local mutations merge safely.
+    let username = user.username().to_string();
+    spawn(async move {
+        let Some(session) = get_session_crypto(&username) else {
+            return;
+        };
+
+        // Persist synced nav order so AppState::hydrate picks it up
+        if !app_state.nav_order.is_empty() {
+            let nav_items = app_state.nav_order.iter()
+                .filter_map(|label| NAV_ITEMS.iter().find(|n| n.label == label.as_str()).copied())
+                .collect();
+            let local_state = AppState { nav_bar_items: nav_items, last_active_route: String::new() };
+            if let Err(e) = local_state.persist(&username).await {
+                debug!("Failed to persist app state during pairing: {e}");
+            }
+        }
+
+        identity_record::pull_and_merge_child::<TotpTokenList>(&username, &dht_key, &session.dht_secret, &session.keypair).await;
+        identity_record::pull_and_merge_child::<ContactList>(&username, &dht_key, &session.dht_secret, &session.keypair).await;
+        identity_record::pull_and_merge_child::<ConversationIndex>(&username, &dht_key, &session.dht_secret, &session.keypair).await;
+
+        if let Err(e) = dict_sync::check_and_sync(dht_key, &session.dht_secret).await {
+            debug!("Dictionary sync during pairing failed: {e}");
+        }
+    });
 
     Ok(user)
 }
 
-/// Pulls TOTP tokens from the child DHT record during device pairing.
-///
-/// Best-effort: failures are logged but don't block the pairing flow.
-async fn pull_totp_on_pair(
-    username: &str,
-    dht_key: veilid_core::RecordKey,
-    secret: &veilid_core::SharedSecret,
-    keypair: &KeyPair,
-) {
-    let result: Result<()> = async {
-        let totp_key = dht_sync::resolve_child_key_for::<TotpTokenList>(dht_key, secret, keypair).await?;
-
-        let remote_tokens = TotpTokenList::load_from_dht(totp_key, secret).await?;
-        if !remote_tokens.tokens.is_empty() {
-            let mut local_tokens = TotpTokenList::load_local(username.as_bytes()).await?;
-            local_tokens.merge(&remote_tokens);
-            local_tokens.save_local(username.as_bytes()).await?;
-        }
-
-        Ok(())
-    }
-    .await;
-
-    if let Err(e) = result {
-        debug!("Failed to pull TOTP tokens during pairing: {e}");
-    }
-}

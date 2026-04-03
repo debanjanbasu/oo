@@ -15,21 +15,22 @@ use crate::{
     helpers::{
         automerge::{from_automerge, reconcile_to_automerge},
         encryption::{app_pepper, crypto_system},
-        sync::store_trait::{DhtSubkey, DhtSyncableChild},
+        store_lock::lock_store,
+        sync::store_trait::{DhtSubkey, DhtSyncableChild, Mergeable},
     },
+    identity::models::{ChildPointer, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
     models::{
         app_state::AppState,
-        sync::{ChildPointer, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
         totp::TotpTokenList,
         user::User,
     },
     compression::codec::CompressionDomain,
-    veilid::{dht_store, sync_manager, core::get_veilid_api},
+    veilid::{store, sync_manager, core::get_veilid_api},
     USER,
 };
 
 use anyhow::{Context, Result};
-use dioxus::{logger::tracing::debug, prelude::ReadableExt};
+use dioxus::{logger::tracing::{debug, warn}, prelude::ReadableExt};
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 const SUBKEY_PROFILE: u32 = 0;
@@ -54,7 +55,7 @@ pub async fn create_identity_record(
 ) -> Result<RecordKey> {
     let keypair = user.keypair.as_ref()
         .context("No keypair available for identity creation")?;
-    let key = dht_store::create_record_with_keypair(DHTSchema::dflt(16)?, keypair.clone()).await?;
+    let key = store::create_record_with_keypair(DHTSchema::dflt(16)?, keypair.clone()).await?;
 
     let profile = SyncProfile::from(user);
     let security = SyncSecurity::from(user);
@@ -74,11 +75,11 @@ pub async fn create_identity_record(
     pointers.set_feature_record(TotpTokenList::FEATURE_ID, &totp_key.to_string(), TotpTokenList::CHILD_SUBKEYS);
 
     tokio::try_join!(
-        write_initial(&key, SUBKEY_PROFILE, &profile, password_secret, CompressionDomain::Structured),
-        write_initial(&key, SUBKEY_SECURITY, &security, password_secret, CompressionDomain::Structured),
-        write_initial(&key, SUBKEY_APP_STATE, &app_state, password_secret, CompressionDomain::Structured),
+        write_initial(&key, SUBKEY_PROFILE, &profile, password_secret),
+        write_initial(&key, SUBKEY_SECURITY, &security, password_secret),
+        write_initial(&key, SUBKEY_APP_STATE, &app_state, password_secret),
         write_keypair_blob(&key, user),
-        write_initial(&key, SUBKEY_POINTERS, &pointers, password_secret, CompressionDomain::Structured),
+        write_initial(&key, SUBKEY_POINTERS, &pointers, password_secret),
     )?;
 
     // Close the record — create_record leaves it open
@@ -164,7 +165,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
 ///
 /// The child record is created with `owner` as its keypair so that the same
 /// keypair used for identity-level writes can also write to the child.
-pub(super) async fn ensure_child_record(
+pub async fn ensure_child_record(
     pointer: Option<&ChildPointer>,
     expected_count: u16,
     owner: &KeyPair,
@@ -177,7 +178,7 @@ pub(super) async fn ensure_child_record(
         debug!("Migrating child record {} from {} to {} subkeys", cp.key, cp.subkey_count, expected_count);
     }
 
-    let key = dht_store::create_record_with_keypair(
+    let key = store::create_record_with_keypair(
         DHTSchema::dflt(expected_count)?,
         owner.clone(),
     ).await?;
@@ -194,15 +195,14 @@ pub(super) async fn ensure_child_record(
 }
 
 /// Write an automerge document to a subkey for the first time (no DHT read).
-pub(super) async fn write_initial<T: autosurgeon::Reconcile>(
+pub async fn write_initial<T: autosurgeon::Reconcile>(
     key: &RecordKey,
     subkey: u32,
     data: &T,
     secret: &SharedSecret,
-    domain: CompressionDomain,
 ) -> Result<()> {
     let bytes = reconcile_to_automerge(None, data)?;
-    dht_store::store(key, subkey, &bytes, secret, domain).await
+    store::store(key, subkey, &bytes, secret).await
 }
 
 /// Pulls identity from DHT and returns merged sync data including pointers.
@@ -213,19 +213,19 @@ pub async fn sync_from_dht(
     sync_manager::with_record(dht_key, None, |key| async move {
         let (profile_bytes, security_bytes, app_state_bytes, pointers_bytes) = tokio::try_join!(
             async {
-                dht_store::load_opt(&key, SUBKEY_PROFILE, password_secret, false, CompressionDomain::Structured)
+                store::load_opt(&key, SUBKEY_PROFILE, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 0 (profile): load failed")
             },
             async {
-                dht_store::load_opt(&key, SUBKEY_SECURITY, password_secret, false, CompressionDomain::Structured)
+                store::load_opt(&key, SUBKEY_SECURITY, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 1 (security): load failed")
             },
             async {
-                dht_store::load_opt(&key, SUBKEY_APP_STATE, password_secret, false, CompressionDomain::Structured)
+                store::load_opt(&key, SUBKEY_APP_STATE, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 2 (app_state): load failed")
             },
             async {
-                dht_store::load_opt(&key, SUBKEY_POINTERS, password_secret, false, CompressionDomain::Structured)
+                store::load_opt(&key, SUBKEY_POINTERS, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 4 (pointers): load failed")
             },
         )?;
@@ -238,55 +238,25 @@ pub async fn sync_from_dht(
     .await
 }
 
+/// Sync a `DhtSubkey` type to DHT using the trait's `write_to` method.
 pub async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    let keypair = user.keypair.clone();
-    let data = T::from(user);
-    let secret = password_secret.clone();
-    sync_manager::with_record(dht_key, keypair, |key| async move {
-        let existing = dht_store::load_opt(&key, T::SUBKEY, &secret, false, T::DOMAIN).await?;
-        let bytes = reconcile_to_automerge(existing.as_deref(), &data)?;
-        dht_store::store(&key, T::SUBKEY, &bytes, &secret, T::DOMAIN).await
-    })
-    .await
+    T::from(user)
+        .write_to(dht_key, user.keypair.clone(), password_secret)
+        .await
 }
 
-/// Syncs both profile and security subkeys to DHT in parallel.
-///
-/// Uses `tokio::try_join!` to perform independent operations concurrently,
-/// reducing latency when both subkeys need to be updated.
+/// Syncs both profile and security subkeys to DHT sequentially.
 pub async fn sync_profile_and_security(
     dht_key: RecordKey,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    let keypair = user.keypair.clone();
-    let profile = SyncProfile::from(user);
-    let security = SyncSecurity::from(user);
-    let secret = password_secret.clone();
-
-    sync_manager::with_record(dht_key, keypair, |key| async move {
-        tokio::try_join!(
-            async {
-                let existing = dht_store::load_opt(
-                    &key, SUBKEY_PROFILE, &secret, false, CompressionDomain::Structured,
-                ).await?;
-                let merged = reconcile_to_automerge(existing.as_deref(), &profile)?;
-                dht_store::store(&key, SUBKEY_PROFILE, &merged, &secret, CompressionDomain::Structured).await
-            },
-            async {
-                let existing = dht_store::load_opt(
-                    &key, SUBKEY_SECURITY, &secret, false, CompressionDomain::Structured,
-                ).await?;
-                let merged = reconcile_to_automerge(existing.as_deref(), &security)?;
-                dht_store::store(&key, SUBKEY_SECURITY, &merged, &secret, CompressionDomain::Structured).await
-            }
-        )?;
-        Ok(())
-    }).await
+    sync_subkey::<SyncProfile>(dht_key.clone(), user, password_secret).await?;
+    sync_subkey::<SyncSecurity>(dht_key, user, password_secret).await
 }
 
 /// Derives a `SharedSecret` from a password hash for DHT encryption.
@@ -302,7 +272,7 @@ pub async fn write_keypair_blob(key: &RecordKey, user: &User) -> Result<()> {
     blob.extend_from_slice(&nonce_len.to_le_bytes());
     blob.extend_from_slice(user.nonce());
     blob.extend_from_slice(user.keypair_encrypted());
-    dht_store::store_unencrypted(key, SUBKEY_KEYPAIR, &blob).await
+    store::store_unencrypted(key, SUBKEY_KEYPAIR, blob).await
 }
 
 /// Re-encrypts all AEAD-encrypted DHT subkeys after a password change.
@@ -320,19 +290,13 @@ pub async fn reencrypt_subkeys(
     let new_secret = new_secret.clone();
     let user = user.clone();
     sync_manager::with_record(dht_key.clone(), user.keypair.clone(), |key| async move {
-        let encrypted_subkeys: &[(u32, CompressionDomain)] = &[
-            (SUBKEY_PROFILE, CompressionDomain::Structured),
-            (SUBKEY_SECURITY, CompressionDomain::Structured),
-            (SUBKEY_APP_STATE, CompressionDomain::Structured),
-            (SUBKEY_POINTERS, CompressionDomain::Structured),
-        ];
-
-        for &(subkey, domain) in encrypted_subkeys {
-            let Some(raw_bytes) = dht_store::load_opt(&key, subkey, &old_secret, true, domain).await?
-            else {
+        for subkey in [SUBKEY_PROFILE, SUBKEY_SECURITY, SUBKEY_APP_STATE, SUBKEY_POINTERS] {
+            let Some(raw_bytes) = store::load_opt(
+                &key, subkey, &old_secret, true, CompressionDomain::Structured,
+            ).await? else {
                 continue;
             };
-            dht_store::store(&key, subkey, &raw_bytes, &new_secret, domain).await?;
+            store::store(&key, subkey, &raw_bytes, &new_secret).await?;
         }
 
         write_keypair_blob(&key, &user).await?;
@@ -340,4 +304,52 @@ pub async fn reencrypt_subkeys(
         Ok(())
     })
     .await
+}
+
+/// Resolves a child record key and pulls-and-merges its data from DHT.
+///
+/// Shared by the identity watcher (ongoing sync) and device pairing
+/// (initial pull). Uses per-key store lock to serialize with concurrent
+/// local mutations.
+pub async fn pull_and_merge_child<T: DhtSyncableChild + Mergeable>(
+    username: &str,
+    user_key: &RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> bool {
+    let child_key = match resolve_child_key_for::<T>(user_key.clone(), secret, keypair).await {
+        Ok(key) => key,
+        Err(e) => {
+            warn!("Failed to resolve child key for {}: {e}", std::any::type_name::<T>());
+            return false;
+        }
+    };
+
+    let remote = match T::load_from_dht(child_key, secret).await {
+        Ok(r) => r,
+        Err(e) => {
+            warn!("Failed to load {} from DHT: {e}", std::any::type_name::<T>());
+            return false;
+        }
+    };
+
+    let _guard = lock_store(username.as_bytes()).await;
+
+    let mut local = match T::load_local(username.as_bytes()).await {
+        Ok(l) => l,
+        Err(e) => {
+            warn!("Failed to load local {}: {e}", std::any::type_name::<T>());
+            return false;
+        }
+    };
+
+    if !local.merge(&remote) {
+        return false;
+    }
+
+    if let Err(e) = local.save_local(username.as_bytes()).await {
+        warn!("Failed to save merged {}: {e}", std::any::type_name::<T>());
+        return false;
+    }
+    true
 }
