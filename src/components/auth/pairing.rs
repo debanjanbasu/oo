@@ -10,7 +10,10 @@ use crate::{
         async_utils::sleep_ms,
         deep_link,
         hooks::use_countdown,
-        pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS},
+        pairing::{
+            decrypt_pairing_payload, extract_pairing_payload, generate_pairing_payload,
+            parse_pairing_url, PAIRING_TTL_SECS,
+        },
         qr::ShareableQrData,
         share::{self, pairing_share_url},
         validation::pairing::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
@@ -181,7 +184,7 @@ pub fn Pairing() -> Element {
                 return;
             }
             if let Err(e) = async {
-                let data = parse_pairing_url(&payload).unwrap_or(&payload);
+                let data = extract_pairing_payload(&payload).unwrap_or(&payload);
                 let (dht_key, keypair) = decrypt_pairing_payload(data, &pin, &password).await?;
                 let user = user::new_device_login(dht_key, keypair, &password, true).await?;
                 admit_user(user).await;

@@ -1,5 +1,6 @@
 //! Client-side validation rules for device pairing input.
 
+use crate::helpers::pairing::extract_pairing_payload;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 /// Minimum length for a valid pairing payload.
@@ -17,21 +18,12 @@ const MIN_PAYLOAD_LENGTH: usize = 32;
 /// Cryptographic validation happens server-side during actual pairing.
 #[must_use]
 pub fn validate_pairing_payload(payload: &str) -> bool {
-    if payload.len() < MIN_PAYLOAD_LENGTH {
+    let Some(payload_only) = extract_pairing_payload(payload) else {
+        return false;
+    };
+    if payload_only.len() < MIN_PAYLOAD_LENGTH {
         return false;
     }
-
-    // Check for deep link format and extract the `data` query parameter
-    let payload_only = if let Some(query) = payload.strip_prefix("oo://pair?") {
-        // Parse query parameters properly so `data=` is matched as a key, not a substring
-        if let Some(value) = query.split('&').find_map(|p| p.strip_prefix("data=")) {
-            value
-        } else {
-            return false;
-        }
-    } else {
-        payload
-    };
 
     // Must be able to decode as base64url (no padding)
     URL_SAFE_NO_PAD.decode(payload_only).is_ok()
