@@ -12,7 +12,7 @@ use crate::{
         hooks::use_countdown,
         pairing::{decrypt_pairing_payload, generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS},
         qr::ShareableQrData,
-        share::pairing_share_url,
+        share::{self, pairing_share_url},
         validation::pairing::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
     },
     models::user,
@@ -28,6 +28,9 @@ use veilid_core::RecordKey;
 struct PairingShare {
     qr: ShareableQrData,
     pin: String,
+    payload: String,
+    deep_link: String,
+    landing_url: String,
 }
 
 /// Pairing page shown in the auth flow for new-device login,
@@ -104,9 +107,16 @@ pub fn Pairing() -> Element {
                 }
                 
                 let (payload, pin) = generate_pairing_payload(&dht_key, &kp, &pw).await?;
-                let link = pairing_share_url(&payload);
-                let qr = ShareableQrData::generate(&payload, link).await?;
-                share_data.set(Some(PairingShare { qr, pin }));
+                let deep_link = share::pairing_deep_link(&payload);
+                let landing_url = pairing_share_url(&payload);
+                let qr = ShareableQrData::generate(&payload, landing_url.clone()).await?;
+                share_data.set(Some(PairingShare {
+                    qr,
+                    pin,
+                    payload,
+                    deep_link,
+                    landing_url,
+                }));
                 remaining_secs.set(PAIRING_TTL_SECS);
                 generation.with_mut(|g| *g = g.wrapping_add(1));
                 Ok::<bool, anyhow::Error>(true)
@@ -199,6 +209,20 @@ pub fn Pairing() -> Element {
                             svg: sd.qr.svg,
                             png: sd.qr.png,
                             link: sd.qr.link,
+                            copy_text: Some(sd.deep_link.clone()),
+                            share_text: Some({
+                                let share_bundle = share::ShareBundle {
+                                    title: Some("Pairing details".to_string()),
+                                    pin: Some(sd.pin.clone()),
+                                    deep_link: Some(sd.deep_link.clone()),
+                                    landing_url: Some(sd.landing_url.clone()),
+                                    raw_payload: Some(sd.payload.clone()),
+                                    remaining_secs: Some(remaining_secs()),
+                                    ..share::ShareBundle::default()
+                                };
+                                share_bundle.to_multiline_text()
+                            }),
+                            share_title: Some("Pairing QR".to_string()),
                             image_filename: "oo-pairing.svg",
                             download_filename: "oo-pairing.png",
                             details: rsx! {
