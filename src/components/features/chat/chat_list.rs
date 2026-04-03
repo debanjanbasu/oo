@@ -3,12 +3,15 @@
 use dioxus::prelude::*;
 
 use crate::{
+    chat::{
+        contact::{ChatContact, ContactList},
+        conversation::{ConversationEntry, ConversationIndex},
+    },
     components::{
         features::chat::add_contact::AddContact,
         shared::CenteredPage,
     },
     helpers::sync::store_trait::DhtSyncable,
-    models::chat::contact::{ChatContact, ContactList},
     CONVERSATION_META, USER,
 };
 
@@ -32,6 +35,7 @@ const fn matches_filter(contact: &ChatContact, filter: ContactFilter) -> bool {
 #[component]
 pub fn ChatList() -> Element {
     let mut contacts = use_signal(Vec::<ChatContact>::new);
+    let mut conv_entries = use_signal(Vec::<ConversationEntry>::new);
     let mut show_add = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut filter = use_signal(ContactFilter::default);
@@ -45,7 +49,11 @@ pub fn ChatList() -> Element {
     // Reactive version derived from CONVERSATION_META — changes when the
     // DHT watcher merges remote data, triggering a contact list reload
     // without timers or polling.
-    let meta_version = use_memo(move || CONVERSATION_META.read().len());
+    let meta_version = use_memo(move || {
+        CONVERSATION_META.read().values().fold(0u64, |acc, snap| {
+            acc.wrapping_add(snap.last_feed_update)
+        })
+    });
 
     // Load contacts when identity changes, after add-contact dialog closes,
     // or when the watcher merges new conversation data from DHT.
@@ -58,6 +66,10 @@ pub fn ChatList() -> Element {
         match ContactList::load_local(username.as_bytes()).await {
             Ok(list) => contacts.set(list.contacts),
             Err(e) => error.set(Some(format!("Failed to load contacts: {e}"))),
+        }
+        match ConversationIndex::load_local(username.as_bytes()).await {
+            Ok(index) => conv_entries.set(index.conversations),
+            Err(e) => error.set(Some(format!("Failed to load conversations: {e}"))),
         }
     });
 
@@ -139,6 +151,16 @@ class: "btn btn-secondary btn-sm",
                         {
                             {
                                 let conv_key = &contact.conversation_record_key;
+                                let (preview, unread) = {
+                                    let entries = conv_entries.read();
+                                    let matched = entries.iter()
+                                        .find(|c| c.conversation_record_key == *conv_key);
+                                    let preview = matched
+                                        .filter(|c| !c.last_message_preview.is_empty())
+                                        .map(|c| c.last_message_preview.clone());
+                                    let unread = matched.map_or(0, |c| c.unread_count);
+                                    (preview, unread)
+                                };
                                 rsx! {
                                     a {
                                         key: "{contact.id}",
@@ -153,12 +175,17 @@ class: "btn btn-secondary btn-sm",
                                         }
                                         div { class: "flex-1 min-w-0",
                                             p { class: "font-semibold truncate", "{contact.display_name}" }
-                                            p { class: "text-base-content/50 truncate text-sm",
-                                                "@{contact.username}"
+                                            if let Some(ref text) = preview {
+                                                p { class: "text-base-content/50 truncate", "{text}" }
+                                            } else {
+                                                p { class: "text-base-content/50 truncate text-sm", "@{contact.username}" }
                                             }
                                         }
                                         if conv_key.is_empty() {
                                             span { class: "badge badge-warning badge-sm", "Pending" }
+                                        }
+                                        if unread > 0 {
+                                            span { class: "badge badge-primary badge-sm", "{unread}" }
                                         }
                                     }
                                 }
