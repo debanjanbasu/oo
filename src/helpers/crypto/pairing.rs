@@ -167,12 +167,9 @@ pub async fn decrypt_pairing_payload(
 #[must_use]
 pub fn extract_pairing_payload(input: &str) -> Option<&str> {
     input
-        .strip_prefix("oo://pair?data=")
-        .or_else(|| input.strip_prefix("oo://pair/?data="))
-        .or_else(|| {
-            let query = input.strip_prefix("oo://pair?")?;
-            query.split('&').find_map(|p| p.strip_prefix("data="))
-        })
+        .strip_prefix("oo://pair?")
+        .or_else(|| input.strip_prefix("oo://pair/?"))
+        .and_then(|query| query.split('&').find_map(|p| p.strip_prefix("data=")))
         .or_else(|| {
             let (_, fragment) = input.split_once('#')?;
             fragment.strip_prefix("p/")
