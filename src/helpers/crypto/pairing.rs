@@ -164,17 +164,22 @@ pub async fn decrypt_pairing_payload(
 ///
 /// Accepts both `oo://pair?data=...` deep links and
 /// `https://oo-app.pages.dev/#p/...` landing page URLs.
+fn trim_extracted_payload(payload: &str) -> &str {
+    payload.split(['?', '&']).next().unwrap_or(payload)
+}
+
 #[must_use]
 pub fn extract_pairing_payload(input: &str) -> Option<&str> {
     input
         .strip_prefix("oo://pair?")
         .or_else(|| input.strip_prefix("oo://pair/?"))
         .and_then(|query| query.split('&').find_map(|p| p.strip_prefix("data=")))
+        .map(trim_extracted_payload)
         .or_else(|| {
             let (_, fragment) = input.split_once('#')?;
-            fragment.strip_prefix("p/")
+            fragment.strip_prefix("p/").map(trim_extracted_payload)
         })
-        .or(Some(input))
+        .or_else(|| (!input.contains("://")).then_some(input))
 }
 
 pub fn parse_pairing_url(url: &str) -> Option<&str> {
