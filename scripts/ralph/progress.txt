@@ -33,3 +33,11 @@ Task ID: 13
 - Removed `blob.clone()` in `create_local_route` — `blob` isn't moved into `LocalRoute`, so return it directly
 - Files changed: `src/chat/signal.rs`
 ---
+
+## 2026-04-03 - Simplify: Extract lock_manager() helper for CONV_MANAGER
+Thread: https://ampcode.com/threads/T-019d532e-6ac3-71ef-967a-38855b1a38ab
+Task ID: 10
+- Added `lock_manager()` helper returning `MutexGuard<'static, ConversationManager>`
+- Replaced 7 identical `crate::CONV_MANAGER.lock().unwrap_or_else(...)` calls
+- Files changed: `src/chat/manager.rs`
+---
