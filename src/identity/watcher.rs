@@ -13,19 +13,22 @@ use dioxus::{
 use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
+    chat::{
+        contact::ContactList,
+        conversation::ConversationIndex,
+        manager::is_watched_conversation,
+        watcher as chat_watcher,
+    },
     helpers::{
         session,
         store_lock::lock_store,
         sync::store_trait::{DhtSyncable, DhtSyncableChild, Mergeable},
         sync_status::refresh_sync_status,
     },
-    models::{
-        chat::{contact::ContactList, conversation::ConversationIndex},
-        sync::{SyncAppState, SyncProfile, SyncSecurity},
-        totp::TotpTokenList,
-    },
+    identity::{models::{SyncAppState, SyncProfile, SyncSecurity}, record as identity_record},
+    models::totp::TotpTokenList,
     user,
-    veilid::{dht_sync, dict_sync, core::is_watched_conversation},
+    veilid::dict_sync,
     USER,
 };
 
@@ -34,18 +37,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     let change_key_str = change.key.to_string();
 
     if is_watched_conversation(&change_key_str) {
-        super::chat_watcher::handle_manifest_change(change_key_str, change.subkeys, epoch).await;
-        return;
-    }
-
-    // Check if this is an actively watched feed record
-    let feed_manifest = crate::ACTIVE_FEED_WATCHES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&change_key_str)
-        .cloned();
-    if let Some(manifest_key_str) = feed_manifest {
-        super::chat_watcher::handle_feed_change(change_key_str, manifest_key_str, change.subkeys, epoch).await;
+        chat_watcher::handle_conversation_change(change_key_str, change.subkeys, epoch).await;
         return;
     }
 
@@ -77,7 +69,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
         return;
     };
 
-    let result = dht_sync::sync_from_dht(user_key.clone(), &secret).await;
+    let result = identity_record::sync_from_dht(user_key.clone(), &secret).await;
 
     // Discard if session changed during async pull
     if !session::is_current(epoch) {
@@ -85,7 +77,14 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     }
 
     match result {
-        Ok((profile, security, app_state, _pointers)) => {
+        Ok((profile, security, app_state, pointers)) => {
+            // Cache remote pointers so child record resolution uses fresh data
+            USER.with_mut(|opt| {
+                if let Some(user) = opt.as_mut() {
+                    user.set_sync_pointers(pointers);
+                }
+            });
+
             let user_changed = merge_and_notify(&username, profile, security, app_state, epoch).await;
 
             let Some(kp) = keypair.as_ref() else {
@@ -123,7 +122,7 @@ async fn pull_child_if_resolved<T: DhtSyncableChild + Mergeable>(
     secret: &SharedSecret,
     keypair: &KeyPair,
 ) -> bool {
-    let child_key = match dht_sync::resolve_child_key_for::<T>(
+    let child_key = match identity_record::resolve_child_key_for::<T>(
         user_key.clone(),
         secret,
         keypair,

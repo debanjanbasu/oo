@@ -59,3 +59,13 @@ Task ID: 7
 - Prevents creating messages, enqueuing sync ops with an uninitialized conversation key
 - Files changed: `src/chat/hooks.rs`
 ---
+
+## 2026-04-03 - Bug: Identity watcher discards remote SyncPointers changes
+Thread: https://ampcode.com/threads/T-019d5336-718c-772a-bf93-69ea6da3281d
+Task ID: 4
+- Renamed `_pointers` → `pointers` in `handle_dht_change` match arm (line 80)
+- Added `USER.with_mut` to cache remote pointers into `user.sync_pointers` before child pulls
+- Ensures child record resolution (`resolve_child_key_for`) uses fresh pointer data from remote device
+- Files changed: `src/identity/watcher.rs`
+- **Learnings:** `USER.with_mut` is the correct way to mutate GlobalSignal in-place without cloning. `set_sync_pointers` replaces the entire `Option<SyncPointers>`.
+---
