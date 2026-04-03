@@ -1,0 +1,28 @@
+# Ralph Progress Log
+Started: 2026-04-03
+Feature: Codebase audit: bugs, simplifications, optimizations
+Parent Task: 3
+
+## Codebase Patterns
+- Hoist all `use` statements to file top; merge from same root with braces
+- No `unwrap`/`expect`/`panic` — clippy denies them (nursery+pedantic)
+- `warn!` for non-fatal errors, `?` for fatal; `debug!` for expected failures
+- `spawn` from `crate::helpers::spawn`, never `tokio::spawn`
+- `now_epoch_millis()` from `helpers::async_utils`, never `Instant` or `SystemTime::now()`
+- Session epoch guard: capture `session::current_epoch()` before spawn, check `session::is_current(epoch)` before signal writes
+- PoisonError pattern: `.lock().unwrap_or_else(std::sync::PoisonError::into_inner)`
+- Clone avoidance: prefer `&str` over `String`, `Arc<str>` for frequently-cloned strings
+- DHT record lifecycle: always use `sync_manager::with_record` for open/close
+- Verification: `cargo clippy -- -D warnings` (no tests in greenfield phase)
+- Import tracing as `use dioxus::logger::tracing::{debug, warn, error, info}`
+---
+
+## 2026-04-03 - Bug: handle_conversation_invite spawned without epoch guard
+Thread: https://ampcode.com/threads/T-019d532e-6ac3-71ef-967a-38855b1a38ab
+Task ID: 9
+- Added epoch guard to `ConversationInvite` handler in `chat/signal.rs`
+- Captures `current_epoch()` before spawn, checks `is_current(epoch)` inside async block
+- Prevents stale session invite processing after logout/session change
+- Files changed: `src/chat/signal.rs`
+- **Learnings:** All spawned async tasks that read/write signals or local state need epoch guards.
+---
