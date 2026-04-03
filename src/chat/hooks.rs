@@ -183,24 +183,26 @@ async fn do_send_message(
     let mut page = conv.as_message_page();
 
     let next_seq = meta.last_seq + 1;
+    let timestamp = now_epoch_millis();
+    let content = text.to_string();
     let msg = FeedMessage {
         seq: next_seq,
         sender_username: username.to_string(),
-        content: text.to_string(),
-        timestamp: now_epoch_millis(),
+        content: content.clone(),
+        timestamp,
         kind: MessageKind::Text,
     };
 
-    page.add_message(msg.clone());
+    page.add_message(msg);
     meta.last_seq = next_seq;
-    meta.last_message_at = msg.timestamp;
+    meta.last_message_at = timestamp;
 
     let my_member_subkey = conv.roster.members.iter()
         .position(|m| m.identity_key == dht_key.as_ref())
         .map_or(0, record::member_feed_subkey);
 
-    conv.messages = page.messages.clone();
-    conv.my_feed_meta = meta.clone();
+    conv.messages = page.messages;
+    conv.my_feed_meta = meta;
     if let Err(e) = local_store::save(ck, &conv).await {
         warn!("Failed to save conversation locally: {e}");
         return;
@@ -218,7 +220,13 @@ async fn do_send_message(
     drop(guard);
 
     if session::is_current(epoch) {
-        messages.write().push(msg.clone());
+        messages.write().push(FeedMessage {
+            seq: next_seq,
+            sender_username: username.to_string(),
+            content: content.clone(),
+            timestamp,
+            kind: MessageKind::Text,
+        });
     }
 
     // Send StopTyping + NewData nudge to all peers
@@ -233,7 +241,7 @@ async fn do_send_message(
         );
     }
 
-    update_conversation_preview(ck, username, &msg.content, msg.timestamp).await;
+    update_conversation_preview(ck, username, &content, timestamp).await;
 }
 
 /// Typing is ephemeral — if a peer is offline, the indicator is simply dropped.

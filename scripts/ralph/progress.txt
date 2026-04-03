@@ -69,3 +69,14 @@ Task ID: 4
 - Files changed: `src/identity/watcher.rs`
 - **Learnings:** `USER.with_mut` is the correct way to mutate GlobalSignal in-place without cloning. `set_sync_pointers` replaces the entire `Option<SyncPointers>`.
 ---
+
+## 2026-04-03 - Optimize: Reduce clones in do_send_message
+Thread: https://ampcode.com/threads/T-019d5336-718c-772a-bf93-69ea6da3281d
+Task ID: 14
+- Eliminated `msg.clone()` x2 by extracting `content`/`timestamp` before moving `msg` into `page.add_message`
+- Replaced `page.messages.clone()` with move (`page.messages`) since `page` isn't used after
+- Replaced `meta.clone()` with move (`meta`) since `meta` isn't used after
+- Reconstruct `FeedMessage` inline for signal push (cheaper than keeping msg alive across the lock boundary)
+- Files changed: `src/chat/hooks.rs`
+- **Learnings:** When a struct is consumed by a function, extract scalar fields first and move the struct. Reconstructing a small struct inline is cheaper than cloning a Vec.
+---
