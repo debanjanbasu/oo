@@ -1,2 +1,5 @@
 name = "oo-app"
-pages_build_output_dir = "dist"
+compatibility_date = "2026-04-03"
+
+[assets]
+directory = "./dist"
