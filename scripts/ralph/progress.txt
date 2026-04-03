@@ -90,3 +90,13 @@ Task ID: 11
 - Files changed: `src/components/features/chat/chat_list.rs`
 - **Learnings:** In Dioxus RSX, prefer `if let` / `if` conditionals over code blocks returning `rsx!` — it's more idiomatic and avoids nested rsx macro calls.
 ---
+
+## 2026-04-03 - Optimize: Batch record open in conversation watcher
+Thread: https://ampcode.com/threads/T-019d5336-718c-772a-bf93-69ea6da3281d
+Task ID: 5
+- Replaced N separate `with_record` calls with a single open/read-all/close via one `with_record` block
+- Extracted `merge_remote_page` helper for local merge + meta update (replaces `handle_member_feed_change`)
+- Removed unused `anyhow::Context` import; used `let...else` per clippy pedantic
+- Files changed: `src/chat/watcher.rs`
+- **Learnings:** `with_record` opens+closes per call — batch all reads for the same record key inside one closure to avoid repeated open/close overhead.
+---
