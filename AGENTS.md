@@ -101,7 +101,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `compression/training_queue.rs` | Training queue persistence + CRDT sync for cross-device dictionary learning |
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
-| `router/nav_item.rs` | `NavItemData` definition + static `NAV_ITEMS` array |
+| `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `helpers/session.rs` | Session epoch guard — stale async task cancellation |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
@@ -229,7 +229,7 @@ Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailw
 
 ## Setup
 
-See `tailwind.css` for the full config. Key plugins: `@tailwindcss/typography`, `daisyui` (bumblebee theme), `@iconify/tailwind4` (line-md, heroicons). Source scanning: `@source "./src/**/*.{rs,html,css}"`. Font: IBM3270 monospace family.
+See `tailwind.css` for the full config. Key plugins: `@tailwindcss/typography`, `daisyui` (`bumblebee` light + `bumblebee-dark` OLED dark theme with `--prefersdark`), `@iconify/tailwind4` (line-md, heroicons). Source scanning: `@source "./src/**/*.{rs,html,css}"`. Font: IBM3270 monospace family. Theme preference (`"system"` / `"light"` / `"dark"`) stored in `THEME` global signal, persisted in `AppState`, and synced across devices via DHT.
 
 ## Guidance
 
@@ -371,7 +371,7 @@ Two primary spawn patterns, designed for simplicity and safety:
 
 ### Global Signals (require Dioxus runtime)
 
-See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `NETWORK_STATUS`, `CONVERSATION_META`.
+See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`.
 
 # Logging
 
@@ -379,7 +379,7 @@ Use Dioxus's built-in logger via `dioxus::logger::tracing::{info, warn, error, d
 
 # Clone Avoidance Guidelines
 
-**Prefer references over cloning unless ownership transfer is required.** Use `&str` over `String`, `&[u8]` over `Vec<u8>`. Use `Arc<str>` for frequently-cloned strings (usernames, IDs). `User.username` and `User.dht_key` are `Arc<str>` — use `username()` for `&str`, `dht_key_arc()` for `Arc<str>`.
+**Prefer references over cloning unless ownership transfer is required.** Use `&str` over `String`, `&[u8]` over `Vec<u8>`. Use `Arc<str>` for frequently-cloned strings (usernames, IDs). `User.username` and `User.dht_key` are `Arc<str>` — use `username()` for `&str`, `dht_key_arc()` for `Arc<str>`. Runtime map keys (`CONVERSATION_META`, `ConversationManager`, `ROUTE_CACHE`, `TYPING_META`, `change_dispatcher`) use `Arc<str>` — avoid `.to_string()` for map keys; prefer `Arc::from(s)` or `.into()`.
 
 When cloning is appropriate: sending across async boundaries (`spawn`), releasing `GlobalSignal` read guards before `.await`, serialization, Veilid API (`RecordKey`, `KeyPair`).
 

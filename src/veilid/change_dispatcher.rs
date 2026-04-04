@@ -23,19 +23,19 @@ static CHANGE_SENDER: OnceLock<mpsc::Sender<VeilidValueChange>> = OnceLock::new(
 pub fn init() {
     CHANGE_SENDER.get_or_init(|| {
         let (tx, mut rx) = mpsc::channel::<VeilidValueChange>(CHANNEL_CAPACITY);
-        let (done_tx, mut done_rx) = mpsc::unbounded_channel::<String>();
+        let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Arc<str>>();
         let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_HANDLERS));
 
         spawn(async move {
-            let mut keys = HashMap::<String, Option<VeilidValueChange>>::new();
+            let mut keys = HashMap::<Arc<str>, Option<VeilidValueChange>>::new();
             loop {
                 tokio::select! {
                     maybe_change = rx.recv() => {
                         let Some(change) = maybe_change else {
                             break;
                         };
-                        let key = change.key.to_string();
-                        if let Some(pending) = keys.get_mut(&key) {
+                        let key: Arc<str> = change.key.to_string().into();
+                        if let Some(pending) = keys.get_mut(&*key) {
                             *pending = Some(change);
                             continue;
                         }
@@ -66,8 +66,8 @@ pub fn init() {
 
 fn spawn_handler(
     change: VeilidValueChange,
-    key: String,
-    done_tx: mpsc::UnboundedSender<String>,
+    key: Arc<str>,
+    done_tx: mpsc::UnboundedSender<Arc<str>>,
     permits: Arc<Semaphore>,
 ) {
     spawn(async move {

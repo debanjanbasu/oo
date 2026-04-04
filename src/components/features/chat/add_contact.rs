@@ -49,7 +49,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         div { class: "fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4",
             onclick: move |_| on_close.call(()),
             div {
-                class: "card bg-base-100 shadow-xl w-full max-w-sm text-xs",
+                class: "card bg-base-200 shadow-xl w-full max-w-sm text-xs",
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "card-body",
                     div { class: "flex justify-between items-center mb-4",

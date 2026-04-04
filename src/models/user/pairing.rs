@@ -89,7 +89,7 @@ pub async fn new_device_login(
             let nav_items = app_state.nav_order.iter()
                 .filter_map(|label| NAV_ITEMS.iter().find(|n| n.label == label.as_str()).copied())
                 .collect();
-            let local_state = AppState { nav_bar_items: nav_items, last_active_route: String::new() };
+            let local_state = AppState { nav_bar_items: nav_items, last_active_route: String::new(), theme: app_state.theme.clone() };
             if let Err(e) = local_state.persist(&username).await {
                 warn!("Failed to persist app state after pairing: {e}");
             }

@@ -125,7 +125,7 @@ pub fn ActivityBar() -> Element {
 
     rsx! {
         button {
-            class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] right-2 z-50 flex items-center gap-2 bg-base-100/80 backdrop-blur-sm rounded-full px-3 py-1 shadow-sm cursor-pointer border-none",
+            class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] right-2 z-50 flex items-center gap-2 bg-base-200/80 backdrop-blur-sm rounded-full px-3 py-1 shadow-sm cursor-pointer border border-base-300",
             title: summary.tooltip,
             "aria-label": "Show activity status",
             onclick: move |_| show_activity_modal(),

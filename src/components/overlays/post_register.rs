@@ -97,7 +97,7 @@ pub fn PostRegister() -> Element {
                     }
                 }
 
-                div { class: "join join-vertical rounded-box shadow-md bg-base-100 w-full",
+                div { class: "join join-vertical rounded-box shadow-md bg-base-200 w-full",
                     TermsStep { terms, draft, open: terms_open }
                     DobStep {
                         dob_confirmed,

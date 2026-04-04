@@ -238,7 +238,7 @@ fn TokenCard(
     let display_remaining = if seconds_remaining == u64::MAX { 0 } else { seconds_remaining };
 
     rsx! {
-        div { class: "card bg-base-100 shadow",
+        div { class: "card bg-base-200 shadow",
             div { class: "card-body p-4",
                 div { class: "flex justify-between items-start",
                     div {

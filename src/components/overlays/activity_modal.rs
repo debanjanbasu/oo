@@ -164,7 +164,7 @@ fn ActivityStats(
     dead_letter_count: u32,
 ) -> Element {
     rsx! {
-        div { class: "stats stats-vertical sm:stats-horizontal shadow mb-4 w-full",
+        div { class: "stats stats-vertical sm:stats-horizontal shadow mb-4 w-full bg-base-200",
             div { class: "stat px-4 py-2",
                 div { class: "stat-title text-[10px]",
                     div { class: "flex items-center gap-1",

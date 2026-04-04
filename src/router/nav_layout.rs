@@ -6,7 +6,7 @@ use crate::{
     helpers::spawn,
     router::{
         helpers::{current_path, persist_nav_order},
-        nav_item::NavItemData,
+        nav_item::{NavItemData, NavItemId},
         Route,
     },
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
@@ -38,19 +38,19 @@ const fn split_nav_items(nav_bar_items: &[NavItemData]) -> (&[NavItemData], &[Na
     }
 }
 
-/// Moves item at `from_label` to the position of `to_label`, shifting others.
+/// Moves item at `from_id` to the position of `to_id`, shifting others.
 ///
 /// Uses `peek()` first to avoid opening a write guard (and the rerender it
 /// triggers on drop) when no mutation is actually needed.
-fn displace_item(from_label: &str, to_label: &str) {
-    if from_label == to_label {
+fn displace_item(from_id: NavItemId, to_id: NavItemId) {
+    if from_id == to_id {
         return;
     }
     let items = NAV_BAR_ITEMS.peek();
-    let Some(from) = items.iter().position(|i| i.label == from_label) else {
+    let Some(from) = items.iter().position(|i| i.id == from_id) else {
         return;
     };
-    let Some(to) = items.iter().position(|i| i.label == to_label) else {
+    let Some(to) = items.iter().position(|i| i.id == to_id) else {
         return;
     };
     if from == to {
@@ -102,7 +102,7 @@ fn NavItem(
             ondragover: {
                 let data = nav_item_data;
                 move |e| {
-                    displace_item(dragging.read().label, data.label);
+                    displace_item(dragging.read().id, data.id);
                     e.prevent_default();
                 }
             },
@@ -148,9 +148,9 @@ fn NavItem(
                 if coord < 0.0 || coord > size { return; }
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
                 let slot = (coord / (size / total as f64)) as usize;
-                let target = NAV_BAR_ITEMS.peek().get(slot.min(dock_len.saturating_sub(1))).map(|t| t.label);
-                if let Some(label) = target {
-                    displace_item(dragging.read().label, label);
+                let target = NAV_BAR_ITEMS.peek().get(slot.min(dock_len.saturating_sub(1))).map(|t| t.id);
+                if let Some(id) = target {
+                    displace_item(dragging.read().id, id);
                 }
             },
             ontouchend: move |_| {
@@ -216,7 +216,7 @@ fn DockSection() -> Element {
                     class: "fixed inset-0 z-1 bg-black/0 cursor-default opacity-0 invisible peer-checked:opacity-100 peer-checked:visible pointer-events-none peer-checked:pointer-events-auto transition-opacity duration-100",
                 }
                 // Overflow panel: positioned with bottom/inset instead of translate to avoid ghost offset.
-                div { class: "fixed inset-x-0 mx-auto w-full landscape:w-sm z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-16 landscape:peer-checked:bottom-0 rounded-t-2xl border-2 border-dotted border-b-0 border-base-content pt-2 bg-base-100",
+                div { class: "fixed inset-x-0 mx-auto w-full landscape:w-sm z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-16 landscape:peer-checked:bottom-0 rounded-t-2xl border-2 border-dotted border-b-0 border-base-content pt-2 bg-base-200",
                     div { class: "dock grid grid-cols-5 auto-rows-[3.5rem] gap-2 w-full pointer-events-auto",
                         {more_items.iter().map(|item| rsx! {
                             NavItem {

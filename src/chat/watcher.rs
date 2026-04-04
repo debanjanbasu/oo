@@ -159,7 +159,7 @@ async fn merge_remote_page(manifest_key_str: &str, raw: &[u8], username: &str) {
     };
 
     CONVERSATION_META.with_mut(|map| {
-        let entry = map.entry(manifest_key_str.to_string())
+        let entry = map.entry(Arc::from(manifest_key_str))
             .or_insert_with(ConversationMetaSnapshot::default);
         entry.last_feed_update = now_epoch_millis();
     });

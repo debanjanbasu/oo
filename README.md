@@ -77,7 +77,7 @@ npx @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css
 | Layer | Crate / Tool | Role |
 |-------|-------------|------|
 | UI | Dioxus (git) | Cross-platform reactive framework with router |
-| Styling | Tailwind CSS v4 + DaisyUI + `@iconify/tailwind4` | Design system (`bumblebee` theme) |
+| Styling | Tailwind CSS v4 + DaisyUI + `@iconify/tailwind4` | Design system (`bumblebee` light + `bumblebee-dark` OLED dark theme) |
 | Network | Veilid | Decentralized P2P networking and DHT storage |
 | Serialization | recapn (Cap'n Proto) | Binary encoding for TableDB and DHT |
 | Conflict resolution | automerge + autosurgeon | CRDT-based cross-device sync |
@@ -236,6 +236,7 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 | `PENDING_USER` | `Option<User>` | User awaiting PIN verification |
 | `NAV_BAR_ITEMS` | `Vec<NavItemData>` | Reorderable navigation dock items |
 | `LAST_ACTIVE_ROUTE` | `String` | Route restoration across sessions |
+| `THEME` | `String` | UI theme preference (`"system"`, `"light"`, `"dark"`) — persisted in `AppState` and synced via DHT |
 | `NETWORK_STATUS` | `NetworkStatus` | Veilid attachment state |
 | `CONVERSATION_META` | `HashMap<String, ConversationMetaSnapshot>` | DHT watcher + `app_message` updates: `(read_up_to, read_at, typing_at)` per conversation — `typing_at` is ephemeral (set via `app_message`, not persisted to DHT) |
 
@@ -272,7 +273,7 @@ src/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
 │   ├── nav_layout.rs          # Reorderable dock navigation
 │   ├── account_layout.rs      # Account settings layout
-│   ├── nav_item.rs              # NavItemData definition + static NAV_ITEMS array
+│   ├── nav_item.rs              # NavItemData + NavItemId enum, static NAV_ITEMS array
 │   └── helpers.rs             # Route persistence
 ├── components/
 │   ├── auth/                  # Login/signup, device pairing, PIN gate

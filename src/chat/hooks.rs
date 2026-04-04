@@ -155,7 +155,7 @@ async fn load_and_set_messages(
 
     // Seed ConversationMetaSnapshot
     if session::is_current(epoch) {
-        CONVERSATION_META.write().entry(ck).or_default();
+        CONVERSATION_META.write().entry(Arc::from(&*ck)).or_default();
     }
 }
 
@@ -282,7 +282,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
     let meta_version = use_memo(move || {
         CONVERSATION_META
             .read()
-            .get(&key_memo())
+            .get(key_memo().as_str())
             .map(|snap| (snap.read_up_to, snap.read_at, snap.last_feed_update))
     });
 
@@ -319,7 +319,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
         let old = prev_watched_key.replace(Some(key.clone()));
         spawn(async move {
             if let Some(old) = old {
-                CONVERSATION_META.write().remove(&old);
+                CONVERSATION_META.write().remove(old.as_str());
                 unwatch_conversation(&old).await;
             }
             watch_conversation(&key).await;
@@ -328,7 +328,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
 
     use_drop(move || {
         if let Some(key) = prev_watched_key.peek().clone() {
-            CONVERSATION_META.write().remove(&key);
+            CONVERSATION_META.write().remove(key.as_str());
             spawn(async move {
                 unwatch_conversation(&key).await;
             });
@@ -337,7 +337,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
 
     // 3. Typing status
     let is_typing = use_memo(move || {
-        CONVERSATION_META.read().get(&key_memo()).is_some_and(|snap| {
+        CONVERSATION_META.read().get(key_memo().as_str()).is_some_and(|snap| {
             snap.typing_at > 0
                 && now_epoch_millis().saturating_sub(snap.typing_at) < TYPING_EXPIRY_MS
         })

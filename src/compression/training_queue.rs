@@ -3,13 +3,13 @@
 //! Persists collected patterns to `TableDB` and syncs to `DHT` for cross-device
 //! learning. Uses `CRDT` merge for conflict-free synchronization.
 
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, iter};
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use super::patterns::{ChatPattern, StructuredPattern};
 use crate::{
-    helpers::{async_utils::now_epoch_millis, automerge::reconcile_to_automerge},
+    helpers::{async_utils::{now_epoch_millis, now_epoch_secs}, automerge::reconcile_to_automerge},
     veilid::table_store,
 };
 
@@ -130,7 +130,7 @@ pub async fn get_last_training() -> Result<u64> {
 pub async fn reset_after_training() -> Result<()> {
     // Update timestamp
     let metadata = TrainingMetadata {
-        last_training: crate::helpers::async_utils::now_epoch_secs(),
+        last_training: now_epoch_secs(),
     };
     let bytes = serialize_metadata(&metadata);
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_METADATA, KEY_METADATA, &bytes).await?;
@@ -228,12 +228,12 @@ pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<
 
     for (word, count) in weighted_words.iter().take(5000) {
         let bytes = word.as_bytes().to_vec();
-        samples.extend(std::iter::repeat_n(bytes, (**count as usize).min(10)));
+        samples.extend(iter::repeat_n(bytes, (**count as usize).min(10)));
     }
 
     for (emoji, count) in aggregated.emoji_freq.iter().take(1000) {
         let bytes = emoji.as_bytes().to_vec();
-        samples.extend(std::iter::repeat_n(bytes, (*count as usize).min(5)));
+        samples.extend(iter::repeat_n(bytes, (*count as usize).min(5)));
     }
 
     for template in aggregated.templates.iter().take(500) {
