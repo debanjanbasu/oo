@@ -3,17 +3,21 @@
 //! Operations are persisted to `TableDB` when offline and processed when network
 //! becomes available.
 
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
+use std::{
+    collections::HashSet,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
 };
 
 use anyhow::{anyhow, Result};
+use veilid_core::bytes::Bytes;
 
 use crate::{
     helpers::{
         async_utils::now_epoch_millis,
-        capnp::{capnp_enum_convert, pack, unpack},
+        capnp::{pack, unpack},
     },
     models::generated::pending_operation_capnp,
 };
@@ -51,9 +55,84 @@ pub enum OpType {
     ConvManifestSync,
     ConvRosterSync,
     ConvKeyRingSync,
+    /// Unified child-record sync for [`SyncModel`] types.
+    /// The string is `SyncModel::ID` (e.g. `"totp"`, `"contacts"`).
+    Model(&'static str),
 }
 
-use veilid_core::bytes::Bytes;
+impl From<pending_operation_capnp::OpType> for OpType {
+    fn from(v: pending_operation_capnp::OpType) -> Self {
+        match v {
+            pending_operation_capnp::OpType::Profile => Self::Profile,
+            pending_operation_capnp::OpType::Security => Self::Security,
+            pending_operation_capnp::OpType::ProfileAndSecurity => Self::ProfileAndSecurity,
+            pending_operation_capnp::OpType::AppState => Self::AppState,
+            pending_operation_capnp::OpType::Directory => Self::Directory,
+            pending_operation_capnp::OpType::Totp => Self::Totp,
+            pending_operation_capnp::OpType::Pointers => Self::Pointers,
+            pending_operation_capnp::OpType::Chat => Self::Chat,
+            pending_operation_capnp::OpType::ChatContacts => Self::ChatContacts,
+            pending_operation_capnp::OpType::CreateIdentity => Self::CreateIdentity,
+            pending_operation_capnp::OpType::Keypair => Self::Keypair,
+            pending_operation_capnp::OpType::ReencryptSubkeys => Self::ReencryptSubkeys,
+            pending_operation_capnp::OpType::DictPublish => Self::DictPublish,
+            pending_operation_capnp::OpType::ConvFeedSync => Self::ConvFeedSync,
+            pending_operation_capnp::OpType::ConvManifestSync => Self::ConvManifestSync,
+            pending_operation_capnp::OpType::ConvRosterSync => Self::ConvRosterSync,
+            pending_operation_capnp::OpType::ConvKeyRingSync => Self::ConvKeyRingSync,
+            pending_operation_capnp::OpType::Model => Self::Model(""),
+        }
+    }
+}
+
+impl From<OpType> for pending_operation_capnp::OpType {
+    fn from(v: OpType) -> Self {
+        match v {
+            OpType::Profile => Self::Profile,
+            OpType::Security => Self::Security,
+            OpType::ProfileAndSecurity => Self::ProfileAndSecurity,
+            OpType::AppState => Self::AppState,
+            OpType::Directory => Self::Directory,
+            OpType::Totp => Self::Totp,
+            OpType::Pointers => Self::Pointers,
+            OpType::Chat => Self::Chat,
+            OpType::ChatContacts => Self::ChatContacts,
+            OpType::CreateIdentity => Self::CreateIdentity,
+            OpType::Keypair => Self::Keypair,
+            OpType::ReencryptSubkeys => Self::ReencryptSubkeys,
+            OpType::DictPublish => Self::DictPublish,
+            OpType::ConvFeedSync => Self::ConvFeedSync,
+            OpType::ConvManifestSync => Self::ConvManifestSync,
+            OpType::ConvRosterSync => Self::ConvRosterSync,
+            OpType::ConvKeyRingSync => Self::ConvKeyRingSync,
+            OpType::Model(_) => Self::Model,
+        }
+    }
+}
+
+/// Interned pool of model ID strings so deserialized `&'static str` values
+/// are stable and de-duplicated across the process lifetime.
+static INTERNED_IDS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+
+/// Resolve a model ID string to a `&'static str`, using well-known constants
+/// for core IDs and leaking into a global pool for dynamic ones.
+fn intern_model_id(s: &str) -> &'static str {
+    match s {
+        "totp" => "totp",
+        "contacts" => "contacts",
+        "conversations" => "conversations",
+        other => {
+            let set = INTERNED_IDS.get_or_init(|| Mutex::new(HashSet::new()));
+            let mut guard = set.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(&existing) = guard.get(other) {
+                return existing;
+            }
+            let leaked: &'static str = Box::leak(other.to_string().into_boxed_str());
+            guard.insert(leaked);
+            leaked
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingOperation {
@@ -67,6 +146,7 @@ pub struct PendingOperation {
     pub last_error: String,
     pub scheduled_at: u64,
     pub target_key: Option<String>,
+    pub identity_key: Arc<str>,
 }
 
 impl PendingOperation {
@@ -91,6 +171,7 @@ impl PendingOperation {
             last_error: String::new(),
             scheduled_at: 0,
             target_key: None,
+            identity_key: Arc::from(""),
         }
     }
 
@@ -109,6 +190,10 @@ impl PendingOperation {
             if let Some(ref tk) = self.target_key {
                 root.target_key().set_str(tk);
             }
+            root.identity_key().set_str(&self.identity_key);
+            if let OpType::Model(id) = self.op_type {
+                root.model_id().set_str(id);
+            }
         })
     }
 
@@ -122,6 +207,12 @@ impl PendingOperation {
                 root.op_type()
                     .map_err(|_| anyhow!("Invalid OpType value"))?,
             );
+            let op_type = if matches!(op_type, OpType::Model(_)) {
+                let model_id = root.model_id().get().as_str().unwrap_or_default();
+                OpType::Model(intern_model_id(model_id))
+            } else {
+                op_type
+            };
             Ok(Self {
                 id: root.id(),
                 username: root.username().get().as_str()?.into(),
@@ -136,27 +227,8 @@ impl PendingOperation {
                     let tk = root.target_key().get().as_str().unwrap_or_default();
                     if tk.is_empty() { None } else { Some(tk.to_string()) }
                 },
+                identity_key: Arc::from(root.identity_key().get().as_str().unwrap_or_default()),
             })
         })
     }
 }
-
-capnp_enum_convert!(OpType => pending_operation_capnp::OpType {
-    Profile,
-    Security,
-    ProfileAndSecurity,
-    AppState,
-    Directory,
-    Totp,
-    Pointers,
-    Chat,
-    ChatContacts,
-    CreateIdentity,
-    Keypair,
-    ReencryptSubkeys,
-    DictPublish,
-    ConvFeedSync,
-    ConvManifestSync,
-    ConvRosterSync,
-    ConvKeyRingSync,
-});

@@ -49,6 +49,7 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         identity: UserIdentity {
             username: username.into(),
             dht_key: Arc::from(""),
+            account_id: super::generate_account_id(&*crypto).into(),
         },
         encrypted_keypair: EncryptedKeypair {
             ciphertext: keypair_encrypted.into(),
@@ -103,8 +104,10 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     let Some(password_hash) = store::load_password_hash_opt(&username).await? else {
         return Ok(None);
     };
-    if let Ok(user) = login_with_password_hash(&username, &password_hash, true).await {
-        return Ok(Some(user));
+    match try_login(&username, &password_hash, Some(true)).await {
+        Ok(user) => return Ok(Some(user)),
+        Err(LoginResult::Incorrect | LoginResult::NotFound) => {}
+        Err(LoginResult::Other(e)) => return Err(e),
     }
     if let Err(e) = store::delete_password_hash(&username).await {
         warn!("Failed to delete stale password hash: {e}");
@@ -117,6 +120,7 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
 
 /// Clears the remembered session for the given user (password hash + last-active).
 pub async fn logout(username: &str) {
+    crate::compression::samples::clear_collector();
     super::session_crypto::clear_session_crypto(username);
     if let Err(e) = store::delete_password_hash(username).await {
         warn!("Failed to delete password hash on logout: {e}");
@@ -130,20 +134,23 @@ pub async fn logout(username: &str) {
 ///
 /// This does NOT delete DHT records from the network (they are immutable once published).
 /// It removes all local table store entries and clears session crypto.
-pub async fn delete_account(username: &str) {
+pub async fn delete_account(username: &str, account_id: &str) {
+    crate::compression::samples::clear_collector();
     // Clear session crypto (with zeroization via Drop)
     super::session_crypto::clear_all_sessions();
 
     // Delete all local table store data
-    store::delete_all_user_data(username).await;
+    store::delete_all_user_data(username, account_id).await;
 }
 
-pub(super) async fn login_with_password_hash(
+/// Login with an already-loaded user — skips the `TableDB` round-trip.
+pub(super) async fn try_login_with_user(
+    user: User,
     username: &str,
     password_hash: &[u8],
     remember_me: bool,
 ) -> Result<User> {
-    try_login(username, password_hash, Some(remember_me))
+    do_login(user, username, password_hash, Some(remember_me))
         .await
         .map_err(|err| match err {
             LoginResult::Incorrect | LoginResult::NotFound => {
@@ -151,37 +158,6 @@ pub(super) async fn login_with_password_hash(
             }
             LoginResult::Other(err) => err,
         })
-}
-
-/// Login with an already-loaded user — skips the `TableDB` round-trip.
-pub(super) async fn try_login_with_user(
-    mut user: User,
-    username: &str,
-    password_hash: &[u8],
-    remember_me: bool,
-) -> Result<User> {
-    let (keypair, shared_secret) = decrypt_keypair(
-        password_hash,
-        &user.encrypted_keypair.ciphertext,
-        &user.encrypted_keypair.nonce,
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("invalid credentials"))?;
-
-    crypto!(crypto);
-    if !crypto.validate_keypair(&keypair.key(), &keypair.secret())? {
-        bail!("invalid credentials");
-    }
-
-    set_session_crypto(username, keypair.clone(), shared_secret);
-    if remember_me {
-        store::store_password_hash(username, password_hash).await?;
-    }
-    if let Err(e) = store::store_last_active(username).await {
-        warn!("Failed to store last active: {e}");
-    }
-    user.runtime.keypair = Some(keypair);
-    Ok(user)
 }
 
 /// Internal error type for login attempts.
@@ -221,15 +197,22 @@ pub(super) async fn decrypt_keypair(
     Ok((result?, shared_secret))
 }
 
-/// Decrypts the stored keypair using the password hash and AEAD.
 async fn try_login(
     username: &str,
     password_hash: &[u8],
     remember_me: Option<bool>,
 ) -> std::result::Result<User, LoginResult> {
-    let mut user = load_user(username).await?
+    let user = load_user(username).await?
         .ok_or(LoginResult::NotFound)?;
+    do_login(user, username, password_hash, remember_me).await
+}
 
+async fn do_login(
+    mut user: User,
+    username: &str,
+    password_hash: &[u8],
+    remember_me: Option<bool>,
+) -> std::result::Result<User, LoginResult> {
     let (keypair, shared_secret) = decrypt_keypair(
         password_hash,
         &user.encrypted_keypair.ciphertext,

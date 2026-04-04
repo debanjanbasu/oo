@@ -5,78 +5,55 @@
 //! multiple devices.
 use std::{
     collections::HashMap,
-    error::Error,
+    convert::Infallible,
     fmt::{self, Display, Formatter},
     str::FromStr,
+    sync::Arc,
 };
 
 use anyhow::anyhow;
 use autosurgeon::{Hydrate, Reconcile};
 use veilid_core::RecordKey;
+
 use crate::{
-    helpers::sync::store_trait::DhtSubkey, models::user::User,
     compression::codec::CompressionDomain,
+    helpers::sync::store_trait::DhtSubkey,
+    models::user::User,
 };
 
 /// Identifies a feature stored in a child DHT record.
 ///
-/// Used as the key for `SyncPointers` feature registry lookups and as the
-/// `FEATURE_ID` constant on [`DhtSyncableChild`](crate::helpers::sync::store_trait::DhtSyncableChild).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FeatureId {
-    Totp,
-    Contacts,
-    Conversations,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FeatureIdParseError;
-
-impl Display for FeatureIdParseError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str("unknown feature id")
-    }
-}
-
-impl Error for FeatureIdParseError {}
+/// String-based to support both core features and plugins.
+/// Core: `"totp"`, `"contacts"`, `"conversations"`.
+/// Plugins: reverse-DNS like `"com.example.todos"`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FeatureId(pub Arc<str>);
 
 impl FeatureId {
-    /// String representation matching the DHT registry key format.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Totp => "totp",
-            Self::Contacts => "contacts",
-            Self::Conversations => "conversations",
-        }
+    pub fn new(id: &str) -> Self {
+        Self(Arc::from(id))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
 impl Display for FeatureId {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl AsRef<str> for FeatureId {
-    fn as_ref(&self) -> &str {
-        self.as_str()
+        f.write_str(&self.0)
     }
 }
 
 impl FromStr for FeatureId {
-    type Err = FeatureIdParseError;
+    type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "totp" => Ok(Self::Totp),
-            "contacts" => Ok(Self::Contacts),
-            "conversations" => Ok(Self::Conversations),
-            _ => Err(FeatureIdParseError),
-        }
+        Ok(Self(Arc::from(s)))
     }
 }
-
 
 /// Profile data synced across devices (DHT subkey 0).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
@@ -162,26 +139,15 @@ pub struct SyncPointers {
 }
 
 impl SyncPointers {
-    /// Set the DHT record key for a feature.
-    pub fn set_feature_record(&mut self, id: FeatureId, record_key: &str, subkey_count: u16) {
-        self.set_pointer_for(
-            id,
-            ChildPointer {
-                key: record_key.to_string(),
-                subkey_count,
-            },
-        );
-    }
-
     /// Removes the cached pointer for a feature so it gets recreated on next resolve.
-    pub fn remove_feature_record(&mut self, id: FeatureId) {
-        self.pointers.remove(&id);
+    pub fn remove_feature_record(&mut self, id: &FeatureId) {
+        self.pointers.remove(id);
     }
 
     /// Returns a reference to the child pointer for the given feature.
     #[must_use]
-    pub fn pointer_for(&self, id: FeatureId) -> Option<&ChildPointer> {
-        self.pointers.get(&id)
+    pub fn pointer_for(&self, id: &FeatureId) -> Option<&ChildPointer> {
+        self.pointers.get(id)
     }
 
     /// Sets the child pointer for the given feature.

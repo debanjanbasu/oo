@@ -57,7 +57,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 
 See `README.md § DHT Record Structure` for the full subkey map (0–15).
 
-**Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `identity::record::resolve_child_key_for::<T>()`. New features must claim the next available subkey and update both README.md and this file.
+**Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `identity::record::resolve_child_key_for::<T>()`. New features must claim the next available subkey and update both README.md and this file. `FeatureId` is a string-based newtype (`struct FeatureId(pub Arc<str>)`) — not an enum.
 
 Subkey 8 carries the active route blob for direct `app_message` delivery.
 
@@ -69,7 +69,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `veilid/core/updates.rs` | Veilid update callback, attachment handler |
 | `veilid/config.rs` | Platform-specific Veilid data directory |
 | `veilid/startup.rs` | Pre-network initialization (compression + samples) |
-| `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs) |
+| `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs); `reconcile_write` / `reconcile_write_open` helpers for Automerge DHT writes (load → reconcile → store) |
 | `veilid/table_store.rs` | Local key-value storage with compression + handle caching |
 | `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
 | `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–6: meta + blob) |
@@ -80,7 +80,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `identity/models.rs` | CRDT types — `Reconcile` + `Hydrate` via autosurgeon |
 | `chat/invite.rs` | Conversation invite/join handlers |
 | `chat/signal.rs` | `PeerSignal` enum + wire format, route lifecycle, `send_signal()`, `publish_local_route()`, `handle_app_message()` dispatch |
-| `chat/record.rs` | SMPL conversation record CRUD + conv sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`) |
+| `chat/record.rs` | SMPL conversation record CRUD + conv sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`); `ConvSyncCtx` bundles preamble state (`record_key`, `conv`, `secret`); `hydrate_conversation` / `hydrate_all_conversations` for new-device pairing |
 | `chat/watcher.rs` | DHT ValueChange watcher for SMPL conversation record changes |
 | `chat/hooks.rs` | `use_chat_store` hook: messages, typing, send/watch lifecycle (cached peer keys, group-aware signaling) |
 | `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow |
@@ -91,9 +91,14 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `chat/manager.rs` | Conversation manager (HashSet) + DHT watch lifecycle (watch/unwatch/renew/reestablish/cancel) |
 | `chat/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper |
 | `chat/contact.rs` | Contact management and resolution |
-| `sync/queue.rs` | Background drain loop with retry, DLQ, and DhtContext dispatch |
+| `sync/queue.rs` | Multi-user background drain loop with active-user prioritization, retry, and DLQ |
 | `sync/pending_ops.rs` | Queue persistence with dedup indexes and dead letter queue |
 | `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
+| `sync/model.rs` | `SyncModel` trait — unified model trait for local-first DHT-synced data |
+| `sync/storage.rs` | Generic storage ops (`load_local`, `save_local`, `load_from_dht`, `sync_to_dht`, `pull_and_merge`) for `SyncModel` types |
+| `sync/handler.rs` | Dynamic handler registry (replaces `execute_operation` match arm in `queue.rs`) |
+| `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
+| `sync/init.rs` | Handler registration — all core op types registered at startup |
 | `compression/codec.rs` | Versioned zstd with single trained dictionary (Structured + Plain domains) |
 | `compression/trainer.rs` | Background dictionary training (1hr min interval) |
 | `compression/recompression.rs` | Migrate old-version compressed data |
@@ -102,8 +107,9 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `compression/training_queue.rs` | Training queue persistence + CRDT sync for cross-device dictionary learning |
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
-| `helpers/session.rs` | Session epoch guard — stale async task cancellation |
+| `helpers/session.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
+| `helpers/user_ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
 | `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
 
@@ -119,7 +125,7 @@ Key directories for coding context:
 | `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` |
 | `src/chat/` | Chat domain: conversation records, manifest/feed models, hooks, watchers, invite, signaling, contact management, local store, watch lifecycle, conv sync |
 | `src/identity/` | Identity domain: DHT identity record sync, CRDT models, identity watcher, identity sync context |
-| `src/sync/` | Sync pipeline: pending ops, drain loop, network-change orchestrator |
+| `src/sync/` | Sync pipeline: pending ops, drain loop, network-change orchestrator, `SyncModel` trait, handler registry, unified mutation API |
 | `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, `validation/`, plus standalone utils (chat helpers moved to `src/chat/`) |
 | `src/models/` | Data models: `user/` (sub-structs: `UserIdentity`, `EncryptedKeypair`, `UserProfile`, `UserSecurity`, `UserRuntime`; `Packable` trait), `totp.rs`, `pending_operation.rs` (chat models merged into `src/chat/`, sync models into `src/identity/`) |
 | `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression |
@@ -315,11 +321,12 @@ rsx! {
 # DHT Sync & Device Pairing
 
 * **Unified sync pipeline**: All mutations follow: save local → enqueue `PendingOperation` → background drain loop → DHT. There is no immediate DHT write path.
-* **Drain loop**: `sync/queue.rs` pops operations one at a time, builds a `DhtContext` once per operation, and dispatches via type-specific methods (`sync_subkey`, `sync_child`, `sync_messages`, etc.).
+* **Drain loop**: `sync/queue.rs` drains ops for **all local users** (not just the logged-in one), with the active user's ops prioritized first via stable sort. Builds a `DhtContext` once per operation and dispatches via the dynamic handler registry (`sync/handler.rs`). Session epoch guards are not used in the drain loop (they remain in identity watcher and UI signal updates).
 * **Retry & DLQ**: Failed operations retry up to 5 times with backoff, then move to a dead letter queue persisted in TableDB. Dead-lettered ops are retryable from the UI.
 * **`enqueue_user_sync`**: Single entry point in `models/user/sync.rs` accepting `(username, dht_key, op_type, payload)`. All user-level ops route through it.
 * **`enqueue_with_target`**: For conversation-specific records, sets `target_key` on `PendingOperation` so the drain loop opens the correct DHT record.
 * Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
+* **Eager conversation hydration**: During new-device login, `hydrate_all_conversations` pulls ALL conversation data (key rings, manifests, rosters, message history) from DHT so the new device has a complete chat history immediately.
 * Pairing copy/share semantics: **Copy** uses deep-link only (`oo://pair?data=...`); **Share** sends a bundle (QR image + multiline details containing PIN, deep link, landing link, raw payload, and remaining time).
 * Add-contact copy/share semantics: **Copy** remains compact identity (`oo:username#dht_key`); **Share** sends a richer bundle (QR image + multiline details with identity + links/payload).
 * Normalization alignment: pairing input accepts deep link, landing `#p/`, or raw payload; add-contact input accepts compact identity, landing `#c/`, `oo://chat?data=...`, legacy chat query, or raw `username|dht_key`.
@@ -355,12 +362,13 @@ See also: [README.md](README.md) for quick start, features, global signals, and 
 
 ## Spawn Patterns
 
-Two primary spawn patterns, designed for simplicity and safety:
+Three primary spawn patterns, designed for simplicity and safety:
 
 | Pattern | Import | When to use |
 |---------|--------|-------------|
 | `spawn` | `use crate::helpers::spawn` | **The default**. Used for all async tasks, including those that access Dioxus signals. Safe on all platforms. |
 | `spawn_blocking` | `use crate::helpers::spawn_blocking` | **CPU-bound tasks only**. Use for hashing, compression, or complex math. Offloads to background on native; runs inline on WASM. |
+| `spawn_session_scoped` | `use crate::helpers::session::spawn_session_scoped` | **Session-scoped tasks**. Auto-cancels when the user session changes (login/logout). |
 
 ### Rules
 
@@ -371,7 +379,7 @@ Two primary spawn patterns, designed for simplicity and safety:
 
 ### Global Signals (require Dioxus runtime)
 
-See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`.
+See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`. Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
 
 # Logging
 

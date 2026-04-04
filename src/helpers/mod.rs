@@ -9,6 +9,7 @@ pub mod network;
 pub mod session;
 pub mod store_lock;
 pub mod totp;
+pub mod user_ctx;
 
 // Grouped modules
 mod crypto;

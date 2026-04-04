@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{store, store_user, session_crypto::{get_session_crypto, set_session_crypto}, EncryptedKeypair, User, UserIdentity, UserProfile, UserRuntime, UserSecurity};
 use crate::{
-    chat::{contact::ContactList, conversation::ConversationIndex},
+    chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
     helpers::{
         encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
         login_signup::validate_password,
@@ -11,6 +11,7 @@ use crate::{
     identity::record as identity_record,
     models::{app_state::AppState, totp::TotpTokenList},
     router::nav_item::NAV_ITEMS,
+    sync::storage as sync_storage,
     veilid::dict_sync,
 };
 use anyhow::{Result, bail};
@@ -50,6 +51,7 @@ pub async fn new_device_login(
         identity: UserIdentity {
             username: profile.username.into(),
             dht_key: Arc::from(dht_key.to_string()),
+            account_id: super::generate_account_id(&*crypto).into(),
         },
         encrypted_keypair: EncryptedKeypair {
             ciphertext: keypair_encrypted.into(),
@@ -80,6 +82,7 @@ pub async fn new_device_login(
     // Runs after session crypto is set so the user can use the app immediately.
     // Automerge CRDTs ensure concurrent local mutations merge safely.
     let username = user.username().to_string();
+    let account_id = user.account_id().to_string();
     spawn(async move {
         let Some(session) = get_session_crypto(&username) else {
             return;
@@ -95,15 +98,29 @@ pub async fn new_device_login(
             }
         }
 
-        if let Err(e) = identity_record::pull_and_merge_child::<TotpTokenList>(&username, &dht_key, &session.dht_secret, &session.keypair).await {
+        let (totp_res, contacts_res, conv_res) = tokio::join!(
+            sync_storage::pull_and_merge::<TotpTokenList>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
+            sync_storage::pull_and_merge::<ContactList>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
+            sync_storage::pull_and_merge::<ConversationIndex>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
+        );
+        if let Err(e) = totp_res {
             warn!("Failed to pull TOTP list after pairing: {e}");
         }
-        if let Err(e) = identity_record::pull_and_merge_child::<ContactList>(&username, &dht_key, &session.dht_secret, &session.keypair).await {
+        if let Err(e) = contacts_res {
             warn!("Failed to pull contact list after pairing: {e}");
         }
-        if let Err(e) = identity_record::pull_and_merge_child::<ConversationIndex>(&username, &dht_key, &session.dht_secret, &session.keypair).await {
+        if let Err(e) = conv_res {
             warn!("Failed to pull conversation index after pairing: {e}");
         }
+
+        // Eagerly hydrate ALL conversations — pull key rings, manifests,
+        // rosters, and message history from DHT before the old device goes offline.
+        chat_record::hydrate_all_conversations(
+            &account_id,
+            &dht_key.to_string(),
+            &session.keypair,
+        )
+        .await;
 
         if let Err(e) = dict_sync::check_and_sync(dht_key, &session.dht_secret).await {
             warn!("Dict sync check failed after pairing: {e}");

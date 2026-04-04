@@ -50,9 +50,9 @@ pub async fn update_onboarding(
     // Queue identity creation + profile sync for background processing.
     // No network dependency — always succeeds offline.
     if user.dht_key().is_empty() {
-        enqueue_create_identity(username).await?;
+        enqueue_create_identity(username, user.account_id()).await?;
     } else {
-        enqueue_user_sync(user.username(), user.dht_key(), OpType::Profile, Vec::new()).await?;
+        enqueue_user_sync(user.username(), user.dht_key(), user.account_id(), OpType::Profile, Vec::new()).await?;
     }
 
     let password_hash = match store::load_password_hash_opt(username).await? {
@@ -88,7 +88,7 @@ pub async fn update_security(username: &str, pin: &str, biometrics_enabled: bool
     ) {
         warn!("Structured sample collection failed: {e}");
     }
-    enqueue_user_sync(user.username(), user.dht_key(), OpType::Security, Vec::new()).await?;
+    enqueue_user_sync(user.username(), user.dht_key(), user.account_id(), OpType::Security, Vec::new()).await?;
     Ok(user)
 }
 
@@ -112,6 +112,6 @@ pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
     ) {
         warn!("Structured sample collection failed: {e}");
     }
-    enqueue_user_sync(user.username(), user.dht_key(), OpType::Profile, Vec::new()).await?;
+    enqueue_user_sync(user.username(), user.dht_key(), user.account_id(), OpType::Profile, Vec::new()).await?;
     Ok(())
 }

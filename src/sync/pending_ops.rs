@@ -71,6 +71,16 @@ struct Indexes {
     dedup_by_id: HashMap<u64, DedupKey>,
 }
 
+impl Indexes {
+    fn remove_dedup(&mut self, id: u64) {
+        if let Some(dk) = self.dedup_by_id.remove(&id)
+            && self.dedup.get(&dk) == Some(&id)
+        {
+            self.dedup.remove(&dk);
+        }
+    }
+}
+
 fn indexes() -> &'static RwLock<Indexes> {
     static INSTANCE: OnceLock<RwLock<Indexes>> = OnceLock::new();
     INSTANCE.get_or_init(|| {
@@ -214,7 +224,7 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     }
     drop(idx);
 
-    sync_queue::get_sync_queue().await.notify_enqueue();
+    sync_queue::get_sync_queue().notify_enqueue();
     refresh_sync_status().await;
     Ok(())
 }
@@ -227,7 +237,9 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
     let old_op = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?
         .and_then(|b| PendingOperation::from_bytes(&b).ok());
 
-    // Update the in-memory index: remove old entry, insert with new sort key.
+    // Persist first — only update the index if the store succeeds.
+    table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
+
     {
         let mut idx = indexes().write().await;
         if let Some(old_entry) = idx.pending_by_id.remove(&op.id) {
@@ -240,7 +252,6 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
         idx.pending_by_id.insert(op.id, entry);
     }
 
-    table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
     Ok(())
 }
 
@@ -258,11 +269,7 @@ pub async fn remove(id: u64) -> Result<()> {
         if let Some(ref op) = old_op {
             idx.pending.remove(&(op.scheduled_at, op.sequence_number, id));
         }
-        if let Some(dk) = idx.dedup_by_id.remove(&id)
-            && idx.dedup.get(&dk) == Some(&id)
-        {
-            idx.dedup.remove(&dk);
-        }
+        idx.remove_dedup(id);
     }
 
     refresh_sync_status().await;
@@ -281,11 +288,7 @@ pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
         idx.pending.remove(&(op.scheduled_at, op.sequence_number, op.id));
         idx.pending_by_id.remove(&op.id);
         idx.dead_letter.insert(op.id);
-        if let Some(dk) = idx.dedup_by_id.remove(&op.id)
-            && idx.dedup.get(&dk) == Some(&op.id)
-        {
-            idx.dedup.remove(&dk);
-        }
+        idx.remove_dedup(op.id);
     }
 
     refresh_sync_status().await;
@@ -331,11 +334,7 @@ pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
     table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &id_to_key(id)).await?;
     let mut idx = indexes().write().await;
     idx.dead_letter.remove(&id);
-    if let Some(dk) = idx.dedup_by_id.remove(&id)
-        && idx.dedup.get(&dk) == Some(&id)
-    {
-        idx.dedup.remove(&dk);
-    }
+    idx.remove_dedup(id);
     drop(idx);
     refresh_sync_status().await;
     Ok(())

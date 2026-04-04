@@ -7,14 +7,13 @@ use dioxus::logger::tracing::warn;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
-    compression::codec::CompressionDomain,
     helpers::{
-        automerge::{from_automerge, reconcile_to_automerge},
+        automerge::from_automerge,
         sync::store_trait::{DhtSyncableChild, DhtSubkey},
     },
     identity::models::SyncPointers,
     models::user::{self, User},
-    veilid::{dict_sync, store, sync_manager},
+    veilid::{dict_sync, store},
 };
 
 /// Bundles identity-specific DHT state: record key, writer keypair,
@@ -67,9 +66,9 @@ impl IdentityContext {
         Ok(Self { user, key, keypair, secret })
     }
 
-    /// Username as bytes — the standard local `TableDB` key.
+    /// Account ID as bytes — the standard local `TableDB` key for per-user storage.
     pub fn key_bytes(&self) -> &[u8] {
-        self.user.username().as_bytes()
+        self.user.account_id().as_bytes()
     }
 
     // ── Identity sync methods ─────────────────────────────────────────
@@ -78,12 +77,9 @@ impl IdentityContext {
     pub(crate) async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
         &self,
     ) -> Result<()> {
-        super::record::sync_subkey::<T>(self.key.clone(), &self.keypair, &self.user, &self.secret).await
-    }
-
-    /// Sync profile AND security in parallel.
-    pub(crate) async fn sync_profile_and_security(&self) -> Result<()> {
-        super::record::sync_profile_and_security(self.key.clone(), &self.keypair, &self.user, &self.secret).await
+        T::from(&self.user)
+            .write_to(self.key.clone(), Some(self.keypair.clone()), &self.secret)
+            .await
     }
 
     /// Resolve child record key, load local data, sync to child DHT record.
@@ -102,17 +98,17 @@ impl IdentityContext {
             .await;
 
         if let Err(ref e) = result
-            && format!("{e:?}").contains("schema validation")
+            && e.to_string().contains("schema validation")
         {
             warn!("Stale child record for {}, clearing pointer and persisting", any::type_name::<T>());
             if let Some(user) = crate::USER.write().as_mut()
                 && let Some(ref mut ptrs) = user.runtime.sync_pointers
             {
-                ptrs.remove_feature_record(T::FEATURE_ID);
+                ptrs.remove_feature_record(&T::feature_id());
             }
             if let Ok(Some(mut persisted_user)) = crate::models::user::load_user(self.user.username()).await {
                 if let Some(ref mut ptrs) = persisted_user.runtime.sync_pointers {
-                    ptrs.remove_feature_record(T::FEATURE_ID);
+                    ptrs.remove_feature_record(&T::feature_id());
                 }
                 if let Ok(bytes) = persisted_user.to_packed_capnp()
                     && let Err(persist_err) = crate::models::user::store::store_user_bytes(self.user.username(), &bytes).await
@@ -128,21 +124,9 @@ impl IdentityContext {
     /// Sync `SyncPointers` to DHT subkey 4.
     pub(crate) async fn sync_pointers(&self, payload: &[u8]) -> Result<()> {
         let pointers = from_automerge::<SyncPointers>(payload)?;
-        let secret = self.secret.clone();
-        sync_manager::with_record(self.key.clone(), Some(self.keypair.clone()), |key| {
-            async move {
-                let existing = store::load_opt(
-                    &key,
-                    4,
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                )
-                .await?;
-                let bytes = reconcile_to_automerge(existing.as_deref(), &pointers)?;
-                store::store(&key, 4, &bytes, &secret).await
-            }
-        })
+        store::reconcile_write(
+            self.key.clone(), Some(self.keypair.clone()), 4, &self.secret, true, &pointers,
+        )
         .await
     }
 

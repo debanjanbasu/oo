@@ -74,16 +74,16 @@ fn main() {
         tracing::error!("Failed to initialize Veilid: {:?}", e);
         return;
     }
+    if let Err(e) = sync::init::register_all_handlers() {
+        tracing::error!("Failed to register sync handlers: {:?}", e);
+        return;
+    }
     
     launch(App);
 }
 
-/// Selects the appropriate router based on auth and onboarding state.
-///
-/// Routes to `PinGate` when a PIN-verified login is pending, `OnboardingRoute`
-/// when the user has not completed post-registration, `Route` for authenticated
-/// users, and `AuthRoute` as the default.
-fn active_router() -> Element {
+#[component]
+fn ActiveRouter() -> Element {
     if PENDING_USER.read().is_some() {
         return rsx! {
             PinGate {}
@@ -106,7 +106,6 @@ fn active_router() -> Element {
 /// receives "changed props" warnings when the parent `App` re-renders.
 #[component]
 fn FontFace() -> Element {
-    let url = FONT_WOFF2;
     rsx! {
         document::Link {
             rel: "preload",
@@ -116,7 +115,7 @@ fn FontFace() -> Element {
             crossorigin: "anonymous",
         }
         document::Style {
-            "@font-face {{ font-family: 'IBM3270'; font-style: normal; font-weight: 400; font-display: swap; src: url('{url}') format('woff2'); }}"
+            "@font-face {{ font-family: 'IBM3270'; font-style: normal; font-weight: 400; font-display: swap; src: url('{FONT_WOFF2}') format('woff2'); }}"
         }
     }
 }
@@ -147,15 +146,12 @@ fn App() -> Element {
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
-        get_veilid_api().await?;
+        let _ = get_veilid_api().await?;
         // Load dictionaries, indexes, and hydrate user sequentially
         // (sequential to avoid tokio::try_join! which panics on WASM)
         compression::codec::reload_from_tablestore().await?;
         pending_ops::init_indexes().await?;
         if let Some(user) = user::hydrate_remembered_user().await? {
-            // Load theme before PIN gate so the correct theme is applied
-            // immediately, without full nav reconciliation overhead.
-            *THEME.write() = AppState::load_theme(user.username()).await;
             admit_user(user).await;
         }
         Ok::<(), anyhow::Error>(())
@@ -230,7 +226,7 @@ fn App() -> Element {
                         }
                     }
                 }
-                Some(Ok(())) => active_router(),
+                Some(Ok(())) => rsx! { ActiveRouter {} },
             }
         }
     }

@@ -7,7 +7,6 @@ use crate::{
     helpers::{
         biometric,
         session,
-        spawn,
         sync::{sync_status::{SyncPhase, SYNC_STATUS}, upgrade_status::clear_upgrade_status},
     },
     models::user::{self, User},
@@ -61,9 +60,7 @@ pub fn finalize_admission(user: User) {
         status.is_attached && status.public_internet_ready
     };
     if should_sync {
-        spawn(async {
-            get_sync_queue().await.notify_enqueue();
-        });
+        get_sync_queue().notify_enqueue();
     }
 }
 
@@ -98,6 +95,17 @@ fn active_username() -> Option<Arc<str>> {
         .map(User::username_arc)
 }
 
+/// Extracts both username and account ID from whichever auth signal is populated.
+fn active_identity() -> (Option<Arc<str>>, Option<Arc<str>>) {
+    if let Some(u) = USER.read().as_ref() {
+        return (Some(u.username_arc()), Some(u.account_id_arc()));
+    }
+    if let Some(u) = PENDING_USER.read().as_ref() {
+        return (Some(u.username_arc()), Some(u.account_id_arc()));
+    }
+    (None, None)
+}
+
 /// Logs out the current user: cancels DHT watches, releases routes,
 /// removes the remembered session, then clears all global signals.
 /// Bug #13: reads both `USER` and `PENDING_USER` so logout works from PIN gate.
@@ -115,10 +123,10 @@ pub async fn log_out() {
 /// Permanently deletes the current user's account and all local data.
 /// Cancels DHT watches, deletes all local data, then clears global signals.
 pub async fn delete_current_account() {
-    let username = active_username();
+    let (username, account_id) = active_identity();
     cancel_all_watches().await;
-    if let Some(ref name) = username {
-        user::delete_account(name).await;
+    if let (Some(ref name), Some(ref aid)) = (username, account_id) {
+        user::delete_account(name, aid).await;
     }
     clear_signals();
 }

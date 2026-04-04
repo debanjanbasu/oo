@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use super::codec::{self, CompressionDomain, VERSION_HEADER_BYTES};
 use crate::helpers::{
     async_utils::sleep_ms,
+    session,
     spawn,
     sync::upgrade_status::{
         clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
@@ -39,16 +40,7 @@ pub static RECOMPRESS_NOTIFY: Notify = Notify::const_new();
 /// Track that compressed data uses a specific dictionary version.
 /// Increments the old-version counter if the data uses an older dictionary.
 pub fn track_version(compressed: &[u8]) {
-    if compressed.len() < VERSION_HEADER_BYTES {
-        return;
-    }
-    let Ok(bytes) = compressed[..VERSION_HEADER_BYTES].try_into() else {
-        return;
-    };
-    let version = u64::from_le_bytes(bytes);
-    if version < codec::current_version() {
-        OLD_VERSION_COUNT.fetch_add(1, Ordering::Relaxed);
-    }
+    queue_version_track(extract_version(compressed));
 }
 
 /// Extract version from compressed data header.
@@ -80,17 +72,18 @@ pub fn notify_recompress() {
 /// Spawn the background recompression task.
 /// Wakes reactively when dictionaries are swapped, with a 1-hour fallback timer.
 pub fn spawn_recompressor() {
-    spawn(async {
+    let epoch = session::current_epoch();
+    spawn(async move {
         loop {
             tokio::select! {
-                () = RECOMPRESS_NOTIFY.notified() => {
-                    let _ = run_recompression_cycle().await;
-                }
-                () = sleep_ms(CHECK_INTERVAL_MS) => {
-                    if let Err(e) = run_recompression_cycle().await {
-                        warn!("Recompression cycle failed on fallback timer: {e}");
-                    }
-                }
+                () = RECOMPRESS_NOTIFY.notified() => {}
+                () = sleep_ms(CHECK_INTERVAL_MS) => {}
+            }
+            if !session::is_current(epoch) {
+                break;
+            }
+            if let Err(e) = run_recompression_cycle().await {
+                warn!("Recompression cycle failed: {e}");
             }
         }
     });
@@ -154,7 +147,7 @@ async fn migrate_table(
     current_version: u64,
     domain: CompressionDomain,
 ) -> anyhow::Result<u64> {
-    let db = table_store::open_raw(table_name, column_count).await?;
+    let db = table_store::Table::open(table_name, column_count).await?.raw();
     let mut migrated = 0u64;
 
     for col in 0..column_count {

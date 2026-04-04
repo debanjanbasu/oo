@@ -17,8 +17,8 @@ use crate::{
 };
 
 use anyhow::Result;
-use dioxus::{logger::tracing::warn, prelude::*};
-use std::{collections::HashSet, str::FromStr, sync::Arc};
+use dioxus::logger::tracing::warn;
+use std::{collections::HashSet, str::FromStr, sync::{Arc, OnceLock}};
 use tokio::sync::mpsc;
 
 const APP_STATE_TABLE: &str = "oo_app_state";
@@ -49,12 +49,10 @@ pub fn init_persist_queue() {
             }
         }
     });
-    *PERSIST_TX.write() = Some(tx);
+    let _ = PERSIST_TX.set(tx);
 }
 
-/// Global sender half — set by [`init_persist_queue`].
-static PERSIST_TX: GlobalSignal<Option<mpsc::UnboundedSender<PersistRequest>>> =
-    Signal::global(|| None);
+static PERSIST_TX: OnceLock<mpsc::UnboundedSender<PersistRequest>> = OnceLock::new();
 
 /// Application-level UI state persisted per user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,28 +76,6 @@ impl Default for AppState {
 }
 
 impl AppState {
-    /// Loads only the theme preference from persisted state.
-    ///
-    /// Used during early boot (before PIN gate) to apply the correct theme
-    /// without the overhead of full nav reconciliation.
-    pub async fn load_theme(username: &str) -> String {
-        let Ok(Some(bytes)) = table_store::load_opt(
-            APP_STATE_TABLE, APP_STATE_COLS, COL_STATE, username.as_bytes(),
-        ).await else {
-            return "system".to_owned();
-        };
-        migrate_and_unpack(APP_STATE_TYPE_NAME, APP_STATE_SCHEMA_VERSION, bytes, |b| {
-            unpack::<app_state_capnp::AppState, _>(b, |root| {
-                let theme = match root.theme().get().as_str() {
-                    Ok(s) if !s.is_empty() => s.to_owned(),
-                    _ => "system".to_owned(),
-                };
-                Ok((theme, root.schema_version()))
-            })
-        })
-        .map_or_else(|_| "system".to_owned(), |(theme, _)| theme)
-    }
-
     /// Loads persisted state and reconciles it with the canonical nav items.
     ///
     /// Reconciliation preserves the user's saved order while ensuring any newly
@@ -205,7 +181,7 @@ impl AppState {
 
     /// Enqueues this state for serialized background persistence.
     pub fn enqueue_persist(&self, username: &str) {
-        if let Some(tx) = PERSIST_TX.read().as_ref()
+        if let Some(tx) = PERSIST_TX.get()
             && let Err(e) = tx.send(PersistRequest {
                 username: Arc::from(username),
                 state: self.clone(),

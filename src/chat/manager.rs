@@ -63,22 +63,30 @@ pub async fn watch_conversation(key: &str) {
         mgr.open(key);
     }
 
-    if let Ok(api) = get_veilid_api().await
-        && let Ok(ctx) = api.routing_context()
-        && let Ok(record_key) = RecordKey::from_str(key)
-    {
-        if let Err(e) = ctx.open_dht_record(record_key.clone(), None).await {
-            warn!("Failed to open DHT record for watching: {e}");
-            lock_manager().close(key);
-            return;
-        }
-        // Watch all subkeys — SMPL record contains everything
-        if let Err(e) = ctx.watch_dht_values(record_key.clone(), None, None, None).await {
-            warn!("Failed to watch DHT values: {e}");
-            lock_manager().close(key);
-            if let Err(e) = ctx.close_dht_record(record_key).await {
-                warn!("Failed to close DHT record after watch failure: {e}");
-            }
+    let Ok(api) = get_veilid_api().await else {
+        lock_manager().close(key);
+        return;
+    };
+    let Ok(ctx) = api.routing_context() else {
+        lock_manager().close(key);
+        return;
+    };
+    let Ok(record_key) = RecordKey::from_str(key) else {
+        lock_manager().close(key);
+        return;
+    };
+
+    if let Err(e) = ctx.open_dht_record(record_key.clone(), None).await {
+        warn!("Failed to open DHT record for watching: {e}");
+        lock_manager().close(key);
+        return;
+    }
+    // Watch all subkeys — SMPL record contains everything
+    if let Err(e) = ctx.watch_dht_values(record_key.clone(), None, None, None).await {
+        warn!("Failed to watch DHT values: {e}");
+        lock_manager().close(key);
+        if let Err(e) = ctx.close_dht_record(record_key).await {
+            warn!("Failed to close DHT record after watch failure: {e}");
         }
     }
 }

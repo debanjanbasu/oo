@@ -17,7 +17,12 @@ All DHT operations go through a cached `RoutingContext` with `with_default_safet
 | `chat/record.rs` | SMPL conversation record CRUD + conv sync functions |
 | `veilid/sync_manager.rs` | Record open/close lifecycle with guaranteed cleanup |
 | `identity/models.rs` | CRDT types (`SyncProfile`, `SyncPointers`, `FeatureId`, etc.) |
-| `helpers/sync/store_trait.rs` | `DhtSyncable` and `DhtSyncableChild` traits |
+| `helpers/sync/store_trait.rs` | Legacy `DhtSyncable` and `DhtSyncableChild` traits (being replaced by `SyncModel`) |
+| `sync/model.rs` | `SyncModel` trait — unified model trait for local-first DHT-synced child records |
+| `sync/storage.rs` | Generic storage ops (`load_local`, `save_local`, `load_from_dht`, `sync_to_dht`, `pull_and_merge`) for `SyncModel` types |
+| `sync/handler.rs` | Dynamic handler registry — replaces `execute_operation` match arm in `queue.rs` |
+| `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
+| `sync/init.rs` | Handler registration — `register_all_handlers()` called at startup |
 | `identity/context.rs` | `IdentityContext` — bundles key + keypair + secret for identity sync |
 
 ---
@@ -80,14 +85,14 @@ pub struct ChildPointer {
 }
 ```
 
-### FeatureId Enum
+### FeatureId
+
+`FeatureId` is a string-based newtype — any string is a valid feature ID:
 
 ```rust
-pub enum FeatureId {
-    Totp,
-    Contacts,
-    Conversations,
-}
+pub struct FeatureId(pub Arc<str>);
+// Core: FeatureId::new("totp"), FeatureId::new("contacts"), FeatureId::new("conversations")
+// Plugins: FeatureId::new("com.example.todos")
 ```
 
 ### Resolution Flow
@@ -100,9 +105,11 @@ pub enum FeatureId {
 4. **Migrate if schema changed** — if `ChildPointer.subkey_count != T::CHILD_SUBKEYS`, creates a fresh record with the new count.
 5. **Persist** — writes updated `SyncPointers` back to DHT subkey 4 and updates the local `USER` cache.
 
-### DhtSyncableChild Trait
+### DhtSyncableChild Trait (Legacy)
 
-Any type stored in a child record implements:
+> **Migration note:** `DhtSyncableChild` + `DhtSyncable` are being replaced by the unified `SyncModel` trait (see below). New features should use `SyncModel`.
+
+Any type stored in a child record historically implements:
 
 ```rust
 pub trait DhtSyncableChild: DhtSyncable {
@@ -116,13 +123,29 @@ pub trait DhtSyncableChild: DhtSyncable {
 
 Default implementations delegate to `SyncPointers::pointer_for(Self::FEATURE_ID)`. Child records use the same identity keypair as the parent, so the same writer can update both.
 
+### SyncModel Trait (New)
+
+The `SyncModel` trait (`sync/model.rs`) unifies `Packable + DhtSyncable + DhtSyncableChild + impl_dht_syncable!` into a single trait:
+
+```rust
+pub trait SyncModel: Reconcile + Hydrate + Default + Send + Sync + 'static {
+    const FEATURE_ID: &'static str;
+    const CHILD_SUBKEYS: u16;
+    const DOMAIN: CompressionDomain;
+
+    fn table_key(username: &str) -> Vec<u8>;
+}
+```
+
+Generic storage operations in `sync/storage.rs` (`load_local`, `save_local`, `load_from_dht`, `sync_to_dht`, `pull_and_merge`) work with any `SyncModel` implementor. Handler registration in `sync/init.rs` via `register_model::<T>()` auto-generates the `OpType::Model(T::FEATURE_ID)` variant and dispatch logic — no manual match arm needed.
+
 ### Currently Registered Children
 
 | Feature | `FeatureId` | Schema | Contents |
 |---------|-------------|--------|----------|
-| TOTP | `Totp` | `DFLT(1)` | TOTP token list |
-| Contacts | `Contacts` | `DFLT(1)` | Contact list |
-| Conversations | `Conversations` | `DFLT(1)` | Conversation index |
+| TOTP | `"totp"` | `DFLT(1)` | TOTP token list |
+| Contacts | `"contacts"` | `DFLT(1)` | Contact list |
+| Conversations | `"conversations"` | `DFLT(1)` | Conversation index |
 
 ---
 
@@ -254,7 +277,9 @@ pub struct IdentityContext {
 }
 ```
 
-Dispatch methods on `IdentityContext`:
+Dispatch uses a **handler registry** (`sync/handler.rs`): `handler::dispatch()` looks up the `OpType` in a global registry populated at startup by `register_all_handlers()` in `sync/init.rs`. `SyncModel`-based types are auto-registered via `register_model::<T>()`, which creates an `OpType::Model(T::FEATURE_ID)` entry. Non-model ops (`Directory`, `CreateIdentity`, `ReencryptSubkeys`) are registered as free functions from `sync/init.rs`.
+
+Core `IdentityContext` dispatch methods:
 
 | Method | OpType | What It Does |
 |--------|--------|-------------|
@@ -272,7 +297,7 @@ Conversation sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_
 
 ### Step 1: Define the Model
 
-Create a struct in `src/models/` with `Reconcile` + `Hydrate` derives (for Automerge CRDT support):
+Create a struct with `Reconcile` + `Hydrate` derives (for Automerge CRDT support):
 
 ```rust
 #[derive(Debug, Clone, Default, Reconcile, Hydrate)]
@@ -282,57 +307,38 @@ pub struct MyFeatureData {
 }
 ```
 
-### Step 2: Claim a FeatureId
+### Step 2: Implement `SyncModel`
 
-Add a variant to `FeatureId` in `src/identity/models.rs`:
-
-```rust
-pub enum FeatureId {
-    Totp,
-    Contacts,
-    Conversations,
-    MyFeature,  // ← new
-}
-```
-
-Update `as_str()`, `FromStr`, and `Display` impls.
-
-### Step 3: Implement DhtSyncableChild
-
-In your model file, implement the trait chain:
+Implement the unified `SyncModel` trait. No need to claim an enum variant — just use a string ID:
 
 ```rust
-impl DhtSyncable for MyFeatureData {
+impl SyncModel for MyFeatureData {
+    const FEATURE_ID: &'static str = "my_feature";
+    const CHILD_SUBKEYS: u16 = 1; // DFLT(1)
     const DOMAIN: CompressionDomain = CompressionDomain::Structured;
 
-    async fn load_local(key: &[u8]) -> Result<Self> { /* TableDB read */ }
-    async fn save_local(&self, key: &[u8]) -> Result<()> { /* TableDB write */ }
-}
-
-impl DhtSyncableChild for MyFeatureData {
-    const FEATURE_ID: FeatureId = FeatureId::MyFeature;
-    const CHILD_SUBKEYS: u16 = 2; // DFLT(2)
+    fn table_key(username: &str) -> Vec<u8> {
+        format!("{username}:my_feature").into_bytes()
+    }
 }
 ```
 
-### Step 4: Register the OpType
+### Step 3: Register the Handler
 
-Add a variant to `OpType` in `models/pending_operation.rs` and handle it in the drain loop dispatch in `sync/queue.rs`.
+Add `register_model::<MyFeatureData>()` in `sync/init.rs` inside `register_all_handlers()`. This auto-generates the `OpType::Model("my_feature")` variant and dispatch logic — no manual match arm needed.
 
-### Step 5: Wire Up Sync
+### Step 4: Use `mutate()` for Mutations
 
-Use `enqueue_user_sync` from `models/user/sync.rs` to queue mutations:
+Use the unified mutation API from `sync/mutate.rs`:
 
 ```rust
-enqueue_user_sync(&username, &dht_key, OpType::MyFeatureSync, &payload).await?;
+mutate::<MyFeatureData>(|data| {
+    data.field_a = "updated".into();
+}).await?;
 ```
 
-The drain loop will call `IdentityContext::sync_child::<MyFeatureData>()` which handles:
-1. Resolving the child record key via the registry
-2. Loading local data from TableDB
-3. CRDT-reconciling with existing DHT data
-4. Writing back to the child DHT record
+`mutate()` handles: lock → load local → apply closure → save local → enqueue `PendingOperation`. The drain loop dispatches via `handler::dispatch()`, which calls `sync_to_dht` for your type automatically.
 
-### Step 6: Update Documentation
+### Step 5: Update Documentation
 
-Update the subkey map in `README.md` and the key components table in `AGENTS.md`.
+Update the child record table in this file, `README.md`, and `AGENTS.md`.

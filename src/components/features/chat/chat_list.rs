@@ -40,8 +40,8 @@ pub fn ChatList() -> Element {
     let mut error = use_signal(|| None::<String>);
     let mut filter = use_signal(ContactFilter::default);
 
-    let username_memo = use_memo(move || {
-        USER.read().as_ref().map(crate::models::user::User::username_arc)
+    let account_id_memo = use_memo(move || {
+        USER.read().as_ref().map(crate::models::user::User::account_id_arc)
     });
 
     let mut reload_trigger = use_signal(|| 0u32);
@@ -60,14 +60,14 @@ pub fn ChatList() -> Element {
     use_resource(move || async move {
         let _ = reload_trigger();
         let _ = meta_version();
-        let Some(username) = username_memo() else {
+        let Some(account_id) = account_id_memo() else {
             return;
         };
-        match ContactList::load_local(username.as_bytes()).await {
+        match ContactList::load_local(account_id.as_bytes()).await {
             Ok(list) => contacts.set(list.contacts),
             Err(e) => error.set(Some(format!("Failed to load contacts: {e}"))),
         }
-        match ConversationIndex::load_local(username.as_bytes()).await {
+        match ConversationIndex::load_local(account_id.as_bytes()).await {
             Ok(index) => conv_entries.set(index.conversations),
             Err(e) => error.set(Some(format!("Failed to load conversations: {e}"))),
         }

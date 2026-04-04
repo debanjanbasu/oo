@@ -20,10 +20,10 @@ Every piece of data is assigned a `CompressionDomain` that determines which trai
 
 | Domain | Dictionary | Typical Data |
 |--------|------------|-------------|
-| `Structured` | Trained on key-value field patterns, message patterns | Profiles, security settings, app state, CRDT metadata, chat messages |
+| `Structured` | Single trained dictionary (from both structured + chat samples) | Profiles, security settings, app state, CRDT metadata, chat messages |
 | `Plain` | None — raw zstd | Data where no dictionary improves compression |
 
-`Plain` uses raw zstd at level 22 with no dictionary. `Structured` uses a trained dictionary selected from the `DictionaryRegistry`.
+There is **one unified dictionary** (`assets/dict/structured.zdict`) trained from both structured field patterns and chat message patterns. `Plain` uses raw zstd at level 22 with no dictionary. `Structured` uses the trained dictionary selected from the `DictionaryRegistry`.
 
 ## Versioned Blob Format
 
@@ -208,7 +208,7 @@ A background task spawned via `spawn_trainer()` that loops on three wake sources
 1. Load base samples from embedded text files (`assets/dict/samples/chat.txt`, `assets/dict/samples/structured.txt`).
 2. Convert learned `AggregatedPatterns` into training samples.
 3. Merge base + learned samples.
-4. `spawn_blocking`: call `zstd::dict::from_samples()` with `DICT_SIZE = 16,384` bytes for both domains.
+4. `spawn_blocking`: call `zstd::dict::from_samples()` with `DICT_SIZE = 16,384` bytes for the unified Structured dictionary.
 5. Validate improvement against current dictionaries using fixed test data. Must exceed **1.0%** (`MIN_IMPROVEMENT_PERCENT`).
 6. If improved: swap the dictionary for the new version.
 7. Enqueue `OpType::DictPublish` for DHT sync.
@@ -274,7 +274,9 @@ Called by the DHT watcher when identity record changes. Batches into a single `w
 
 ## How to Add a New Compression Domain
 
-If you need a new dictionary-trained domain (e.g., `Media` for media metadata):
+> **In most cases you should NOT add a new domain.** Use `Structured` for text/CRDT data and `Plain` for binary blobs. Only add a domain if you have a genuinely distinct high-volume data type whose patterns differ significantly from existing structured/chat data (e.g., media metadata with unique binary headers).
+
+If you still need a new dictionary-trained domain (e.g., `Media` for media metadata):
 
 1. **Add the variant** to `CompressionDomain` in `codec.rs`:
    ```rust

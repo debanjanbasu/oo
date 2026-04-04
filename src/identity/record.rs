@@ -22,7 +22,7 @@ use crate::{
         store_lock::lock_store,
         sync::store_trait::{DhtSubkey, DhtSyncableChild, Mergeable},
     },
-    identity::models::{ChildPointer, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
+    identity::models::{ChildPointer, FeatureId, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
     models::{
         app_state::AppState,
         totp::TotpTokenList,
@@ -37,11 +37,7 @@ use anyhow::{Context, Result};
 use dioxus::prelude::ReadableExt;
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
-const SUBKEY_PROFILE: u32 = 0;
-const SUBKEY_SECURITY: u32 = 1;
-const SUBKEY_APP_STATE: u32 = 2;
 const SUBKEY_KEYPAIR: u32 = 3;
-const SUBKEY_POINTERS: u32 = 4;
 
 /// Creates a mapping from username to identity key in the global directory.
 pub async fn create_directory_entry(username: &str, key: &RecordKey) -> Result<()> {
@@ -77,18 +73,22 @@ pub async fn create_identity_record(
         pointers: HashMap::new(),
         dict_version: 1,
     };
-    pointers.set_feature_record(TotpTokenList::FEATURE_ID, &totp_key.to_string(), TotpTokenList::CHILD_SUBKEYS);
+    pointers.set_pointer_for(
+        TotpTokenList::feature_id(),
+        ChildPointer { key: totp_key.to_string(), subkey_count: TotpTokenList::CHILD_SUBKEYS },
+    );
 
-    tokio::try_join!(
-        write_initial(&key, SUBKEY_PROFILE, &profile, password_secret),
-        write_initial(&key, SUBKEY_SECURITY, &security, password_secret),
-        write_initial(&key, SUBKEY_APP_STATE, &app_state, password_secret),
+    let write_result = tokio::try_join!(
+        write_initial(&key, SyncProfile::SUBKEY, &profile, password_secret),
+        write_initial(&key, SyncSecurity::SUBKEY, &security, password_secret),
+        write_initial(&key, SyncAppState::SUBKEY, &app_state, password_secret),
         write_keypair_blob(&key, user),
-        write_initial(&key, SUBKEY_POINTERS, &pointers, password_secret),
-    )?;
+        write_initial(&key, SyncPointers::SUBKEY, &pointers, password_secret),
+    );
 
-    // Close the record — create_record leaves it open
+    // Always close the record — even on write errors
     get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
+    write_result?;
 
     Ok(key)
 }
@@ -126,7 +126,7 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     };
     
     // Check registry first
-    if let Some(cp) = pointers.pointer_for(T::FEATURE_ID)
+    if let Some(cp) = pointers.pointer_for(&T::feature_id())
         && let Ok(key) = cp.record_key()
     {
         return Ok(key);
@@ -140,26 +140,87 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     .await?;
 
     if migrated {
-        // Update local cache if we modified pointers
         let mut updated = pointers;
-        let child_cp = ChildPointer {
-            key: new_cp.key.clone(),
-            subkey_count: new_cp.subkey_count,
-        };
-        updated.set_feature_record(T::FEATURE_ID, &new_cp.key, T::CHILD_SUBKEYS);
+        let cp_clone = new_cp.clone();
         T::set_child_pointer(&mut updated, new_cp);
         
         updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
 
-        if is_current_user {
-            // Re-read USER to avoid overwriting concurrent updates (TOCTOU).
-            // SyncPointers is additive — only merge our new child pointer.
-            if let Some(user) = USER.write().as_mut() {
-                let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
-                current.set_feature_record(T::FEATURE_ID, &child_cp.key, T::CHILD_SUBKEYS);
-                T::set_child_pointer(&mut current, child_cp);
-                user.set_sync_pointers(current);
+        if is_current_user
+            && let Some(user) = USER.write().as_mut()
+        {
+            let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
+            T::set_child_pointer(&mut current, cp_clone);
+            user.set_sync_pointers(current);
+        }
+    }
+
+    Ok(key)
+}
+
+/// Resolves the child record key by string ID and subkey count.
+///
+/// String-ID equivalent of [`resolve_child_key_for`] — used by the
+/// `SyncModel` framework where the feature ID and subkey count are
+/// `const` values instead of trait associated constants.
+pub async fn resolve_child_key_for_id(
+    dht_key: RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+    feature_id: &str,
+    child_subkeys: u16,
+) -> Result<RecordKey> {
+    let fid = FeatureId::new(feature_id);
+
+    let (cached_pointers, is_current_user) = {
+        let guard = USER.read();
+        guard.as_ref().map_or((None, false), |user| {
+            if user.dht_key().parse::<RecordKey>().ok().as_ref() == Some(&dht_key) {
+                (user.runtime.sync_pointers.clone(), true)
+            } else {
+                (None, false)
             }
+        })
+    };
+
+    let pointers = if let Some(p) = cached_pointers {
+        p
+    } else {
+        let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
+        if is_current_user && let Some(user) = USER.write().as_mut()
+            && user.runtime.sync_pointers.is_none()
+        {
+            user.set_sync_pointers(p.clone());
+        }
+        p
+    };
+
+    if let Some(cp) = pointers.pointer_for(&fid)
+        && let Ok(key) = cp.record_key()
+    {
+        return Ok(key);
+    }
+
+    let (key, new_cp, migrated) = ensure_child_record(
+        pointers.pointer_for(&fid),
+        child_subkeys,
+        keypair,
+    )
+    .await?;
+
+    if migrated {
+        let mut updated = pointers;
+        let cp_clone = new_cp.clone();
+        updated.set_pointer_for(fid.clone(), new_cp);
+
+        updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
+
+        if is_current_user
+            && let Some(user) = USER.write().as_mut()
+        {
+            let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
+            current.set_pointer_for(fid, cp_clone);
+            user.set_sync_pointers(current);
         }
     }
 
@@ -218,19 +279,19 @@ pub async fn sync_from_dht(
     sync_manager::with_record(dht_key, None, |key| async move {
         let (profile_bytes, security_bytes, app_state_bytes, pointers_bytes) = tokio::try_join!(
             async {
-                store::load_opt(&key, SUBKEY_PROFILE, password_secret, false, CompressionDomain::Structured)
+                store::load_opt(&key, SyncProfile::SUBKEY, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 0 (profile): load failed")
             },
             async {
-                store::load_opt(&key, SUBKEY_SECURITY, password_secret, false, CompressionDomain::Structured)
+                store::load_opt(&key, SyncSecurity::SUBKEY, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 1 (security): load failed")
             },
             async {
-                store::load_opt(&key, SUBKEY_APP_STATE, password_secret, false, CompressionDomain::Structured)
+                store::load_opt(&key, SyncAppState::SUBKEY, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 2 (app_state): load failed")
             },
             async {
-                store::load_opt(&key, SUBKEY_POINTERS, password_secret, false, CompressionDomain::Structured)
+                store::load_opt(&key, SyncPointers::SUBKEY, password_secret, false, CompressionDomain::Structured)
                     .await.context("subkey 4 (pointers): load failed")
             },
         )?;
@@ -241,29 +302,6 @@ pub async fn sync_from_dht(
         Ok((profile, security, app_state, pointers))
     })
     .await
-}
-
-/// Sync a `DhtSubkey` type to DHT using the trait's `write_to` method.
-pub async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
-    dht_key: RecordKey,
-    keypair: &KeyPair,
-    user: &User,
-    password_secret: &SharedSecret,
-) -> Result<()> {
-    T::from(user)
-        .write_to(dht_key, Some(keypair.clone()), password_secret)
-        .await
-}
-
-/// Syncs both profile and security subkeys to DHT sequentially.
-pub async fn sync_profile_and_security(
-    dht_key: RecordKey,
-    keypair: &KeyPair,
-    user: &User,
-    password_secret: &SharedSecret,
-) -> Result<()> {
-    sync_subkey::<SyncProfile>(dht_key.clone(), keypair, user, password_secret).await?;
-    sync_subkey::<SyncSecurity>(dht_key, keypair, user, password_secret).await
 }
 
 /// Derives a `SharedSecret` from a password hash for DHT encryption.
@@ -297,7 +335,7 @@ pub async fn reencrypt_subkeys(
     let new_secret = new_secret.clone();
     let user = user.clone();
     sync_manager::with_record(dht_key.clone(), user.runtime.keypair.clone(), |key| async move {
-        for subkey in [SUBKEY_PROFILE, SUBKEY_SECURITY, SUBKEY_APP_STATE, SUBKEY_POINTERS] {
+        for subkey in [SyncProfile::SUBKEY, SyncSecurity::SUBKEY, SyncAppState::SUBKEY, SyncPointers::SUBKEY] {
             let Some(raw_bytes) = store::load_opt(
                 &key, subkey, &old_secret, true, CompressionDomain::Structured,
             ).await? else {
@@ -319,20 +357,20 @@ pub async fn reencrypt_subkeys(
 /// (initial pull). Uses per-key store lock to serialize with concurrent
 /// local mutations.
 pub async fn pull_and_merge_child<T: DhtSyncableChild + Mergeable>(
-    username: &str,
+    account_id: &str,
     user_key: &RecordKey,
     secret: &SharedSecret,
     keypair: &KeyPair,
 ) -> Result<bool> {
     let child_key = resolve_child_key_for::<T>(user_key.clone(), secret, keypair).await?;
     let remote = T::load_from_dht(child_key, secret).await?;
-    let _guard = lock_store(username.as_bytes()).await;
-    let mut local = T::load_local(username.as_bytes()).await?;
+    let _guard = lock_store(account_id.as_bytes()).await;
+    let mut local = T::load_local(account_id.as_bytes()).await?;
 
     if !local.merge(&remote) {
         return Ok(false);
     }
 
-    local.save_local(username.as_bytes()).await?;
+    local.save_local(account_id.as_bytes()).await?;
     Ok(true)
 }

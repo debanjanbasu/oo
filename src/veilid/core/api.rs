@@ -1,10 +1,10 @@
 //! Veilid API singleton initialisation, platform-branched config, and shutdown.
 
-use std::sync::{Arc, OnceLock};
-use tokio::sync::{mpsc, OnceCell};
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex};
 use veilid_core::{
     api_startup, VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
-    VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, VeilidUpdate,
+    VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore,
 };
 
 use crate::{
@@ -15,8 +15,8 @@ use crate::{
 
 use super::updates::{process_updates, update_callback};
 
-pub(crate) static VEILID_API: OnceCell<VeilidAPI> = OnceCell::const_new();
-pub(super) static UPDATE_SENDER: OnceLock<mpsc::Sender<VeilidUpdate>> = OnceLock::new();
+/// Clearable API singleton — reset on shutdown so Veilid can restart.
+static VEILID_API: Mutex<Option<VeilidAPI>> = Mutex::const_new(None);
 
 fn create_config() -> VeilidConfig {
     let base_dir = config::get_base_dir();
@@ -41,28 +41,35 @@ fn create_config() -> VeilidConfig {
     }
 }
 
-pub async fn get_veilid_api() -> VeilidAPIResult<&'static VeilidAPI> {
-    VEILID_API
-        .get_or_try_init(|| async {
-            let (sender, receiver) = mpsc::channel(100);
-            UPDATE_SENDER.set(sender).map_err(|_| NotInitialized)?;
+pub async fn get_veilid_api() -> VeilidAPIResult<VeilidAPI> {
+    let mut guard = VEILID_API.lock().await;
+    if let Some(ref api) = *guard {
+        return Ok(api.clone());
+    }
 
-            change_dispatcher::init();
-            spawn(process_updates(receiver));
+    let (sender, receiver) = mpsc::channel(100);
 
-            let api = api_startup(Arc::new(update_callback), create_config()).await?;
-            api.attach().await?;
-            sync_queue::get_sync_queue().await;
-            sync_queue::start_background_processor();
+    change_dispatcher::init();
+    spawn(process_updates(receiver, sender.clone()));
 
-            Ok(api)
-        })
-        .await
+    let api = api_startup(Arc::new(update_callback), create_config()).await?;
+    api.attach().await?;
+    sync_queue::get_sync_queue();
+    sync_queue::start_background_processor();
+
+    *guard = Some(api.clone());
+    drop(guard);
+    Ok(api)
 }
 
 pub async fn veilid_shutdown() -> VeilidAPIResult<()> {
-    if let Some(api) = VEILID_API.get() {
-        api.clone().shutdown().await;
+    let api = {
+        let mut guard = VEILID_API.lock().await;
+        guard.take()
+    };
+    if let Some(api) = api {
+        crate::veilid::store::clear_routing_context().await;
+        api.shutdown().await;
         Ok(())
     } else {
         Err(NotInitialized)

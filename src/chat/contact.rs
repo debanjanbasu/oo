@@ -118,7 +118,7 @@ impl MergeableByKey for ContactList {
 }
 
 impl DhtSyncableChild for ContactList {
-    const FEATURE_ID: FeatureId = FeatureId::Contacts;
+    fn feature_id() -> FeatureId { FeatureId::new("contacts") }
     const CHILD_SUBKEYS: u16 = CONTACTS_EXPECTED_SUBKEYS;
 }
 
@@ -136,6 +136,19 @@ impl_dht_syncable!(ContactList {
     pack: pack_contact_list,
     unpack: unpack_contact_list,
 });
+
+// ── SyncModel ───────────────────────────────────────────────────────────
+
+impl crate::sync::model::SyncModel for ContactList {
+    const ID: &'static str = "contacts";
+    const DISPLAY_NAME: &'static str = "ChatContactList";
+    const SCHEMA_VERSION: u32 = SCHEMA_VERSION;
+    const CHILD_SUBKEYS: u16 = CONTACTS_EXPECTED_SUBKEYS;
+    const SUBKEY: u32 = CONTACTS_SUBKEY;
+
+    fn pack(&self) -> Result<Vec<u8>> { pack_contact_list(self) }
+    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> { unpack_contact_list(bytes) }
+}
 
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────
 

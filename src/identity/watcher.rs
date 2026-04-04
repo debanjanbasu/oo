@@ -23,8 +23,9 @@ use crate::{
         session,
         sync_status::refresh_sync_status,
     },
-    identity::{models::{SyncAppState, SyncProfile, SyncSecurity}, record as identity_record},
+    identity::{models::{SyncProfile, SyncSecurity}, record as identity_record},
     models::totp::TotpTokenList,
+    sync::storage as sync_storage,
     user,
     veilid::dict_sync,
     USER,
@@ -39,7 +40,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
         return;
     }
 
-    let (username, user_key, keypair) = {
+    let (username, account_id, user_key, keypair) = {
         let user_guard = USER.read();
         let Some(user) = user_guard.as_ref() else {
             return;
@@ -57,7 +58,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             return;
         }
 
-        (user.username_arc(), user_key, user.runtime.keypair.clone())
+        (user.username_arc(), user.account_id_arc(), user_key, user.runtime.keypair.clone())
     };
 
     let Some(secret) = user::dht_secret_for_username(&username).await else {
@@ -72,7 +73,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     }
 
     match result {
-        Ok((profile, security, app_state, pointers)) => {
+        Ok((profile, security, _app_state, pointers)) => {
             // Cache remote pointers so child record resolution uses fresh data
             USER.with_mut(|opt| {
                 if let Some(user) = opt.as_mut() {
@@ -80,7 +81,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 }
             });
 
-            let user_changed = merge_and_notify(&username, profile, security, app_state, epoch).await;
+            let user_changed = merge_and_notify(&username, profile, security, epoch).await;
 
             let Some(kp) = keypair.as_ref() else {
                 if user_changed {
@@ -89,21 +90,20 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 return;
             };
 
-            let (totp_changed, chat_changed, contacts_changed) = tokio::join!(
-                identity_record::pull_and_merge_child::<TotpTokenList>(&username, &user_key, &secret, kp),
-                identity_record::pull_and_merge_child::<ConversationIndex>(&username, &user_key, &secret, kp),
-                identity_record::pull_and_merge_child::<ContactList>(&username, &user_key, &secret, kp),
+            let (totp_res, chat_res, contacts_res) = tokio::join!(
+                sync_storage::pull_and_merge::<TotpTokenList>(&account_id, &user_key, &secret, kp),
+                sync_storage::pull_and_merge::<ConversationIndex>(&account_id, &user_key, &secret, kp),
+                sync_storage::pull_and_merge::<ContactList>(&account_id, &user_key, &secret, kp),
             );
-            let totp_changed = totp_changed.unwrap_or(false);
-            let chat_changed = chat_changed.unwrap_or(false);
-            let contacts_changed = contacts_changed.unwrap_or(false);
+            let any_child_changed = totp_res.unwrap_or(false)
+                || chat_res.unwrap_or(false)
+                || contacts_res.unwrap_or(false);
 
-            // Check and sync dictionaries from DHT if remote has a newer version
             if let Err(e) = dict_sync::check_and_sync(user_key, &secret).await {
                 warn!("Dict sync check failed: {e}");
             }
 
-            if user_changed || totp_changed || chat_changed || contacts_changed {
+            if user_changed || any_child_changed {
                 refresh_sync_status().await;
             }
         }
@@ -117,7 +117,6 @@ async fn merge_and_notify(
     username: &str,
     profile: SyncProfile,
     security: SyncSecurity,
-    _app_state: SyncAppState,
     epoch: u64,
 ) -> bool {
     let user_guard = USER.read();

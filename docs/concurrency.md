@@ -45,7 +45,35 @@ SESSION_EPOCH: AtomicU64 = 0
 
 ### Usage pattern
 
-Every long-running async task must capture the epoch at spawn time and check before writing:
+#### Preferred: `SessionGuard` (new code)
+
+`SessionGuard::capture()` snapshots the epoch at creation. `guard.commit()` returns `Err` if the session has changed, making it easy to gate writes:
+
+```rust
+let guard = SessionGuard::capture();
+
+// ... async work: DHT pulls, feed merges, etc. ...
+
+guard.commit()?; // Returns Err(SessionChanged) if epoch advanced
+
+// Safe to write to USER, CONVERSATION_META, local storage, etc.
+USER.with_mut(|u| { /* ... */ });
+```
+
+For session-scoped tasks that should auto-cancel on logout, use `spawn_session_scoped`:
+
+```rust
+spawn_session_scoped(|guard| async move {
+    let data = pull_from_dht().await;
+    guard.commit()?; // Bail if session changed during pull
+    USER.with_mut(|u| { /* ... */ });
+    Ok(())
+});
+```
+
+#### Manual: `current_epoch()` / `is_current()` (existing code)
+
+Still valid in existing code. Capture the epoch at spawn time and check before writing:
 
 ```rust
 let epoch = session::current_epoch();
@@ -106,6 +134,22 @@ Stored in a `static OnceLock<LockRegistry>`.
 
 ### Usage pattern
 
+#### Preferred: `mutate::<T>()` (new code)
+
+The unified mutation API in `sync/mutate.rs` handles lock acquisition, load, save, and enqueue in one call:
+
+```rust
+// Preferred: unified mutation API
+mutate::<ContactList, _>(&ctx, |list| {
+    list.add_contact(contact);
+    Ok(MutationResult::modified(()))
+}).await?;
+```
+
+#### Internal/advanced: manual lock acquisition
+
+For cases where the unified API doesn't fit (e.g., multi-step merges, conditional saves):
+
 ```rust
 let _guard = lock_store(key_bytes).await;
 // -- critical section: load → modify → save --
@@ -137,8 +181,8 @@ data.save_local(key_bytes).await?;
 
 ## Spawn Patterns
 
-**File:** `src/helpers/async_utils.rs`  
-**Re-exported:** `use crate::helpers::{spawn, spawn_blocking}`
+**File:** `src/helpers/async_utils.rs`, `src/helpers/session.rs`  
+**Re-exported:** `use crate::helpers::{spawn, spawn_blocking}`, `use crate::helpers::session::spawn_session_scoped`
 
 ### `spawn` — the default
 
@@ -175,12 +219,26 @@ let password = password.clone();
 let hash = spawn_blocking(move || argon2_hash(&password)).await?;
 ```
 
+### `spawn_session_scoped` — session-scoped tasks
+
+```rust
+pub fn spawn_session_scoped<F, Fut>(f: F)
+where
+    F: FnOnce(SessionGuard) -> Fut + 'static,
+    Fut: Future<Output = Result<()>> + 'static,
+```
+
+Captures a `SessionGuard` at spawn time and passes it to the closure. Auto-cancels via cooperative watch channel when the session epoch advances (login/logout). The closure receives the guard for fine-grained `guard.commit()` checks at write points.
+
+**Use for:** Long-running tasks that should not survive a session change — identity syncs, feed watchers, background polling tied to a specific user session.
+
 ### Decision matrix
 
 | Need | Tool |
 |------|------|
 | Async I/O, signal access, DHT calls | `spawn` |
 | CPU-bound (>10ms blocking work) | `spawn_blocking` |
+| Long-running task tied to current session | `spawn_session_scoped` |
 | Pure async I/O, no signals, perf-critical | Still prefer `spawn` (see rules) |
 
 ---
@@ -314,7 +372,7 @@ spawn(async {
 });
 ```
 
-**Fix:** Capture epoch before async work, check before write.
+**Fix:** Use `SessionGuard::capture()` + `guard.commit()` before writing, or use `spawn_session_scoped` for tasks that should auto-cancel on session change.
 
 ### ❌ Load-modify-save without store lock
 
@@ -326,7 +384,14 @@ spawn(async {
 });
 ```
 
-**Fix:** Wrap in `lock_store(key).await`.
+**Fix:** Use `mutate::<T>()` which handles locking, load, save, and enqueue atomically:
+
+```rust
+mutate::<ConversationIndex, _>(&ctx, |index| {
+    index.add(conv);
+    Ok(MutationResult::modified(()))
+}).await?;
+```
 
 ### ❌ Read guard held across await
 

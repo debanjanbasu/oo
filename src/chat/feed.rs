@@ -1,16 +1,7 @@
 //! Participant feed and message page models for group chat.
 
-use crate::{
-    helpers::capnp::{capnp_enum_convert, pack, unpack},
-    models::generated::group_chat_capnp,
-};
-use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use dioxus::logger::tracing::warn;
-
-/// Current schema version for `ParticipantFeedMeta`.
-const FEED_SCHEMA_VERSION: u32 = 1;
-
 
 // ── Enums ──────────────────────────────────────────────────────────────────
 
@@ -21,11 +12,6 @@ pub enum MessageKind {
     Text,
     System,
 }
-
-capnp_enum_convert!(MessageKind => group_chat_capnp::MessageKind {
-    Text,
-    System,
-});
 
 // ── Models ─────────────────────────────────────────────────────────────────
 
@@ -68,32 +54,9 @@ impl MessagePage {
 // ── Sample collection ──────────────────────────────────────────────────────
 
 fn collect_chat_sample(sender: &str, content: &str) {
-    let pattern = crate::compression::patterns::extract_chat_pattern(sender, content, "text");
+    let pattern = crate::compression::patterns::extract_chat_pattern(sender, content);
     if let Err(e) = crate::compression::samples::collect_chat(pattern) {
         warn!("Chat sample collection failed: {e}");
     }
 }
-
-// ── Cap'n Proto helpers ────────────────────────────────────────────────────
-
-pub fn pack_feed_meta(m: &ParticipantFeedMeta) -> Result<Vec<u8>> {
-    pack::<group_chat_capnp::ParticipantFeedMeta>(|mut root| {
-        root.schema_version().set(FEED_SCHEMA_VERSION);
-        root.last_seq().set(m.last_seq);
-        root.last_message_at().set(m.last_message_at);
-    })
-}
-
-pub fn unpack_feed_meta(bytes: &[u8]) -> Result<(ParticipantFeedMeta, u32)> {
-    unpack::<group_chat_capnp::ParticipantFeedMeta, _>(bytes, |root| {
-        Ok((
-            ParticipantFeedMeta {
-                last_seq: root.last_seq(),
-                last_message_at: root.last_message_at(),
-            },
-            root.schema_version(),
-        ))
-    })
-}
-
 

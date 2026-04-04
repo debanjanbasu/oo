@@ -5,7 +5,7 @@ use crate::{
         Account, Ai, Calendar, Calls, Chat, ChatConversation, LoginSignup, LoginSignupCatchAll,
         PageNotFound, Pairing, PostRegister, PostRegisterCatchAll, Profile, Security, Totp,
     },
-    router::{account_layout::AccountLayout, nav_layout::NavLayout},
+    router::nav_layout::NavLayout,
 };
 use dioxus::prelude::*;
 
@@ -49,7 +49,6 @@ pub enum Route {
         #[route("/totp")]
         Totp,
         #[nest("/account")]
-        #[layout(AccountLayout)]
             #[route("/")]
             Account,
             #[route("/profile")]
@@ -58,7 +57,6 @@ pub enum Route {
             Security,
             #[route("/pair")]
             Pairing,
-        #[end_layout]
         #[end_nest]
         #[route("/chat")]
         Chat,

@@ -9,10 +9,12 @@ use crate::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
         sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, DhtSyncableChild, Mergeable},
+        user_ctx::UserCtx,
     },
     models::{generated::chat_capnp, pending_operation::OpType},
     identity::models::FeatureId,
     compression::codec::CompressionDomain,
+    chat::feed::MessagePage,
 };
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
@@ -87,12 +89,16 @@ impl ConversationIndex {
 /// Loads the `ConversationIndex` for `username`, finds the entry matching
 /// `conv_key`, applies `f`, re-sorts by `last_message_at` descending, and saves.
 /// The lock→load→find→mutate→sort→save boilerplate is centralised here.
-pub async fn mutate_entry<F>(username: &str, conv_key: &str, f: F)
+pub async fn mutate_entry<F>(conv_key: &str, f: F)
 where
     F: FnOnce(&mut ConversationEntry) -> bool,
 {
-    let _guard = crate::helpers::store_lock::lock_store(username.as_bytes()).await;
-    let Ok(mut conv_index) = ConversationIndex::load_local(username.as_bytes()).await else {
+    let Some(ctx) = UserCtx::try_current() else {
+        return;
+    };
+    let account_id = ctx.account_id;
+    let _guard = crate::helpers::store_lock::lock_store(account_id.as_ref().as_bytes()).await;
+    let Ok(mut conv_index) = ConversationIndex::load_local(account_id.as_ref().as_bytes()).await else {
         return;
     };
     let Some(entry) = conv_index
@@ -109,9 +115,58 @@ where
     conv_index
         .conversations
         .sort_by_key(|c| Reverse(c.last_message_at));
-    if let Err(e) = conv_index.save_local(username.as_bytes()).await {
+    if let Err(e) = conv_index.save_local(account_id.as_ref().as_bytes()).await {
         warn!("Failed to save ConversationIndex: {e}");
     }
+}
+
+/// Truncates `content` to ~50 chars and updates the conversation preview.
+///
+/// * **Sent messages** (`page = None`): sets preview + timestamp directly.
+/// * **Received pages** (`page = Some`): extracts the last message from the
+///   page, skips stale updates, and increments unread count for messages from
+///   other users.
+pub async fn update_conversation_preview(
+    conv_key: &str,
+    content: &str,
+    timestamp: u64,
+    page: Option<&MessagePage>,
+) {
+    let Some(ctx) = UserCtx::try_current() else {
+        return;
+    };
+    let username = ctx.username.clone();
+    let preview: String = content
+        .char_indices()
+        .take_while(|(i, _)| *i < 50)
+        .map(|(_, c)| c)
+        .collect();
+
+    mutate_entry(conv_key, |entry| {
+        if let Some(pg) = page {
+            if timestamp < entry.last_message_at
+                || (timestamp == entry.last_message_at && preview == entry.last_message_preview)
+            {
+                return false;
+            }
+            let old_last_at = entry.last_message_at;
+            entry.last_message_at = timestamp;
+            entry.last_message_preview = preview;
+            let new_unread: u32 = pg
+                .messages
+                .iter()
+                .filter(|m| m.timestamp > old_last_at && *m.sender_username != *username)
+                .count()
+                .try_into()
+                .unwrap_or(u32::MAX);
+            entry.unread_count = entry.unread_count.saturating_add(new_unread);
+        } else {
+            entry.last_message_at = timestamp;
+            entry.last_message_preview = preview;
+        }
+        true
+    })
+    .await;
 }
 
 impl Mergeable for ConversationIndex {
@@ -131,7 +186,7 @@ impl Mergeable for ConversationIndex {
 }
 
 impl DhtSyncableChild for ConversationIndex {
-    const FEATURE_ID: FeatureId = FeatureId::Conversations;
+    fn feature_id() -> FeatureId { FeatureId::new("conversations") }
     const CHILD_SUBKEYS: u16 = CONVERSATION_INDEX_SUBKEYS;
 }
 
@@ -149,6 +204,19 @@ impl_dht_syncable!(ConversationIndex {
     pack: pack_conversation_index,
     unpack: unpack_conversation_index,
 });
+
+// ── SyncModel ───────────────────────────────────────────────────────────
+
+impl crate::sync::model::SyncModel for ConversationIndex {
+    const ID: &'static str = "conversations";
+    const DISPLAY_NAME: &'static str = "ConversationIndex";
+    const SCHEMA_VERSION: u32 = SCHEMA_VERSION;
+    const CHILD_SUBKEYS: u16 = CONVERSATION_INDEX_SUBKEYS;
+    const SUBKEY: u32 = 0;
+
+    fn pack(&self) -> Result<Vec<u8>> { pack_conversation_index(self) }
+    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> { unpack_conversation_index(bytes) }
+}
 
 // ── Cap'n Proto helpers ────────────────────────────────────────────────
 

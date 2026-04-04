@@ -4,21 +4,20 @@ use std::str::FromStr;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use dioxus::logger::tracing::warn;
-use dioxus::prelude::ReadableExt;
 use veilid_core::RecordKey;
 
 use crate::{
-    helpers::{
-        async_utils::now_epoch_millis,
-        store_lock::lock_store,
-        sync::store_trait::DhtSyncable,
-    },
     chat::{
         contact::{ChatContact, ContactList, ContactStatus},
         conversation::{ConversationEntry, ConversationIndex},
         record,
     },
-    USER,
+    helpers::{
+        async_utils::now_epoch_millis,
+        store_lock::lock_store,
+        sync::store_trait::DhtSyncable,
+        user_ctx::UserCtx,
+    },
 };
 
 /// Errors from parsing contact input strings.
@@ -165,30 +164,22 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     }
 
     // Get current user context
-    let (current_username, keypair, my_dht_key_str) = {
-        let guard = USER.read();
-        let user = guard.as_ref().ok_or(ChatInputError::NotLoggedIn)?;
-        (
-            user.username().to_string(),
-            user.runtime.keypair.clone(),
-            user.dht_key_arc(),
-        )
-    };
+    let ctx = UserCtx::try_current().ok_or(ChatInputError::NotLoggedIn)?;
 
     // Bug #27: prevent adding yourself as a contact
-    if username == current_username {
+    if username == ctx.username.as_ref() {
         return Err(ChatInputError::SelfContact);
     }
 
     // Bug #26: fail clearly if identity doesn't exist yet
-    if my_dht_key_str.is_empty() {
+    if !ctx.has_identity() {
         return Err(ChatInputError::NoIdentity);
     }
 
     // Use store lock to prevent concurrent contact list mutations (bug #4)
-    let _guard = lock_store(current_username.as_bytes()).await;
+    let _guard = lock_store(ctx.username.as_bytes()).await;
 
-    let mut contact_list = ContactList::load_local(current_username.as_bytes())
+    let mut contact_list = ContactList::load_local(ctx.storage_key())
         .await
         .map_err(ChatInputError::SaveFailed)?;
 
@@ -201,15 +192,14 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     let contact = ChatContact::new(&username, &dht_key_str, &username);
     contact_list.add_contact(contact);
     contact_list
-        .save_local_then_enqueue(current_username.as_bytes(), &current_username)
+        .save_local_then_enqueue(&ctx)
         .await
         .map_err(ChatInputError::SaveFailed)?;
 
     // Create conversation records on DHT if we have a keypair
-    if let Some(ref kp) = keypair
+    if let Some(ref kp) = ctx.keypair
         && let Err(e) = setup_conversation_dht(
-            &current_username, &my_dht_key_str, &username, &dht_key_str,
-            kp, &mut contact_list,
+            &ctx, &username, &dht_key_str, kp, &mut contact_list,
         )
         .await
     {
@@ -224,15 +214,14 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
 /// Steps: create SMPL record → write initial feed meta → save locally →
 /// add to `ConversationIndex` → upgrade contact to Active.
 async fn setup_conversation_dht(
-    current_username: &str,
-    my_dht_key_str: &str,
+    ctx: &UserCtx,
     username: &str,
     dht_key_str: &str,
     kp: &veilid_core::KeyPair,
     contact_list: &mut ContactList,
 ) -> Result<(), anyhow::Error> {
     let (manifest_key, conv_key) = record::create_smpl_conversation(
-        current_username, my_dht_key_str, username, dht_key_str,
+        ctx.account_id.as_ref(), ctx.username.as_ref(), ctx.dht_key.as_ref(), username, dht_key_str,
     ).await?;
     let manifest_key_str = manifest_key.to_string();
 
@@ -241,7 +230,7 @@ async fn setup_conversation_dht(
     ).await?;
 
     let manifest = crate::chat::manifest::ConversationManifest::new_direct(
-        my_dht_key_str, username,
+        ctx.dht_key.as_ref(), username,
     );
     let mut conv = crate::chat::local_store::load(&manifest_key_str).await.unwrap_or_default();
     conv.manifest = manifest;
@@ -251,24 +240,20 @@ async fn setup_conversation_dht(
     }
     crate::chat::local_store::save(&manifest_key_str, &conv).await?;
 
-    let mut conv_index = ConversationIndex::load_local(current_username.as_bytes())
+    let mut conv_index = ConversationIndex::load_local(ctx.storage_key())
         .await
         .unwrap_or_default();
     conv_index.add_entry(ConversationEntry::new(&manifest_key_str, username, username));
-    conv_index
-        .save_local_then_enqueue(current_username.as_bytes(), current_username)
-        .await?;
+    conv_index.save_local_then_enqueue(ctx).await?;
 
     if let Some(c) = contact_list.contacts.iter_mut().find(|c| c.username == username) {
         c.conversation_record_key = manifest_key_str;
         c.status = ContactStatus::Active;
         c.updated_at = now_epoch_millis();
     }
-    contact_list
-        .save_local_then_enqueue(current_username.as_bytes(), current_username)
-        .await?;
+    contact_list.save_local_then_enqueue(ctx).await?;
 
-    if let Ok(my_identity_key) = veilid_core::RecordKey::from_str(my_dht_key_str) {
+    if let Ok(my_identity_key) = veilid_core::RecordKey::from_str(ctx.dht_key.as_ref()) {
         crate::chat::signal::send_signal(
             dht_key_str,
             &crate::chat::signal::PeerSignal::ConversationInvite {

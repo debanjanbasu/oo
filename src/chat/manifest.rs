@@ -1,13 +1,6 @@
 //! Conversation manifest and roster models for group/direct chat records.
 
-use crate::{
-    helpers::{
-        async_utils::now_epoch_millis,
-        capnp::{capnp_enum_convert, pack, unpack},
-    },
-    models::generated::group_chat_capnp,
-};
-use anyhow::Result;
+use crate::helpers::async_utils::now_epoch_millis;
 use autosurgeon::{Hydrate, Reconcile};
 
 /// Subkey within the manifest record for conversation metadata.
@@ -19,12 +12,6 @@ pub const SUBKEY_ROSTER: u32 = 1;
 /// Subkey within the manifest record for the member key ring.
 pub const SUBKEY_KEY_RING: u32 = 2;
 
-/// Current schema version for `ConversationManifest`.
-const MANIFEST_SCHEMA_VERSION: u32 = 1;
-
-/// Current schema version for `ConversationRoster`.
-const ROSTER_SCHEMA_VERSION: u32 = 1;
-
 // ── Enums ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reconcile, Hydrate)]
@@ -34,11 +21,6 @@ pub enum ConversationKind {
     Group,
 }
 
-capnp_enum_convert!(ConversationKind => group_chat_capnp::ConversationKind {
-    Direct,
-    Group,
-});
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reconcile, Hydrate)]
 pub enum MemberRole {
     Owner,
@@ -46,12 +28,6 @@ pub enum MemberRole {
     #[default]
     Member,
 }
-
-capnp_enum_convert!(MemberRole => group_chat_capnp::MemberRole {
-    Owner,
-    Admin,
-    Member,
-});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reconcile, Hydrate)]
 pub enum MemberStatus {
@@ -61,13 +37,6 @@ pub enum MemberStatus {
     Removed,
     Left,
 }
-
-capnp_enum_convert!(MemberStatus => group_chat_capnp::MemberStatus {
-    Invited,
-    Active,
-    Removed,
-    Left,
-});
 
 // ── Structs ────────────────────────────────────────────────────────────────
 
@@ -139,79 +108,5 @@ impl ConversationRoster {
         self.last_updated = now_epoch_millis();
         self.members.push(entry);
     }
-
 }
-
-// ── Cap'n Proto helpers ────────────────────────────────────────────────────
-
-pub fn pack_manifest(m: &ConversationManifest) -> Result<Vec<u8>> {
-    pack::<group_chat_capnp::ConversationManifest>(|mut root| {
-        root.schema_version().set(MANIFEST_SCHEMA_VERSION);
-        root.title().set_str(&m.title);
-        root.kind().set(m.kind.into());
-        root.owner_identity_key().set_str(&m.owner_identity_key);
-        root.created_at().set(m.created_at);
-    })
-}
-
-pub fn unpack_manifest(bytes: &[u8]) -> Result<(ConversationManifest, u32)> {
-    unpack::<group_chat_capnp::ConversationManifest, _>(bytes, |root| {
-        Ok((
-            ConversationManifest {
-                title: root.title().get().as_str()?.to_string(),
-                kind: ConversationKind::from(root.kind()?),
-                owner_identity_key: root.owner_identity_key().get().as_str()?.to_string(),
-                created_at: root.created_at(),
-            },
-            root.schema_version(),
-        ))
-    })
-}
-
-pub fn pack_roster(r: &ConversationRoster) -> Result<Vec<u8>> {
-    pack::<group_chat_capnp::ConversationRoster>(|mut root| {
-        root.schema_version().set(ROSTER_SCHEMA_VERSION);
-        root.last_updated().set(r.last_updated);
-        #[allow(clippy::cast_possible_truncation)]
-        let len = r.members.len() as u32;
-        let mut members = root.members().init(len);
-        for (i, member) in r.members.iter().enumerate() {
-            #[allow(clippy::cast_possible_truncation)]
-            let idx = i as u32;
-            let mut e = members.at(idx).get();
-            e.username().set_str(&member.username);
-            e.identity_key().set_str(&member.identity_key);
-            e.role().set(member.role.into());
-            e.status().set(member.status.into());
-            e.joined_at().set(member.joined_at);
-            e.accepted_seq_end().set(member.accepted_seq_end);
-        }
-    })
-}
-
-pub fn unpack_roster(bytes: &[u8]) -> Result<(ConversationRoster, u32)> {
-    unpack::<group_chat_capnp::ConversationRoster, _>(bytes, |root| {
-        let entries = root.members().get();
-        let mut members = Vec::with_capacity(entries.len() as usize);
-        for i in 0..entries.len() {
-            let e = entries.at(i);
-            members.push(MemberEntry {
-                username: e.username().get().as_str()?.to_string(),
-                identity_key: e.identity_key().get().as_str()?.to_string(),
-                role: MemberRole::from(e.role()?),
-                status: MemberStatus::from(e.status()?),
-                joined_at: e.joined_at(),
-                accepted_seq_end: e.accepted_seq_end(),
-            });
-        }
-        Ok((
-            ConversationRoster {
-                members,
-                last_updated: root.last_updated(),
-            },
-            root.schema_version(),
-        ))
-    })
-}
-
 

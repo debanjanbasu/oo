@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result, bail};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{str::FromStr, sync::OnceLock};
 use tokio::sync::OnceCell;
-use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidComponentGuard};
+use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidAPI, VeilidComponentGuard};
 
 use crate::veilid::core::get_veilid_api;
 
@@ -35,14 +35,26 @@ pub async fn hash_password_with_pepper(password: &str) -> Result<String> {
 /// The pepper is stored base64-encoded in the environment and decoded at runtime.
 static APP_PEPPER: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 
+/// Cached API handle — kept in a static so the `VeilidComponentGuard` borrows
+/// have a stable `'static` reference. This is a separate cache from the main
+/// `VEILID_API` Mutex; crypto operations survive a Veilid restart because the
+/// `Crypto` subsystem is independent of network state.
+static CRYPTO_API: OnceCell<VeilidAPI> = OnceCell::const_new();
+
 /// Cached Crypto component guard (Arc internally, lives for the process).
 static CRYPTO: OnceCell<VeilidComponentGuard<'static, Crypto>> = OnceCell::const_new();
 
 /// Returns a sync crypto system guard, caching the Crypto component on first call.
 pub async fn get_cached_crypto_system() -> Result<CryptoSystemGuard<'static>> {
+    // Ensure the API handle is cached first (provides the 'static lifetime).
+    CRYPTO_API
+        .get_or_try_init(|| async { Ok::<_, anyhow::Error>(get_veilid_api().await?) })
+        .await?;
+
     let crypto = CRYPTO
         .get_or_try_init(|| async {
-            get_veilid_api().await?.crypto()
+            let api = CRYPTO_API.get().context("crypto API not initialized")?;
+            Ok::<_, anyhow::Error>(api.crypto()?)
         })
         .await?;
     crypto

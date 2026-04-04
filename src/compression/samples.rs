@@ -219,3 +219,12 @@ pub async fn flush() -> Result<()> {
 
     Ok(())
 }
+
+/// Clears the global sample collector (e.g. on logout).
+pub fn clear_collector() {
+    if let Ok(mut guard) = lock_collector()
+        && let Some(collector) = guard.as_mut()
+    {
+        collector.clear();
+    }
+}

@@ -4,7 +4,7 @@
 //! Patterns include n-grams, templates, and frequency maps that improve
 //! compression without compromising privacy.
 
-use std::{collections::HashMap, fmt::Display, str};
+use std::collections::HashMap;
 
 /// Maximum n-gram length for word sequences.
 const MAX_NGRAM_LEN: usize = 3;
@@ -16,8 +16,6 @@ pub struct ChatPattern {
     pub word_freq: HashMap<String, u64>,
     /// Emoji frequencies (emoji -> count).
     pub emoji_freq: HashMap<String, u64>,
-    /// Message type frequency.
-    pub type_freq: HashMap<String, u64>,
     /// Structural templates (e.g., "sender:*").
     pub templates: Vec<String>,
 }
@@ -36,9 +34,8 @@ pub struct StructuredPattern {
 /// # Privacy
 /// - Extracts n-grams (1-3 words) for compression optimization
 /// - Collects emoji frequencies
-/// - Records message type distribution
 /// - Never stores raw message content
-pub fn extract_chat_pattern(sender: &str, content: &str, msg_type: impl Display) -> ChatPattern {
+pub fn extract_chat_pattern(sender: &str, content: &str) -> ChatPattern {
     let mut pattern = ChatPattern::default();
 
     // Extract word n-grams
@@ -58,9 +55,6 @@ pub fn extract_chat_pattern(sender: &str, content: &str, msg_type: impl Display)
     for emoji in extract_emojis(content) {
         *pattern.emoji_freq.entry(emoji.to_string()).or_default() += 1;
     }
-
-    // Record message type
-    *pattern.type_freq.entry(msg_type.to_string()).or_default() += 1;
 
     // Structural template (sender pattern)
     pattern.templates.push(format!("{sender}:*"));

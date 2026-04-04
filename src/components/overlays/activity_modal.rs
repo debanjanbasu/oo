@@ -1,11 +1,9 @@
 //! Activity modal: overview, queue, dead-letter queue, and background tasks.
 
-use std::borrow::Cow;
-
 use crate::{
     components::overlays::activity_bar::read_activity_summary,
     helpers::{
-        async_utils::now_epoch_millis,
+        async_utils::format_relative_time,
         sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
     },
     models::pending_operation::PendingOperation,
@@ -135,16 +133,13 @@ pub fn ActivityModal() -> Element {
                     }
                 }
 
-                if has_background_activity {
+                if has_background_activity || last_trained.is_some_and(|_| !is_training) {
                     BackgroundTasks {
                         training_active: is_training,
                         upgrading: is_upgrading,
                         upgrade_progress,
+                        last_trained: last_trained.filter(|_| !is_training),
                     }
-                }
-
-                if let Some(ts) = last_trained.filter(|_| !is_training) {
-                    IdleTrainingStatus { last_trained: ts }
                 }
 
                 if loaded && !has_items && !has_background_activity {
@@ -200,7 +195,12 @@ fn ActivityStats(
 }
 
 #[component]
-fn BackgroundTasks(training_active: bool, upgrading: bool, upgrade_progress: (u64, u64)) -> Element {
+fn BackgroundTasks(
+    training_active: bool,
+    upgrading: bool,
+    upgrade_progress: (u64, u64),
+    last_trained: Option<u64>,
+) -> Element {
     let (total, completed) = upgrade_progress;
 
     rsx! {
@@ -221,21 +221,12 @@ fn BackgroundTasks(training_active: bool, upgrading: bool, upgrade_progress: (u6
                         span { class: "font-medium", "Migrating storage ({completed}/{total})…" }
                     }
                 }
-            }
-        }
-    }
-}
-
-#[component]
-fn IdleTrainingStatus(last_trained: u64) -> Element {
-    rsx! {
-        div { class: "mb-4",
-            h4 { class: "text-xs font-semibold mb-2 text-base-content/70", "Background" }
-            ul { class: "space-y-2",
-                li {
-                    class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
-                    span { class: "icon-[heroicons--clock] size-3 text-base-content/40" }
-                    span { class: "text-base-content/60", "Last trained {format_training_time(last_trained)}" }
+                if let Some(ts) = last_trained {
+                    li {
+                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
+                        span { class: "icon-[heroicons--clock] size-3 text-base-content/40" }
+                        span { class: "text-base-content/60", "Last trained {format_relative_time(ts)}" }
+                    }
                 }
             }
         }
@@ -252,17 +243,3 @@ fn EmptyActivityState() -> Element {
     }
 }
 
-fn format_training_time(epoch_ms: u64) -> Cow<'static, str> {
-    let now = now_epoch_millis();
-    let diff_ms = now.saturating_sub(epoch_ms);
-    let diff_secs = diff_ms / 1000;
-    if diff_secs < 60 {
-        Cow::Borrowed("just now")
-    } else if diff_secs < 3600 {
-        let diff_mins = diff_secs / 60;
-        Cow::Owned(format!("{diff_mins}m ago"))
-    } else {
-        let diff_hours = diff_secs / 3600;
-        Cow::Owned(format!("{diff_hours}h ago"))
-    }
-}

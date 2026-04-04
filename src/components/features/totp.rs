@@ -1,6 +1,6 @@
 //! TOTP (Time-based One-Time Password) page.
 
-use std::{mem, str::FromStr};
+use std::{mem, str::FromStr, sync::Arc};
 
 use dioxus::prelude::*;
 use veilid_core::RecordKey;
@@ -12,6 +12,7 @@ use crate::{
         share,
         spawn,
         sync::store_trait::{DhtSyncable, Mergeable},
+        user_ctx::UserCtx,
         validation::totp::validate_totp_uri,
     },
     models::{
@@ -19,7 +20,6 @@ use crate::{
         user,
     },
     identity::record as identity_record,
-    USER,
 };
 
 /// Countdown updates every second for smooth UI display.
@@ -44,35 +44,28 @@ pub fn Totp() -> Element {
         }
     });
 
-    // Cache username once for the component
-    let username = use_memo(move || {
-        USER.read()
-            .as_ref()
-            .map(|u| u.username().to_string())
-            .unwrap_or_default()
-    });
+    let user_ctx = use_memo(UserCtx::try_current);
 
     // Load tokens initially
     use_resource(move || {
-        let username = username();
+        let ctx = user_ctx();
         async move {
-            let mut list = TotpTokenList::load_local(username.as_bytes()).await?;
+            let Some(ctx) = ctx else { return Ok(()) };
+            let mut list = TotpTokenList::load_local(ctx.storage_key()).await?;
 
             // Background pull from DHT
-            let dht_info = USER.read().as_ref().map(|u| {
-                (u.dht_key_arc(), u.runtime.keypair.clone())
-            });
+            let dht_key_str = Arc::clone(&ctx.dht_key);
+            let keypair = ctx.keypair.clone();
 
-            if let Some((dht_key_str, keypair)) = dht_info
-                && !dht_key_str.is_empty()
+            if !dht_key_str.is_empty()
                 && let Ok(dht_key) = RecordKey::from_str(&dht_key_str)
-                && let Some(secret) = user::dht_secret_for_username(&username).await
+                && let Some(secret) = user::dht_secret_for_username(&ctx.username).await
                 && let Some(ref kp) = keypair
                 && let Ok(child_key) = identity_record::resolve_child_key_for::<TotpTokenList>(dht_key, &secret, kp).await
                 && let Ok(remote_list) = TotpTokenList::load_from_dht(child_key, &secret).await
             {
                 list.merge(&remote_list);
-                list.save_local(username.as_bytes()).await?;
+                list.save_local(ctx.storage_key()).await?;
             }
             token_data.set(mem::take(&mut list.tokens));
             Ok::<(), anyhow::Error>(())
@@ -80,11 +73,12 @@ pub fn Totp() -> Element {
     });
 
     let add_token = move |uri: String| {
-        let username = username();
+        let ctx = user_ctx();
         async move {
-            let mut list = TotpTokenList::load_local(username.as_bytes()).await.unwrap_or_default();
+            let Some(ctx) = ctx else { return Err("Not logged in".to_string()) };
+            let mut list = TotpTokenList::load_local(ctx.storage_key()).await.unwrap_or_default();
             let data = list.add_from_uri(&uri).map_err(|e| e.to_string())?;
-            list.persist_and_sync(&username).await.map_err(|e| e.to_string())?;
+            list.persist_and_sync(&ctx).await.map_err(|e| e.to_string())?;
 
             token_data.write().push(data);
             Ok::<(), String>(())
@@ -92,9 +86,10 @@ pub fn Totp() -> Element {
     };
 
     let remove_token = move |idx: usize| {
-        let username = username();
+        let ctx = user_ctx();
         async move {
-            let mut list = TotpTokenList::load_local(username.as_bytes()).await?;
+            let ctx = ctx.ok_or_else(|| anyhow::anyhow!("Not logged in"))?;
+            let mut list = TotpTokenList::load_local(ctx.storage_key()).await?;
             let Some((issuer, account_name)) = token_data
                 .read()
                 .get(idx)
@@ -103,7 +98,7 @@ pub fn Totp() -> Element {
                 return Ok(());
             };
             if list.remove_token(&issuer, &account_name) {
-                list.persist_and_sync(&username).await?;
+                list.persist_and_sync(&ctx).await?;
                 token_data.write().retain(|token| !(token.issuer == issuer && token.account_name == account_name));
             }
             Ok::<(), anyhow::Error>(())

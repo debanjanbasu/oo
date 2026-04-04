@@ -3,6 +3,8 @@
 //! Bridges local user mutations to the DHT sync layer.
 //! All operations save local first, then enqueue for background DHT sync.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use veilid_core::SharedSecret;
 
@@ -31,6 +33,7 @@ pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
 pub async fn enqueue_user_sync(
     username: &str,
     dht_key: &str,
+    account_id: &str,
     op_type: OpType,
     payload: Vec<u8>,
 ) -> Result<()> {
@@ -38,14 +41,16 @@ pub async fn enqueue_user_sync(
         return Ok(());
     }
     let seq = pending_ops::next_sequence_number();
-    let op = PendingOperation::new(username, op_type, payload, seq);
+    let mut op = PendingOperation::new(username, op_type, payload, seq);
+    op.identity_key = Arc::from(account_id);
     pending_ops::enqueue(op).await
 }
 
 /// Enqueues a `CreateIdentity` operation — no `dht_key` guard.
 /// Called after onboarding when the DHT identity doesn't exist yet.
-pub async fn enqueue_create_identity(username: &str) -> Result<()> {
+pub async fn enqueue_create_identity(username: &str, account_id: &str) -> Result<()> {
     let seq = pending_ops::next_sequence_number();
-    let op = PendingOperation::new(username, OpType::CreateIdentity, Vec::new(), seq);
+    let mut op = PendingOperation::new(username, OpType::CreateIdentity, Vec::new(), seq);
+    op.identity_key = Arc::from(account_id);
     pending_ops::enqueue(op).await
 }

@@ -66,12 +66,13 @@ pub fn LoginSignup() -> Element {
         let generation = auth_generation();
         last_auth_attempt.set(Some(attempt));
         status.set(None);
+        is_checking.set(true);
         spawn(async move {
             sleep_ms(250).await;
             if auth_generation() != generation {
+                is_checking.set(false);
                 return;
             }
-            is_checking.set(true);
             match user::check_credentials(&u, &p, remember).await {
                 Ok(AuthOutcome::Authenticated(user)) => {
                     admit_user(*user).await;
@@ -200,6 +201,7 @@ class: "btn btn-secondary btn-sm btn-square join-item",
 /// Catch-all route handler: renders `LoginSignup` for any unrecognised path.
 #[component]
 pub fn LoginSignupCatchAll(route: Vec<String>) -> Element {
+    let _ = route;
     rsx! {
         LoginSignup {}
     }

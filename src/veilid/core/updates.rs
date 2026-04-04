@@ -1,25 +1,28 @@
 //! Veilid update callback and event processing loop.
 
-use std::mem;
+use std::{mem, sync::{Mutex, PoisonError}};
 use tokio::sync::mpsc;
 use veilid_core::VeilidUpdate;
 
 use dioxus::logger::tracing::warn;
 
 use crate::{
-    helpers::{network::NetworkStatus as AppNetworkStatus, spawn},
+    chat::{
+        manager::reestablish_watches,
+        signal::{handle_app_message, publish_local_route},
+    },
+    helpers::network::NetworkStatus as AppNetworkStatus,
     sync::{orchestrator, queue as sync_queue},
     veilid::change_dispatcher,
     NETWORK_STATUS,
 };
 
-use crate::chat::{
-    manager::{is_watched_conversation, reestablish_watches, renew_watch},
-    signal::{handle_app_message, publish_local_route},
-};
+/// Clearable update sender — replaced on each Veilid init cycle.
+static UPDATE_SENDER: Mutex<Option<mpsc::Sender<VeilidUpdate>>> = Mutex::new(None);
 
 pub(super) fn update_callback(update: VeilidUpdate) {
-    if let Some(sender) = super::api::UPDATE_SENDER.get()
+    let guard = UPDATE_SENDER.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(ref sender) = *guard
         && let Err(mpsc::error::TrySendError::Full(dropped)) = sender.try_send(update)
     {
         warn!(
@@ -29,7 +32,11 @@ pub(super) fn update_callback(update: VeilidUpdate) {
     }
 }
 
-pub(super) async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) {
+pub(super) async fn process_updates(
+    mut receiver: mpsc::Receiver<VeilidUpdate>,
+    sender: mpsc::Sender<VeilidUpdate>,
+) {
+    *UPDATE_SENDER.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
     while let Some(update) = receiver.recv().await {
         match update {
             VeilidUpdate::AppMessage(msg) => {
@@ -37,16 +44,7 @@ pub(super) async fn process_updates(mut receiver: mpsc::Receiver<VeilidUpdate>) 
             }
             VeilidUpdate::Attachment(attachment) => handle_attachment(*attachment).await,
             VeilidUpdate::ValueChange(change) => {
-                let key_str = change.key.to_string();
-                let needs_renewal = change.count == 0
-                    && is_watched_conversation(&key_str);
-                let renew_key = if needs_renewal { Some(key_str) } else { None };
                 change_dispatcher::enqueue(*change);
-                if let Some(key) = renew_key {
-                    spawn(async move {
-                        renew_watch(&key).await;
-                    });
-                }
             }
             _ => {}
         }
@@ -60,7 +58,7 @@ async fn handle_attachment(attachment: veilid_core::VeilidStateAttachment) {
     orchestrator::NETWORK_CHANGED.notify_waiters();
 
     if attachment.state.is_attached() && attachment.public_internet_ready {
-        sync_queue::get_sync_queue().await.notify_enqueue();
+        sync_queue::get_sync_queue().notify_enqueue();
         reestablish_watches().await;
         publish_local_route().await;
     }

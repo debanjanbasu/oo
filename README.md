@@ -13,7 +13,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
 - **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), direct peer signaling (typing, read receipts, message nudges via Veilid `app_message`), and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) and **Share** sends a richer QR + multiline bundle
-- **Device Pairing** — Scan a QR code + enter a 6-digit PIN to sync identity across devices, with **Copy** set to deep-link-only (`oo://pair?data=...`) and **Share** sending QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
+- **Device Pairing** — Scan a QR code + enter a 6-digit PIN to sync identity across devices, with eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT). **Copy** uses deep-link-only (`oo://pair?data=...`); **Share** sends QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
 - **AI** — Placeholder (coming soon)
 - **Calendar** — Placeholder (coming soon)
@@ -100,7 +100,7 @@ Every mutation follows one path:
                                                               └─────────────────────┘
 ```
 
-The drain loop in `sync/queue.rs` builds a single `DhtContext` per operation (user + key + keypair + secret) and dispatches through its methods: `sync_subkey`, `sync_child`, `sync_feed_messages`, `sync_manifest`, `sync_roster`, `sync_pointers`, `write_keypair`, `publish_dicts`.
+The drain loop in `sync/queue.rs` processes ops for **all local users** (active user prioritized first via stable sort), builds a single `DhtContext` per operation (user + key + keypair + secret), and dispatches via the dynamic handler registry (`sync/handler.rs`). Handlers are registered at startup in `sync/init.rs`. Automerge DHT writes use `reconcile_write` / `reconcile_write_open` helpers in `veilid/store.rs` (load → reconcile → store in one call).
 
 ---
 
@@ -204,7 +204,8 @@ Local mutation
   → store locally (Veilid TableDB)
   → enqueue PendingOperation (persisted, dedup-on-enqueue via BTreeSet indexes)
   → background drain loop wakes (OnceLock<Notify> + ProcessingGuard RAII)
-  → build DhtContext → dispatch by OpType
+  → drain ops for ALL local users (active user prioritized via stable sort)
+  → build DhtContext per op → dispatch by OpType
   → success: mark done
   → failure after 5 retries: move to Dead Letter Queue (persisted, retryable from UI)
 ```
@@ -257,7 +258,7 @@ src/
 │   ├── local_store.rs         # Chat local storage helpers
 │   ├── manager.rs             # Conversation manager + DHT watch lifecycle
 │   ├── manifest.rs            # Manifest, roster, key ring models
-│   ├── record.rs              # SMPL conversation record CRUD + conv sync functions
+│   ├── record.rs              # SMPL conversation record CRUD + conv sync + hydrate_conversation/hydrate_all_conversations
 │   ├── signal.rs              # Direct peer signaling, route management, app_message dispatch
 │   └── watcher.rs             # DHT ValueChange watcher for conversation records
 ├── identity/                  # Identity record sync (context, CRUD, watcher, CRDT models)
@@ -266,9 +267,14 @@ src/
 │   ├── record.rs              # Identity record CRUD, child record management
 │   └── watcher.rs             # DHT ValueChange watcher for identity records
 ├── sync/                      # Shared sync infrastructure
+│   ├── model.rs               # SyncModel trait (unified model for core + plugins)
+│   ├── storage.rs             # Generic load/save/sync/pull_and_merge ops for SyncModel types
+│   ├── handler.rs             # Dynamic handler registry for sync operations
+│   ├── mutate.rs              # Unified mutation API (mutate/load)
+│   ├── init.rs                # Handler registration at startup
 │   ├── orchestrator.rs        # Network-change Notify for background tasks
 │   ├── pending_ops.rs         # Queue persistence with dedup indexes + DLQ
-│   └── queue.rs               # Background drain loop with retry
+│   └── queue.rs               # Multi-user background drain loop with retry
 ├── router/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
 │   ├── nav_layout.rs          # Reorderable dock navigation
@@ -284,16 +290,17 @@ src/
 ├── helpers/
 │   ├── crypto/                # Encryption, pairing, auth, biometrics
 │   ├── platform/              # QR scanner, share, deep links (platform-specific)
-│   ├── sync/                  # Store traits (DhtSyncable), sync status, automerge
+│   ├── sync/                  # Legacy store traits (DhtSyncable, DhtSyncableChild — being replaced by SyncModel), sync status, automerge
 │   ├── validation/            # Login/signup + post-register validation
 │   ├── async_utils.rs          # Cross-platform time + sleep helpers (WASM-safe)
 │   ├── capnp.rs               # Cap'n Proto pack/unpack helpers
 │   ├── hooks.rs               # Reusable Dioxus hooks (countdown timer)
 │   ├── migration.rs            # Versioned schema migration registry
 │   ├── network.rs             # Network status monitoring (NetworkStatus type)
-│   ├── session.rs             # Session epoch guard for stale async task cancellation
+│   ├── session.rs             # Session epoch guard, SessionGuard, spawn_session_scoped — stale async task cancellation
 │   ├── store_lock.rs          # Per-key async mutex for serializing local record mutations
-│   └── totp.rs                # TOTP generation/validation helpers
+│   ├── totp.rs                # TOTP generation/validation helpers
+│   └── user_ctx.rs            # UserCtx — lightweight user identity snapshot from USER signal
 ├── models/
 │   ├── user/                  # User model (sub-structs + Packable trait), auth, password, pairing, session crypto
 │   ├── totp.rs                # TOTP token model

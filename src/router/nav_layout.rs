@@ -46,7 +46,8 @@ fn displace_item(from_id: NavItemId, to_id: NavItemId) {
     if from_id == to_id {
         return;
     }
-    let items = NAV_BAR_ITEMS.peek();
+    // Single write guard — compute positions and mutate atomically to avoid TOCTOU.
+    let mut items = NAV_BAR_ITEMS.write();
     let Some(from) = items.iter().position(|i| i.id == from_id) else {
         return;
     };
@@ -56,8 +57,6 @@ fn displace_item(from_id: NavItemId, to_id: NavItemId) {
     if from == to {
         return;
     }
-    drop(items);
-    let mut items = NAV_BAR_ITEMS.write();
     let item = items.remove(from);
     items.insert(to, item);
 }
@@ -84,6 +83,14 @@ fn NavItem(
     let mut touch_start = use_signal(|| None::<(f64, f64)>);
     // Cached dock dimensions set at touch-start to avoid reading NAV_BAR_ITEMS at ~60 fps.
     let mut cached_dock_info = use_signal(|| (0usize, 0usize));
+
+    let end_touch = move |_: TouchEvent| {
+        touch_start.set(None);
+        if is_dragging() {
+            is_dragging.set(false);
+            persist_nav_order();
+        }
+    };
 
     rsx! {
         div {
@@ -153,20 +160,8 @@ fn NavItem(
                     displace_item(dragging.read().id, id);
                 }
             },
-            ontouchend: move |_| {
-                touch_start.set(None);
-                if is_dragging() {
-                    is_dragging.set(false);
-                    persist_nav_order();
-                }
-            },
-            ontouchcancel: move |_| {
-                touch_start.set(None);
-                if is_dragging() {
-                    is_dragging.set(false);
-                    persist_nav_order();
-                }
-            },
+            ontouchend: end_touch,
+            ontouchcancel: end_touch,
 
             span { class: "{nav_item_data.icon}", "aria-hidden": "true" }
             span { class: "dock-label text-center", "{nav_item_data.label}" }
@@ -297,7 +292,7 @@ pub fn NavLayout() -> Element {
         if restored() {
             return;
         }
-        let last = LAST_ACTIVE_ROUTE.read().clone();
+        let last = LAST_ACTIVE_ROUTE.peek().clone();
         if last.is_empty() {
             return;
         }

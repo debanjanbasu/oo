@@ -16,7 +16,12 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 | `src/sync/queue.rs` | Background drain loop with retry and backoff |
 | `src/identity/context.rs` | `IdentityContext` — bundles record key, keypair, secret, user for sync |
 | `src/sync/orchestrator.rs` | System state machine (network status gating) |
-| `src/helpers/sync/store_trait.rs` | `DhtSyncable` trait providing `save_local_then_enqueue()` |
+| `src/helpers/sync/store_trait.rs` | Legacy `DhtSyncable` trait providing `save_local_then_enqueue()` |
+| `src/sync/handler.rs` | Dynamic handler registry — `dispatch()` replaces `execute_operation` match arm |
+| `src/sync/init.rs` | Handler registration — `register_all_handlers()` + free functions (`sync_directory`, `create_identity`, `reencrypt_subkeys`) |
+| `src/sync/model.rs` | `SyncModel` trait — unified model trait for local-first DHT-synced child records |
+| `src/sync/storage.rs` | Generic storage ops (`load_local`, `save_local`, `load_from_dht`, `sync_to_dht`, `pull_and_merge`) for `SyncModel` types |
+| `src/sync/mutate.rs` | Unified mutation API: `mutate()` and `load()` |
 | `src/veilid/sync_manager.rs` | `with_record` — opens/closes DHT records with 30s timeout |
 | `src/identity/record.rs` | Identity-specific automerge reconciliation |
 | `src/chat/record.rs` | Conversation sync functions (`sync_conv_feed`, `sync_conv_manifest`, etc.) |
@@ -70,22 +75,29 @@ Identity sync methods are implemented on `IdentityContext`. Conversation sync fu
 
 ### 6. Operation Dispatch
 
-`SyncQueue::execute_operation` maps `OpType` to `SyncQueue` methods, `IdentityContext` methods, or `chat_record` functions:
+Dispatch uses a **handler registry** (`sync/handler.rs`) instead of a monolithic match arm. At startup, `register_all_handlers()` in `sync/init.rs` populates the registry. The drain loop calls `handler::dispatch(&op, &ctx)` which looks up the handler by `OpType`.
 
-| OpType | Method / Function | Notes |
-|--------|-------------------|-------|
+**Handler types:**
+
+- **`SyncModel`-based handlers** — auto-registered via `register_model::<T>()`, which creates `OpType::Model(T::FEATURE_ID)` entries. These call `sync_to_dht::<T>()` from `sync/storage.rs`.
+- **Core handlers** — registered as free functions in `sync/init.rs` (e.g., `sync_directory`, `create_identity`, `reencrypt_subkeys`).
+- **`IdentityContext` methods** — `sync_subkey`, `sync_child`, `sync_pointers`, `write_keypair`, `publish_dicts` remain on `IdentityContext`.
+- **Conversation handlers** — standalone functions in `chat/record.rs` taking `(op, &ctx)`.
+
+| OpType | Handler | Notes |
+|--------|---------|-------|
 | `AppState` | early return `Ok(())` | No DHT write needed |
-| `Directory` | `self.sync_directory(op)` | Username→key mapping (on `SyncQueue`) |
-| `CreateIdentity` | `self.create_identity(op)` | Creates DFLT(16) identity record (on `SyncQueue`) |
+| `Directory` | `sync_directory(op)` | Free function in `sync/init.rs` |
+| `CreateIdentity` | `create_identity(op)` | Free function in `sync/init.rs` |
 | `Profile` | `ctx.sync_subkey::<SyncProfile>()` | Automerge reconcile with DHT |
 | `Security` | `ctx.sync_subkey::<SyncSecurity>()` | Automerge reconcile with DHT |
 | `ProfileAndSecurity` | `ctx.sync_profile_and_security()` | Both subkeys in one op |
 | `Pointers` | `ctx.sync_pointers(&op.payload)` | Registry subkey 4 |
-| `Totp` | `ctx.sync_child::<TotpTokenList>()` | Resolves child record key first |
-| `Chat` | `ctx.sync_child::<ConversationIndex>()` | Child record resolution |
-| `ChatContacts` | `ctx.sync_child::<ContactList>()` | Child record resolution |
+| `Model("totp")` | `sync_to_dht::<TotpTokenList>()` | Auto-registered via `register_model` |
+| `Model("conversations")` | `sync_to_dht::<ConversationIndex>()` | Auto-registered via `register_model` |
+| `Model("contacts")` | `sync_to_dht::<ContactList>()` | Auto-registered via `register_model` |
 | `Keypair` | `ctx.write_keypair()` | Encrypted keypair blob |
-| `ReencryptSubkeys` | `self.reencrypt_subkeys(op, &ctx)` | Password change (on `SyncQueue`) |
+| `ReencryptSubkeys` | `reencrypt_subkeys(op, &ctx)` | Free function in `sync/init.rs` |
 | `DictPublish` | `ctx.publish_dicts()` | Compression dictionaries |
 | `ConvFeedSync` | `chat_record::sync_conv_feed(op, &ctx)` | Writes head page + feed meta to SMPL record |
 | `ConvManifestSync` | `chat_record::sync_conv_manifest(op, &ctx)` | Writes manifest owner subkey |
@@ -124,6 +136,8 @@ After 5 failures (`MAX_RETRIES`), ops move to the dead letter queue (persisted i
 3. Calls `sync_to_dht` on the child record.
 4. On schema validation failure (stale/corrupt record), clears cached pointer so the next attempt re-resolves.
 
+> **Note:** For `SyncModel`-based types, the equivalent inbound path is `pull_and_merge()` in `sync/storage.rs`, which loads from DHT, reconciles via automerge, and saves locally.
+
 ### Conversation Sync Functions (`chat/record.rs`)
 
 Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT writes:
@@ -143,16 +157,18 @@ Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT
 
 ## How to Add a New Sync Operation Type
 
-1. **Add the `OpType` variant** in the `OpType` enum (in `pending_ops.rs` or wherever it's defined).
+### For child-record models (preferred — use `SyncModel`):
 
-2. **Implement the sync method or function**:
-   - For identity ops: add a method on `IdentityContext` in `src/identity/context.rs` (e.g., `sync_subkey::<YourType>()` or `sync_child::<YourType>()`).
-   - For conversation ops: add a standalone function in `src/chat/record.rs` taking `(op, &ctx)`.
+1. **Implement `SyncModel`** for your type (see `sync/model.rs` for the trait definition).
+2. **Call `register_model::<YourType>()`** in `sync/init.rs` inside `register_all_handlers()`. This auto-generates `OpType::Model(YourType::FEATURE_ID)` and the dispatch handler — no manual `OpType` variant or match arm needed.
+3. **Use `mutate::<YourType>()`** from `sync/mutate.rs` for mutations. It handles lock → load → closure → save → enqueue.
+4. **Update docs**: Add your type to the dispatch table above and the child record table in `dht-architecture.md`.
 
-3. **Add the dispatch arm** in `SyncQueue::execute_operation` (`src/sync/queue.rs`). Map your new `OpType` to the appropriate method or function.
+### For non-model ops (identity subkeys, conversation ops, etc.):
 
-4. **Decide on squashing**: Chat-like ops (each instance is unique) should be excluded from squashing. Most other ops should squash — only the latest state matters.
-
-5. **Enqueue from your mutation site**: Call `enqueue_user_sync(username, dht_key, YourOpType, payload)` from `models/user/sync.rs`, or `enqueue_with_target` if the op targets a specific DHT record (e.g., conversation records).
-
-6. **Update docs**: Add your new `OpType` to the dispatch table above and to the DHT Record Structure in `README.md` if it uses a new subkey or child record.
+1. **Add the `OpType` variant** in `pending_ops.rs`.
+2. **Implement the handler** — either as a method on `IdentityContext`, a standalone function in `chat/record.rs`, or a free function in `sync/init.rs`.
+3. **Register the handler** in `sync/init.rs` inside `register_all_handlers()`.
+4. **Decide on squashing**: Chat-like ops (each instance is unique) should be excluded from squashing. Most other ops should squash.
+5. **Enqueue from your mutation site**: Call `enqueue_user_sync(username, dht_key, YourOpType, payload)`, or `enqueue_with_target` for conversation records.
+6. **Update docs**: Add to the dispatch table above and `README.md` if it uses a new subkey.

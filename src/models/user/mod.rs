@@ -19,7 +19,7 @@ use anyhow::Result;
 use veilid_core::KeyPair;
 
 /// Current schema version for the `User` Cap'n Proto struct.
-const USER_SCHEMA_VERSION: u32 = 1;
+const USER_SCHEMA_VERSION: u32 = 2;
 /// Type name for migration registry lookups.
 const USER_TYPE_NAME: &str = "User";
 
@@ -53,6 +53,7 @@ use bytes::Bytes;
 pub struct UserIdentity {
     pub(super) username: Arc<str>,
     pub(super) dht_key: Arc<str>,
+    pub(super) account_id: Arc<str>,
 }
 
 /// Encrypted keypair blob (password-AEAD-encrypted).
@@ -118,6 +119,14 @@ impl User {
         Arc::clone(&self.identity.dht_key)
     }
     #[must_use]
+    pub fn account_id(&self) -> &str {
+        &self.identity.account_id
+    }
+    #[must_use]
+    pub fn account_id_arc(&self) -> Arc<str> {
+        Arc::clone(&self.identity.account_id)
+    }
+    #[must_use]
     pub const fn terms_accepted(&self) -> bool {
         self.profile.terms_accepted
     }
@@ -181,6 +190,7 @@ impl User {
             root.pin_hash().set_str(&self.security.pin_hash);
             root.terms_accepted().set(self.profile.terms_accepted);
             root.biometrics_enabled().set(self.security.biometrics_enabled);
+            root.account_id().set_str(&self.identity.account_id);
         })
     }
 
@@ -192,6 +202,7 @@ impl User {
                     identity: UserIdentity {
                         username: root.username().get().as_str()?.into(),
                         dht_key: Arc::from(root.dht_key().get().as_str()?),
+                        account_id: Arc::from(root.account_id().get().as_str().unwrap_or_default()),
                     },
                     encrypted_keypair: EncryptedKeypair {
                         ciphertext: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
@@ -270,6 +281,18 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
     }
 
     Ok(Some(user))
+}
+
+/// Generates a new account ID: 16 random bytes from Veilid crypto, hex-encoded (32 chars).
+pub(super) fn generate_account_id(crypto: &(impl veilid_core::CryptoSystem + ?Sized)) -> String {
+    let nonce = crypto.random_nonce();
+    let bytes = nonce.bytes();
+    let mut hex = String::with_capacity(32);
+    for &b in &bytes[..16] {
+        use std::fmt::Write;
+        let _ = write!(hex, "{b:02x}");
+    }
+    hex
 }
 
 async fn store_user(user: &User) -> Result<()> {

@@ -88,16 +88,12 @@ impl Table {
     }
 }
 
-async fn init_cache() -> DashMap<String, Arc<TableDB>> {
-    DashMap::new()
-}
-
 /// Mutex serialising the slow path of `open_table` to prevent two concurrent
 /// cache-miss openers from both opening the same underlying Veilid table.
 static TABLE_OPEN_LOCK: OnceCell<Mutex<()>> = OnceCell::const_new();
 
 pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<TableDB>> {
-    let cache = TABLE_CACHE.get_or_init(init_cache).await;
+    let cache = TABLE_CACHE.get_or_init(|| async { DashMap::new() }).await;
     // Fast path (lock-free)
     if let Some(db) = cache.get(table_name) {
         return Ok(db.clone());
@@ -120,12 +116,6 @@ pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<Table
     let db = Arc::new(db);
     cache.insert(table_name.to_string(), db.clone());
     Ok(db)
-}
-
-/// Open a table and return the raw `TableDB` handle (for recompression).
-/// Callers handle compression/decompression themselves.
-pub async fn open_raw(table_name: &str, column_count: u32) -> Result<Arc<TableDB>> {
-    Ok(Table::open(table_name, column_count).await?.raw())
 }
 
 /// Deletes the value stored under `key` in the specified table and column.
@@ -172,7 +162,7 @@ pub async fn load_opt(
 
 /// Open the dictionaries table.
 async fn open_dicts() -> Result<Arc<TableDB>> {
-    open_raw(DICTS_TABLE, DICTS_COLS).await
+    Ok(Table::open(DICTS_TABLE, DICTS_COLS).await?.raw())
 }
 
 /// Store a dictionary blob compressed with plain zstd (no trained dictionary).

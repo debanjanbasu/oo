@@ -108,38 +108,44 @@ pub async fn clear_pin_attempts(username: &str) -> Result<()> {
 /// Deletes ALL local data for a user across every table store table.
 ///
 /// Tables cleared:
-/// - `oo_users` (user blob + password hash)
-/// - `oo_session` (last active)
-/// - `oo_app_state` (nav order)
-/// - `oo_totp` (TOTP tokens)
-/// - `oo_chat_contacts` (contacts)
-/// - `oo_chat_conv_idx` (conversation index)
-/// - `oo_conversations` (unified conversation data)
-/// - `oo_learned_samples` (training data)
-/// - `oo_pending_ops` (pending + dead letter)
-/// - `oo_directory` (username→DHT key mapping)
-/// - `oo_dicts` (compression dictionaries, user-scoped keys only)
+/// - `oo_users` (user blob + password hash) — username-keyed
+/// - `oo_session` (last active + PIN attempts) — username-keyed
+/// - `oo_app_state` (nav order) — account-ID-keyed
+/// - `oo_totp` (TOTP tokens) — account-ID-keyed
+/// - `oo_chat_contacts` (contacts) — account-ID-keyed
+/// - `oo_chat_conv_idx` (conversation index) — account-ID-keyed
+/// - `oo_directory` (username→DHT key mapping) — account-ID-keyed
+/// - `oo_conversations` — prefix-scoped, delegated to `chat::local_store`
+/// - `oo_learned_samples` — prefix-scoped, delegated to `compression::training_queue`
 ///
 /// Errors are silently ignored (delete cascade) to avoid preventing other tables from being cleaned.
-pub async fn delete_all_user_data(username: &str) {
-    let key = username.as_bytes();
+pub async fn delete_all_user_data(username: &str, account_id: &str) {
+    let ukey = username.as_bytes();
+    let akey = account_id.as_bytes();
 
-    let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_USER, key).await;
-    let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, key).await;
+    // Username-keyed tables
+    let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_USER, ukey).await;
+    let _ = table_store::delete(USER_TABLE, USER_TABLE_COLS, COL_PASSWORD_HASH, ukey).await;
     let _ = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, LAST_ACTIVE_KEY).await;
     let pk = pin_key(username);
     let _ = table_store::delete(SESSION_TABLE, SESSION_TABLE_COLS, SESSION_COL, &pk).await;
 
+    // Account-ID-keyed tables (identity-scoped)
     for table in [
         "oo_app_state",
         "oo_totp",
         "oo_chat_contacts",
         "oo_chat_conv_idx",
-        "oo_conversations",
-        "oo_learned_samples",
         "oo_directory",
-        "oo_dicts",
     ] {
-        let _ = table_store::delete(table, 1, 0, key).await;
+        let _ = table_store::delete(table, 1, 0, akey).await;
+    }
+
+    // Conversation + training data use prefix-scoped keys — delegate to domain-specific cleaners
+    if let Err(e) = crate::chat::local_store::delete_all_for_account(account_id).await {
+        let _ = e;
+    }
+    if let Err(e) = crate::compression::training_queue::delete_all_for_account(account_id).await {
+        let _ = e;
     }
 }

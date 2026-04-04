@@ -9,35 +9,27 @@ use dioxus::{logger::tracing::warn, prelude::*};
 use veilid_core::RecordKey;
 
 use crate::{
+    chat::{
+        feed::{FeedMessage, MessageKind},
+        local_store,
+        manager::{unwatch_conversation, watch_conversation},
+        record,
+        signal::{self, PeerSignal},
+    },
     helpers::{
         async_utils::now_epoch_millis,
         session,
         spawn,
         store_lock::lock_store,
-    },
-    chat::{
-        feed::{FeedMessage, MessageKind},
-        local_store,
-        record,
-        signal::{self, PeerSignal},
+        user_ctx::UserCtx,
     },
     models::pending_operation::{OpType, PendingOperation},
     sync::{pending_ops, queue as sync_queue},
-    chat::manager::{unwatch_conversation, watch_conversation},
-    CONVERSATION_META, USER,
+    CONVERSATION_META,
 };
 
 /// Typing indicator expiry threshold (5 seconds).
 const TYPING_EXPIRY_MS: u64 = 5000;
-
-/// Authenticated user identity snapshot. Uses `Arc<str>` to avoid
-/// heap-allocating a new `String` on every `USER` signal read.
-#[derive(Clone, PartialEq)]
-struct Identity {
-    username: Arc<str>,
-    keypair: Option<veilid_core::KeyPair>,
-    dht_key: Arc<str>,
-}
 
 #[derive(Clone, Copy)]
 pub struct ChatStore {
@@ -78,9 +70,28 @@ async fn load_all_feed_messages(manifest_key: &str) -> Result<Vec<FeedMessage>> 
     Ok(messages)
 }
 
+/// Cold-start hydration: pull conversation data from DHT when the local
+/// store has no cached conversation key (new device scenario).
+/// Delegates to the shared [`record::hydrate_conversation`] function.
+async fn hydrate_conversation_from_dht(
+    manifest_key: RecordKey,
+    manifest_key_str: &str,
+    ctx: &UserCtx,
+) -> Result<local_store::LocalConversation> {
+    let kp = ctx.keypair.as_ref().context("No keypair")?;
+    record::hydrate_conversation(
+        manifest_key,
+        manifest_key_str,
+        ctx.account_id.as_ref(),
+        &ctx.dht_key,
+        kp,
+    )
+    .await
+}
+
 /// Clears the unread count for a conversation in the local `ConversationIndex`.
-async fn clear_unread_for_conversation(conv_key: &str, username: &str) {
-    super::conversation::mutate_entry(username, conv_key, |entry| {
+async fn clear_unread_for_conversation(conv_key: &str) {
+    super::conversation::mutate_entry(conv_key, |entry| {
         if entry.unread_count == 0 {
             return false;
         }
@@ -89,21 +100,11 @@ async fn clear_unread_for_conversation(conv_key: &str, username: &str) {
     }).await;
 }
 
-/// Updates `ConversationIndex` preview after sending a message.
-async fn update_conversation_preview(conv_key: &str, username: &str, content: &str, timestamp: u64) {
-    let preview: String = content.char_indices().take_while(|(i, _)| *i < 50).map(|(_, c)| c).collect();
-    super::conversation::mutate_entry(username, conv_key, |entry| {
-        entry.last_message_at = timestamp;
-        entry.last_message_preview = preview;
-        true
-    }).await;
-}
-
 /// Initial message load: load all feeds, eagerly load roster, and resolve
 /// the contact's DHT key from the roster into a cached signal.
 async fn load_and_set_messages(
     key_memo: Memo<String>,
-    identity_memo: Memo<Option<Identity>>,
+    identity_memo: Memo<Option<UserCtx>>,
     mut messages: Signal<Vec<FeedMessage>>,
     mut peer_keys: Signal<Vec<String>>,
 ) {
@@ -112,15 +113,16 @@ async fn load_and_set_messages(
     let epoch = session::current_epoch();
 
     // Try to load roster from DHT if we have identity
-    if let Some(Identity { ref username, keypair: Some(_), .. }) = identity
+    if let Some(ref ctx) = identity
+        && ctx.keypair.is_some()
         && let Ok(manifest_key) = RecordKey::from_str(&ck)
     {
         let conv = local_store::load(&ck).await.unwrap_or_default();
-        if conv.conv_key_bytes != [0u8; 32] {
+        if conv.has_conv_key() {
+            // Warm path: conversation key already cached
             let secret = conv.conv_secret();
             if let Ok(roster) = record::load_roster(manifest_key, &secret).await {
-                let my_dht = identity.as_ref().map_or("", |id| id.dht_key.as_ref());
-                let resolved = resolve_peer_keys(&roster, my_dht);
+                let resolved = resolve_peer_keys(&roster, &ctx.dht_key);
                 if session::is_current(epoch) {
                     peer_keys.set(resolved);
                 }
@@ -130,9 +132,21 @@ async fn load_and_set_messages(
                     warn!("Failed to save roster locally: {e}");
                 }
             }
+        } else {
+            // Cold-start: new device, no cached conversation key.
+            // Pull everything from DHT: key ring → secret → manifest/roster/messages.
+            match hydrate_conversation_from_dht(manifest_key, &ck, ctx).await {
+                Ok(conv) => {
+                    let resolved = resolve_peer_keys(&conv.roster, &ctx.dht_key);
+                    if session::is_current(epoch) {
+                        peer_keys.set(resolved);
+                    }
+                }
+                Err(e) => warn!("Cold-start hydration failed for {ck}: {e}"),
+            }
         }
 
-        clear_unread_for_conversation(&ck, username).await;
+        clear_unread_for_conversation(&ck).await;
     }
 
     match load_all_feed_messages(&ck).await {
@@ -162,20 +176,20 @@ async fn load_and_set_messages(
 /// Send a message: append to local page keyed by manifest key, enqueue for DHT sync.
 async fn do_send_message(
     ck: &str,
-    identity: Option<Identity>,
+    identity: Option<UserCtx>,
     epoch: u64,
     messages: &mut Signal<Vec<FeedMessage>>,
     text: &str,
     peers: Vec<String>,
 ) {
-    let Some(Identity { ref username, ref dht_key, .. }) = identity else {
+    let Some(UserCtx { ref username, ref dht_key, .. }) = identity else {
         return;
     };
 
     let _guard = lock_store(ck.as_bytes()).await;
 
     let mut conv = local_store::load(ck).await.unwrap_or_default();
-    if conv.conv_key_bytes == [0u8; 32] {
+    if !conv.has_conv_key() {
         warn!("Cannot send message: conversation key not initialized for {ck}");
         return;
     }
@@ -246,7 +260,7 @@ async fn do_send_message(
         );
     }
 
-    update_conversation_preview(ck, username, &content, timestamp).await;
+    super::conversation::update_conversation_preview(ck, &content, timestamp, None).await;
 }
 
 /// Typing is ephemeral — if a peer is offline, the indicator is simply dropped.
@@ -264,14 +278,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
     let mut messages = use_signal(Vec::<FeedMessage>::new);
     let key_memo = use_memo(move || conversation_key.clone());
 
-    // Arc<str> clones are refcount bumps, not heap allocations.
-    let identity_memo = use_memo(move || {
-        USER.read().as_ref().map(|u| Identity {
-            username: u.username_arc(),
-            keypair: u.runtime.keypair.clone(),
-            dht_key: u.dht_key_arc(),
-        })
-    });
+    let identity_memo = use_memo(UserCtx::try_current);
 
     let mut peer_keys = use_signal(Vec::<String>::new);
 

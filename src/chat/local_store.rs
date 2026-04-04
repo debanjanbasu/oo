@@ -5,19 +5,17 @@
 //! `oo_chat_feed_pages`) with one `oo_conversations` table storing a
 //! `LocalConversation` per manifest record key.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::{
     helpers::{
         automerge::{from_automerge, reconcile_to_automerge},
         capnp::{pack, unpack},
+        user_ctx::UserCtx,
     },
     chat::{
-        feed::{pack_feed_meta, unpack_feed_meta, FeedMessage, MessagePage, ParticipantFeedMeta},
-        manifest::{
-            pack_manifest, pack_roster, unpack_manifest, unpack_roster,
-            ConversationKeyRing, ConversationManifest, ConversationRoster,
-        },
+        feed::{FeedMessage, MessagePage, ParticipantFeedMeta},
+        manifest::{ConversationKeyRing, ConversationManifest, ConversationRoster},
     },
     models::generated::local_conversation_capnp,
     veilid::table_store::Table,
@@ -80,6 +78,10 @@ impl LocalConversation {
         )
     }
 
+    pub fn has_conv_key(&self) -> bool {
+        self.conv_key_bytes != [0u8; 32]
+    }
+
     /// Wraps a `MessagePage` view over the stored messages.
     pub fn as_message_page(&self) -> MessagePage {
         let page_seq_end = self.messages.last().map_or(0, |m| m.seq);
@@ -94,30 +96,78 @@ impl LocalConversation {
 
 // ── Persistence ────────────────────────────────────────────────────────────
 
+/// Composes a storage key scoped to the user's identity.
+/// Uses `\0` separator since neither identity keys nor manifest keys contain null bytes.
+fn storage_key(identity_key: &str, manifest_key: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(identity_key.len() + 1 + manifest_key.len());
+    key.extend_from_slice(identity_key.as_bytes());
+    key.push(0);
+    key.extend_from_slice(manifest_key.as_bytes());
+    key
+}
+
 /// Load a conversation from local storage. Returns `Default` if not found.
-pub async fn load(key: &str) -> Result<LocalConversation> {
+/// Resolves the current user's account ID automatically.
+pub async fn load(manifest_key: &str) -> Result<LocalConversation> {
+    let ctx = UserCtx::try_current().context("Not logged in")?;
     let table = Table::open(CONV_TABLE, 1).await?;
-    let Some(bytes) = table.load_opt(0, key.as_bytes()).await? else {
+    let key = storage_key(ctx.account_id.as_ref(), manifest_key);
+    let Some(bytes) = table.load_opt(0, &key).await? else {
         return Ok(LocalConversation::default());
     };
     unpack_local_conversation(&bytes)
 }
 
 /// Save a conversation to local storage.
-pub async fn save(key: &str, conv: &LocalConversation) -> Result<()> {
+/// Resolves the current user's account ID automatically.
+pub async fn save(manifest_key: &str, conv: &LocalConversation) -> Result<()> {
+    let ctx = UserCtx::try_current().context("Not logged in")?;
     let buf = pack_local_conversation(conv)?;
-    Table::open(CONV_TABLE, 1).await?.store(0, key.as_bytes(), &buf).await
+    let key = storage_key(ctx.account_id.as_ref(), manifest_key);
+    Table::open(CONV_TABLE, 1).await?.store(0, &key, &buf).await
 }
 
+/// Load for a specific account — used by sync queue where the operation's
+/// user may differ from the current USER signal.
+pub async fn load_for_account(account_id: &str, manifest_key: &str) -> Result<LocalConversation> {
+    let table = Table::open(CONV_TABLE, 1).await?;
+    let key = storage_key(account_id, manifest_key);
+    let Some(bytes) = table.load_opt(0, &key).await? else {
+        return Ok(LocalConversation::default());
+    };
+    unpack_local_conversation(&bytes)
+}
+
+/// Save for a specific account — used by sync queue.
+pub async fn save_for_account(account_id: &str, manifest_key: &str, conv: &LocalConversation) -> Result<()> {
+    let buf = pack_local_conversation(conv)?;
+    let key = storage_key(account_id, manifest_key);
+    Table::open(CONV_TABLE, 1).await?.store(0, &key, &buf).await
+}
+
+/// Delete all conversations for a given account. Scans all keys in the table
+/// and removes those prefixed with `{account_id}\0`.
+pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
+    let table = Table::open(CONV_TABLE, 1).await?;
+    let raw = table.raw();
+    let prefix = format!("{account_id}\0");
+    let prefix_bytes = prefix.as_bytes();
+    for key in raw.get_keys(0).await? {
+        if key.starts_with(prefix_bytes) {
+            let _ = raw.delete(0, &key).await;
+        }
+    }
+    Ok(())
+}
 
 
 // ── Serialization ──────────────────────────────────────────────────────────
 
 fn pack_local_conversation(conv: &LocalConversation) -> Result<Vec<u8>> {
-    let manifest_bytes = pack_manifest(&conv.manifest)?;
-    let roster_bytes = pack_roster(&conv.roster)?;
+    let manifest_bytes = reconcile_to_automerge(None, &conv.manifest)?;
+    let roster_bytes = reconcile_to_automerge(None, &conv.roster)?;
     let key_ring_bytes = reconcile_to_automerge(None, &conv.key_ring)?;
-    let feed_meta_bytes = pack_feed_meta(&conv.my_feed_meta)?;
+    let feed_meta_bytes = reconcile_to_automerge(None, &conv.my_feed_meta)?;
 
     let page = conv.as_message_page();
     let messages_bytes = reconcile_to_automerge(None, &page)?;
@@ -136,10 +186,18 @@ fn pack_local_conversation(conv: &LocalConversation) -> Result<Vec<u8>> {
 fn unpack_local_conversation(bytes: &[u8]) -> Result<LocalConversation> {
     unpack::<local_conversation_capnp::LocalConversation, _>(bytes, |root| {
         let manifest_data = root.manifest().get().as_slice();
-        let (manifest, _) = unpack_manifest(manifest_data)?;
+        let manifest: ConversationManifest = if manifest_data.is_empty() {
+            ConversationManifest::new_direct("", "")
+        } else {
+            from_automerge(manifest_data)?
+        };
 
         let roster_data = root.roster().get().as_slice();
-        let (roster, _) = unpack_roster(roster_data)?;
+        let roster: ConversationRoster = if roster_data.is_empty() {
+            ConversationRoster::default()
+        } else {
+            from_automerge(roster_data)?
+        };
 
         let key_ring_data = root.key_ring_automerge().get().as_slice();
         let key_ring: ConversationKeyRing = if key_ring_data.is_empty() {
@@ -154,11 +212,10 @@ fn unpack_local_conversation(bytes: &[u8]) -> Result<LocalConversation> {
         conv_key_bytes[..copy_len].copy_from_slice(&conv_key_data[..copy_len]);
 
         let feed_meta_data = root.my_feed_meta().get().as_slice();
-        let my_feed_meta = if feed_meta_data.is_empty() {
+        let my_feed_meta: ParticipantFeedMeta = if feed_meta_data.is_empty() {
             ParticipantFeedMeta::default()
         } else {
-            let (meta, _) = unpack_feed_meta(feed_meta_data)?;
-            meta
+            from_automerge(feed_meta_data)?
         };
 
         let messages_data = root.messages_automerge().get().as_slice();

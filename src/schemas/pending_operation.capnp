@@ -18,6 +18,7 @@ enum OpType {
   convManifestSync @14;
   convRosterSync @15;
   convKeyRingSync @16;
+  model @17;
 }
 
 struct PendingOperation {
@@ -32,4 +33,6 @@ struct PendingOperation {
 	lastError @8 :Text;
 	scheduledAt @9 :UInt64;
 	targetKey @10 :Text;
+	identityKey @11 :Text;
+	modelId @12 :Text;
 }

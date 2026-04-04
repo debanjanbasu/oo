@@ -6,6 +6,7 @@ use crate::{
         capnp::{pack, unpack},
         sync::store_trait::{impl_dht_syncable, DhtSyncable, DhtSyncableChild, MergeableByKey},
         totp::TotpToken,
+        user_ctx::UserCtx,
     },
     models::{generated::totp_capnp, pending_operation::OpType},
     identity::models::FeatureId,
@@ -200,8 +201,8 @@ impl TotpTokenList {
     }
 
     /// Persists changes locally and enqueues for DHT sync.
-    pub async fn persist_and_sync(&self, username: &str) -> Result<()> {
-        self.save_local_then_enqueue(username.as_bytes(), username).await
+    pub async fn persist_and_sync(&self, ctx: &UserCtx) -> Result<()> {
+        self.save_local_then_enqueue(ctx).await
     }
 }
 
@@ -239,7 +240,7 @@ fn set_last_updated(&mut self, ts: u64) {
 }
 
 impl DhtSyncableChild for TotpTokenList {
-    const FEATURE_ID: FeatureId = FeatureId::Totp;
+    fn feature_id() -> FeatureId { FeatureId::new("totp") }
     const CHILD_SUBKEYS: u16 = TOTP_EXPECTED_SUBKEYS;
 }
 
@@ -257,6 +258,19 @@ impl_dht_syncable!(TotpTokenList {
     pack: pack_totp_list,
     unpack: unpack_totp_list,
 });
+
+// ── SyncModel ───────────────────────────────────────────────────────────
+
+impl crate::sync::model::SyncModel for TotpTokenList {
+    const ID: &'static str = "totp";
+    const DISPLAY_NAME: &'static str = "TotpTokenList";
+    const SCHEMA_VERSION: u32 = SCHEMA_VERSION;
+    const CHILD_SUBKEYS: u16 = TOTP_EXPECTED_SUBKEYS;
+    const SUBKEY: u32 = CHILD_SUBKEY;
+
+    fn pack(&self) -> Result<Vec<u8>> { pack_totp_list(self) }
+    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> { unpack_totp_list(bytes) }
+}
 
 // ── Cap'n Proto helpers ──────────────────────────────────────────────────
 

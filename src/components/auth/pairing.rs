@@ -161,6 +161,12 @@ pub fn Pairing() -> Element {
     let mut is_pairing = use_signal(|| false);
     let mut last_pair_attempt = use_signal(|| None::<(String, String, String)>);
 
+    let mut reset_pair_state = move || {
+        scan_error.set(None);
+        pair_error.set(None);
+        last_pair_attempt.set(None);
+    };
+
     // Auto-pair logic: triggers once everything is valid.
     use_effect(move || {
         if !pair_valid() {
@@ -284,17 +290,13 @@ pub fn Pairing() -> Element {
           required: true,
           value: payload_input,
           oninput: move |ev| {
-            scan_error.set(None);
-            pair_error.set(None);
-            last_pair_attempt.set(None);
+            reset_pair_state();
             payload_input.set(ev.value());
           },
         }
         QrAcquireButtons {
           on_result: move |result: String| {
-            scan_error.set(None);
-            pair_error.set(None);
-            last_pair_attempt.set(None);
+            reset_pair_state();
             payload_input.set(parse_pairing_url(&result).unwrap_or(&result).to_owned());
           },
           scan_aria_label: "Scan pairing QR code",
@@ -323,9 +325,8 @@ pub fn Pairing() -> Element {
           pattern: "[0-9]*",
           value: pin_input,
           oninput: move |ev| {
+            reset_pair_state();
             pin_input.set(ev.value());
-            pair_error.set(None);
-            last_pair_attempt.set(None);
           },
         }
         if !pin_valid() && !pin_input.read().is_empty() {
@@ -348,9 +349,8 @@ pub fn Pairing() -> Element {
           maxlength: 256,
           value: password_input,
           oninput: move |ev| {
+            reset_pair_state();
             password_input.set(ev.value());
-            pair_error.set(None);
-            last_pair_attempt.set(None);
           },
         }
         if !password_valid() && !password_input.read().is_empty() {

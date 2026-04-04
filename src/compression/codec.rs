@@ -127,13 +127,11 @@ impl DictionaryRegistry {
 // ── Initialization ───────────────────────────────────────────────────────────
 
 /// Initialize dictionaries from compile-time embedded bytes.
-#[allow(clippy::unnecessary_wraps)]
-pub fn init() -> Result<()> {
+pub fn init() {
     let mut guard = write_registry();
     guard.current_version = 1;
     guard.add_version(1, Arc::from(embedded::STRUCTURED_ZDICT));
     drop(guard);
-    Ok(())
 }
 
 /// Reload dictionary versions from `TableDB` after Veilid is available.
@@ -206,31 +204,27 @@ pub async fn compress(data: impl Into<Bytes>, domain: CompressionDomain) -> Resu
     let data = data.into();
     let version = current_version();
 
-    match domain {
+    let compressed = match domain {
         CompressionDomain::Structured => {
             let dict = read_registry()
                 .get_current_dict(domain)
                 .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
 
-            let compressed = spawn_blocking(move || {
+            spawn_blocking(move || {
                 let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)?;
                 compressor.compress(&data).context("compression failed")
             })
-            .await??;
-
-            let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
-            output.extend_from_slice(&version.to_le_bytes());
-            output.extend(compressed);
-            Ok(Bytes::from(output))
+            .await??
         }
         CompressionDomain::Plain => {
-            let compressed = spawn_blocking(move || compress_plain_blocking(&data)).await??;
-            let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
-            output.extend_from_slice(&version.to_le_bytes());
-            output.extend(compressed);
-            Ok(Bytes::from(output))
+            spawn_blocking(move || compress_plain_blocking(&data)).await??
         }
-    }
+    };
+
+    let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
+    output.extend_from_slice(&version.to_le_bytes());
+    output.extend(compressed);
+    Ok(Bytes::from(output))
 }
 
 pub async fn decompress(

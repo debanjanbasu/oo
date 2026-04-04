@@ -103,13 +103,10 @@ pub fn PinGate() -> Element {
                     return;
                 }
             };
-            if pin.peek().as_str() != attempt {
+            if pin.peek().as_str() != attempt || PENDING_USER.read().is_none() {
                 return;
             }
             if ok {
-                if PENDING_USER.read().is_none() {
-                    return;
-                }
                 let _ = store::clear_pin_attempts(&name).await;
                 finalize_admission(pending);
             } else {

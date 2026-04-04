@@ -115,6 +115,7 @@ const fn op_type_name(op_type: OpType) -> &'static str {
         OpType::ConvManifestSync => "Manifest sync",
         OpType::ConvRosterSync => "Roster sync",
         OpType::ConvKeyRingSync => "Key ring sync",
+        OpType::Model(_) => "Model sync",
     }
 }
 

@@ -75,7 +75,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
     if !user.dht_key().is_empty() {
         // Sync the re-encrypted keypair blob to DHT subkey 3
-        enqueue_user_sync(username, user.dht_key(), OpType::Keypair, Vec::new()).await?;
+        enqueue_user_sync(username, user.dht_key(), user.account_id(), OpType::Keypair, Vec::new()).await?;
 
         // Re-encrypt AEAD subkeys 0-2, 4 with new secret
         if let Ok(dht_key) = RecordKey::from_str(user.dht_key())
@@ -96,6 +96,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
                 enqueue_user_sync(
                     username,
                     user.dht_key(),
+                    user.account_id(),
                     OpType::ReencryptSubkeys,
                     payload,
                 )

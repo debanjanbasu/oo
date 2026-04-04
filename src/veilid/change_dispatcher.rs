@@ -13,7 +13,11 @@ use dioxus::logger::tracing::warn;
 use tokio::sync::{mpsc, Semaphore};
 use veilid_core::VeilidValueChange;
 
-use crate::{helpers::spawn, identity::watcher};
+use crate::{
+    chat::manager::{is_watched_conversation, renew_watch},
+    helpers::spawn,
+    identity::watcher,
+};
 
 const CHANNEL_CAPACITY: usize = 256;
 const MAX_CONCURRENT_HANDLERS: usize = 4;
@@ -35,8 +39,18 @@ pub fn init() {
                             break;
                         };
                         let key: Arc<str> = change.key.to_string().into();
+                        if change.count == 0 && is_watched_conversation(&key) {
+                            let k = Arc::clone(&key);
+                            spawn(async move { renew_watch(&k).await; });
+                        }
                         if let Some(pending) = keys.get_mut(&*key) {
-                            *pending = Some(change);
+                            // Merge subkeys from the new change into the pending one
+                            // so subkey info isn't lost when coalescing.
+                            if let Some(existing) = pending {
+                                existing.subkeys = existing.subkeys.union(&change.subkeys);
+                            } else {
+                                *pending = Some(change);
+                            }
                             continue;
                         }
                         keys.insert(key.clone(), None);

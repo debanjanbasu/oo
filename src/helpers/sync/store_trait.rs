@@ -12,15 +12,15 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     helpers::{
-        automerge::{from_automerge, reconcile_to_automerge},
+        automerge::from_automerge,
         migration::{enqueue_stale_rewrite, migrate_and_unpack},
+        user_ctx::UserCtx,
     },
     identity::models::{ChildPointer, FeatureId, SyncPointers},
     models::{
-        pending_operation::{OpType, PendingOperation},
+        pending_operation::OpType,
         user::Packable,
     },
-    sync::pending_ops,
     compression::codec::CompressionDomain,
     veilid::{store, sync_manager, table_store::Table},
 };
@@ -95,18 +95,7 @@ pub trait DhtSyncable: Packable + Default + Reconcile + Hydrate {
         keypair: KeyPair,
         secret: &SharedSecret,
     ) -> Result<()> {
-        let subkey = Self::SUBKEY;
-        let domain = Self::DOMAIN;
-        let secret = secret.clone();
-        sync_manager::with_record(record_key, Some(keypair), |k| async move {
-            let existing = store::load_opt(
-                &k, subkey, &secret, false, domain,
-            )
-            .await?;
-            let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-            store::store(&k, subkey, &bytes, &secret).await
-        })
-        .await
+        store::reconcile_write(record_key, Some(keypair), Self::SUBKEY, secret, false, self).await
     }
 
     /// Load from DHT via automerge hydration.
@@ -119,14 +108,10 @@ pub trait DhtSyncable: Packable + Default + Reconcile + Hydrate {
     /// Save local + enqueue for background DHT sync.
     /// This is the default local-first pattern: always persist locally, queue DHT writes.
     /// The drain loop loads fresh data from local store, so the payload is empty.
-    async fn save_local_then_enqueue(&self, key: &[u8], username: &str) -> Result<()> {
+    async fn save_local_then_enqueue(&self, ctx: &UserCtx) -> Result<()> {
         let bytes = self.pack()?;
-        Self::table().await?.store(Self::COL, key, &bytes).await?;
-        let seq = crate::sync::pending_ops::next_sequence_number();
-        let op = PendingOperation::new(username, Self::OP_TYPE, Vec::new(), seq);
-        pending_ops::enqueue(op).await?;
-        crate::sync::queue::notify_sync();
-        Ok(())
+        Self::table().await?.store(Self::COL, ctx.storage_key(), &bytes).await?;
+        ctx.enqueue(Self::OP_TYPE, Vec::<u8>::new()).await
     }
 
     /// Returns a cached table handle for this type.
@@ -152,7 +137,7 @@ pub fn merge_by_key<T: Clone, K: Eq + std::hash::Hash + ?Sized>(
     remote: &[T],
     key: impl for<'a> Fn(&'a T) -> &'a K,
     timestamp: impl Fn(&T) -> u64,
-    mut sort: impl FnMut(&mut [T]),
+    sort: impl FnMut(&mut [T]),
 ) -> bool {
     if remote.is_empty() {
         return false;
@@ -162,34 +147,22 @@ pub fn merge_by_key<T: Clone, K: Eq + std::hash::Hash + ?Sized>(
     let key_to_idx: HashMap<&K, usize> =
         local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
 
-    let mut to_update: Vec<(usize, usize)> = Vec::new();
-    let mut to_add: Vec<usize> = Vec::new();
+    let mut updates = Vec::new();
+    let mut adds = Vec::new();
 
     for (ri, remote_item) in remote.iter().enumerate() {
         if let Some(&idx) = key_to_idx.get(key(remote_item)) {
             if timestamp(remote_item) > timestamp(&local[idx]) {
-                to_update.push((idx, ri));
+                updates.push((idx, ri));
             }
         } else {
-            to_add.push(ri);
+            adds.push(ri);
         }
     }
 
     // Phase 2: apply mutations after releasing the immutable borrow.
     drop(key_to_idx);
-
-    let changed = !to_update.is_empty() || !to_add.is_empty();
-    for (local_idx, remote_idx) in to_update {
-        local[local_idx] = remote[remote_idx].clone();
-    }
-    for remote_idx in to_add {
-        local.push(remote[remote_idx].clone());
-    }
-
-    if changed {
-        sort(local);
-    }
-    changed
+    apply_merge(local, remote, &updates, &adds, sort)
 }
 
 /// Merge variant for callers that produce owned keys (e.g. tuple composites).
@@ -202,7 +175,7 @@ pub fn merge_by_owned_key<T: Clone, K: Eq + std::hash::Hash>(
     remote: &[T],
     key: impl Fn(&T) -> K,
     timestamp: impl Fn(&T) -> u64,
-    mut sort: impl FnMut(&mut [T]),
+    sort: impl FnMut(&mut [T]),
 ) -> bool {
     if remote.is_empty() {
         return false;
@@ -211,29 +184,40 @@ pub fn merge_by_owned_key<T: Clone, K: Eq + std::hash::Hash>(
     let key_to_idx: HashMap<K, usize> =
         local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
 
-    let mut to_update: Vec<(usize, usize)> = Vec::new();
-    let mut to_add: Vec<usize> = Vec::new();
+    let mut updates = Vec::new();
+    let mut adds = Vec::new();
 
     for (ri, remote_item) in remote.iter().enumerate() {
         if let Some(&idx) = key_to_idx.get(&key(remote_item)) {
             if timestamp(remote_item) > timestamp(&local[idx]) {
-                to_update.push((idx, ri));
+                updates.push((idx, ri));
             }
         } else {
-            to_add.push(ri);
+            adds.push(ri);
         }
     }
 
     drop(key_to_idx);
+    apply_merge(local, remote, &updates, &adds, sort)
+}
 
-    let changed = !to_update.is_empty() || !to_add.is_empty();
-    for (local_idx, remote_idx) in to_update {
+/// Apply classified updates and additions to `local`, then sort if changed.
+///
+/// Shared phase-2 logic for [`merge_by_key`] and [`merge_by_owned_key`].
+fn apply_merge<T: Clone>(
+    local: &mut Vec<T>,
+    remote: &[T],
+    updates: &[(usize, usize)],
+    adds: &[usize],
+    mut sort: impl FnMut(&mut [T]),
+) -> bool {
+    let changed = !updates.is_empty() || !adds.is_empty();
+    for &(local_idx, remote_idx) in updates {
         local[local_idx] = remote[remote_idx].clone();
     }
-    for remote_idx in to_add {
+    for &remote_idx in adds {
         local.push(remote[remote_idx].clone());
     }
-
     if changed {
         sort(local);
     }
@@ -280,18 +264,18 @@ impl<T: MergeableByKey> Mergeable for T {
 /// flows in the sync queue and DHT watcher, eliminating per-type boilerplate.
 pub trait DhtSyncableChild: DhtSyncable {
     /// Typed identifier for this feature (used in Registry).
-    const FEATURE_ID: FeatureId;
+    fn feature_id() -> FeatureId;
     /// Expected subkey count for the child DHT record.
     const CHILD_SUBKEYS: u16;
 
     /// Extract this child's pointer from the parent's `SyncPointers`.
     fn child_pointer(pointers: &SyncPointers) -> Option<&ChildPointer> {
-        pointers.pointer_for(Self::FEATURE_ID)
+        pointers.pointer_for(&Self::feature_id())
     }
 
     /// Set this child's pointer in the parent's `SyncPointers`.
     fn set_child_pointer(pointers: &mut SyncPointers, cp: ChildPointer) {
-        pointers.set_pointer_for(Self::FEATURE_ID, cp);
+        pointers.set_pointer_for(Self::feature_id(), cp);
     }
 }
 
@@ -319,18 +303,7 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         keypair: Option<KeyPair>,
         secret: &SharedSecret,
     ) -> Result<()> {
-        let subkey = Self::SUBKEY;
-        let domain = Self::DOMAIN;
-        let secret = secret.clone();
-        sync_manager::with_record(record_key, keypair, |k| async move {
-            let existing = store::load_opt(
-                &k, subkey, &secret, false, domain,
-            )
-            .await?;
-            let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-            store::store(&k, subkey, &bytes, &secret).await
-        })
-        .await
+        store::reconcile_write(record_key, keypair, Self::SUBKEY, secret, false, self).await
     }
 }
 

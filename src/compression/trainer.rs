@@ -4,22 +4,21 @@
 //! wakes via `tokio::sync::Notify` when new samples are flushed, or when
 //! network status changes. CPU-heavy work runs in `spawn_blocking`.
 
-use dioxus::{
-    logger::tracing::warn,
-    prelude::ReadableExt,
-};
+use dioxus::{logger::tracing::warn, prelude::ReadableExt};
 use tokio::sync::Notify;
 use zstd::bulk::Compressor;
 
 use crate::{
     helpers::{
         async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
+        session,
         spawn, spawn_blocking,
         sync::{TrainingState, TRAINING_STATUS},
+        user_ctx::UserCtx,
     },
-    models::pending_operation::{OpType, PendingOperation},
-    sync::{orchestrator, pending_ops},
-    NETWORK_STATUS, USER,
+    models::pending_operation::OpType,
+    sync::orchestrator,
+    NETWORK_STATUS,
 };
 
 use super::{
@@ -54,12 +53,16 @@ pub static TRAIN_NOTIFY: Notify = Notify::const_new();
 
 /// Spawn the background training task.
 pub fn spawn_trainer() {
-    spawn(async {
+    let epoch = session::current_epoch();
+    spawn(async move {
         loop {
             tokio::select! {
                 () = TRAIN_NOTIFY.notified() => {}
                 () = orchestrator::NETWORK_CHANGED.notified() => {}
                 () = sleep_ms(FALLBACK_INTERVAL_MS) => {}
+            }
+            if !session::is_current(epoch) {
+                break;
             }
             if let Err(e) = maybe_train().await {
                 warn!("Dictionary training failed: {e}");
@@ -225,21 +228,11 @@ fn measure_improvement(
 
 /// Enqueue a `DictPublish` operation after successful training.
 fn enqueue_dict_publish() {
-    let username = {
-        let user_guard = USER.read();
-        let Some(user) = user_guard.as_ref() else {
-            return;
-        };
-        if user.dht_key().is_empty() {
-            return;
-        }
-        user.username().to_string()
-    };
+    let Some(ctx) = UserCtx::try_current() else { return };
+    if !ctx.has_identity() { return }
 
     spawn(async move {
-        let seq = pending_ops::next_sequence_number();
-        let op = PendingOperation::new(&username, OpType::DictPublish, Vec::new(), seq);
-        if let Err(e) = pending_ops::enqueue(op).await {
+        if let Err(e) = ctx.enqueue(OpType::DictPublish, Vec::<u8>::new()).await {
             warn!("Failed to enqueue DictPublish: {e}");
         }
     });
