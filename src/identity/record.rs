@@ -246,22 +246,24 @@ pub async fn sync_from_dht(
 /// Sync a `DhtSubkey` type to DHT using the trait's `write_to` method.
 pub async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
     dht_key: RecordKey,
+    keypair: &KeyPair,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
     T::from(user)
-        .write_to(dht_key, user.runtime.keypair.clone(), password_secret)
+        .write_to(dht_key, Some(keypair.clone()), password_secret)
         .await
 }
 
 /// Syncs both profile and security subkeys to DHT sequentially.
 pub async fn sync_profile_and_security(
     dht_key: RecordKey,
+    keypair: &KeyPair,
     user: &User,
     password_secret: &SharedSecret,
 ) -> Result<()> {
-    sync_subkey::<SyncProfile>(dht_key.clone(), user, password_secret).await?;
-    sync_subkey::<SyncSecurity>(dht_key, user, password_secret).await
+    sync_subkey::<SyncProfile>(dht_key.clone(), keypair, user, password_secret).await?;
+    sync_subkey::<SyncSecurity>(dht_key, keypair, user, password_secret).await
 }
 
 /// Derives a `SharedSecret` from a password hash for DHT encryption.

@@ -158,7 +158,7 @@ fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, open: bool) -> Element
                 label { class: "label cursor-pointer gap-4 mt-3 validator",
                     input {
                         r#type: "checkbox",
-                        class: "checkbox checkbox-sm checkbox-primary",
+                        class: "checkbox checkbox-sm",
                         required: true,
                         checked: terms,
                         oninput: move |ev| {
@@ -207,7 +207,7 @@ fn DobStep(
                 label { class: "label cursor-pointer gap-4 mt-3 validator",
                     input {
                         r#type: "checkbox",
-                        class: "checkbox checkbox-sm checkbox-primary",
+                        class: "checkbox checkbox-sm",
                         required: true,
                         checked: dob_confirmed,
                         disabled: dob_confirmation_disabled,

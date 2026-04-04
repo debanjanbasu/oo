@@ -68,7 +68,7 @@ pub fn Profile() -> Element {
                             label { class: "label cursor-pointer gap-4 mt-3 validator",
                                 input {
                                     r#type: "checkbox",
-                                    class: "checkbox checkbox-sm checkbox-primary",
+                                    class: "checkbox checkbox-sm",
                                     required: true,
                                     checked: confirmed,
                                     disabled: !dob_valid(),

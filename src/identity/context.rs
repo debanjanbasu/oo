@@ -78,12 +78,12 @@ impl IdentityContext {
     pub(crate) async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
         &self,
     ) -> Result<()> {
-        super::record::sync_subkey::<T>(self.key.clone(), &self.user, &self.secret).await
+        super::record::sync_subkey::<T>(self.key.clone(), &self.keypair, &self.user, &self.secret).await
     }
 
     /// Sync profile AND security in parallel.
     pub(crate) async fn sync_profile_and_security(&self) -> Result<()> {
-        super::record::sync_profile_and_security(self.key.clone(), &self.user, &self.secret).await
+        super::record::sync_profile_and_security(self.key.clone(), &self.keypair, &self.user, &self.secret).await
     }
 
     /// Resolve child record key, load local data, sync to child DHT record.

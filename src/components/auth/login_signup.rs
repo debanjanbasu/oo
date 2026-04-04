@@ -163,7 +163,7 @@ class: "btn btn-secondary btn-sm btn-square join-item",
                     label { class: "label cursor-pointer gap-4 justify-center my-4",
                         input {
                             r#type: "checkbox",
-                            class: "checkbox checkbox-sm checkbox-primary",
+                            class: "checkbox checkbox-sm",
                             checked: remember_me,
                             "aria-label": "Remember on this device",
                             oninput: move |ev| remember_me.set(ev.checked()),

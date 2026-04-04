@@ -16,6 +16,11 @@ html {
   --color-warning: oklch(78% 0.175 70) !important;
 }
 
+/* Checkboxes: use secondary (orange) instead of primary (yellow) */
+.checkbox {
+    --input-color: var(--color-secondary);
+}
+
 /* Browser Fixes */
 input:-webkit-autofill {
     transition: background-color 5000s ease-in-out 0s !important;
@@ -89,26 +94,14 @@ input:-webkit-autofill {
     @apply origin-center;
 }
 
-/* ── Elevated-surface visual hierarchy ──
-   On OLED black, bg-base-200 (oklch 10%) is invisible on most displays.
-   Use borders on all elevated surfaces for reliable separation in both themes.
-   Dark only: modal-box/cards get base-200 bg as a secondary cue. */
+/* ── Elevated-surface borders ──
+   DaisyUI cards/lists/modals rely on shadows which vanish on OLED black.
+   Add explicit base-300 borders; the dark theme's base-300 (oklch 25%)
+   is tuned to be visible on pure black without extra overrides. */
 .modal-box,
 .list.rounded-box,
 .card {
     border: 1px solid var(--color-base-300);
-}
-[data-theme="bumblebee-dark"] .modal-box,
-[data-theme="bumblebee-dark"] .list.rounded-box,
-[data-theme="bumblebee-dark"] .card {
-    border-color: var(--color-neutral);
-}
-@media (prefers-color-scheme: dark) {
-    :root:not([data-theme]) .modal-box,
-    :root:not([data-theme]) .list.rounded-box,
-    :root:not([data-theme]) .card {
-        border-color: var(--color-neutral);
-    }
 }
 
 /* Pairing scanner: hide trigger row whenever overlay is mounted.

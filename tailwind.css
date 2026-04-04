@@ -12,8 +12,8 @@
     color-scheme: dark;
 
     --color-base-100: oklch(0% 0 0);
-    --color-base-200: oklch(10% 0.005 67);
-    --color-base-300: oklch(16% 0.005 67);
+    --color-base-200: oklch(13% 0.005 67);
+    --color-base-300: oklch(25% 0.005 67);
     --color-base-content: oklch(90% 0 0);
 
     --color-primary: oklch(85% 0.199 91.936);
