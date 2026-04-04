@@ -64,6 +64,7 @@ impl ConversationEntry {
             unread_count: 0,
         }
     }
+
 }
 
 /// Index of all conversations (stored in conversations child record, subkey 0).

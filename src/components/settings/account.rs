@@ -5,8 +5,8 @@ use crate::{
         auth::{delete_current_account, log_out},
         biometric,
     },
-    router::Route,
-    USER,
+    router::{helpers::persist_nav_order, Route},
+    THEME, USER,
 };
 use dioxus::{document::eval, prelude::*};
 
@@ -27,7 +27,7 @@ pub fn Account() -> Element {
     rsx! {
         div { class: "mx-auto max-w-md p-4 pb-20 space-y-6 text-xs",
             // ── Profile header ──
-            ul { class: "list bg-base-100 rounded-box shadow-md",
+            ul { class: "list bg-base-200 rounded-box shadow-md",
                 li { class: "list-row items-center",
                     div { class: "avatar avatar-placeholder",
                         div { class: "bg-neutral text-neutral-content w-10 rounded-full",
@@ -42,7 +42,7 @@ pub fn Account() -> Element {
             }
 
             // ── Settings sections ──
-            ul { class: "list bg-base-100 rounded-box shadow-md",
+            ul { class: "list bg-base-200 rounded-box shadow-md",
                 Link { to: Route::Profile, class: "list-row",
                     span {
                         class: "icon-[line-md--person-twotone]",
@@ -79,14 +79,26 @@ pub fn Account() -> Element {
                         div { "Link another device to this identity" }
                     }
                 }
-                li { class: "list-row",
+                li { class: "list-row items-center",
                     span {
                         class: "icon-[line-md--paint-drop-twotone]",
                         "aria-hidden": "true",
                     }
-                    div {
+                    div { class: "flex-1",
                         div { "Appearance" }
                         div { "Theme" }
+                    }
+                    select {
+                        class: "select select-sm w-28",
+                        value: "{THEME}",
+                        onchange: move |e: Event<FormData>| {
+                            let val = e.value();
+                            *THEME.write() = val;
+                            persist_nav_order();
+                        },
+                        option { value: "system", "System" }
+                        option { value: "light", "Light" }
+                        option { value: "dark", "Dark" }
                     }
                 }
                 li { class: "list-row",
@@ -118,7 +130,7 @@ pub fn Account() -> Element {
             }
 
             // ── Danger zone: Delete account ──
-            div { class: "collapse collapse-arrow border border-error/30 bg-base-100 rounded-box",
+            div { class: "collapse collapse-arrow border border-error/30 bg-base-200 rounded-box",
                 input { r#type: "checkbox", class: "peer" }
                 div { class: "collapse-title text-error font-semibold", "Danger Zone" }
                 div { class: "collapse-content space-y-3",

@@ -163,7 +163,7 @@ class: "btn btn-secondary btn-sm",
                                 };
                                 rsx! {
                                     a {
-                                        key: "{contact.id}",
+                                        key: "{contact.dht_key}",
                                         class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
                                         href: if conv_key.is_empty() { "#" } else { "/chat/{conv_key}" },
                                         div { class: "avatar placeholder",

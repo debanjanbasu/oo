@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use dioxus::prelude::*;
 use dioxus_router::RouterConfig;
 
-use crate::{models::app_state::AppState, router::Route, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, USER};
+use crate::{models::{app_state::AppState, user::User}, router::Route, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME, USER};
 
 /// Returns the current URL pathname without subscribing to any signal.
 ///
@@ -34,10 +34,11 @@ pub fn persist_nav_order() {
 /// avoiding a redundant `LAST_ACTIVE_ROUTE` read when the caller already
 /// holds the value.
 fn persist_with_route(last_active_route: String) {
-    if let Some(username) = USER.peek().as_ref().map(|u| u.username().to_string()) {
+    if let Some(username) = USER.peek().as_ref().map(User::username) {
         AppState {
             nav_bar_items: NAV_BAR_ITEMS.peek().clone(),
             last_active_route,
+            theme: THEME.peek().clone(),
         }
         .enqueue_persist(username);
     }

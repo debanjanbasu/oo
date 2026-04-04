@@ -1,6 +1,6 @@
 //! Identity sync context — DHT operations for identity DFLT records.
 
-use std::str::FromStr;
+use std::{any, str::FromStr};
 
 use anyhow::{anyhow, Context, Result};
 use dioxus::logger::tracing::warn;
@@ -104,7 +104,7 @@ impl IdentityContext {
         if let Err(ref e) = result
             && format!("{e:?}").contains("schema validation")
         {
-            warn!("Stale child record for {}, clearing pointer and persisting", std::any::type_name::<T>());
+            warn!("Stale child record for {}, clearing pointer and persisting", any::type_name::<T>());
             if let Some(user) = crate::USER.write().as_mut()
                 && let Some(ref mut ptrs) = user.runtime.sync_pointers
             {

@@ -22,7 +22,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
     });
 
     rsx! {
-                ul { class: "list bg-base-100 rounded-box shadow-md",
+                ul { class: "list bg-base-200 rounded-box shadow-md",
                     li { class: "p-4 pb-0 tracking-wide", "Device PIN" }
                     li { class: "list-row",
                         fieldset { class: "fieldset list-col-grow gap-2",

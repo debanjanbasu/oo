@@ -1,5 +1,7 @@
 //! Authentication helpers: second-factor routing, session signals, and logout.
 
+use std::sync::Arc;
+
 use crate::{
     chat::{manager::cancel_all_watches, signal as peer_signal},
     helpers::{
@@ -69,12 +71,13 @@ pub fn finalize_admission(user: User) {
 ///
 /// Call this **after** async cleanup so the scope that spawned the work
 /// stays mounted until the cleanup finishes.
-fn clear_signals() -> Option<String> {
+fn clear_signals() -> Option<Arc<str>> {
     session::advance_epoch();
 
     let username = USER
         .with_mut(Option::take)
-        .map(|u| u.username().to_string());
+        .as_ref()
+        .map(User::username_arc);
     PENDING_USER.with_mut(|p| *p = None);
     NAV_BAR_ITEMS.write().clear();
     *LAST_ACTIVE_ROUTE.write() = String::new();
@@ -85,14 +88,14 @@ fn clear_signals() -> Option<String> {
 }
 
 /// Extracts the username from whichever auth signal is populated.
-fn active_username() -> Option<String> {
+fn active_username() -> Option<Arc<str>> {
     if let Some(u) = USER.read().as_ref() {
-        return Some(u.username().to_string());
+        return Some(u.username_arc());
     }
     PENDING_USER
         .read()
         .as_ref()
-        .map(|u| u.username().to_string())
+        .map(User::username_arc)
 }
 
 /// Logs out the current user: cancels DHT watches, releases routes,

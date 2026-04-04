@@ -5,9 +5,9 @@
 //! durable fallback — signals are fire-and-forget accelerators.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     str::FromStr,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 use anyhow::{Context, Result, bail};
@@ -23,8 +23,8 @@ use crate::{
         manager::is_watched_conversation,
         watcher::handle_conversation_change,
     },
-    helpers::spawn,
-    veilid::core::get_veilid_api,
+    helpers::{async_utils::now_epoch_millis, spawn},
+    veilid::{core::get_veilid_api, store, sync_manager},
     CONVERSATION_META, USER,
 };
 
@@ -216,21 +216,19 @@ struct CachedRoute {
 
 #[derive(Default)]
 struct TypingMeta {
-    by_peer: HashSet<String>,
+    by_peer: HashSet<Arc<str>>,
     last_updated: u64,
 }
 
-static ROUTE_CACHE: OnceLock<RwLock<std::collections::HashMap<String, CachedRoute>>> =
-    OnceLock::new();
-static TYPING_META: OnceLock<RwLock<std::collections::HashMap<String, TypingMeta>>> =
-    OnceLock::new();
+static ROUTE_CACHE: OnceLock<RwLock<HashMap<Arc<str>, CachedRoute>>> = OnceLock::new();
+static TYPING_META: OnceLock<RwLock<HashMap<Arc<str>, TypingMeta>>> = OnceLock::new();
 
-fn route_cache() -> &'static RwLock<std::collections::HashMap<String, CachedRoute>> {
-    ROUTE_CACHE.get_or_init(|| RwLock::new(std::collections::HashMap::new()))
+fn route_cache() -> &'static RwLock<HashMap<Arc<str>, CachedRoute>> {
+    ROUTE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-fn typing_meta() -> &'static RwLock<std::collections::HashMap<String, TypingMeta>> {
-    TYPING_META.get_or_init(|| RwLock::new(std::collections::HashMap::new()))
+fn typing_meta() -> &'static RwLock<HashMap<Arc<str>, TypingMeta>> {
+    TYPING_META.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 /// Evict a cached route (on send failure or logout).
@@ -257,7 +255,7 @@ pub async fn clear_route_cache() {
 /// Resolve a peer's route from DHT identity record subkey 8, with caching.
 /// Returns `None` if the peer has no published route.
 async fn resolve_peer_route(identity_key: &str) -> Option<RouteId> {
-    let now = crate::helpers::async_utils::now_epoch_millis();
+    let now = now_epoch_millis();
 
     // Check cache (routes valid for 5 minutes)
     {
@@ -276,7 +274,7 @@ async fn resolve_peer_route(identity_key: &str) -> Option<RouteId> {
     let route_id = api.import_remote_private_route(blob).ok()?;
 
     route_cache().write().await.insert(
-        identity_key.to_string(),
+        Arc::from(identity_key),
         CachedRoute {
             route_id: route_id.clone(),
             fetched_at: now,
@@ -298,9 +296,7 @@ pub async fn publish_route_to_dht(
     keypair: Option<veilid_core::KeyPair>,
     blob: &[u8],
 ) -> Result<()> {
-    use crate::veilid::{store, sync_manager};
-
-    let ts = crate::helpers::async_utils::now_epoch_millis();
+    let ts = now_epoch_millis();
     let mut payload = Vec::with_capacity(8 + blob.len());
     payload.extend_from_slice(&ts.to_le_bytes());
     payload.extend_from_slice(blob);
@@ -316,10 +312,8 @@ pub async fn publish_route_to_dht(
 /// Uses `sync_manager::with_record` to guarantee the record is closed even
 /// if the read fails or the task is cancelled.
 async fn load_route_from_dht(identity_key: &str) -> Option<Vec<u8>> {
-    use crate::veilid::sync_manager;
-
     let key = RecordKey::from_str(identity_key).ok()?;
-    let now = crate::helpers::async_utils::now_epoch_millis();
+    let now = now_epoch_millis();
 
     let data = sync_manager::with_record(key, None, |k| async move {
         let api = get_veilid_api().await?;
@@ -404,7 +398,7 @@ pub async fn publish_local_route() {
     }
 }
 
-fn increment_typing_snapshot(key: String, now: u64) {
+fn increment_typing_snapshot(key: Arc<str>, now: u64) {
     CONVERSATION_META.with_mut(|map| {
         let entry = map
             .entry(key)
@@ -414,7 +408,7 @@ fn increment_typing_snapshot(key: String, now: u64) {
     });
 }
 
-fn set_typing_snapshot(key: String, now: u64, typers_count: u32) {
+fn set_typing_snapshot(key: Arc<str>, now: u64, typers_count: u32) {
     CONVERSATION_META.with_mut(|map| {
         let entry = map
             .entry(key)
@@ -435,10 +429,10 @@ fn decrement_typing_snapshot(key: &str) {
     });
 }
 
-async fn apply_typing_from_peer(key: String, peer: String, now: u64) {
+async fn apply_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
     let mut typing = typing_meta().write().await;
     let typers_count = {
-        let meta = typing.entry(key.clone()).or_default();
+        let meta = typing.entry(Arc::clone(&key)).or_default();
         meta.by_peer.insert(peer);
         meta.last_updated = now;
         u32::try_from(meta.by_peer.len()).unwrap_or(u32::MAX)
@@ -447,10 +441,10 @@ async fn apply_typing_from_peer(key: String, peer: String, now: u64) {
     set_typing_snapshot(key, now, typers_count);
 }
 
-async fn clear_typing_from_peer(key: String, peer: String, now: u64) {
+async fn clear_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
     let mut typing = typing_meta().write().await;
-    let (known_peer_set, typers_count, should_remove) = if let Some(meta) = typing.get_mut(&key) {
-        meta.by_peer.remove(&peer);
+    let (known_peer_set, typers_count, should_remove) = if let Some(meta) = typing.get_mut(&*key) {
+        meta.by_peer.remove(&*peer);
         meta.last_updated = now;
         let count = u32::try_from(meta.by_peer.len()).unwrap_or(u32::MAX);
         (true, count, meta.by_peer.is_empty())
@@ -469,12 +463,13 @@ async fn clear_typing_from_peer(key: String, peer: String, now: u64) {
 }
 
 fn handle_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
-    let key = conv_key.to_string();
+    let key: Arc<str> = conv_key.to_string().into();
     if !is_watched_conversation(&key) {
         return;
     }
-    let now = crate::helpers::async_utils::now_epoch_millis();
+    let now = now_epoch_millis();
     if let Some(peer) = source_identity {
+        let peer: Arc<str> = peer.into();
         spawn(async move {
             apply_typing_from_peer(key, peer, now).await;
         });
@@ -486,9 +481,10 @@ fn handle_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
 }
 
 fn handle_stop_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
-    let key = conv_key.to_string();
-    let now = crate::helpers::async_utils::now_epoch_millis();
+    let key: Arc<str> = conv_key.to_string().into();
+    let now = now_epoch_millis();
     if let Some(peer) = source_identity {
+        let peer: Arc<str> = peer.into();
         spawn(async move {
             clear_typing_from_peer(key, peer, now).await;
         });
@@ -519,11 +515,11 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
         PeerSignal::ReadUpTo { conv_key, timestamp } => {
             spawn(async move {
                 CONVERSATION_META.with_mut(|map| {
-                    if let Some(entry) = map.get_mut(&conv_key.to_string())
+                    if let Some(entry) = map.get_mut(conv_key.to_string().as_str())
                         && timestamp > entry.read_up_to
                     {
                         entry.read_up_to = timestamp;
-                        entry.read_at = crate::helpers::async_utils::now_epoch_millis();
+                        entry.read_at = now_epoch_millis();
                     }
                 });
             });

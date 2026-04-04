@@ -89,6 +89,28 @@ input:-webkit-autofill {
     @apply origin-center;
 }
 
+/* ── Elevated-surface visual hierarchy ──
+   On OLED black, bg-base-200 (oklch 10%) is invisible on most displays.
+   Use borders on all elevated surfaces for reliable separation in both themes.
+   Dark only: modal-box/cards get base-200 bg as a secondary cue. */
+.modal-box,
+.list.rounded-box,
+.card {
+    border: 1px solid var(--color-base-300);
+}
+[data-theme="bumblebee-dark"] .modal-box,
+[data-theme="bumblebee-dark"] .list.rounded-box,
+[data-theme="bumblebee-dark"] .card {
+    border-color: var(--color-neutral);
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) .modal-box,
+    :root:not([data-theme]) .list.rounded-box,
+    :root:not([data-theme]) .card {
+        border-color: var(--color-neutral);
+    }
+}
+
 /* Pairing scanner: hide trigger row whenever overlay is mounted.
    Pure CSS fix to avoid a single-frame flash of the scan/upload buttons. */
 body:has(.pair-qr-overlay) .pair-scan-controls {

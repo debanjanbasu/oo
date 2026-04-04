@@ -6,11 +6,13 @@
 use std::{
     collections::HashMap,
     error::Error,
-    fmt::{Display, Formatter},
+    fmt::{self, Display, Formatter},
     str::FromStr,
 };
 
+use anyhow::anyhow;
 use autosurgeon::{Hydrate, Reconcile};
+use veilid_core::RecordKey;
 use crate::{
     helpers::sync::store_trait::DhtSubkey, models::user::User,
     compression::codec::CompressionDomain,
@@ -31,7 +33,7 @@ pub enum FeatureId {
 pub struct FeatureIdParseError;
 
 impl Display for FeatureIdParseError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str("unknown feature id")
     }
 }
@@ -51,7 +53,7 @@ impl FeatureId {
 }
 
 impl Display for FeatureId {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
 }
@@ -124,6 +126,7 @@ impl DhtSubkey for SyncSecurity {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct SyncAppState {
     pub nav_order: Vec<String>,
+    pub theme: String,
 }
 
 impl DhtSubkey for SyncAppState {
@@ -140,6 +143,13 @@ pub struct ChildPointer {
     pub subkey_count: u16,
 }
 
+impl ChildPointer {
+    /// Parses the stored key into a typed `RecordKey`.
+    pub fn record_key(&self) -> anyhow::Result<RecordKey> {
+        RecordKey::from_str(&self.key).map_err(|e| anyhow!("invalid child pointer key: {e}"))
+    }
+}
+
 /// Pointers to child DHT records (DHT subkey 4).
 /// Each entry maps a feature identifier to its child record pointer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
@@ -152,11 +162,6 @@ pub struct SyncPointers {
 }
 
 impl SyncPointers {
-    /// Look up the DHT record key for a feature by its typed identifier.
-    pub fn get_feature_record(&self, id: FeatureId) -> Option<&str> {
-        self.pointer_for(id).map(|cp| cp.key.as_str())
-    }
-
     /// Set the DHT record key for a feature.
     pub fn set_feature_record(&mut self, id: FeatureId, record_key: &str, subkey_count: u16) {
         self.set_pointer_for(

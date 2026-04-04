@@ -3,7 +3,7 @@
 
 use anyhow::{Context as _, Result, bail};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::sync::OnceLock;
+use std::{str::FromStr, sync::OnceLock};
 use tokio::sync::OnceCell;
 use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidComponentGuard};
 
@@ -88,8 +88,6 @@ pub fn derive_conversation_secret(
     my_keypair: &veilid_core::KeyPair,
     their_identity_key: &str,
 ) -> Result<veilid_core::SharedSecret> {
-    use std::str::FromStr;
-
     let cs = crypto_system_sync()?;
     let their_record_key = veilid_core::RecordKey::from_str(their_identity_key)
         .map_err(|e| anyhow::anyhow!("invalid identity key: {e}"))?;

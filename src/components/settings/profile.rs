@@ -27,7 +27,7 @@ pub fn Profile() -> Element {
 
     rsx! {
         div { class: "mx-auto max-w-md p-4 pb-20 space-y-6 text-xs",
-            ul { class: "list bg-base-100 rounded-box shadow-md",
+            ul { class: "list bg-base-200 rounded-box shadow-md",
                 li { class: "list-row",
                     span { class: "icon-[line-md--account]", "aria-hidden": "true" }
                     div { "Profile Information" }
@@ -35,7 +35,7 @@ pub fn Profile() -> Element {
             }
 
             // ── Username (Read-only) ──
-            ul { class: "list bg-base-100 rounded-box shadow-md",
+            ul { class: "list bg-base-200 rounded-box shadow-md",
                 li { class: "list-row",
                     div { class: "list-col-grow",
                         div { "Username" }
@@ -45,7 +45,7 @@ pub fn Profile() -> Element {
             }
 
             // ── Date of Birth ──
-            ul { class: "list bg-base-100 rounded-box shadow-md",
+            ul { class: "list bg-base-200 rounded-box shadow-md",
                 li { class: "list-row",
                     fieldset { class: "fieldset list-col-grow",
                         legend { class: "fieldset-legend", "Date of Birth" }

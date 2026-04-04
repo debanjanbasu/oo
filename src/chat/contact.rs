@@ -38,7 +38,6 @@ capnp_enum_convert!(ContactStatus => chat_capnp::ContactStatus {
 /// A chat contact entry.
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct ChatContact {
-    pub id: String,
     pub username: String,
     pub dht_key: String,
     pub display_name: String,
@@ -52,7 +51,6 @@ impl ChatContact {
     pub fn new(username: &str, dht_key: &str, display_name: &str) -> Self {
         let now = now_epoch_millis();
         Self {
-            id: format!("{username}:{dht_key}"),
             username: username.to_string(),
             dht_key: dht_key.to_string(),
             display_name: display_name.to_string(),
@@ -62,6 +60,7 @@ impl ChatContact {
             updated_at: now,
         }
     }
+
 }
 
 /// List of chat contacts.
@@ -73,7 +72,7 @@ pub struct ContactList {
 
 impl ContactList {
     pub fn add_contact(&mut self, contact: ChatContact) {
-        if self.contacts.iter().any(|c| c.id == contact.id) {
+        if self.contacts.iter().any(|c| c.dht_key == contact.dht_key) {
             return;
         }
         self.last_updated = now_epoch_millis();
@@ -98,7 +97,7 @@ impl MergeableByKey for ContactList {
     }
 
     fn item_key(item: &Self::Item) -> Self::Key {
-        item.id.clone()
+        item.dht_key.clone()
     }
 
     fn item_timestamp(item: &Self::Item) -> u64 {
@@ -151,7 +150,7 @@ fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
             let mut entry = contacts.at(idx).get();
-            entry.id().set_str(&contact.id);
+            entry.id().set_str(&contact.dht_key);
             entry.username().set_str(&contact.username);
             entry.dht_key().set_str(&contact.dht_key);
             entry.display_name().set_str(&contact.display_name);
@@ -172,7 +171,6 @@ fn unpack_contact_list(bytes: &[u8]) -> Result<(ContactList, u32)> {
         for i in 0..contacts_capnp.len() {
             let c = contacts_capnp.at(i);
             contacts.push(ChatContact {
-                id: c.id().get().as_str()?.to_string(),
                 username: c.username().get().as_str()?.to_string(),
                 dht_key: c.dht_key().get().as_str()?.to_string(),
                 display_name: c.display_name().get().as_str()?.to_string(),

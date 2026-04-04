@@ -4,4 +4,5 @@ struct AppState {
     schemaVersion @0 :UInt32 = 1;
     lastActiveRoute @1 :Text;
     navBarLabels @2 :List(Text);
+    theme @3 :Text;
 }

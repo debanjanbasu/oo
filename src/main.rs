@@ -15,7 +15,7 @@ mod sync;
 mod veilid;
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use crate::{
@@ -35,7 +35,7 @@ use crate::{
     sync::pending_ops,
     veilid::core::{get_veilid_api, veilid_shutdown},
 };
-use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*};
+use dioxus::{core::use_drop, document::eval, logger, logger::tracing::{self, Level}, prelude::*};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -47,6 +47,8 @@ static USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 static NAV_BAR_ITEMS: GlobalSignal<Vec<NavItemData>> = Signal::global(Vec::new);
 /// Route the user was last viewing, restored on next session.
 static LAST_ACTIVE_ROUTE: GlobalSignal<String> = Signal::global(String::new);
+/// UI theme preference: `"system"` (default), `"light"`, or `"dark"`.
+static THEME: GlobalSignal<String> = Signal::global(|| "system".to_owned());
 /// User authenticated by credentials but awaiting PIN verification.
 static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 /// Network connectivity status for offline-first behavior.
@@ -59,7 +61,7 @@ static CONV_MANAGER: LazyLock<Mutex<chat::manager::ConversationManager>> =
 
 /// Latest conversation metadata snapshot for watched records.
 /// Updated by `dht_watcher` when `ValueChange` fires for a watched record.
-static CONVERSATION_META: GlobalSignal<HashMap<String, ConversationMetaSnapshot>> =
+static CONVERSATION_META: GlobalSignal<HashMap<Arc<str>, ConversationMetaSnapshot>> =
     Signal::global(HashMap::new);
 
 fn main() {
@@ -130,6 +132,18 @@ fn App() -> Element {
         compression::recompression::spawn_recompressor();
     });
 
+    // Reactively apply the theme to <html> whenever THEME changes.
+    // "system" removes data-theme so CSS `--prefersdark` handles OS detection.
+    use_effect(move || {
+        let theme = THEME.read();
+        let js = match theme.as_str() {
+            "light" => "document.documentElement.setAttribute('data-theme','bumblebee')".to_owned(),
+            "dark" => "document.documentElement.setAttribute('data-theme','bumblebee-dark')".to_owned(),
+            _ => "document.documentElement.removeAttribute('data-theme')".to_owned(),
+        };
+        eval(&js);
+    });
+
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
@@ -139,6 +153,9 @@ fn App() -> Element {
         compression::codec::reload_from_tablestore().await?;
         pending_ops::init_indexes().await?;
         if let Some(user) = user::hydrate_remembered_user().await? {
+            // Load theme before PIN gate so the correct theme is applied
+            // immediately, without full nav reconciliation overhead.
+            *THEME.write() = AppState::load_theme(user.username()).await;
             admit_user(user).await;
         }
         Ok::<(), anyhow::Error>(())
@@ -159,6 +176,7 @@ fn App() -> Element {
                 return Ok(());
             }
             *NAV_BAR_ITEMS.write() = state.nav_bar_items;
+            *THEME.write() = state.theme;
             // Only restore the persisted route if the router hasn't already
             // seeded `LAST_ACTIVE_ROUTE` from the browser URL (see NavLayout).
             // Without this guard, a stale persisted route (e.g. `/ai`) would

@@ -21,6 +21,7 @@ use crate::{
     },
     compression::codec::CompressionDomain,
     helpers::{
+        async_utils::now_epoch_millis,
         automerge::reconcile_to_automerge,
         encryption::{generate_conversation_key, unwrap_conversation_key, wrap_conversation_key},
     },
@@ -131,7 +132,7 @@ pub async fn create_smpl_conversation(
     let manifest = ConversationManifest::new_direct(my_identity_key, other_username);
     let manifest_bytes = reconcile_to_automerge(None, &manifest)?;
 
-    let now = crate::helpers::async_utils::now_epoch_millis();
+    let now = now_epoch_millis();
     let mut roster = ConversationRoster::default();
     roster.add_member(MemberEntry {
         username: my_username.to_string(),

@@ -8,7 +8,7 @@ use crate::{
         spawn,
     },
     models::generated::app_state_capnp,
-    router::nav_item::NavItemData,
+    router::nav_item::{NavItemData, NavItemId},
     compression::{
         patterns::extract_structured_pattern,
         samples::collect_structured,
@@ -18,19 +18,19 @@ use crate::{
 
 use anyhow::Result;
 use dioxus::{logger::tracing::warn, prelude::*};
-use std::collections::HashSet;
+use std::{collections::HashSet, str::FromStr, sync::Arc};
 use tokio::sync::mpsc;
 
 const APP_STATE_TABLE: &str = "oo_app_state";
 const APP_STATE_COLS: u32 = 1;
 const COL_STATE: u32 = 0;
 /// Current schema version for the `AppState` Cap'n Proto struct.
-const APP_STATE_SCHEMA_VERSION: u32 = 1;
+const APP_STATE_SCHEMA_VERSION: u32 = 2;
 /// Type name for migration registry lookups.
 const APP_STATE_TYPE_NAME: &str = "AppState";
 
 struct PersistRequest {
-    username: String,
+    username: Arc<str>,
     state: AppState,
 }
 
@@ -57,15 +57,49 @@ static PERSIST_TX: GlobalSignal<Option<mpsc::UnboundedSender<PersistRequest>>> =
     Signal::global(|| None);
 
 /// Application-level UI state persisted per user.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppState {
     /// User-reordered navigation bar items.
     pub nav_bar_items: Vec<NavItemData>,
     /// Route the user was last viewing, restored on next session.
     pub last_active_route: String,
+    /// UI theme preference (`"system"`, `"light"`, `"dark"`, etc.).
+    pub theme: String,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            nav_bar_items: Vec::new(),
+            last_active_route: String::new(),
+            theme: "system".to_owned(),
+        }
+    }
 }
 
 impl AppState {
+    /// Loads only the theme preference from persisted state.
+    ///
+    /// Used during early boot (before PIN gate) to apply the correct theme
+    /// without the overhead of full nav reconciliation.
+    pub async fn load_theme(username: &str) -> String {
+        let Ok(Some(bytes)) = table_store::load_opt(
+            APP_STATE_TABLE, APP_STATE_COLS, COL_STATE, username.as_bytes(),
+        ).await else {
+            return "system".to_owned();
+        };
+        migrate_and_unpack(APP_STATE_TYPE_NAME, APP_STATE_SCHEMA_VERSION, bytes, |b| {
+            unpack::<app_state_capnp::AppState, _>(b, |root| {
+                let theme = match root.theme().get().as_str() {
+                    Ok(s) if !s.is_empty() => s.to_owned(),
+                    _ => "system".to_owned(),
+                };
+                Ok((theme, root.schema_version()))
+            })
+        })
+        .map_or_else(|_| "system".to_owned(), |(theme, _)| theme)
+    }
+
     /// Loads persisted state and reconciles it with the canonical nav items.
     ///
     /// Reconciliation preserves the user's saved order while ensuring any newly
@@ -86,10 +120,11 @@ impl AppState {
             return Ok(Self {
                 nav_bar_items: canonical_items.to_vec(),
                 last_active_route: String::new(),
+                theme: "system".to_owned(),
             });
         };
 
-        let ((stored_labels, last_active_route), version) =
+        let ((stored_labels, last_active_route, theme), version) =
             migrate_and_unpack(APP_STATE_TYPE_NAME, APP_STATE_SCHEMA_VERSION, bytes, |b| {
                 unpack::<app_state_capnp::AppState, _>(b, |root| {
                 let labels = root.nav_bar_labels().get();
@@ -107,26 +142,30 @@ impl AppState {
                         String::new()
                     }
                 };
-                Ok(((labels, last_active_route), root.schema_version()))
+                let theme = match root.theme().get().as_str() {
+                    Ok(s) if !s.is_empty() => s.to_owned(),
+                    _ => "system".to_owned(),
+                };
+                Ok(((labels, last_active_route, theme), root.schema_version()))
                 })
             })?;
         // Reconcile: keep saved order, de-duplicate, then append any new canonical items.
         let mut seen = HashSet::new();
         let mut reconciled: Vec<NavItemData> = stored_labels
             .iter()
-            .filter_map(|label| {
-                canonical_items.iter().find(|c| c.label == label.as_str()).copied()
-            })
-            .filter(|item| seen.insert(item.label))
+            .filter_map(|label| NavItemId::from_str(label).ok())
+            .filter_map(|id| canonical_items.iter().find(|c| c.id == id).copied())
+            .filter(|item| seen.insert(item.id))
             .collect();
         for &canonical in canonical_items {
-            if !seen.contains(canonical.label) {
+            if !seen.contains(&canonical.id) {
                 reconciled.push(canonical);
             }
         }
         let state = Self {
             nav_bar_items: reconciled,
             last_active_route,
+            theme,
         };
 
         // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
@@ -165,10 +204,10 @@ impl AppState {
     }
 
     /// Enqueues this state for serialized background persistence.
-    pub fn enqueue_persist(&self, username: String) {
+    pub fn enqueue_persist(&self, username: &str) {
         if let Some(tx) = PERSIST_TX.read().as_ref()
             && let Err(e) = tx.send(PersistRequest {
-                username,
+                username: Arc::from(username),
                 state: self.clone(),
             })
         {
@@ -188,6 +227,7 @@ impl AppState {
                 labels_builder.at(idx).set_str(item.label);
             }
             root.last_active_route().set_str(&self.last_active_route);
+            root.theme().set_str(&self.theme);
         })
     }
 }

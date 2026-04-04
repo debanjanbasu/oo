@@ -4,7 +4,7 @@
 //! devices. Each identity record uses DFLT(16) with subkeys:
 //! 0 – Profile (username, DOB, terms)
 //! 1 – Security (PIN hash, biometrics flag)
-//! 2 – App state (nav order)
+//! 2 – App state (nav order, theme preference)
 //! 3 – Encrypted keypair blob (already password-encrypted, stored raw)
 //! 4 – Pointers to child DHT records (TOTP, future features)
 //! 5 – Dictionary metadata (`dict_version`, Automerge CRDT)
@@ -13,7 +13,7 @@
 //! 8 – Active route blob for direct peer signaling (unencrypted)
 //! 9–15 – Reserved for future inline data
 
-use std::{collections::HashMap, str::FromStr};
+use std::collections::HashMap;
 
 use crate::{
     helpers::{
@@ -64,7 +64,8 @@ pub async fn create_identity_record(
     let profile = SyncProfile::from(user);
     let security = SyncSecurity::from(user);
     let app_state = SyncAppState {
-        nav_order: app_state.nav_bar_items.iter().map(|i| i.label.to_string()).collect(),
+        nav_order: app_state.nav_bar_items.iter().map(|i| i.id.as_str().to_string()).collect(),
+        theme: app_state.theme.clone(),
     };
 
     // Pre-create child record for TOTP (index 4 registry)
@@ -125,8 +126,8 @@ pub async fn resolve_child_key_for<T: DhtSyncableChild>(
     };
     
     // Check registry first
-    if let Some(record_key_str) = pointers.get_feature_record(T::FEATURE_ID)
-        && let Ok(key) = RecordKey::from_str(record_key_str)
+    if let Some(cp) = pointers.pointer_for(T::FEATURE_ID)
+        && let Ok(key) = cp.record_key()
     {
         return Ok(key);
     }
@@ -175,7 +176,7 @@ pub async fn ensure_child_record(
     owner: &KeyPair,
 ) -> Result<(RecordKey, ChildPointer, bool)> {
     if let Some(cp) = pointer {
-        let key = RecordKey::from_str(&cp.key).context("invalid child record key in pointer")?;
+        let key = cp.record_key().context("invalid child record key in pointer")?;
         if cp.subkey_count == expected_count {
             return Ok((key, cp.clone(), false));
         }

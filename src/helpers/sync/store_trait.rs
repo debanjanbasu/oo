@@ -22,7 +22,7 @@ use crate::{
     },
     sync::pending_ops,
     compression::codec::CompressionDomain,
-    veilid::{sync_manager, table_store::Table},
+    veilid::{store, sync_manager, table_store::Table},
 };
 
 /// A model that can be saved locally (`TableDB`) and synced to DHT via automerge.
@@ -99,12 +99,12 @@ pub trait DhtSyncable: Packable + Default + Reconcile + Hydrate {
         let domain = Self::DOMAIN;
         let secret = secret.clone();
         sync_manager::with_record(record_key, Some(keypair), |k| async move {
-            let existing = crate::veilid::store::load_opt(
+            let existing = store::load_opt(
                 &k, subkey, &secret, false, domain,
             )
             .await?;
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-            crate::veilid::store::store(&k, subkey, &bytes, &secret).await
+            store::store(&k, subkey, &bytes, &secret).await
         })
         .await
     }
@@ -323,12 +323,12 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         let domain = Self::DOMAIN;
         let secret = secret.clone();
         sync_manager::with_record(record_key, keypair, |k| async move {
-            let existing = crate::veilid::store::load_opt(
+            let existing = store::load_opt(
                 &k, subkey, &secret, false, domain,
             )
             .await?;
             let bytes = reconcile_to_automerge(existing.as_deref(), self)?;
-            crate::veilid::store::store(&k, subkey, &bytes, &secret).await
+            store::store(&k, subkey, &bytes, &secret).await
         })
         .await
     }

@@ -1,7 +1,7 @@
 //! Conversation manager — tracks active (watched) conversations and
 //! DHT watch lifecycle: watch, unwatch, renew, reestablish, cancel.
 
-use std::{collections::HashSet, str::FromStr, sync::MutexGuard};
+use std::{collections::HashSet, str::FromStr, sync::{Arc, MutexGuard, PoisonError}};
 
 use dioxus::logger::tracing::warn;
 use veilid_core::RecordKey;
@@ -12,7 +12,7 @@ use crate::veilid::core::get_veilid_api;
 fn lock_manager() -> MutexGuard<'static, ConversationManager> {
     crate::CONV_MANAGER
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Tracks the set of active (watched) conversation keys.
@@ -21,13 +21,13 @@ fn lock_manager() -> MutexGuard<'static, ConversationManager> {
 /// from the global `CONV_MANAGER` static.
 #[derive(Debug, Default)]
 pub struct ConversationManager {
-    active: HashSet<String>,
+    active: HashSet<Arc<str>>,
 }
 
 impl ConversationManager {
     /// Register a conversation as active.
     pub fn open(&mut self, key: &str) {
-        self.active.insert(key.to_string());
+        self.active.insert(Arc::from(key));
     }
 
     /// Unregister a conversation.
@@ -41,12 +41,12 @@ impl ConversationManager {
     }
 
     /// Returns all active conversation keys (for reestablish/cancel).
-    pub fn active_keys(&self) -> Vec<String> {
+    pub fn active_keys(&self) -> Vec<Arc<str>> {
         self.active.iter().cloned().collect()
     }
 
     /// Drain all active conversations, returning their keys.
-    pub fn drain_keys(&mut self) -> Vec<String> {
+    pub fn drain_keys(&mut self) -> Vec<Arc<str>> {
         self.active.drain().collect()
     }
 }
