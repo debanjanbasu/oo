@@ -4,19 +4,19 @@
 //! gets subkeys 0–2 (manifest, roster, key ring). Each member gets 2
 //! subkeys (feed meta, head message page) at offset `3 + member_index * 2`.
 
-use std::str::FromStr;
+use std::{collections::HashMap, future::Future, str::FromStr, sync::Arc};
 
 use anyhow::{anyhow, Context, Result};
 use dioxus::{logger::tracing::warn, prelude::ReadableExt};
+use tokio::sync::Semaphore;
 use veilid_core::{BareMemberId, DHTSchema, DHTSchemaSMPLMember, RecordKey, SharedSecret};
 
 use crate::{
     chat::{
         feed::{MessagePage, ParticipantFeedMeta},
         manifest::{
-            ConversationKeyRing, ConversationManifest, ConversationRoster, KeyRingEntry,
-            MemberEntry, MemberRole, MemberStatus, SUBKEY_KEY_RING, SUBKEY_MANIFEST,
-            SUBKEY_ROSTER,
+            ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster,
+            KeyRingEntry, MemberEntry, MemberRole, MemberStatus,
         },
     },
     compression::codec::CompressionDomain,
@@ -117,16 +117,23 @@ pub async fn create_smpl_conversation(
     let conv_key = generate_conversation_key().await?;
 
     let key_ring = ConversationKeyRing {
-        entries: vec![
-            KeyRingEntry {
-                identity_key: my_identity_key.to_string(),
-                wrapped_key: wrap_conversation_key(&conv_key, &keypair, my_identity_key).await?,
-            },
-            KeyRingEntry {
-                identity_key: other_identity_key.to_string(),
-                wrapped_key: wrap_conversation_key(&conv_key, &keypair, other_identity_key).await?,
-            },
-        ],
+        entries: HashMap::from([
+            (
+                my_identity_key.to_string(),
+                KeyRingEntry {
+                    identity_key: my_identity_key.to_string(),
+                    wrapped_key: wrap_conversation_key(&conv_key, &keypair, my_identity_key).await?,
+                },
+            ),
+            (
+                other_identity_key.to_string(),
+                KeyRingEntry {
+                    identity_key: other_identity_key.to_string(),
+                    wrapped_key: wrap_conversation_key(&conv_key, &keypair, other_identity_key).await?,
+                },
+            ),
+        ]),
+        owner_identity_key: my_identity_key.to_string(),
     };
     let key_ring_bytes = reconcile_to_automerge(None, &key_ring)?;
 
@@ -154,9 +161,9 @@ pub async fn create_smpl_conversation(
     let roster_bytes = reconcile_to_automerge(None, &roster)?;
 
     let result: Result<()> = async {
-        store::store(&key, SUBKEY_MANIFEST, &manifest_bytes, &conv_key).await?;
-        store::store(&key, SUBKEY_ROSTER, &roster_bytes, &conv_key).await?;
-        store::store_unencrypted(&key, SUBKEY_KEY_RING, key_ring_bytes).await
+        store::store(&key, ConversationManifest::SUBKEY, &manifest_bytes, &conv_key).await?;
+        store::store(&key, ConversationRoster::SUBKEY, &roster_bytes, &conv_key).await?;
+        store::store_unencrypted(&key, ConversationKeyRing::SUBKEY, key_ring_bytes).await
     }.await;
 
     // Always close the record, but propagate the store error (not swallowed by close)
@@ -177,7 +184,7 @@ pub async fn load_manifest(
     secret: &SharedSecret,
 ) -> Result<ConversationManifest> {
     let bytes = sync_manager::read_subkey(
-        manifest_key, SUBKEY_MANIFEST, secret, CompressionDomain::Structured,
+        manifest_key, ConversationManifest::SUBKEY, secret, CompressionDomain::Structured,
     )
     .await?;
     crate::helpers::automerge::from_automerge(&bytes)
@@ -189,7 +196,7 @@ pub async fn load_roster(
     secret: &SharedSecret,
 ) -> Result<ConversationRoster> {
     let bytes = sync_manager::read_subkey(
-        manifest_key, SUBKEY_ROSTER, secret, CompressionDomain::Structured,
+        manifest_key, ConversationRoster::SUBKEY, secret, CompressionDomain::Structured,
     )
     .await?;
     crate::helpers::automerge::from_automerge(&bytes)
@@ -233,72 +240,113 @@ async fn conv_sync_preamble(
     label: &'static str,
     ctx: &IdentityContext,
 ) -> Result<ConvSyncCtx> {
-    let target = op.target_key.as_deref().context(label)?;
-    let record_key =
-        RecordKey::from_str(target).map_err(|e| anyhow!("Invalid {label}: {e}"))?;
-    let conv = super::local_store::load_for_account(ctx.user.account_id(), target).await?;
+    let (record_key, conv) = conv_target_and_local(op, label, ctx).await?;
     let secret = if conv.has_conv_key() {
         conv.conv_secret()
     } else {
-        conversation_secret(ctx.user.account_id(), target, ctx.user.dht_key(), &ctx.keypair).await?
+        conversation_secret(
+            ctx.user.account_id(),
+            op.target_key.as_deref().context(label)?,
+            ctx.user.dht_key(),
+            &ctx.keypair,
+        )
+        .await?
     };
     Ok(ConvSyncCtx { record_key, conv, secret })
 }
 
+async fn conv_target_and_local(
+    op: &PendingOperation,
+    label: &'static str,
+    ctx: &IdentityContext,
+) -> Result<(RecordKey, super::local_store::LocalConversation)> {
+    let target = op.target_key.as_deref().context(label)?;
+    let record_key = RecordKey::from_str(target).map_err(|e| anyhow!("Invalid {label}: {e}"))?;
+    let conv = super::local_store::load_for_account(ctx.user.account_id(), target).await?;
+    Ok((record_key, conv))
+}
+
+async fn with_conv_sync_ctx<F, Fut>(
+    op: &PendingOperation,
+    label: &'static str,
+    ctx: &IdentityContext,
+    run: F,
+) -> Result<()>
+where
+    F: FnOnce(ConvSyncCtx, veilid_core::KeyPair) -> Fut,
+    Fut: Future<Output = Result<()>>,
+{
+    let c = conv_sync_preamble(op, label, ctx).await?;
+    run(c, ctx.keypair.clone()).await
+}
+
 /// Sync feed meta + head page to the conversation SMPL record.
 pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
-    let c = conv_sync_preamble(op, "ConvFeedSync op missing target_key", ctx).await?;
-    let member_index = c
-        .conv
-        .roster
-        .members
-        .iter()
-        .position(|m| m.identity_key == ctx.user.dht_key())
-        .context("Not in roster")?;
+    let my_identity_key = ctx.user.dht_key().to_string();
+    with_conv_sync_ctx(
+        op,
+        "ConvFeedSync op missing target_key",
+        ctx,
+        move |c, keypair| {
+            async move {
+                let member_index = c
+                    .conv
+                    .roster
+                    .members
+                    .iter()
+                    .position(|m| m.identity_key == my_identity_key)
+                    .context("Not in roster")?;
+                let feed_subkey = member_feed_subkey(member_index);
+                sync_manager::with_record(c.record_key, Some(keypair), |key| async move {
+                    store::reconcile_write_open(&key, feed_subkey, &c.secret, false, &c.conv.my_feed_meta).await?;
+                    store::reconcile_write_open(&key, member_page_subkey(member_index), &c.secret, false, &c.conv.as_message_page()).await
+                })
+                .await
+            }
+        },
+    )
+    .await
+}
 
-    let feed_subkey = member_feed_subkey(member_index);
-
-    sync_manager::with_record(c.record_key, Some(ctx.keypair.clone()), |key| async move {
-        store::reconcile_write_open(&key, feed_subkey, &c.secret, false, &c.conv.my_feed_meta).await?;
-        store::reconcile_write_open(&key, member_page_subkey(member_index), &c.secret, false, &c.conv.as_message_page()).await
+/// Generic sync for encrypted owner subkeys that implement `ConvSubkey`.
+async fn sync_conv_owner_subkey<T: ConvSubkey>(
+    op: &PendingOperation,
+    ctx: &IdentityContext,
+    label: &'static str,
+    extract: fn(&super::local_store::LocalConversation) -> &T,
+) -> Result<()> {
+    with_conv_sync_ctx(op, label, ctx, |c, keypair| async move {
+        sync_manager::with_record(c.record_key, Some(keypair), |key| async move {
+            store::reconcile_write_open(&key, T::SUBKEY, &c.secret, false, extract(&c.conv)).await
+        })
+        .await
     })
     .await
 }
 
 /// Sync manifest to the conversation DHT record.
 pub async fn sync_conv_manifest(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
-    let c = conv_sync_preamble(op, "ConvManifestSync op missing target_key", ctx).await?;
-
-    sync_manager::with_record(c.record_key, Some(ctx.keypair.clone()), |key| async move {
-        store::reconcile_write_open(&key, SUBKEY_MANIFEST, &c.secret, false, &c.conv.manifest).await
-    })
-    .await
+    sync_conv_owner_subkey(op, ctx, "ConvManifestSync op missing target_key", |c| &c.manifest).await
 }
 
 /// Sync roster to the conversation DHT record.
 pub async fn sync_conv_roster(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
-    let c = conv_sync_preamble(op, "ConvRosterSync op missing target_key", ctx).await?;
-
-    sync_manager::with_record(c.record_key, Some(ctx.keypair.clone()), |key| async move {
-        store::reconcile_write_open(&key, SUBKEY_ROSTER, &c.secret, false, &c.conv.roster).await
-    })
-    .await
+    sync_conv_owner_subkey(op, ctx, "ConvRosterSync op missing target_key", |c| &c.roster).await
 }
 
 /// Sync key ring to the conversation DHT record (subkey 2, unencrypted).
 pub async fn sync_conv_key_ring(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
-    let target = op
-        .target_key
-        .as_deref()
-        .context("ConvKeyRingSync op missing target_key")?;
-    let record_key =
-        RecordKey::from_str(target).map_err(|e| anyhow!("Invalid key ring target_key: {e}"))?;
+    let (record_key, conv) =
+        conv_target_and_local(op, "ConvKeyRingSync op missing target_key", ctx).await?;
 
-    let conv = super::local_store::load_for_account(ctx.user.account_id(), target).await?;
-    let key_ring_bytes = reconcile_to_automerge(None, &conv.key_ring)?;
-
-    sync_manager::with_record(record_key, Some(ctx.keypair.clone()), |key| async move {
-        store::store_unencrypted(&key, SUBKEY_KEY_RING, key_ring_bytes).await
+    sync_manager::with_record(record_key, Some(ctx.keypair.clone()), |key| {
+        let key_ring = conv.key_ring;
+        async move {
+            let existing = store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, false).await?.unwrap_or_default();
+            let existing_ref = if existing.is_empty() { None } else { Some(existing.as_slice()) };
+            let key_ring_bytes = reconcile_to_automerge(existing_ref, &key_ring)?;
+            store::store_unencrypted(&key, ConversationKeyRing::SUBKEY, key_ring_bytes).await
+        }
     })
     .await
 }
@@ -320,7 +368,7 @@ pub async fn hydrate_conversation(
     // 1. Load key ring (unencrypted) and unwrap conversation key
     let key_ring_bytes = sync_manager::with_record(
         manifest_key.clone(), None, |key| async move {
-            store::load_unencrypted(&key, SUBKEY_KEY_RING, true)
+            store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
                 .await?
                 .context("Key ring subkey empty")
         },
@@ -329,40 +377,54 @@ pub async fn hydrate_conversation(
     let entry = key_ring
         .find_entry(my_identity_key)
         .context("Not in key ring")?;
-    let owner_key = &key_ring
-        .entries
-        .first()
-        .context("Empty key ring")?
-        .identity_key;
-    let secret = unwrap_conversation_key(&entry.wrapped_key, keypair, owner_key).await?;
+    let secret = unwrap_conversation_key(&entry.wrapped_key, keypair, &key_ring.owner_identity_key).await?;
 
-    // 2. Load manifest + roster
-    let manifest = load_manifest(manifest_key.clone(), &secret).await?;
-    let roster = load_roster(manifest_key.clone(), &secret).await?;
-
-    // 3. Read all member head pages in one record open
-    let member_count = roster.members.len();
-    let pages: Vec<Option<Vec<u8>>> = sync_manager::with_record(
-        manifest_key, None, |key| {
-            let secret = secret.clone();
-            async move {
-                let mut pages = Vec::with_capacity(member_count);
-                for i in 0..member_count {
-                    let raw = store::load_opt(
+    // 2. Load manifest + roster + all member pages in one record open
+    let (manifest_bytes, roster, pages): (
+        Vec<u8>,
+        ConversationRoster,
+        Vec<Option<Vec<u8>>>,
+    ) = sync_manager::with_record(manifest_key, None, |key| {
+        let secret = secret.clone();
+        async move {
+            let manifest_bytes = store::load_opt(
+                &key,
+                ConversationManifest::SUBKEY,
+                &secret,
+                true,
+                CompressionDomain::Structured,
+            )
+            .await?
+            .context("Manifest subkey empty")?;
+            let roster_bytes = store::load_opt(
+                &key,
+                ConversationRoster::SUBKEY,
+                &secret,
+                true,
+                CompressionDomain::Structured,
+            )
+            .await?
+            .context("Roster subkey empty")?;
+            let roster: ConversationRoster = from_automerge(&roster_bytes)?;
+            let member_count = roster.members.len();
+            let mut pages = Vec::with_capacity(member_count);
+            for i in 0..member_count {
+                pages.push(
+                    store::load_opt(
                         &key,
                         member_page_subkey(i),
                         &secret,
                         true,
                         CompressionDomain::Structured,
                     )
-                    .await?;
-                    pages.push(raw);
-                }
-                Ok(pages)
+                    .await?,
+                );
             }
-        },
-    )
+            Ok((manifest_bytes, roster, pages))
+        }
+    })
     .await?;
+    let manifest: ConversationManifest = from_automerge(&manifest_bytes)?;
 
     // 4. Merge pages into messages
     let mut messages = Vec::new();
@@ -395,6 +457,8 @@ pub async fn hydrate_all_conversations(
     my_identity_key: &str,
     keypair: &veilid_core::KeyPair,
 ) {
+    const MAX_HYDRATE_CONCURRENCY: usize = 4;
+
     let Ok(index) = crate::sync::storage::load_local::<super::conversation::ConversationIndex>(
         account_id.as_bytes(),
     )
@@ -404,14 +468,21 @@ pub async fn hydrate_all_conversations(
         return;
     };
 
-    for entry in &index.conversations {
-        let Ok(manifest_key) = RecordKey::from_str(&entry.conversation_record_key) else {
-            warn!("Invalid conversation key: {}", entry.conversation_record_key);
+    let semaphore = Arc::new(Semaphore::new(MAX_HYDRATE_CONCURRENCY));
+
+    for entry in index.conversations.values() {
+        let conversation_record_key = &entry.conversation_record_key;
+        let Ok(manifest_key) = RecordKey::from_str(conversation_record_key) else {
+            warn!("Invalid conversation key: {conversation_record_key}");
+            continue;
+        };
+        let Ok(_permit) = Arc::clone(&semaphore).acquire_owned().await else {
+            warn!("Failed to acquire hydration permit for {conversation_record_key}");
             continue;
         };
         if let Err(e) = hydrate_conversation(
             manifest_key,
-            &entry.conversation_record_key,
+            conversation_record_key,
             account_id,
             my_identity_key,
             keypair,
@@ -420,7 +491,7 @@ pub async fn hydrate_all_conversations(
         {
             warn!(
                 "Failed to hydrate conversation {} ({}): {e}",
-                entry.contact_username, entry.conversation_record_key
+                entry.contact_username, conversation_record_key
             );
         }
     }

@@ -86,12 +86,12 @@ pub fn ActivityModal() -> Element {
                 "aria-label": "Activity status",
 
                 button {
-                    class: "btn btn-sm btn-circle btn-ghost absolute right-2 top-2",
+                    class: "btn btn-circle btn-ghost absolute right-2 top-2",
                     onclick: move |_| hide_activity_modal(),
                     "\u{2715}"
                 }
 
-                h3 { class: "font-bold text-sm mb-3", "Activity" }
+                h3 { class: "mb-3", "Activity" }
                 ActivityStats {
                     network_attached: net_attached,
                     connection_text,
@@ -102,9 +102,9 @@ pub fn ActivityModal() -> Element {
 
                 if has_items {
                     div { class: "mb-4",
-                        h4 { class: "text-xs font-semibold mb-3 text-base-content/70", "Timeline" }
+                        h4 { class: "mb-3 text-base-content/70", "Timeline" }
                         if !pending_items.is_empty() {
-                            h5 { class: "text-[10px] uppercase tracking-wide text-base-content/50 mb-2", "Queued" }
+                            h5 { class: "uppercase text-base-content/50 mb-2", "Queued" }
                             ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon mb-3",
                                 for op in pending_items {
                                     PendingTimelineRow {
@@ -117,7 +117,7 @@ pub fn ActivityModal() -> Element {
                             }
                         }
                         if !dl_items.is_empty() {
-                            h5 { class: "text-[10px] uppercase tracking-wide text-error/80 mb-2", "Failed (DLQ)" }
+                            h5 { class: "uppercase text-error/80 mb-2", "Failed (DLQ)" }
                             ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon",
                                 for op in dl_items {
                                     DeadLetterTimelineRow {
@@ -161,7 +161,7 @@ fn ActivityStats(
     rsx! {
         div { class: "stats stats-vertical sm:stats-horizontal shadow mb-4 w-full bg-base-200",
             div { class: "stat px-4 py-2",
-                div { class: "stat-title text-[10px]",
+                div { class: "stat-title",
                     div { class: "flex items-center gap-1",
                         span {
                             class: "inline-block w-2 h-2 rounded-full",
@@ -170,11 +170,11 @@ fn ActivityStats(
                         "Network"
                     }
                 }
-                div { class: "stat-value text-sm", "{connection_text}" }
+                div { class: "stat-value", "{connection_text}" }
             }
             div { class: "stat px-4 py-2",
-                div { class: "stat-title text-[10px]", "Queue" }
-                div { class: "stat-value text-sm", "{pending_count}" }
+                div { class: "stat-title", "Queue" }
+                div { class: "stat-value", "{pending_count}" }
                 if pending_count > 0 && processing {
                     div { class: "stat-desc text-primary", "Syncing…" }
                 } else if pending_count > 0 {
@@ -185,8 +185,8 @@ fn ActivityStats(
             }
             if dead_letter_count > 0 {
                 div { class: "stat px-4 py-2",
-                    div { class: "stat-title text-[10px]", "Failed (DLQ)" }
-                    div { class: "stat-value text-sm text-error", "{dead_letter_count}" }
+                    div { class: "stat-title", "Failed (DLQ)" }
+                    div { class: "stat-value text-error", "{dead_letter_count}" }
                     div { class: "stat-desc text-error", "Needs attention" }
                 }
             }
@@ -205,25 +205,25 @@ fn BackgroundTasks(
 
     rsx! {
         div { class: "mb-4",
-            h4 { class: "text-xs font-semibold mb-2 text-base-content/70", "Background" }
+            h4 { class: "mb-2 text-base-content/70", "Background" }
             ul { class: "space-y-2",
                 if training_active {
                     li {
-                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
+                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2",
                         span { class: "icon-[line-md--cog-loop] text-primary size-3" }
-                        span { class: "font-medium", "Training dictionary…" }
+                        span { "Training dictionary…" }
                     }
                 }
                 if upgrading {
                     li {
-                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
+                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2",
                         span { class: "icon-[heroicons--arrow-path] text-primary size-3" }
-                        span { class: "font-medium", "Migrating storage ({completed}/{total})…" }
+                        span { "Migrating storage ({completed}/{total})…" }
                     }
                 }
                 if let Some(ts) = last_trained {
                     li {
-                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2 text-xs",
+                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2",
                         span { class: "icon-[heroicons--clock] size-3 text-base-content/40" }
                         span { class: "text-base-content/60", "Last trained {format_relative_time(ts)}" }
                     }
@@ -236,10 +236,9 @@ fn BackgroundTasks(
 #[component]
 fn EmptyActivityState() -> Element {
     rsx! {
-        div { class: "text-center py-6 text-xs text-base-content/60",
-            span { class: "icon-[line-md--confirm-circle-twotone] text-lg text-secondary" }
+        div { class: "text-center py-6 text-base-content/60",
+            span { class: "icon-[line-md--confirm-circle-twotone] size-5 text-secondary" }
             p { class: "mt-2", "All clear — nothing in the queue" }
         }
     }
 }
-

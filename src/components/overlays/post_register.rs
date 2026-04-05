@@ -88,12 +88,12 @@ pub fn PostRegister() -> Element {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md text-xs",
+            div { class: "w-full max-w-md",
                 div { class: "text-center",
-                    h1 { class: "text-base font-bold tracking-tight mb-4", "Finish Setup" }
+                    h1 { class: "mb-4", "Finish Setup" }
                     p { class: "text-base-content/60",
                         "Welcome, "
-                        strong { class: "text-base-content font-bold", "{username}" }
+                        strong { class: "text-base-content", "{username}" }
                     }
                 }
 
@@ -158,7 +158,7 @@ fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, open: bool) -> Element
                 label { class: "label cursor-pointer gap-4 mt-3 validator",
                     input {
                         r#type: "checkbox",
-                        class: "checkbox checkbox-sm",
+                        class: "checkbox",
                         required: true,
                         checked: terms,
                         oninput: move |ev| {
@@ -186,7 +186,7 @@ fn DobStep(
             title: "Date of Birth",
             open,
             completed: dob_confirmed,
-            label { class: "input input-sm validator w-full",
+            label { class: "input validator w-full",
                 input {
                     r#type: "date",
                     required: true,
@@ -207,7 +207,7 @@ fn DobStep(
                 label { class: "label cursor-pointer gap-4 mt-3 validator",
                     input {
                         r#type: "checkbox",
-                        class: "checkbox checkbox-sm",
+                        class: "checkbox",
                         required: true,
                         checked: dob_confirmed,
                         disabled: dob_confirmation_disabled,
@@ -239,7 +239,7 @@ fn PinStep(
                 p {
                     "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics."
                 }
-                label { class: "input input-sm validator w-full",
+                label { class: "input validator w-full",
                     input {
                         r#type: "password",
                         inputmode: "numeric",
@@ -271,11 +271,11 @@ fn BiometricsStep(biometric_verified: bool, draft: Signal<OnboardingDraft>, open
                         "Your device supports secure biometrics. Please verify to enable secure access."
                     }
                     if biometric_verified {
-                        p { class: "text-success font-semibold mt-1", "Identity Verified ✓" }
+                        p { class: "text-success mt-1", "Identity Verified ✓" }
                     }
                 }
                 button {
-                    class: "btn btn-secondary btn-sm btn-circle",
+                    class: "btn btn-secondary btn-circle",
                     disabled: biometric_verified,
                     onclick: move |_| async move {
                         if biometric::authenticate_async("Verify Identity").await {
@@ -300,7 +300,7 @@ fn CompleteSetupButton(
 
     rsx! {
         button {
-            class: "btn btn-secondary btn-sm w-full mt-6",
+            class: "btn btn-secondary w-full mt-6",
             disabled: !can_continue || submitting(),
             onclick: move |_| {
                 async move {
@@ -349,7 +349,7 @@ fn StepCollapse(title: &'static str, open: bool, completed: bool, children: Elem
             class: "collapse collapse-arrow join-item border-b border-base-content/5",
             "name": "onboarding",
             open,
-            summary { class: "collapse-title text-sm font-semibold",
+            summary { class: "collapse-title",
                 if completed {
                     "✓ {title}"
                 } else {

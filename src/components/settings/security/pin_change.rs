@@ -23,7 +23,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
 
     rsx! {
                 ul { class: "list bg-base-200 rounded-box shadow-md",
-                    li { class: "p-4 pb-0 tracking-wide", "Device PIN" }
+                    li { class: "p-4 pb-0", "Device PIN" }
                     li { class: "list-row",
                         fieldset { class: "fieldset list-col-grow gap-2",
                             {
@@ -31,7 +31,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                 rsx! {
                                     div { class: "w-full",
                                         label {
-                                            class: "input input-sm validator w-full",
+                                            class: "input validator w-full",
                                             class: if matches!(d.state, super::FormState::Error { .. }) { "validator-error" },
                                             input {
                                                 r#type: "password",
@@ -64,7 +64,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                 let confirm_mismatch = mismatch();
                                 rsx! {
                                     div { class: "w-full",
-                                        label { class: "input input-sm validator w-full",
+                                        label { class: "input validator w-full",
                                             input {
                                                 r#type: "password",
                                                 inputmode: "numeric",
@@ -83,7 +83,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                     }
                                     div { class: "w-full",
                                         label {
-                                            class: "input input-sm validator w-full",
+                                            class: "input validator w-full",
                                             class: if confirm_mismatch { "validator-error" },
                                             input {
                                                 r#type: "password",
@@ -108,7 +108,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                 }
                             }
     button {
-    class: "btn btn-secondary btn-sm w-full",
+    class: "btn btn-secondary w-full",
                                 disabled: !can_submit(),
                                 onclick: move |_| {
                                     let name = username();

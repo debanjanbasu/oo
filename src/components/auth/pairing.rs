@@ -208,7 +208,7 @@ pub fn Pairing() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-md gap-2 text-xs",
+            fieldset { class: "fieldset w-full max-w-md gap-2",
                 if is_logged_in() {
                     if let Some(sd) = share_data.read().clone() {
                         QrShareCard {
@@ -236,7 +236,7 @@ pub fn Pairing() -> Element {
                             download_filename: "oo-pairing.png",
                             details: rsx! {
                                 div { class: "flex items-center justify-center gap-3",
-                                    p { class: "tracking-widest font-bold", "{sd.pin}" }
+                                    p { "{sd.pin}" }
                                     div { class: "badge badge-outline gap-1",
                                         span { class: "icon-[heroicons--clock]" }
                                         div { class: "countdown font-mono",
@@ -254,7 +254,7 @@ pub fn Pairing() -> Element {
                         div {
                             input {
                                 r#type: "password",
-                                class: "input input-sm validator w-full",
+                                class: "input validator w-full",
                                 placeholder: "Account password",
                                 autocomplete: "current-password",
                                 required: true,
@@ -285,7 +285,7 @@ pub fn Pairing() -> Element {
             class: if !payload_valid() && !payload_input.read().is_empty() { "pair-scan-controls join w-full validator-error" } else { "pair-scan-controls join w-full" },
         input {
           r#type: "text",
-          class: "input input-sm validator join-item w-full",
+          class: "input validator join-item w-full",
           placeholder: "Pairing data or oo:// link",
           required: true,
           value: payload_input,
@@ -304,7 +304,7 @@ pub fn Pairing() -> Element {
         }
       }
       if let Some(err) = scan_error() {
-        div { class: "text-error text-xs", "aria-live": "polite", "{err}" }
+        div { class: "text-error", "aria-live": "polite", "{err}" }
       } else if !payload_valid() && !payload_input.read().is_empty() {
         p { class: "validator-hint text-error",
           "Invalid pairing data format. Must be a valid oo:// link or base64-encoded payload."
@@ -316,7 +316,7 @@ pub fn Pairing() -> Element {
             class: if !pin_valid() && !pin_input.read().is_empty() { "validator-error" } else { "" },
         input {
           r#type: "text",
-          class: "input input-sm validator w-full",
+          class: "input validator w-full",
           placeholder: "Dynamic Pairing PIN (6 digits)",
           required: true,
           maxlength: 6,
@@ -341,7 +341,7 @@ pub fn Pairing() -> Element {
             class: if !password_valid() && !password_input.read().is_empty() { "validator-error" } else { "" },
         input {
           r#type: "password",
-          class: "input input-sm validator w-full",
+          class: "input validator w-full",
           placeholder: "Account password",
           autocomplete: "current-password",
           required: true,

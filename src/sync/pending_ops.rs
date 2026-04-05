@@ -57,6 +57,14 @@ fn dedup_key_for(op: &PendingOperation) -> DedupKey {
     )
 }
 
+fn should_squash(op_type: OpType) -> bool {
+    op_type != OpType::Chat
+}
+
+const fn pending_entry(op: &PendingOperation) -> (u64, u64, u64) {
+    (op.scheduled_at, op.sequence_number, op.id)
+}
+
 struct Indexes {
     /// Pending operations sorted by (`scheduled_at`, `sequence_number`, id).
     /// Ready ops (`scheduled_at=0`) always sort before future-scheduled ones,
@@ -78,6 +86,34 @@ impl Indexes {
         {
             self.dedup.remove(&dk);
         }
+    }
+
+    fn remove_pending(&mut self, id: u64, fallback_old: Option<&PendingOperation>) {
+        if let Some(entry) = self.pending_by_id.remove(&id) {
+            self.pending.remove(&entry);
+        } else if let Some(old) = fallback_old {
+            self.pending.remove(&pending_entry(old));
+        }
+    }
+
+    fn upsert_pending(&mut self, op: &PendingOperation, fallback_old: Option<&PendingOperation>) {
+        self.remove_pending(op.id, fallback_old);
+        let entry = pending_entry(op);
+        self.pending.insert(entry);
+        self.pending_by_id.insert(op.id, entry);
+    }
+
+    fn set_dedup(&mut self, op: &PendingOperation) {
+        if !should_squash(op.op_type) {
+            return;
+        }
+        let dk = dedup_key_for(op);
+        if let Some(old_id) = self.dedup.insert(dk.clone(), op.id)
+            && old_id != op.id
+        {
+            self.dedup_by_id.remove(&old_id);
+        }
+        self.dedup_by_id.insert(op.id, dk);
     }
 }
 
@@ -115,9 +151,11 @@ pub async fn init_indexes() -> Result<()> {
             let entry = (op.scheduled_at, op.sequence_number, id);
             pending.insert(entry);
             pending_by_id.insert(id, entry);
-            let dk = dedup_key_for(&op);
-            dedup.insert(dk.clone(), id);
-            dedup_by_id.insert(id, dk);
+            if should_squash(op.op_type) {
+                let dk = dedup_key_for(&op);
+                dedup.insert(dk.clone(), id);
+                dedup_by_id.insert(id, dk);
+            }
         }
     }
     for k in table.get_keys(COL_DEAD_LETTER).await? {
@@ -176,7 +214,7 @@ pub fn next_sequence_number() -> u64 {
 
 pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     let dedup_key = dedup_key_for(&op);
-    let should_squash = op.op_type != OpType::Chat;
+    let should_squash = should_squash(op.op_type);
     let existing_id = if should_squash {
         let idx = indexes().read().await;
         idx.dedup.get(&dedup_key).copied()
@@ -206,21 +244,15 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
 
     let mut idx = indexes().write().await;
+    idx.upsert_pending(&op, None);
     if should_squash {
-        if let Some(old_id) = idx.dedup.remove(&dedup_key) {
+        if let Some(old_id) = idx.dedup.remove(&dedup_key)
+            && old_id != op.id
+        {
             idx.dedup_by_id.remove(&old_id);
         }
-        idx.dedup_by_id.remove(&op.id);
-    }
-    if let Some(old_entry) = idx.pending_by_id.remove(&op.id) {
-        idx.pending.remove(&old_entry);
-    }
-    let entry = (op.scheduled_at, op.sequence_number, op.id);
-    idx.pending.insert(entry);
-    idx.pending_by_id.insert(op.id, entry);
-    if should_squash {
-        idx.dedup.insert(dedup_key.clone(), op.id);
-        idx.dedup_by_id.insert(op.id, dedup_key);
+        idx.remove_dedup(op.id);
+        idx.set_dedup(&op);
     }
     drop(idx);
 
@@ -242,14 +274,8 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
 
     {
         let mut idx = indexes().write().await;
-        if let Some(old_entry) = idx.pending_by_id.remove(&op.id) {
-            idx.pending.remove(&old_entry);
-        } else if let Some(ref old) = old_op {
-            idx.pending.remove(&(old.scheduled_at, old.sequence_number, op.id));
-        }
-        let entry = (op.scheduled_at, op.sequence_number, op.id);
-        idx.pending.insert(entry);
-        idx.pending_by_id.insert(op.id, entry);
+        idx.upsert_pending(&op, old_op.as_ref());
+        idx.set_dedup(&op);
     }
 
     Ok(())
@@ -265,10 +291,7 @@ pub async fn remove(id: u64) -> Result<()> {
 
     {
         let mut idx = indexes().write().await;
-        idx.pending_by_id.remove(&id);
-        if let Some(ref op) = old_op {
-            idx.pending.remove(&(op.scheduled_at, op.sequence_number, id));
-        }
+        idx.remove_pending(id, old_op.as_ref());
         idx.remove_dedup(id);
     }
 
@@ -285,8 +308,7 @@ pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
 
     {
         let mut idx = indexes().write().await;
-        idx.pending.remove(&(op.scheduled_at, op.sequence_number, op.id));
-        idx.pending_by_id.remove(&op.id);
+        idx.remove_pending(op.id, Some(&op));
         idx.dead_letter.insert(op.id);
         idx.remove_dedup(op.id);
     }
@@ -315,14 +337,8 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
 
         let mut idx = indexes().write().await;
         idx.dead_letter.remove(&id);
-        let entry = (op.scheduled_at, op.sequence_number, id);
-        idx.pending.insert(entry);
-        idx.pending_by_id.insert(id, entry);
-        if op.op_type != OpType::Chat {
-            let dk = dedup_key_for(&op);
-            idx.dedup.insert(dk.clone(), id);
-            idx.dedup_by_id.insert(id, dk);
-        }
+        idx.upsert_pending(&op, None);
+        idx.set_dedup(&op);
     }
 
     refresh_sync_status().await;

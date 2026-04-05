@@ -17,7 +17,7 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
                     "aria-hidden": "true",
                 }
                 div {
-                    h3 { class: "font-bold", "Application Error" }
+                    h3 { "Application Error" }
                     div { class: "wrap-break-word",
                         if let Some(err) = error.error() {
                             "{err}"
@@ -25,7 +25,7 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
                     }
                 }
                 button {
-                    class: "btn btn-ghost btn-sm btn-circle",
+                    class: "btn btn-ghost btn-circle",
                     "aria-label": "Dismiss error",
                     onclick: move |_| error.clear_errors(),
                     span {

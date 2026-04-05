@@ -1,6 +1,7 @@
 //! Shared helper utilities: async primitives, crypto, validation, and serialization.
 
 // Top-level modules
+pub mod about;
 pub mod async_utils;
 pub mod capnp;
 pub mod hooks;

@@ -156,11 +156,11 @@ pub fn PinGate() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-md gap-2 text-xs",
-                p { class: "text-center font-semibold mb-2", "{username}" }
+            fieldset { class: "fieldset w-full max-w-md gap-2",
+                p { class: "text-center mb-2", "{username}" }
                 div {
                     label {
-                        class: "input input-sm validator w-full",
+                        class: "input validator w-full",
                         class: if error() { "validator-error" },
                         span {
                             class: "icon-[line-md--hash-small]",
@@ -196,7 +196,7 @@ pub fn PinGate() -> Element {
                     }
                 }
                 button {
-                    class: "btn btn-ghost btn-sm btn-block",
+                    class: "btn btn-ghost btn-block",
                     onclick: move |_| {
                         PENDING_USER.with_mut(|p| *p = None);
                     },

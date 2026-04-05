@@ -49,13 +49,13 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         div { class: "fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4",
             onclick: move |_| on_close.call(()),
             div {
-                class: "card bg-base-200 shadow-xl w-full max-w-sm text-xs",
+                class: "card bg-base-200 shadow-xl w-full max-w-sm max-h-full",
                 onclick: move |ev| ev.stop_propagation(),
-                div { class: "card-body",
+                div { class: "card-body overflow-y-auto",
                     div { class: "flex justify-between items-center mb-4",
-                        h2 { class: "text-sm font-semibold", "Add Contact" }
+                        h2 { "Add Contact" }
                         button {
-                            class: "btn btn-ghost btn-sm btn-circle",
+                            class: "btn btn-ghost btn-circle",
                             onclick: move |_| on_close.call(()),
                             span { class: "icon-[heroicons--x-mark]" }
                         }
@@ -77,20 +77,20 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                 share_text: Some(share_text),
                                 share_title: Some("Your Contact QR".to_string()),
                                 details: rsx! {
-                                    p { class: "text-center font-bold mt-2", "@{username}" }
+                                    p { class: "text-center mt-2", "@{username}" }
                                 },
                             }
                         }
-                        div { class: "divider text-sm", "OR" }
+                        div { class: "divider", "OR" }
                     }
 
                     // Scan or enter contact info
                     div {
-                        h3 { class: "text-sm font-semibold mb-2", "Add a Contact" }
+                        h3 { class: "mb-2", "Add a Contact" }
                         div { class: "join w-full",
                             input {
                                 r#type: "text",
-                                class: "input input-sm join-item w-full",
+                                class: "input join-item w-full",
                                 placeholder: "username|dht_key or scan QR",
                                 value: contact_input,
                                 oninput: move |ev| {
@@ -117,12 +117,12 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
 
                     div { class: "card-actions justify-end mt-4",
                         button {
-                            class: "btn btn-sm btn-ghost",
+                            class: "btn btn-ghost",
                             onclick: move |_| on_close.call(()),
                             "Cancel"
                         }
                         button {
-                            class: "btn btn-secondary btn-sm",
+                            class: "btn btn-secondary",
                             disabled: contact_input.read().trim().is_empty(),
                             onclick: move |_| {
                                 let input = contact_input.read().trim().to_string();

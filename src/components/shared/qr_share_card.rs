@@ -44,7 +44,7 @@ pub fn QrShareCard(
     rsx! {
         div { class: "card bg-base-200 shadow-sm",
             div { class: "card-body p-4 gap-3",
-                h3 { class: "text-sm font-semibold", "{title}" }
+                h3 { "{title}" }
                 p { class: "text-base-content/60", "{description}" }
 
                 div {
@@ -62,7 +62,7 @@ pub fn QrShareCard(
                 if show_actions {
                     div { class: "flex justify-center gap-2",
                         button {
-                            class: "btn btn-sm btn-ghost",
+                            class: "btn btn-ghost",
                             "aria-label": "Share QR image",
                             onclick: move |_| {
                                 let svg = Arc::clone(&share_svg_image);
@@ -72,7 +72,7 @@ pub fn QrShareCard(
                             "Image"
                         }
                         button {
-                            class: "btn btn-sm btn-ghost",
+                            class: "btn btn-ghost",
                             "aria-label": "Copy identity to clipboard",
                             onclick: move |_| {
                                 let text = Arc::clone(&effective_copy);
@@ -84,7 +84,7 @@ pub fn QrShareCard(
                             "Copy"
                         }
                         button {
-                            class: "btn btn-sm btn-secondary",
+                            class: "btn btn-secondary",
                             "aria-label": "Share invite link via another app",
                             onclick: move |_| {
                                 let svg = Arc::clone(&share_svg_share);

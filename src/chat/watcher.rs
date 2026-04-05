@@ -15,7 +15,7 @@ use crate::{
         conversation::ConversationMetaSnapshot,
         feed::MessagePage,
         local_store,
-        manifest::SUBKEY_ROSTER,
+        manifest::{ConvSubkey, ConversationRoster},
         record,
     },
     veilid::{store, sync_manager},
@@ -39,7 +39,7 @@ pub async fn handle_conversation_change(
     };
 
     // Handle roster changes (subkey 1)
-    if changed_subkeys.contains(SUBKEY_ROSTER) {
+    if changed_subkeys.contains(ConversationRoster::SUBKEY) {
         handle_roster_change(&ctx.account_id, &manifest_key_str, epoch).await;
     }
 
@@ -110,7 +110,7 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
         return;
     };
 
-    let local_page = {
+    let last_msg = {
         let _guard = lock_store(manifest_key_str.as_bytes()).await;
 
         let mut conv = local_store::load_for_account(account_id, manifest_key_str).await.unwrap_or_default();
@@ -135,12 +135,13 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
         }
 
         local_page.messages.sort_by_key(|m| m.timestamp);
-        conv.messages = local_page.messages.clone();
+        conv.messages = std::mem::take(&mut local_page.messages);
+        let last_msg = conv.messages.last().cloned();
         if let Err(e) = local_store::save_for_account(account_id, manifest_key_str, &conv).await {
             warn!("Failed to save merged page: {e}");
         }
 
-        local_page
+        last_msg
     };
 
     CONVERSATION_META.with_mut(|map| {
@@ -149,12 +150,12 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
         entry.last_feed_update = now_epoch_millis();
     });
 
-    if let Some(last_msg) = local_page.messages.last() {
+    if let Some(last_msg) = last_msg {
         super::conversation::update_conversation_preview(
             manifest_key_str,
             &last_msg.content,
             last_msg.timestamp,
-            Some(&local_page),
+            Some(&remote_page),
         )
         .await;
     }
@@ -193,4 +194,3 @@ async fn handle_roster_change(account_id: &str, manifest_key_str: &str, epoch: u
         warn!("Failed to save updated conversation: {e}");
     }
 }
-

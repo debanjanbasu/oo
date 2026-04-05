@@ -1,4 +1,5 @@
 pub mod automerge;
+pub mod snapshots;
 pub mod store_trait;
 pub mod sync_status;
 pub mod training_status;

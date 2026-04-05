@@ -26,7 +26,7 @@ pub fn OrDividerLink(
     rsx! {
         div { class: "divider opacity-60", "OR" }
         Link {
-            class: "btn btn-ghost btn-sm w-full",
+            class: "btn btn-ghost w-full",
             to: href,
             if !icon_class.is_empty() {
                 span { class: "{icon_class} size-4", "aria-hidden": "true" }

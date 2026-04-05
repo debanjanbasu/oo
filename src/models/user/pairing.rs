@@ -10,7 +10,6 @@ use crate::{
     },
     identity::record as identity_record,
     models::{app_state::AppState, totp::TotpTokenList},
-    router::nav_item::NAV_ITEMS,
     sync::storage as sync_storage,
     veilid::dict_sync,
 };
@@ -89,11 +88,14 @@ pub async fn new_device_login(
         };
 
         if !app_state.nav_order.is_empty() {
-            let nav_items = app_state.nav_order.iter()
-                .filter_map(|label| NAV_ITEMS.iter().find(|n| n.label == label.as_str()).copied())
-                .collect();
-            let local_state = AppState { nav_bar_items: nav_items, last_active_route: String::new(), theme: app_state.theme.clone() };
-            if let Err(e) = local_state.persist(&username).await {
+            let local_state = AppState {
+                nav_order: app_state.nav_order.clone(),
+                last_active_route: String::new(),
+                theme: app_state.theme.clone(),
+            };
+            if let Err(e) = crate::helpers::sync::store_trait::save_local::<AppState>(
+                account_id.as_bytes(), &local_state,
+            ).await {
                 warn!("Failed to persist app state after pairing: {e}");
             }
         }

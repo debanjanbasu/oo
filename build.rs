@@ -1,15 +1,16 @@
 //! Build script that:
 //! 1. Compiles Cap'n Proto (`.capnp`) schemas via `recapnc`
-//! 2. Trains zstd dictionaries for chat and structured data compression
+//! 2. Trains a zstd dictionary for structured data compression
+//! 3. Generates `about_generated.rs` from `shared/about.json`
 //!
-//! Dictionaries are cached via hash files — training only runs when sample
-//! data changes. On warm builds, both steps are skipped entirely.
+//! The dictionary is cached via a hash file — training only runs when sample
+//! data changes. On warm builds the step is skipped entirely.
 //!
 //! Training samples come from:
-//! - `assets/dict/samples/chat.txt` — raw text samples (sender:message format)
 //! - `assets/dict/samples/structured.txt` — key-value records (null-separated)
-//! - `assets/dict/samples/chat_capnp.bin` — serialized Cap'n Proto chat (optional)
 //! - `assets/dict/samples/structured_capnp.bin` — serialized structured data (optional)
+
+mod build_about;
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -160,74 +161,38 @@ async fn load_binary_samples(path: &Path) -> Result<Vec<Vec<u8>>> {
     Ok(samples)
 }
 
-/// Expand chat samples into variations for better dictionary coverage.
-#[allow(clippy::literal_string_with_formatting_args)]
-fn expand_chat_samples(raw_samples: &[Vec<u8>]) -> Vec<Vec<u8>> {
-    // Pre-allocate: each sample produces up to 3 variations
-    let mut samples = Vec::with_capacity(raw_samples.len() * 3);
-
-    for raw in raw_samples {
-        // Keep the original sample
-        samples.push(raw.clone());
-
-        // Also generate variations with common message prefixes
-        let line = String::from_utf8_lossy(raw);
-        if let Some((sender, content)) = line.split_once(':') {
-            // Add structured-like format
-            let structured = format!(
-                "sender\0{}\0content\0{}\0type\0text",
-                sender.trim(),
-                content.trim()
-            );
-            samples.push(structured.into_bytes());
-
-            // Add timestamp-prefixed format (common in logs)
-            let ts_prefixed = format!("[1710000000000] {}: {}", sender.trim(), content.trim());
-            samples.push(ts_prefixed.into_bytes());
-        }
-    }
-
-    samples
-}
-
 // ── Entry point ────────────────────────────────────────────────────────────
 
 #[tokio::main]
 async fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=src/schemas");
     println!("cargo:rerun-if-changed=assets/dict/samples");
+    println!("cargo:rerun-if-changed=shared/about.json");
 
-    // 1. Compile Cap'n Proto schemas
-    compile_schemas().await?;
-
-    // 2. Load training samples
-    let samples_dir = PathBuf::from("assets/dict/samples");
-
-    // Load raw text samples
-    let chat_raw = load_samples(&samples_dir.join("chat.txt")).await?;
-    let struct_raw = load_samples(&samples_dir.join("structured.txt")).await?;
-
-    // Load binary samples (if available from sample_generator)
-    let chat_binary = load_binary_samples(&samples_dir.join("chat_capnp.bin")).await?;
-    let struct_binary = load_binary_samples(&samples_dir.join("structured_capnp.bin")).await?;
-
-    // Combine: expanded text + binary samples
-    let mut chat_samples = expand_chat_samples(&chat_raw);
-    chat_samples.extend(chat_binary);
-
-    let mut struct_samples = struct_raw;
-    struct_samples.extend(struct_binary);
-
-    // 3. Train zstd dictionaries in parallel (skipped when cached)
-    let dict_dir = PathBuf::from("assets/dict");
-    fs::create_dir_all(&dict_dir).await?;
-
-    let (chat_result, struct_result) = join!(
-        train_dict("chat", chat_samples, &dict_dir),
-        train_dict("structured", struct_samples, &dict_dir),
+    let out_dir = PathBuf::from(
+        std::env::var("OUT_DIR").context("OUT_DIR not set")?,
     );
-    chat_result?;
-    struct_result?;
+
+    // Run independent build phases concurrently.
+    let (schema_result, dict_result, about_result) = join!(
+        // 1. Compile Cap'n Proto schemas
+        compile_schemas(),
+        // 2. Load training samples and train unified zstd dictionary
+        async {
+            let samples_dir = PathBuf::from("assets/dict/samples");
+            let mut samples = load_samples(&samples_dir.join("structured.txt")).await?;
+            samples
+                .extend(load_binary_samples(&samples_dir.join("structured_capnp.bin")).await?);
+            let dict_dir = PathBuf::from("assets/dict");
+            fs::create_dir_all(&dict_dir).await?;
+            train_dict("structured", samples, &dict_dir).await
+        },
+        // 3. Generate about_generated.rs from shared/about.json
+        build_about::generate(&out_dir),
+    );
+    schema_result?;
+    dict_result?;
+    about_result?;
 
     Ok(())
 }

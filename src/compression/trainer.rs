@@ -42,11 +42,8 @@ const DICT_SIZE: usize = 16_384;
 /// Minimum improvement percentage to swap dictionary.
 const MIN_IMPROVEMENT_PERCENT: f64 = 1.0;
 
-/// Base chat samples embedded at compile time.
-const BASE_CHAT_SAMPLES: &str = include_str!("../../assets/dict/samples/chat.txt");
-
-/// Base structured samples embedded at compile time.
-const BASE_STRUCTURED_SAMPLES: &str = include_str!("../../assets/dict/samples/structured.txt");
+/// Base training samples embedded at compile time (unified structured + chat).
+const BASE_SAMPLES: &str = include_str!("../../assets/dict/samples/structured.txt");
 
 /// Notification signal — set by [`sample_collector`] when new samples are persisted.
 pub static TRAIN_NOTIFY: Notify = Notify::const_new();
@@ -131,15 +128,11 @@ async fn train_and_swap(
     let structured_patterns = structured_patterns.clone();
 
     let (dict, improvement) = spawn_blocking(move || {
-        let base_chat = load_base_samples(BASE_CHAT_SAMPLES);
-        let base_structured = load_base_samples(BASE_STRUCTURED_SAMPLES);
+        let mut all_samples = load_base_samples(BASE_SAMPLES);
 
         let learned_chat = training_queue::patterns_to_training_samples(&chat_patterns);
         let learned_structured = training_queue::patterns_to_training_samples(&structured_patterns);
 
-        // Merge all samples into a single training corpus
-        let mut all_samples = base_chat;
-        all_samples.extend(base_structured);
         all_samples.extend(learned_chat);
         all_samples.extend(learned_structured);
 

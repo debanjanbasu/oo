@@ -26,9 +26,16 @@ pub fn app_pepper() -> Result<&'static [u8]> {
 
 /// Hashes a password with the application pepper.
 pub async fn hash_password_with_pepper(password: &str) -> Result<String> {
-    let cs = get_cached_crypto_system().await?;
-    let pepper = app_pepper()?;
-    Ok(cs.hash_password(password.as_bytes(), pepper)?)
+    // Ensure crypto cache is warm before entering blocking context
+    let _ = get_cached_crypto_system().await?;
+    let pepper = app_pepper()?.to_vec();
+    let password = password.as_bytes().to_vec();
+    // Argon2 is intentionally slow — offload to background thread
+    crate::helpers::async_utils::spawn_blocking(move || {
+        let cs = crypto_system_sync()?;
+        Ok(cs.hash_password(&password, &pepper)?)
+    })
+    .await?
 }
 
 /// Lazily initialized compile-time pepper for Veilid's `hash_password`.
@@ -83,10 +90,15 @@ pub(crate) use crypto_system;
 ///
 /// Convenience wrapper combining `hash_password_with_pepper` + `derive_shared_secret`.
 pub async fn derive_dht_secret_from_password(password: &str) -> Result<veilid_core::SharedSecret> {
-    let cs = get_cached_crypto_system().await?;
-    let pepper = app_pepper()?;
-    let hash = cs.hash_password(password.as_bytes(), pepper)?;
-    Ok(cs.derive_shared_secret(hash.as_bytes(), pepper)?)
+    let _ = get_cached_crypto_system().await?;
+    let pepper = app_pepper()?.to_vec();
+    let password = password.as_bytes().to_vec();
+    crate::helpers::async_utils::spawn_blocking(move || {
+        let cs = crypto_system_sync()?;
+        let hash = cs.hash_password(&password, &pepper)?;
+        Ok(cs.derive_shared_secret(hash.as_bytes(), &pepper)?)
+    })
+    .await?
 }
 
 /// Derives a shared secret for a conversation via DH key exchange.

@@ -1,21 +1,22 @@
 use std::str::FromStr;
 
 use super::{
-    load_user, store, store_user,
+    load_user, require_user, store, store_user,
     auth::decrypt_keypair,
     session_crypto::set_session_crypto,
-    sync::{dht_secret_for_username, enqueue_user_sync},
+    sync::dht_secret_for_username,
 };
 use crate::{
     helpers::{
         encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
         login_signup::validate_password,
+        user_ctx::UserCtx,
     },
     models::pending_operation::OpType,
     sync::queue as sync_queue,
     identity::record as identity_record,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use dioxus::prelude::ReadableExt;
 use thiserror::Error;
 
@@ -40,7 +41,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
         bail!("Invalid new password");
     }
     crypto!(crypto);
-    let mut user = load_user(username).await?.context("user not found")?;
+    let mut user = require_user(username).await?;
 
     // Capture the old DHT secret BEFORE updating session crypto
     let old_dht_secret = dht_secret_for_username(username).await;
@@ -75,7 +76,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
     if !user.dht_key().is_empty() {
         // Sync the re-encrypted keypair blob to DHT subkey 3
-        enqueue_user_sync(username, user.dht_key(), user.account_id(), OpType::Keypair, Vec::new()).await?;
+        UserCtx::from_user(&user).enqueue_if_identity(OpType::Keypair, Vec::<u8>::new()).await?;
 
         // Re-encrypt AEAD subkeys 0-2, 4 with new secret
         if let Ok(dht_key) = RecordKey::from_str(user.dht_key())
@@ -93,14 +94,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
                 let mut payload = Vec::with_capacity(nonce.bytes().len() + encrypted_old_secret.len());
                 payload.extend_from_slice(&nonce.bytes());
                 payload.extend(encrypted_old_secret);
-                enqueue_user_sync(
-                    username,
-                    user.dht_key(),
-                    user.account_id(),
-                    OpType::ReencryptSubkeys,
-                    payload,
-                )
-                .await?;
+                UserCtx::from_user(&user).enqueue(OpType::ReencryptSubkeys, payload).await?;
             }
         }
 
@@ -117,8 +111,13 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
 /// Argon2 PHC string in the user profile.
 pub(super) async fn hash_pin(pin: &str) -> Result<String> {
     crypto!(crypto);
-    let nonce = crypto.random_nonce();
-    Ok(crypto.hash_password(pin.as_bytes(), &nonce.bytes())?)
+    let nonce_bytes = crypto.random_nonce().bytes();
+    let pin = pin.as_bytes().to_vec();
+    crate::helpers::async_utils::spawn_blocking(move || {
+        let cs = crate::helpers::encryption::crypto_system_sync()?;
+        Ok(cs.hash_password(&pin, &nonce_bytes)?)
+    })
+    .await?
 }
 
 /// Verifies a plaintext PIN against a stored Argon2 PHC hash.
@@ -126,8 +125,14 @@ pub async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
     if pin_hash.is_empty() {
         return Ok(false);
     }
-    crypto!(crypto);
-    Ok(crypto.verify_password(pin.as_bytes(), pin_hash)?)
+    let _ = crate::helpers::encryption::get_cached_crypto_system().await?;
+    let pin = pin.as_bytes().to_vec();
+    let hash = pin_hash.to_string();
+    crate::helpers::async_utils::spawn_blocking(move || {
+        let cs = crate::helpers::encryption::crypto_system_sync()?;
+        Ok(cs.verify_password(&pin, &hash)?)
+    })
+    .await?
 }
 
 /// Verifies a PIN against the locally stored user hash.

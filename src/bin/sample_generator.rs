@@ -4,8 +4,7 @@
 //! that matches the runtime serialization formats used by the application.
 //!
 //! Output:
-//! - `assets/dict/samples/chat_capnp.bin` - Cap'n Proto serialized chat messages
-//! - `assets/dict/samples/structured_capnp.bin` - Cap'n Proto serialized structured data
+//! - `assets/dict/samples/structured_capnp.bin` - Cap'n Proto serialized data (chat + structured)
 
 use std::fs;
 use std::path::Path;
@@ -18,73 +17,12 @@ fn main() -> Result<()> {
     let out_dir = Path::new("assets/dict/samples");
     fs::create_dir_all(out_dir)?;
 
-    generate_chat_samples(out_dir)?;
     generate_structured_samples(out_dir)?;
 
     println!(
         "Generated serialized training samples in {}",
         out_dir.display()
     );
-    Ok(())
-}
-
-fn generate_chat_samples(out_dir: &Path) -> Result<()> {
-    let mut capnp_samples: Vec<Vec<u8>> = Vec::new();
-
-    let usernames = ["alice", "bob", "charlie", "diana", "oo"];
-    let messages = [
-        "Hey! How's it going?",
-        "Pretty good! Just finished lunch",
-        "Nice! What did you have?",
-        "Homemade pizza, turned out great!",
-        "You should come over sometime!",
-        "I'd love that! When?",
-        "How about this weekend?",
-        "Works for me! Saturday afternoon?",
-        "Perfect! I'll send you the address",
-        "Great, looking forward to it!",
-        "Did you see the meeting invite?",
-        "Yeah, 3pm right?",
-        "Yep! Conference room B",
-        "Got it, thanks!",
-        "Also, did you review my PR?",
-        "Not yet, I'll check it after the meeting",
-        "No rush, whenever you get a chance",
-        "Will do!",
-        "You still at the office?",
-        "Yeah, leaving in 10",
-        "Cool, see you tomorrow!",
-        "See ya!",
-        "Don't forget your umbrella, it's raining",
-        "Oh thanks for reminding me!",
-        "No problem! Stay dry",
-        "Movie night still on?",
-        "Yes! 7pm at my place",
-        "Should I bring snacks?",
-        "That would be awesome!",
-        "I'll grab some chips and drinks",
-        "Perfect! See you then",
-    ];
-
-    for batch_start in (0..messages.len()).step_by(5) {
-        let batch_end = (batch_start + 5).min(messages.len());
-        let batch_messages: Vec<_> = messages[batch_start..batch_end]
-            .iter()
-            .enumerate()
-            .map(|(i, msg)| {
-                let sender_idx = (batch_start + i) % usernames.len();
-                (usernames[sender_idx], *msg)
-            })
-            .collect();
-
-        let capnp_bytes = serialize_message_list(&batch_messages);
-        capnp_samples.push(capnp_bytes);
-    }
-
-    let capnp_path = out_dir.join("chat_capnp.bin");
-    write_length_prefixed(&capnp_path, &capnp_samples)?;
-
-    println!("Generated {} Cap'n Proto chat samples", capnp_samples.len());
     Ok(())
 }
 
@@ -141,13 +79,36 @@ fn generate_structured_samples(out_dir: &Path) -> Result<()> {
         capnp_samples.push(capnp_bytes);
     }
 
+    // Chat message samples (merged into unified structured output)
+    let chat_usernames = ["alice", "bob", "charlie", "diana", "oo"];
+    let messages = [
+        "Hey! How's it going?", "Pretty good! Just finished lunch",
+        "Nice! What did you have?", "Homemade pizza, turned out great!",
+        "Did you see the meeting invite?", "Yeah, 3pm right?",
+        "Yep! Conference room B", "Got it, thanks!",
+        "Also, did you review my PR?", "Not yet, I'll check it after the meeting",
+        "Movie night still on?", "Yes! 7pm at my place",
+        "Should I bring snacks?", "That would be awesome!",
+        "I'll grab some chips and drinks", "Perfect! See you then",
+    ];
+
+    for batch_start in (0..messages.len()).step_by(5) {
+        let batch_end = (batch_start + 5).min(messages.len());
+        let batch_messages: Vec<_> = messages[batch_start..batch_end]
+            .iter()
+            .enumerate()
+            .map(|(i, msg)| {
+                let sender_idx = (batch_start + i) % chat_usernames.len();
+                (chat_usernames[sender_idx], *msg)
+            })
+            .collect();
+        capnp_samples.push(serialize_message_list(&batch_messages));
+    }
+
     let capnp_path = out_dir.join("structured_capnp.bin");
     write_length_prefixed(&capnp_path, &capnp_samples)?;
 
-    println!(
-        "Generated {} Cap'n Proto structured samples",
-        capnp_samples.len()
-    );
+    println!("Generated {} Cap'n Proto samples", capnp_samples.len());
     Ok(())
 }
 

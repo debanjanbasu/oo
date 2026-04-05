@@ -245,7 +245,7 @@ Captures a `SessionGuard` at spawn time and passes it to the closure. Auto-cance
 
 ## GlobalSignal Safety
 
-**Declared in:** `src/main.rs`
+**Declared in:** `src/main.rs` (app/session signals), `src/helpers/sync/` (sync lifecycle signals), and `src/components/overlays/mod.rs` (activity modal visibility)
 
 ### Signal inventory
 
@@ -256,7 +256,11 @@ Captures a `SessionGuard` at spawn time and passes it to the closure. Auto-cance
 | `NAV_BAR_ITEMS` | `GlobalSignal<Vec<NavItemData>>` | Reorderable nav bar |
 | `LAST_ACTIVE_ROUTE` | `GlobalSignal<String>` | Route restoration across sessions |
 | `NETWORK_STATUS` | `GlobalSignal<NetworkStatus>` | Veilid attachment status |
-| `CONVERSATION_META` | `GlobalSignal<HashMap<String, ConversationMetaSnapshot>>` | Live conversation metadata |
+| `CONVERSATION_META` | `GlobalSignal<HashMap<Arc<str>, ConversationMetaSnapshot>>` | Live conversation metadata keyed by conversation record key |
+| `SYNC_STATUS` | `GlobalSignal<SyncPhase>` | Queue status (`Idle`, `Processing`, `Drained`) + pending/DLQ counts |
+| `TRAINING_STATUS` | `GlobalSignal<TrainingState>` | Dictionary trainer lifecycle status |
+| `UPGRADE_STATUS` | `GlobalSignal<UpgradeState>` | Recompression migration progress (`domain`, `total`, `completed`) |
+| `SHOW_ACTIVITY_MODAL` | `GlobalSignal<bool>` | UI-local toggle for `ActivityModal` visibility |
 
 ### Rules
 
@@ -296,7 +300,7 @@ static CONV_MANAGER: LazyLock<Mutex<ConversationManager>> =
     LazyLock::new(|| Mutex::new(ConversationManager::default()));
 ```
 
-`ConversationManager` wraps a `HashSet<String>` of active conversation manifest keys. O(1) membership test on every `ValueChange` event. Functions: `open()`, `close()`, `is_active()`, `active_keys()`, `drain_keys()`.
+`ConversationManager` wraps a `HashSet<Arc<str>>` of active conversation keys. O(1) membership test on every `ValueChange` event. Functions: `open()`, `close()`, `is_active()`, `active_keys()`, `drain_keys()`.
 
 ### Rules
 

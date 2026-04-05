@@ -28,7 +28,7 @@ pub fn QrAcquireButtons(
     rsx! {
         if can_scan {
             button {
-                class: "btn btn-secondary btn-sm btn-square join-item",
+                class: "btn btn-secondary btn-square join-item",
                 "aria-label": "{scan_aria_label}",
                 onclick: move |_| show_scanner.set(true),
                 span {
@@ -40,7 +40,7 @@ pub fn QrAcquireButtons(
 
         if can_upload {
             button {
-                class: "btn btn-secondary btn-sm btn-square join-item",
+                class: "btn btn-secondary btn-square join-item",
                 "aria-label": "{upload_aria_label}",
                 onclick: move |_| {
                     spawn(async move {

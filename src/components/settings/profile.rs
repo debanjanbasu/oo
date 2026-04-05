@@ -26,7 +26,7 @@ pub fn Profile() -> Element {
     let dob_valid = use_memo(move || input_to_yyyymmdd(&dob.read()).is_some());
 
     rsx! {
-        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6 text-xs",
+        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6",
             ul { class: "list bg-base-200 rounded-box shadow-md",
                 li { class: "list-row",
                     span { class: "icon-[line-md--account]", "aria-hidden": "true" }
@@ -39,7 +39,7 @@ pub fn Profile() -> Element {
                 li { class: "list-row",
                     div { class: "list-col-grow",
                         div { "Username" }
-                        div { class: "font-semibold", "{username}" }
+                        div { "{username}" }
                     }
                 }
             }
@@ -50,7 +50,7 @@ pub fn Profile() -> Element {
                     fieldset { class: "fieldset list-col-grow",
                         legend { class: "fieldset-legend", "Date of Birth" }
                         div { class: "w-full",
-                            label { class: "input input-sm validator w-full",
+                            label { class: "input validator w-full",
                                 input {
                                     r#type: "date",
                                     required: true,
@@ -68,7 +68,7 @@ pub fn Profile() -> Element {
                             label { class: "label cursor-pointer gap-4 mt-3 validator",
                                 input {
                                     r#type: "checkbox",
-                                    class: "checkbox checkbox-sm",
+                                    class: "checkbox",
                                     required: true,
                                     checked: confirmed,
                                     disabled: !dob_valid(),

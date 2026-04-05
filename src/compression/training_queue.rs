@@ -196,6 +196,11 @@ fn merge_structured_pattern(aggregated: &mut AggregatedPatterns, pattern: &Struc
 }
 
 // ── Serialization ────────────────────────────────────────────────────────────
+//
+// AggregatedPatterns uses automerge-only storage (no Cap'n Proto fast-read)
+// because training data is loaded infrequently (background task, ~1hr intervals).
+// The automerge doc enables proper CRDT merge for cross-device dictionary learning.
+// See `learned_samples.capnp` for a Cap'n Proto schema reserved for future optimization.
 
 /// Serialize patterns to bytes, merging with existing doc if available.
 fn serialize_patterns(patterns: &AggregatedPatterns, existing: Option<&[u8]>) -> Result<Vec<u8>> {

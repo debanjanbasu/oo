@@ -55,9 +55,35 @@ pub enum OpType {
     ConvManifestSync,
     ConvRosterSync,
     ConvKeyRingSync,
-    /// Unified child-record sync for [`SyncModel`] types.
-    /// The string is `SyncModel::ID` (e.g. `"totp"`, `"contacts"`).
+    /// Unified child-record sync for [`CrdtModel`] types.
+    /// The string is `CrdtModel::ID` (e.g. `"totp"`, `"contacts"`).
     Model(&'static str),
+}
+
+impl OpType {
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Profile => "Profile",
+            Self::Security => "Security",
+            Self::ProfileAndSecurity => "Profile+Security",
+            Self::AppState => "App State",
+            Self::Directory => "Directory",
+            Self::Totp => "TOTP",
+            Self::Pointers => "Pointers",
+            Self::Chat => "Chat",
+            Self::ChatContacts => "Contacts",
+            Self::CreateIdentity => "Identity",
+            Self::Keypair => "Keypair",
+            Self::ReencryptSubkeys => "Re-encrypt",
+            Self::DictPublish => "Dictionary sync",
+            Self::ConvFeedSync => "Feed sync",
+            Self::ConvManifestSync => "Manifest sync",
+            Self::ConvRosterSync => "Roster sync",
+            Self::ConvKeyRingSync => "Key ring sync",
+            Self::Model(_) => "Model sync",
+        }
+    }
 }
 
 impl From<pending_operation_capnp::OpType> for OpType {

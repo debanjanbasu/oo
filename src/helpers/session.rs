@@ -5,8 +5,7 @@
 //! preventing old futures from corrupting state after a session change.
 //!
 //! [`SessionGuard`] provides cooperative cancellation via a `watch` channel
-//! that fires when the epoch advances. [`spawn_session_scoped`] wraps a future
-//! so it auto-cancels on session change.
+//! that fires when the epoch advances.
 
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -79,31 +78,4 @@ impl SessionGuard {
         }
     }
 
-    /// Resolves when the epoch changes (session invalidated).
-    pub async fn cancelled(&mut self) {
-        while self.is_current() {
-            if self.rx.changed().await.is_err() {
-                return;
-            }
-        }
-    }
-}
-
-/// Spawn a task that auto-cancels on session change.
-///
-/// `build` receives a [`SessionGuard`] it can use for fine-grained checks.
-/// The entire future is dropped when the epoch advances.
-pub fn spawn_session_scoped<F, Fut>(build: F)
-where
-    F: FnOnce(SessionGuard) -> Fut + 'static,
-    Fut: std::future::Future<Output = ()> + 'static,
-{
-    let guard = SessionGuard::capture();
-    let mut cancel = guard.clone();
-    crate::helpers::spawn(async move {
-        tokio::select! {
-            () = cancel.cancelled() => {}
-            () = build(guard) => {}
-        }
-    });
 }

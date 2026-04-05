@@ -194,6 +194,16 @@ pub fn collect_structured(pattern: StructuredPattern) -> Result<()> {
     with_collector(|c| c.collect_structured(pattern))
 }
 
+/// Convenience: extract a structured pattern from field names and collect it.
+/// Logs and swallows errors — this is a non-critical training side-effect.
+pub fn collect_fields(keys: &[&str]) {
+    if let Err(e) = collect_structured(
+        crate::compression::patterns::extract_structured_pattern(keys),
+    ) {
+        dioxus::logger::tracing::warn!("Structured sample collection failed: {e}");
+    }
+}
+
 /// Flush all collected samples to the training queue and notify the trainer.
 pub async fn flush() -> Result<()> {
     let (chat, structured) = {

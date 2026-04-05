@@ -1,6 +1,6 @@
 //! Identity sync context — DHT operations for identity DFLT records.
 
-use std::{any, str::FromStr};
+use std::str::FromStr;
 
 use anyhow::{anyhow, Context, Result};
 use dioxus::logger::tracing::warn;
@@ -9,7 +9,7 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 use crate::{
     helpers::{
         automerge::from_automerge,
-        sync::store_trait::{DhtSyncableChild, DhtSubkey},
+        sync::store_trait::{CrdtModel, DhtSubkey},
     },
     identity::models::SyncPointers,
     models::user::{self, User},
@@ -82,33 +82,39 @@ impl IdentityContext {
             .await
     }
 
-    /// Resolve child record key, load local data, sync to child DHT record.
-    pub(crate) async fn sync_child<T: DhtSyncableChild>(&self) -> Result<()> {
-        let child_key = super::record::resolve_child_key_for::<T>(
+    /// Resolve child record key, load local automerge data, sync to child DHT record.
+    pub(crate) async fn sync_child_crdt<T: CrdtModel>(&self) -> Result<()> {
+        let child_key = super::record::resolve_child_key_for_id(
             self.key.clone(),
             &self.secret,
             &self.keypair,
+            T::feature_id().as_str(),
+            T::CHILD_SUBKEYS,
         )
         .await
-        .context("resolve_child_key_for failed")?;
+        .context("resolve_child_key_for_id failed")?;
 
-        let result = T::load_local(self.key_bytes())
-            .await?
-            .sync_to_dht(child_key, self.keypair.clone(), &self.secret)
-            .await;
+        let data = crate::helpers::sync::store_trait::load_local::<T>(self.key_bytes())
+            .await?;
+
+        let result = store::reconcile_write(
+            child_key, Some(self.keypair.clone()), T::SUBKEY, &self.secret, false, &data,
+        )
+        .await;
 
         if let Err(ref e) = result
             && e.to_string().contains("schema validation")
         {
-            warn!("Stale child record for {}, clearing pointer and persisting", any::type_name::<T>());
+            warn!("Stale child record for {}, clearing pointer and persisting", T::DISPLAY_NAME);
+            let fid = T::feature_id();
             if let Some(user) = crate::USER.write().as_mut()
                 && let Some(ref mut ptrs) = user.runtime.sync_pointers
             {
-                ptrs.remove_feature_record(&T::feature_id());
+                ptrs.remove_feature_record(&fid);
             }
             if let Ok(Some(mut persisted_user)) = crate::models::user::load_user(self.user.username()).await {
                 if let Some(ref mut ptrs) = persisted_user.runtime.sync_pointers {
-                    ptrs.remove_feature_record(&T::feature_id());
+                    ptrs.remove_feature_record(&fid);
                 }
                 if let Ok(bytes) = persisted_user.to_packed_capnp()
                     && let Err(persist_err) = crate::models::user::store::store_user_bytes(self.user.username(), &bytes).await

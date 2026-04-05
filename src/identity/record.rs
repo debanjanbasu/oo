@@ -19,8 +19,7 @@ use crate::{
     helpers::{
         automerge::{from_automerge, reconcile_to_automerge},
         encryption::{app_pepper, crypto_system},
-        store_lock::lock_store,
-        sync::store_trait::{DhtSubkey, DhtSyncableChild, Mergeable},
+        sync::store_trait::{CrdtModel, DhtSubkey},
     },
     identity::models::{ChildPointer, FeatureId, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
     models::{
@@ -60,8 +59,9 @@ pub async fn create_identity_record(
     let profile = SyncProfile::from(user);
     let security = SyncSecurity::from(user);
     let app_state = SyncAppState {
-        nav_order: app_state.nav_bar_items.iter().map(|i| i.id.as_str().to_string()).collect(),
+        nav_order: app_state.nav_order.clone(),
         theme: app_state.theme.clone(),
+        ..SyncAppState::default()
     };
 
     // Pre-create child record for TOTP (index 4 registry)
@@ -89,71 +89,6 @@ pub async fn create_identity_record(
     // Always close the record — even on write errors
     get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
     write_result?;
-
-    Ok(key)
-}
-
-/// Resolves the child record key for any `DhtSyncableChild` type.
-///
-/// Creates or migrates the child record as needed, then returns its key.
-pub async fn resolve_child_key_for<T: DhtSyncableChild>(
-    dht_key: RecordKey,
-    secret: &SharedSecret,
-    keypair: &KeyPair,
-) -> Result<RecordKey> {
-    // Try to get cached pointers if this is the current user
-    let (cached_pointers, is_current_user) = {
-        let guard = USER.read();
-        guard.as_ref().map_or((None, false), |user| {
-            if user.dht_key().parse::<RecordKey>().ok().as_ref() == Some(&dht_key) {
-                (user.runtime.sync_pointers.clone(), true)
-            } else {
-                (None, false)
-            }
-        })
-    };
-
-    let pointers = if let Some(p) = cached_pointers {
-        p
-    } else {
-        let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
-        if is_current_user && let Some(user) = USER.write().as_mut()
-            && user.runtime.sync_pointers.is_none()
-        {
-             user.set_sync_pointers(p.clone());
-        }
-        p
-    };
-    
-    // Check registry first
-    if let Some(cp) = pointers.pointer_for(&T::feature_id())
-        && let Ok(key) = cp.record_key()
-    {
-        return Ok(key);
-    }
-
-    let (key, new_cp, migrated) = ensure_child_record(
-        T::child_pointer(&pointers),
-        T::CHILD_SUBKEYS,
-        keypair,
-    )
-    .await?;
-
-    if migrated {
-        let mut updated = pointers;
-        let cp_clone = new_cp.clone();
-        T::set_child_pointer(&mut updated, new_cp);
-        
-        updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
-
-        if is_current_user
-            && let Some(user) = USER.write().as_mut()
-        {
-            let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
-            T::set_child_pointer(&mut current, cp_clone);
-            user.set_sync_pointers(current);
-        }
-    }
 
     Ok(key)
 }
@@ -351,26 +286,4 @@ pub async fn reencrypt_subkeys(
     .await
 }
 
-/// Resolves a child record key and pulls-and-merges its data from DHT.
-///
-/// Shared by the identity watcher (ongoing sync) and device pairing
-/// (initial pull). Uses per-key store lock to serialize with concurrent
-/// local mutations.
-pub async fn pull_and_merge_child<T: DhtSyncableChild + Mergeable>(
-    account_id: &str,
-    user_key: &RecordKey,
-    secret: &SharedSecret,
-    keypair: &KeyPair,
-) -> Result<bool> {
-    let child_key = resolve_child_key_for::<T>(user_key.clone(), secret, keypair).await?;
-    let remote = T::load_from_dht(child_key, secret).await?;
-    let _guard = lock_store(account_id.as_bytes()).await;
-    let mut local = T::load_local(account_id.as_bytes()).await?;
 
-    if !local.merge(&remote) {
-        return Ok(false);
-    }
-
-    local.save_local(account_id.as_bytes()).await?;
-    Ok(true)
-}

@@ -9,7 +9,7 @@ use crate::{
         nav_item::{NavItemData, NavItemId},
         Route,
     },
-    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
+    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS
 };
 
 use dioxus::prelude::*;

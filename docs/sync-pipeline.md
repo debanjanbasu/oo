@@ -16,12 +16,19 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 | `src/sync/queue.rs` | Background drain loop with retry and backoff |
 | `src/identity/context.rs` | `IdentityContext` — bundles record key, keypair, secret, user for sync |
 | `src/sync/orchestrator.rs` | System state machine (network status gating) |
-| `src/helpers/sync/store_trait.rs` | Legacy `DhtSyncable` trait providing `save_local_then_enqueue()` |
+| `src/helpers/sync/store_trait.rs` | `CrdtModel` trait + dual-format storage (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) with auto-compaction |
+| `src/helpers/sync/snapshots.rs` | Snapshot archive, compaction, retention policy, time-travel API |
+| `src/helpers/sync/sync_status.rs` | `SYNC_STATUS` (`Idle` / `Processing` / `Drained`) for queue visibility |
+| `src/helpers/sync/training_status.rs` | `TRAINING_STATUS` for dictionary training lifecycle |
+| `src/helpers/sync/upgrade_status.rs` | `UPGRADE_STATUS` for recompression migration progress |
+| `src/helpers/sync/automerge.rs` | Core automerge ops: `reconcile_doc`, `from_automerge`, `merge_docs`, `merge_and_hydrate` |
 | `src/sync/handler.rs` | Dynamic handler registry — `dispatch()` replaces `execute_operation` match arm |
 | `src/sync/init.rs` | Handler registration — `register_all_handlers()` + free functions (`sync_directory`, `create_identity`, `reencrypt_subkeys`) |
-| `src/sync/model.rs` | `SyncModel` trait — unified model trait for local-first DHT-synced child records |
-| `src/sync/storage.rs` | Generic storage ops (`load_local`, `save_local`, `load_from_dht`, `sync_to_dht`, `pull_and_merge`) for `SyncModel` types |
+| `src/sync/model.rs` | Re-exports `CrdtModel` from `store_trait` |
+| `src/sync/storage.rs` | Re-exports `load_local` and `pull_and_merge` from `store_trait` |
 | `src/sync/mutate.rs` | Unified mutation API: `mutate()` and `load()` |
+| `src/components/overlays/activity_bar.rs` | Compact network/sync/training/recompression status indicator |
+| `src/components/overlays/activity_modal.rs` | Queue + dead-letter + background task detail surface |
 | `src/veilid/sync_manager.rs` | `with_record` — opens/closes DHT records with 30s timeout |
 | `src/identity/record.rs` | Identity-specific automerge reconciliation |
 | `src/chat/record.rs` | Conversation sync functions (`sync_conv_feed`, `sync_conv_manifest`, etc.) |
@@ -30,11 +37,12 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 
 ### 1. Local Save
 
-A model calls `save_local_then_enqueue()` from the `DhtSyncable` trait (`helpers/sync/store_trait.rs`). This:
+A model calls `save_and_enqueue()` from `helpers/sync/store_trait.rs`. This:
 
-1. Serializes and saves the model to TableDB (local storage).
-2. Creates a `PendingOperation` with a monotonic sequence number.
-3. Calls `enqueue()` to persist the operation.
+1. Serializes the model to **dual-format** local storage (Cap'n Proto snapshot + automerge doc).
+2. Triggers auto-compaction if the automerge doc exceeds 16 KB (see [Dual-Format Storage & Auto-Compaction](#dual-format-storage--auto-compaction)).
+3. Creates a `PendingOperation` with a monotonic sequence number.
+4. Calls `enqueue()` to persist the operation.
 
 ### 2. Enqueue
 
@@ -75,27 +83,27 @@ Identity sync methods are implemented on `IdentityContext`. Conversation sync fu
 
 ### 6. Operation Dispatch
 
-Dispatch uses a **handler registry** (`sync/handler.rs`) instead of a monolithic match arm. At startup, `register_all_handlers()` in `sync/init.rs` populates the registry. The drain loop calls `handler::dispatch(&op, &ctx)` which looks up the handler by `OpType`.
+Dispatch uses a **handler registry** (`sync/handler.rs`) instead of a monolithic match arm. At startup, `register_all_handlers()` in `sync/init.rs` populates the registry. The drain loop calls `handler::dispatch(&op)` which looks up the handler by `OpType`.
 
-**Handler types:**
+**Handler groups:**
 
-- **`SyncModel`-based handlers** — auto-registered via `register_model::<T>()`, which creates `OpType::Model(T::FEATURE_ID)` entries. These call `sync_to_dht::<T>()` from `sync/storage.rs`.
-- **Core handlers** — registered as free functions in `sync/init.rs` (e.g., `sync_directory`, `create_identity`, `reencrypt_subkeys`).
-- **`IdentityContext` methods** — `sync_subkey`, `sync_child`, `sync_pointers`, `write_keypair`, `publish_dicts` remain on `IdentityContext`.
-- **Conversation handlers** — standalone functions in `chat/record.rs` taking `(op, &ctx)`.
+- **Identity handlers** (`register_identity_handlers`) — profile/security/app-state/pointers/keypair/dictionary + re-encryption paths.
+- **Child-record handlers** (`register_child_handlers`) — `Totp`, `Chat`, and `ChatContacts` call `ctx.sync_child_crdt::<T>()`.
+- **Conversation handlers** (`register_conv_handlers`) — `sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`.
+- **System handlers** (`register_system_handlers`) — `sync_directory` + `create_identity` free functions.
 
 | OpType | Handler | Notes |
 |--------|---------|-------|
-| `AppState` | early return `Ok(())` | No DHT write needed |
+| `AppState` | `ctx.sync_app_state()` | Loads local `oo_app_state` doc and reconcile-writes subkey 2 |
 | `Directory` | `sync_directory(op)` | Free function in `sync/init.rs` |
 | `CreateIdentity` | `create_identity(op)` | Free function in `sync/init.rs` |
 | `Profile` | `ctx.sync_subkey::<SyncProfile>()` | Automerge reconcile with DHT |
 | `Security` | `ctx.sync_subkey::<SyncSecurity>()` | Automerge reconcile with DHT |
-| `ProfileAndSecurity` | `ctx.sync_profile_and_security()` | Both subkeys in one op |
+| `ProfileAndSecurity` | `tokio::try_join!(sync_subkey::<SyncProfile>, sync_subkey::<SyncSecurity>)` | Both subkeys in one op |
 | `Pointers` | `ctx.sync_pointers(&op.payload)` | Registry subkey 4 |
-| `Model("totp")` | `sync_to_dht::<TotpTokenList>()` | Auto-registered via `register_model` |
-| `Model("conversations")` | `sync_to_dht::<ConversationIndex>()` | Auto-registered via `register_model` |
-| `Model("contacts")` | `sync_to_dht::<ContactList>()` | Auto-registered via `register_model` |
+| `Totp` | `ctx.sync_child_crdt::<TotpTokenList>()` | Child record via `CrdtModel` |
+| `Chat` | `ctx.sync_child_crdt::<ConversationIndex>()` | Child record via `CrdtModel` |
+| `ChatContacts` | `ctx.sync_child_crdt::<ContactList>()` | Child record via `CrdtModel` |
 | `Keypair` | `ctx.write_keypair()` | Encrypted keypair blob |
 | `ReencryptSubkeys` | `reencrypt_subkeys(op, &ctx)` | Free function in `sync/init.rs` |
 | `DictPublish` | `ctx.publish_dicts()` | Compression dictionaries |
@@ -119,6 +127,14 @@ Failed ops:
 
 After 5 failures (`MAX_RETRIES`), ops move to the dead letter queue (persisted in TableDB). Users can retry or dismiss dead-lettered ops from the UI.
 
+### Queue/Training/Upgrade Status Signals
+
+Three global signals provide live operational status to `ActivityBar` and `ActivityModal`:
+
+- `SYNC_STATUS` (`helpers/sync/sync_status.rs`) tracks queue phase + pending/dead-letter counts.
+- `TRAINING_STATUS` (`helpers/sync/training_status.rs`) tracks dictionary training lifecycle.
+- `UPGRADE_STATUS` (`helpers/sync/upgrade_status.rs`) tracks recompression migration progress.
+
 ## Sync Methods
 
 ### `sync_subkey<T>`
@@ -129,14 +145,14 @@ After 5 failures (`MAX_RETRIES`), ops move to the dead letter queue (persisted i
 4. Reconciles via automerge (CRDT merge).
 5. Writes merged result back to DHT.
 
-### `sync_child<T>`
+### `sync_child_crdt<T>`
 
-1. Resolves child record key via `resolve_child_key_for::<T>()` (looks up Registry at subkey 4).
-2. Loads local model from TableDB.
-3. Calls `sync_to_dht` on the child record.
+1. Resolves child record key via `resolve_child_key_for_id()` (looks up Registry at subkey 4 using `T::feature_id()` and `T::CHILD_SUBKEYS`).
+2. Loads local `CrdtModel` from TableDB via `load_local::<T>()`.
+3. Calls `reconcile_write` on the child record (loads existing DHT doc, reconciles local state into it, writes back).
 4. On schema validation failure (stale/corrupt record), clears cached pointer so the next attempt re-resolves.
 
-> **Note:** For `SyncModel`-based types, the equivalent inbound path is `pull_and_merge()` in `sync/storage.rs`, which loads from DHT, reconciles via automerge, and saves locally.
+> **Note:** The inbound path is `pull_and_merge()` in `helpers/sync/store_trait.rs`, which loads the remote automerge doc from DHT, merges via `doc.merge()`, and saves both formats locally (Cap'n Proto snapshot + automerge doc).
 
 ### Conversation Sync Functions (`chat/record.rs`)
 
@@ -147,6 +163,44 @@ Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT
 - **`sync_conv_roster`**: Loads roster from `local_store` and writes to roster owner subkey.
 - **`sync_conv_key_ring`**: Loads key ring from `local_store` and writes to key ring owner subkey.
 
+## Dual-Format Storage & Auto-Compaction
+
+### Dual-Format Storage
+
+`CrdtModel` types use a two-column TableDB layout for each model table (`oo_{model_id}`):
+
+| Column | Format | Purpose |
+|--------|--------|---------|
+| Col 0 | Cap'n Proto packed bytes | **Fast reads** — zero-copy deserialization for UI rendering |
+| Col 1 | Automerge document bytes | **CRDT merge** — full change history for conflict-free sync |
+
+**Read path**: `load_local::<T>()` reads Col 0 (Cap'n Proto) first. Falls back to Col 1 (automerge hydration) if Col 0 is missing (migration from pre-dual-format storage). Returns `Default` if neither exists.
+
+**Write path**: `save_local::<T>()` writes both columns atomically — Cap'n Proto snapshot to Col 0, reconciled automerge doc to Col 1.
+
+**Merge path**: `pull_and_merge::<T>()` loads the remote automerge doc from DHT, merges with the local automerge doc via `doc.merge()` (true CRDT semantics — no manual `Mergeable` trait), then saves both columns if the merged state differs from local.
+
+### Auto-Compaction
+
+Automerge documents grow with every edit (they retain full change history). To prevent unbounded growth:
+
+1. After every `save_local`, the automerge doc size is checked against a **16 KB threshold** (`DEFAULT_COMPACTION_THRESHOLD`).
+2. If exceeded, a background task runs `snapshots::maybe_compact::<T>()`:
+   - **Archives** the current Cap'n Proto snapshot with a millisecond timestamp to the `oo_snapshots` table.
+   - **Replaces** the automerge doc (Col 1) with a fresh document containing only current state (no history).
+   - **Prunes** old snapshots per the user's retention policy.
+
+Cross-device merge still works after compaction because `reconcile_write` produces the correct current state regardless of history depth.
+
+### Snapshots
+
+Archived snapshots are stored in the `oo_snapshots` TableDB table (2 columns: index + data blobs). Key features:
+
+- **Time-travel**: Users can browse archived snapshots via `list_snapshots::<T>()` and load a specific point-in-time via `load_snapshot::<T>(timestamp)`. Restore merges items back into the current state (additive, never destructive).
+- **Manual snapshots**: Users can create on-demand backup points via `create_manual_snapshot::<T>()`.
+- **Retention policy** (`RetentionPolicy`): `Days30` (default), `Days90`, or `Forever`. Applied during compaction to prune expired snapshots.
+- **Hard cap**: Maximum 100 snapshots per model per user, enforced regardless of retention policy.
+
 ## Important Invariants
 
 - **All writes go through `with_record`**: DHT record open/close lifecycle is managed centrally with a 30s timeout.
@@ -154,15 +208,17 @@ Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT
 - **`ProcessingGuard`**: RAII guard ensures `IS_PROCESSING` resets even on panic.
 - **`scheduled_at` field**: Enables future-scheduled retries without busy-waiting. The drain loop sleeps until the next scheduled op.
 - **Network gating**: Queue only drains when `is_attached && public_internet_ready`.
+- **Dual-format consistency**: `save_local` always writes both Col 0 and Col 1 atomically. `pull_and_merge` updates both columns when remote state differs.
 
 ## How to Add a New Sync Operation Type
 
-### For child-record models (preferred — use `SyncModel`):
+### For child-record models (preferred — use `CrdtModel`):
 
-1. **Implement `SyncModel`** for your type (see `sync/model.rs` for the trait definition).
-2. **Call `register_model::<YourType>()`** in `sync/init.rs` inside `register_all_handlers()`. This auto-generates `OpType::Model(YourType::FEATURE_ID)` and the dispatch handler — no manual `OpType` variant or match arm needed.
-3. **Use `mutate::<YourType>()`** from `sync/mutate.rs` for mutations. It handles lock → load → closure → save → enqueue.
-4. **Update docs**: Add your type to the dispatch table above and the child record table in `dht-architecture.md`.
+1. **Implement `CrdtModel`** for your type (see `helpers/sync/store_trait.rs` for the trait definition — requires `ID`, `DISPLAY_NAME`, `OP_TYPE`, `feature_id()`, `pack()`, `unpack()`).
+2. **Choose an `OpType`** for `YourType::OP_TYPE` (new variant in `pending_operation.rs`, or a `Model("...")` entry if you use model IDs).
+3. **Register a child handler** in `sync/init.rs` (`register_child_handlers()`), mapping that `OpType` to `ctx.identity()?.sync_child_crdt::<YourType>().await`.
+4. **Use `mutate::<YourType, _>(&ctx, ...)`** from `sync/mutate.rs` for mutations. It handles lock → load → closure → save → enqueue.
+5. **Update docs**: Add your type to the dispatch table above and the child record table in `dht-architecture.md`.
 
 ### For non-model ops (identity subkeys, conversation ops, etc.):
 

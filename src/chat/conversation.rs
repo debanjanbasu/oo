@@ -1,33 +1,27 @@
 //! Conversation and group membership models.
 
-use std::cmp::Reverse;
+use std::{collections::{hash_map, HashMap, HashSet}, sync::Arc};
 
+use anyhow::Result;
+use autosurgeon::{Hydrate, Reconcile};
 use dioxus::logger::tracing::warn;
 
 use crate::{
+    chat::feed::MessagePage,
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, merge_by_key, DhtSyncable, DhtSyncableChild, Mergeable},
+        sync::store_trait::CrdtModel,
         user_ctx::UserCtx,
     },
-    models::{generated::chat_capnp, pending_operation::OpType},
     identity::models::FeatureId,
-    compression::codec::CompressionDomain,
-    chat::feed::MessagePage,
+    models::{generated::chat_capnp, pending_operation::OpType},
+    sync::mutate::MutationResult,
 };
-use anyhow::Result;
-use autosurgeon::{Hydrate, Reconcile};
-
-/// Expected subkeys for the conversation index child DHT record.
-const CONVERSATION_INDEX_SUBKEYS: u16 = 1;
-
-/// Current schema version for the `ConversationIndex` Cap'n Proto struct.
-const SCHEMA_VERSION: u32 = 1;
 
 /// Lightweight snapshot of conversation metadata for the `CONVERSATION_META`
 /// global signal. Replaces anonymous `(u64, u64, u64)` tuples with named fields.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConversationMetaSnapshot {
     /// Timestamp when the remote user started typing (0 = not typing).
     pub typing_at: u64,
@@ -42,6 +36,8 @@ pub struct ConversationMetaSnapshot {
     /// `typing_at` when this drops to zero, preventing one peer's stop
     /// from cancelling another peer's indicator in group chat.
     pub typers_count: u32,
+    /// Peer identity keys currently typing in this conversation.
+    pub typing_peers: HashSet<Arc<str>>,
 }
 
 /// An entry in the conversation index.
@@ -66,29 +62,93 @@ impl ConversationEntry {
             unread_count: 0,
         }
     }
-
 }
 
 /// Index of all conversations (stored in conversations child record, subkey 0).
 #[derive(Debug, Clone, Default, Reconcile, Hydrate)]
 pub struct ConversationIndex {
-    pub conversations: Vec<ConversationEntry>,
+    pub conversations: HashMap<String, ConversationEntry>,
     pub last_updated: u64,
 }
 
 impl ConversationIndex {
     pub fn add_entry(&mut self, entry: ConversationEntry) {
-        if self.conversations.iter().any(|e| e.conversation_record_key == entry.conversation_record_key) {
-            return;
+        let key = entry.conversation_record_key.clone();
+        if let hash_map::Entry::Vacant(vacant) = self.conversations.entry(key) {
+            self.last_updated = now_epoch_millis();
+            vacant.insert(entry);
         }
-        self.last_updated = now_epoch_millis();
-        self.conversations.push(entry);
+    }
+
+    pub async fn persist_and_sync(&self, ctx: &UserCtx) -> Result<()> {
+        crate::helpers::sync::store_trait::save_and_enqueue::<Self>(
+            ctx.storage_key(), self, ctx,
+        ).await
     }
 }
 
-/// Loads the `ConversationIndex` for `username`, finds the entry matching
-/// `conv_key`, applies `f`, re-sorts by `last_message_at` descending, and saves.
-/// The lock→load→find→mutate→sort→save boilerplate is centralised here.
+const SCHEMA_VERSION: u32 = 1;
+
+fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
+    pack::<chat_capnp::ConversationIndex>(|mut root| {
+        root.schema_version().set(SCHEMA_VERSION);
+        root.last_updated().set(index.last_updated);
+        #[allow(clippy::cast_possible_truncation)]
+        let len = index.conversations.len() as u32;
+        let mut entries = root.conversations().init(len);
+        for (i, entry) in index.conversations.values().enumerate() {
+            #[allow(clippy::cast_possible_truncation)]
+            let idx = i as u32;
+            let mut e = entries.at(idx).get();
+            e.conversation_record_key().set_str(&entry.conversation_record_key);
+            e.contact_username().set_str(&entry.contact_username);
+            e.title().set_str(&entry.title);
+            e.last_message_preview().set_str(&entry.last_message_preview);
+            e.last_message_at().set(entry.last_message_at);
+            e.unread_count().set(entry.unread_count);
+        }
+    })
+}
+
+fn unpack_conversation_index(bytes: &[u8]) -> Result<(ConversationIndex, u32)> {
+    unpack::<chat_capnp::ConversationIndex, _>(bytes, |root| {
+        let entries = root.conversations().get();
+        let mut conversations = HashMap::with_capacity(entries.len() as usize);
+        for i in 0..entries.len() {
+            let e = entries.at(i);
+            let entry = ConversationEntry {
+                conversation_record_key: e.conversation_record_key().get().as_str()?.to_string(),
+                contact_username: e.contact_username().get().as_str()?.to_string(),
+                title: e.title().get().as_str()?.to_string(),
+                last_message_preview: e.last_message_preview().get().as_str()?.to_string(),
+                last_message_at: e.last_message_at(),
+                unread_count: e.unread_count(),
+            };
+            conversations.insert(entry.conversation_record_key.clone(), entry);
+        }
+        Ok((
+            ConversationIndex { conversations, last_updated: root.last_updated() },
+            root.schema_version(),
+        ))
+    })
+}
+
+impl CrdtModel for ConversationIndex {
+    const ID: &'static str = "conversations";
+    const DISPLAY_NAME: &'static str = "ConversationIndex";
+    const OP_TYPE: OpType = OpType::Chat;
+    fn feature_id() -> FeatureId { FeatureId::new("conversations") }
+
+    fn pack(&self) -> Result<Vec<u8>> { pack_conversation_index(self) }
+
+    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
+        unpack_conversation_index(bytes)
+    }
+}
+
+/// Loads the `ConversationIndex` for the current user, finds the entry matching
+/// `conv_key`, applies `f`, saves, and enqueues a sync op via the unified
+/// mutation API.
 pub async fn mutate_entry<F>(conv_key: &str, f: F)
 where
     F: FnOnce(&mut ConversationEntry) -> bool,
@@ -96,27 +156,19 @@ where
     let Some(ctx) = UserCtx::try_current() else {
         return;
     };
-    let account_id = ctx.account_id;
-    let _guard = crate::helpers::store_lock::lock_store(account_id.as_ref().as_bytes()).await;
-    let Ok(mut conv_index) = ConversationIndex::load_local(account_id.as_ref().as_bytes()).await else {
-        return;
-    };
-    let Some(entry) = conv_index
-        .conversations
-        .iter_mut()
-        .find(|c| c.conversation_record_key == conv_key)
-    else {
-        return;
-    };
-    if !f(entry) {
-        return;
-    }
-    conv_index.last_updated = now_epoch_millis();
-    conv_index
-        .conversations
-        .sort_by_key(|c| Reverse(c.last_message_at));
-    if let Err(e) = conv_index.save_local(account_id.as_ref().as_bytes()).await {
-        warn!("Failed to save ConversationIndex: {e}");
+    let conv_key = conv_key.to_string();
+    let result = crate::sync::mutate::mutate::<ConversationIndex, ()>(&ctx, |index| {
+        let Some(entry) = index.conversations.get_mut(&conv_key) else {
+            return Ok(MutationResult::unchanged(()));
+        };
+        if !f(entry) {
+            return Ok(MutationResult::unchanged(()));
+        }
+        index.last_updated = now_epoch_millis();
+        Ok(MutationResult::modified(()))
+    }).await;
+    if let Err(e) = result {
+        warn!("Failed to mutate ConversationIndex: {e}");
     }
 }
 
@@ -167,103 +219,4 @@ pub async fn update_conversation_preview(
         true
     })
     .await;
-}
-
-impl Mergeable for ConversationIndex {
-    fn merge(&mut self, remote: &Self) -> bool {
-        let changed = merge_by_key(
-            &mut self.conversations,
-            &remote.conversations,
-            |e| e.conversation_record_key.as_str(),
-            |e| e.last_message_at,
-            |conversations| conversations.sort_by_key(|b| Reverse(b.last_message_at)),
-        );
-        if changed {
-            self.last_updated = self.last_updated.max(remote.last_updated);
-        }
-        changed
-    }
-}
-
-impl DhtSyncableChild for ConversationIndex {
-    fn feature_id() -> FeatureId { FeatureId::new("conversations") }
-    const CHILD_SUBKEYS: u16 = CONVERSATION_INDEX_SUBKEYS;
-}
-
-// ── DhtSyncable via macro ───────────────────────────────────────────────
-
-impl_dht_syncable!(ConversationIndex {
-    table: "oo_chat_conv_idx",
-    cols: 1,
-    col: 0,
-    subkey: 0,
-    domain: CompressionDomain::Structured,
-    op_type: OpType::Chat,
-    schema_version: SCHEMA_VERSION,
-    type_name: "ConversationIndex",
-    pack: pack_conversation_index,
-    unpack: unpack_conversation_index,
-});
-
-// ── SyncModel ───────────────────────────────────────────────────────────
-
-impl crate::sync::model::SyncModel for ConversationIndex {
-    const ID: &'static str = "conversations";
-    const DISPLAY_NAME: &'static str = "ConversationIndex";
-    const SCHEMA_VERSION: u32 = SCHEMA_VERSION;
-    const CHILD_SUBKEYS: u16 = CONVERSATION_INDEX_SUBKEYS;
-    const SUBKEY: u32 = 0;
-
-    fn pack(&self) -> Result<Vec<u8>> { pack_conversation_index(self) }
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> { unpack_conversation_index(bytes) }
-}
-
-// ── Cap'n Proto helpers ────────────────────────────────────────────────
-
-fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
-    pack::<chat_capnp::ConversationIndex>(|mut root| {
-        root.schema_version().set(SCHEMA_VERSION);
-        root.last_updated().set(index.last_updated);
-        #[allow(clippy::cast_possible_truncation)]
-        let len = index.conversations.len() as u32;
-        let mut entries = root.conversations().init(len);
-        for (i, entry) in index.conversations.iter().enumerate() {
-            #[allow(clippy::cast_possible_truncation)]
-            let idx = i as u32;
-            let mut e = entries.at(idx).get();
-            e.conversation_record_key()
-                .set_str(&entry.conversation_record_key);
-            e.contact_username().set_str(&entry.contact_username);
-            e.title().set_str(&entry.title);
-            e.last_message_preview()
-                .set_str(&entry.last_message_preview);
-            e.last_message_at().set(entry.last_message_at);
-            e.unread_count().set(entry.unread_count);
-        }
-    })
-}
-
-fn unpack_conversation_index(bytes: &[u8]) -> Result<(ConversationIndex, u32)> {
-    unpack::<chat_capnp::ConversationIndex, _>(bytes, |root| {
-        let entries = root.conversations().get();
-        let mut conversations = Vec::with_capacity(entries.len() as usize);
-        for i in 0..entries.len() {
-            let e = entries.at(i);
-            conversations.push(ConversationEntry {
-                conversation_record_key: e.conversation_record_key().get().as_str()?.to_string(),
-                contact_username: e.contact_username().get().as_str()?.to_string(),
-                title: e.title().get().as_str()?.to_string(),
-                last_message_preview: e.last_message_preview().get().as_str()?.to_string(),
-                last_message_at: e.last_message_at(),
-                unread_count: e.unread_count(),
-            });
-        }
-        Ok((
-            ConversationIndex {
-                conversations,
-                last_updated: root.last_updated(),
-            },
-            root.schema_version(),
-        ))
-    })
 }

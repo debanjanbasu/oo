@@ -2,6 +2,8 @@
 
 use dioxus::prelude::*;
 
+use std::cmp::Reverse;
+
 use crate::{
     chat::{
         contact::{ChatContact, ContactList},
@@ -11,7 +13,7 @@ use crate::{
         features::chat::add_contact::AddContact,
         shared::CenteredPage,
     },
-    helpers::sync::store_trait::DhtSyncable,
+    helpers::sync::store_trait,
     CONVERSATION_META, USER,
 };
 
@@ -63,12 +65,16 @@ pub fn ChatList() -> Element {
         let Some(account_id) = account_id_memo() else {
             return;
         };
-        match ContactList::load_local(account_id.as_bytes()).await {
-            Ok(list) => contacts.set(list.contacts),
+        match store_trait::load_local::<ContactList>(account_id.as_bytes()).await {
+            Ok(list) => contacts.set(list.contacts.into_values().collect()),
             Err(e) => error.set(Some(format!("Failed to load contacts: {e}"))),
         }
-        match ConversationIndex::load_local(account_id.as_bytes()).await {
-            Ok(index) => conv_entries.set(index.conversations),
+        match store_trait::load_local::<ConversationIndex>(account_id.as_bytes()).await {
+            Ok(index) => {
+                let mut entries: Vec<ConversationEntry> = index.conversations.into_values().collect();
+                entries.sort_by_key(|c| Reverse(c.last_message_at));
+                conv_entries.set(entries);
+            }
             Err(e) => error.set(Some(format!("Failed to load conversations: {e}"))),
         }
     });
@@ -83,11 +89,11 @@ pub fn ChatList() -> Element {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md text-xs",
+            div { class: "w-full max-w-md",
                 div { class: "flex items-center justify-between mb-4",
-                    h1 { class: "text-base font-bold", "Chat" }
+                    h1 { "Chat" }
 button {
-class: "btn btn-secondary btn-sm",
+class: "btn btn-secondary",
                         onclick: move |_| show_add.set(true),
                         span { class: "icon-[line-md--person-add-twotone]" }
                         "Add Contact"
@@ -114,7 +120,7 @@ class: "btn btn-secondary btn-sm",
                     input {
                         r#type: "radio",
                         name: "contact-filter",
-                        class: "btn btn-sm filter-reset",
+                        class: "btn filter-reset",
                         "aria-label": "All",
                         checked: filter() == ContactFilter::All,
                         onchange: move |_| filter.set(ContactFilter::All),
@@ -122,7 +128,7 @@ class: "btn btn-secondary btn-sm",
                     input {
                         r#type: "radio",
                         name: "contact-filter",
-                        class: "btn btn-sm",
+                        class: "btn",
                         "aria-label": "Active",
                         checked: filter() == ContactFilter::Active,
                         onchange: move |_| filter.set(ContactFilter::Active),
@@ -130,7 +136,7 @@ class: "btn btn-secondary btn-sm",
                     input {
                         r#type: "radio",
                         name: "contact-filter",
-                        class: "btn btn-sm",
+                        class: "btn",
                         "aria-label": "Pending",
                         checked: filter() == ContactFilter::Pending,
                         onchange: move |_| filter.set(ContactFilter::Pending),
@@ -140,7 +146,7 @@ class: "btn btn-secondary btn-sm",
                 if !has_filtered_contacts() {
                     div { class: "text-center py-8 text-base-content/50",
                         p { "No contacts yet." }
-                        p { class: "text-sm mt-2", "Share your QR code to connect with someone." }
+                        p { class: "mt-2", "Share your QR code to connect with someone." }
                     }
                 } else {
                     div { class: "space-y-1",
@@ -168,24 +174,24 @@ class: "btn btn-secondary btn-sm",
                                         href: if conv_key.is_empty() { "#" } else { "/chat/{conv_key}" },
                                         div { class: "avatar placeholder",
                                             div { class: "bg-primary text-primary-content rounded-full w-10",
-                                                span { class: "text-sm font-bold",
+                                                span {
                                                     "{contact.display_name.chars().next().unwrap_or('?')}"
                                                 }
                                             }
                                         }
                                         div { class: "flex-1 min-w-0",
-                                            p { class: "font-semibold truncate", "{contact.display_name}" }
+                                            p { class: "truncate", "{contact.display_name}" }
                                             if let Some(ref text) = preview {
                                                 p { class: "text-base-content/50 truncate", "{text}" }
                                             } else {
-                                                p { class: "text-base-content/50 truncate text-sm", "@{contact.username}" }
+                                                p { class: "text-base-content/50 truncate", "@{contact.username}" }
                                             }
                                         }
                                         if conv_key.is_empty() {
-                                            span { class: "badge badge-warning badge-sm", "Pending" }
+                                            span { class: "badge badge-warning", "Pending" }
                                         }
                                         if unread > 0 {
-                                            span { class: "badge badge-primary badge-sm", "{unread}" }
+                                            span { class: "badge badge-primary", "{unread}" }
                                         }
                                     }
                                 }

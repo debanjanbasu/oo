@@ -17,9 +17,9 @@ All DHT operations go through a cached `RoutingContext` with `with_default_safet
 | `chat/record.rs` | SMPL conversation record CRUD + conv sync functions |
 | `veilid/sync_manager.rs` | Record open/close lifecycle with guaranteed cleanup |
 | `identity/models.rs` | CRDT types (`SyncProfile`, `SyncPointers`, `FeatureId`, etc.) |
-| `helpers/sync/store_trait.rs` | Legacy `DhtSyncable` and `DhtSyncableChild` traits (being replaced by `SyncModel`) |
-| `sync/model.rs` | `SyncModel` trait — unified model trait for local-first DHT-synced child records |
-| `sync/storage.rs` | Generic storage ops (`load_local`, `save_local`, `load_from_dht`, `sync_to_dht`, `pull_and_merge`) for `SyncModel` types |
+| `helpers/sync/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits, dual-format local storage, and DHT merge helpers |
+| `sync/model.rs` | Re-export of `CrdtModel` from sync infrastructure |
+| `sync/storage.rs` | Re-exports `load_local` + `pull_and_merge` for `CrdtModel` types |
 | `sync/handler.rs` | Dynamic handler registry — replaces `execute_operation` match arm in `queue.rs` |
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
 | `sync/init.rs` | Handler registration — `register_all_handlers()` called at startup |
@@ -42,7 +42,7 @@ Each user has exactly one identity record with 16 subkeys. The record is created
 | 4 | Registry / Pointers | AEAD | zstd + Structured dict | Automerge | `SyncPointers`: feature_id → child record map + dict_version |
 | 5 | Dict Meta | AEAD | zstd + Structured dict | Automerge | Dictionary version metadata (`SyncPointers.dict_version`) |
 | 6 | Dict Blob (Structured) | AEAD | zstd + Plain dict (no domain dict) | None | Trained zstd dictionary for Structured domain |
-| 7 | Dict Blob (Plain) | AEAD | zstd + Plain dict (no domain dict) | None | Trained zstd dictionary for Plain domain |
+| 7 | Reserved | — | — | — | Reserved (historical dictionary slot; currently unused) |
 | 8 | Route Blob | Unencrypted | None | None | Active route blob for `app_message` delivery: `[timestamp_ms: 8B LE][route_blob]` |
 | 9–15 | Reserved | — | — | — | Future use |
 
@@ -61,7 +61,8 @@ const SUBKEY_POINTERS:  u32 = 4;
 - **Subkey 3 (Keypair Blob)**: The keypair is already encrypted with the user's password before storage. It goes through `store_unencrypted()` which applies only Plain-domain zstd compression — no AEAD layer, since the blob is pre-encrypted.
 - **Subkey 5 (Dict Meta)**: Dictionary version metadata (`SyncPointers.dict_version`). AEAD-encrypted with Structured dict compression.
 - **Subkey 8 (Route Blob)**: Active private route blob for direct `app_message` delivery. Stored without encryption or compression via `store_unencrypted` with `[timestamp_ms LE][route_blob]`.
-- **Subkeys 6–7 (Dictionary Blobs)**: Use `store_encrypted_no_dict()` / `load_opt_no_dict()` — AEAD-encrypted but compressed with `CompressionDomain::Plain` only. This avoids circular dependency (can't use a trained dictionary to compress the dictionary itself).
+- **Subkey 6 (Dictionary Blob)**: Uses `store_encrypted_no_dict()` / `load_opt_no_dict()` — AEAD-encrypted but compressed with `CompressionDomain::Plain` only. This avoids circular dependency (can't use a trained dictionary to compress the dictionary itself).
+- **Subkey 7 (Reserved)**: Kept unused to preserve compatibility with older layouts.
 
 ---
 
@@ -97,47 +98,31 @@ pub struct FeatureId(pub Arc<str>);
 
 ### Resolution Flow
 
-`resolve_child_key_for::<T>()` in `identity.rs` handles lookup, creation, and migration:
+`resolve_child_key_for_id()` in `identity/record.rs` handles lookup, creation, and migration:
 
 1. **Check cache** — reads `USER` global signal for cached `SyncPointers` (avoids DHT round-trip).
-2. **Check registry** — looks up `T::FEATURE_ID` in `pointers`. If found and key parses, returns it.
-3. **Create if missing** — calls `ensure_child_record()` which creates a new `DFLT(T::CHILD_SUBKEYS)` record owned by the same identity keypair.
-4. **Migrate if schema changed** — if `ChildPointer.subkey_count != T::CHILD_SUBKEYS`, creates a fresh record with the new count.
+2. **Check registry** — looks up string `feature_id` in `pointers`. If found and key parses, returns it.
+3. **Create if missing** — calls `ensure_child_record()` which creates a new `DFLT(child_subkeys)` record owned by the same identity keypair.
+4. **Migrate if schema changed** — if `ChildPointer.subkey_count != child_subkeys`, creates a fresh record with the new count.
 5. **Persist** — writes updated `SyncPointers` back to DHT subkey 4 and updates the local `USER` cache.
 
-### DhtSyncableChild Trait (Legacy)
-
-> **Migration note:** `DhtSyncableChild` + `DhtSyncable` are being replaced by the unified `SyncModel` trait (see below). New features should use `SyncModel`.
-
-Any type stored in a child record historically implements:
+### CrdtModel Trait
 
 ```rust
-pub trait DhtSyncableChild: DhtSyncable {
-    const FEATURE_ID: FeatureId;
+pub trait CrdtModel: Default + Reconcile + Hydrate + 'static {
+    const ID: &'static str;
+    const DISPLAY_NAME: &'static str;
+    const SUBKEY: u32 = 0;
     const CHILD_SUBKEYS: u16;
-
-    fn child_pointer(pointers: &SyncPointers) -> Option<&ChildPointer>;
-    fn set_child_pointer(pointers: &mut SyncPointers, cp: ChildPointer);
+    const OP_TYPE: OpType;
+    fn feature_id() -> FeatureId;
+    fn pack(&self) -> Result<Vec<u8>>;
+    fn unpack(bytes: &[u8]) -> Result<Self>;
 }
 ```
 
-Default implementations delegate to `SyncPointers::pointer_for(Self::FEATURE_ID)`. Child records use the same identity keypair as the parent, so the same writer can update both.
-
-### SyncModel Trait (New)
-
-The `SyncModel` trait (`sync/model.rs`) unifies `Packable + DhtSyncable + DhtSyncableChild + impl_dht_syncable!` into a single trait:
-
-```rust
-pub trait SyncModel: Reconcile + Hydrate + Default + Send + Sync + 'static {
-    const FEATURE_ID: &'static str;
-    const CHILD_SUBKEYS: u16;
-    const DOMAIN: CompressionDomain;
-
-    fn table_key(username: &str) -> Vec<u8>;
-}
-```
-
-Generic storage operations in `sync/storage.rs` (`load_local`, `save_local`, `load_from_dht`, `sync_to_dht`, `pull_and_merge`) work with any `SyncModel` implementor. Handler registration in `sync/init.rs` via `register_model::<T>()` auto-generates the `OpType::Model(T::FEATURE_ID)` variant and dispatch logic — no manual match arm needed.
+`CrdtModel` lives in `helpers/sync/store_trait.rs` and is re-exported from `sync/model.rs`.
+Dual-format local storage + DHT helpers (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) live in `helpers/sync/store_trait.rs`; `sync/storage.rs` re-exports `load_local` and `pull_and_merge`.
 
 ### Currently Registered Children
 
@@ -277,14 +262,21 @@ pub struct IdentityContext {
 }
 ```
 
-Dispatch uses a **handler registry** (`sync/handler.rs`): `handler::dispatch()` looks up the `OpType` in a global registry populated at startup by `register_all_handlers()` in `sync/init.rs`. `SyncModel`-based types are auto-registered via `register_model::<T>()`, which creates an `OpType::Model(T::FEATURE_ID)` entry. Non-model ops (`Directory`, `CreateIdentity`, `ReencryptSubkeys`) are registered as free functions from `sync/init.rs`.
+Dispatch uses a **handler registry** (`sync/handler.rs`): `handler::dispatch()` looks up the `OpType` in a global registry populated at startup by `register_all_handlers()` in `sync/init.rs`.
+Registration is explicit by group:
+
+- `register_identity_handlers()` — profile/security/app-state/pointers/keypair/dictionary/re-encryption
+- `register_child_handlers()` — `Totp`, `Chat`, `ChatContacts` via `sync_child_crdt::<T>()`
+- `register_conv_handlers()` — conversation SMPL writes
+- `register_system_handlers()` — directory + create-identity free functions
 
 Core `IdentityContext` dispatch methods:
 
 | Method | OpType | What It Does |
 |--------|--------|-------------|
 | `sync_subkey::<T>()` | Subkey ops | Loads local `T`, reconciles with DHT, writes back |
-| `sync_child::<T>()` | Child ops | Resolves child key, loads local `T`, syncs to child record |
+| `sync_child_crdt::<T>()` | Child ops | Resolves child key, loads local `T`, reconcile-writes to child record |
+| `sync_app_state()` | `AppState` | Loads local app-state automerge doc and writes identity subkey 2 |
 | `sync_pointers()` | `Pointers` | Reconciles `SyncPointers` to subkey 4 |
 | `write_keypair()` | `Keypair` | Writes keypair blob via `store_unencrypted` |
 | `publish_dicts()` | `DictPublish` | Writes dictionary blobs via `store_encrypted_no_dict` |
@@ -307,37 +299,46 @@ pub struct MyFeatureData {
 }
 ```
 
-### Step 2: Implement `SyncModel`
+### Step 2: Implement `CrdtModel`
 
-Implement the unified `SyncModel` trait. No need to claim an enum variant — just use a string ID:
+Implement the unified `CrdtModel` trait:
 
 ```rust
-impl SyncModel for MyFeatureData {
-    const FEATURE_ID: &'static str = "my_feature";
+impl CrdtModel for MyFeatureData {
+    const ID: &'static str = "my_feature";
+    const DISPLAY_NAME: &'static str = "MyFeatureData";
     const CHILD_SUBKEYS: u16 = 1; // DFLT(1)
-    const DOMAIN: CompressionDomain = CompressionDomain::Structured;
-
-    fn table_key(username: &str) -> Vec<u8> {
-        format!("{username}:my_feature").into_bytes()
+    const OP_TYPE: OpType = OpType::Model("my_feature");
+    fn feature_id() -> FeatureId {
+        FeatureId::new("my_feature")
     }
+    fn pack(&self) -> Result<Vec<u8>> { /* capnp pack */ }
+    fn unpack(bytes: &[u8]) -> Result<Self> { /* capnp unpack */ }
 }
 ```
 
 ### Step 3: Register the Handler
 
-Add `register_model::<MyFeatureData>()` in `sync/init.rs` inside `register_all_handlers()`. This auto-generates the `OpType::Model("my_feature")` variant and dispatch logic — no manual match arm needed.
+Register a handler in `sync/init.rs` (typically in `register_child_handlers()`) that routes your `OpType` to:
+
+```rust
+ctx.identity()?.sync_child_crdt::<MyFeatureData>().await
+```
 
 ### Step 4: Use `mutate()` for Mutations
 
 Use the unified mutation API from `sync/mutate.rs`:
 
 ```rust
-mutate::<MyFeatureData>(|data| {
+let ctx = UserCtx::try_current().context("not logged in")?;
+mutate::<MyFeatureData, _>(&ctx, |data| {
     data.field_a = "updated".into();
-}).await?;
+    Ok(MutationResult::modified(()))
+})
+.await?;
 ```
 
-`mutate()` handles: lock → load local → apply closure → save local → enqueue `PendingOperation`. The drain loop dispatches via `handler::dispatch()`, which calls `sync_to_dht` for your type automatically.
+`mutate()` handles: lock → load local → apply closure → save local → enqueue `PendingOperation`. The drain loop dispatches via `handler::dispatch()` to your registered handler.
 
 ### Step 5: Update Documentation
 

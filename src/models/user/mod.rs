@@ -15,7 +15,7 @@ use crate::{
     identity::models::SyncPointers,
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use veilid_core::KeyPair;
 
 /// Current schema version for the `User` Cap'n Proto struct.
@@ -252,6 +252,13 @@ impl Packable for User {
 
 /// Loads a user from local storage by username.
 ///
+/// Load a user or fail with a "user not found" error.
+pub async fn require_user(username: &str) -> Result<User> {
+    load_user(username)
+        .await?
+        .context(format!("User not found: {username}"))
+}
+
 /// On stale data (`version < USER_SCHEMA_VERSION`):
 /// - Breaking migrations run synchronously before returning.
 /// - Non-breaking staleness spawns a background re-write to clean deprecated bytes.

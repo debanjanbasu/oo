@@ -104,6 +104,8 @@ impl DhtSubkey for SyncSecurity {
 pub struct SyncAppState {
     pub nav_order: Vec<String>,
     pub theme: String,
+    /// Snapshot retention policy for CRDT time-travel.
+    pub retention_policy: crate::helpers::sync::snapshots::RetentionPolicy,
 }
 
 impl DhtSubkey for SyncAppState {

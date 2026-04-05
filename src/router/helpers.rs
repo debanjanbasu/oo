@@ -5,7 +5,14 @@ use std::cell::RefCell;
 use dioxus::prelude::*;
 use dioxus_router::RouterConfig;
 
-use crate::{models::{app_state::AppState, user::User}, router::Route, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME, USER};
+use dioxus::logger::tracing::warn;
+
+use crate::{
+    helpers::{spawn, user_ctx::UserCtx},
+    models::app_state::AppState,
+    router::Route,
+    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,
+};
 
 /// Returns the current URL pathname without subscribing to any signal.
 ///
@@ -34,14 +41,17 @@ pub fn persist_nav_order() {
 /// avoiding a redundant `LAST_ACTIVE_ROUTE` read when the caller already
 /// holds the value.
 fn persist_with_route(last_active_route: String) {
-    if let Some(username) = USER.peek().as_ref().map(User::username) {
-        AppState {
-            nav_bar_items: NAV_BAR_ITEMS.peek().clone(),
-            last_active_route,
-            theme: THEME.peek().clone(),
+    let Some(ctx) = UserCtx::try_current() else { return };
+    let state = AppState {
+        nav_order: NAV_BAR_ITEMS.peek().iter().map(|i| i.id.as_str().to_string()).collect(),
+        last_active_route,
+        theme: THEME.peek().clone(),
+    };
+    spawn(async move {
+        if let Err(e) = state.persist_and_sync(&ctx).await {
+            warn!("Failed to persist AppState: {e}");
         }
-        .enqueue_persist(username);
-    }
+    });
 }
 
 /// Returns a [`RouterConfig`] whose `on_update` callback persists the

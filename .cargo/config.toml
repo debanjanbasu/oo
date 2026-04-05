@@ -25,6 +25,7 @@ rustflags = [
 # ──────────────────────────────────────────────────────────────────
 [unstable]
 build-std = ["std", "panic_abort", "core", "alloc"]
+panic-abort-tests = true
 profile-rustflags = true
 
 # VFE (-Zvirtual-function-elimination) requires nightly + LTO + embed-bitcode=yes,

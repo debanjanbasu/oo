@@ -10,7 +10,7 @@ use dioxus::{
     logger::tracing::warn,
     prelude::ReadableExt,
 };
-use veilid_core::{RecordKey, VeilidValueChange};
+use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
     chat::{
@@ -32,11 +32,16 @@ use crate::{
 };
 
 pub async fn handle_dht_change(change: VeilidValueChange) {
-    let epoch = session::current_epoch();
+    let guard = session::SessionGuard::capture();
     let change_key_str = change.key.to_string();
 
     if is_watched_conversation(&change_key_str) {
-        chat_watcher::handle_conversation_change(change_key_str, change.subkeys, epoch).await;
+        chat_watcher::handle_conversation_change(
+            change_key_str,
+            change.subkeys,
+            session::current_epoch(),
+        )
+        .await;
         return;
     }
 
@@ -68,7 +73,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     let result = identity_record::sync_from_dht(user_key.clone(), &secret).await;
 
     // Discard if session changed during async pull
-    if !session::is_current(epoch) {
+    if !guard.is_current() {
         return;
     }
 
@@ -81,7 +86,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 }
             });
 
-            let user_changed = merge_and_notify(&username, profile, security, epoch).await;
+            let user_changed = merge_and_notify(&username, profile, security, &guard).await;
 
             let Some(kp) = keypair.as_ref() else {
                 if user_changed {
@@ -90,14 +95,8 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 return;
             };
 
-            let (totp_res, chat_res, contacts_res) = tokio::join!(
-                sync_storage::pull_and_merge::<TotpTokenList>(&account_id, &user_key, &secret, kp),
-                sync_storage::pull_and_merge::<ConversationIndex>(&account_id, &user_key, &secret, kp),
-                sync_storage::pull_and_merge::<ContactList>(&account_id, &user_key, &secret, kp),
-            );
-            let any_child_changed = totp_res.unwrap_or(false)
-                || chat_res.unwrap_or(false)
-                || contacts_res.unwrap_or(false);
+            let any_child_changed =
+                pull_identity_children(&account_id, &user_key, &secret, kp).await;
 
             if let Err(e) = dict_sync::check_and_sync(user_key, &secret).await {
                 warn!("Dict sync check failed: {e}");
@@ -113,11 +112,34 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     }
 }
 
+async fn pull_identity_children(
+    account_id: &str,
+    user_key: &RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> bool {
+    let (totp_res, chat_res, contacts_res) = tokio::join!(
+        sync_storage::pull_and_merge::<TotpTokenList>(account_id, user_key, secret, keypair),
+        sync_storage::pull_and_merge::<ConversationIndex>(account_id, user_key, secret, keypair),
+        sync_storage::pull_and_merge::<ContactList>(account_id, user_key, secret, keypair),
+    );
+    if let Err(e) = &totp_res {
+        warn!("Failed to pull TOTP child record: {e}");
+    }
+    if let Err(e) = &chat_res {
+        warn!("Failed to pull conversation index child record: {e}");
+    }
+    if let Err(e) = &contacts_res {
+        warn!("Failed to pull contacts child record: {e}");
+    }
+    totp_res.unwrap_or(false) || chat_res.unwrap_or(false) || contacts_res.unwrap_or(false)
+}
+
 async fn merge_and_notify(
     username: &str,
     profile: SyncProfile,
     security: SyncSecurity,
-    epoch: u64,
+    guard: &session::SessionGuard,
 ) -> bool {
     let user_guard = USER.read();
     let Some(user) = user_guard.as_ref() else {
@@ -132,14 +154,10 @@ async fn merge_and_notify(
 
     drop(user_guard);
 
-    if changed {
-        // Discard if session changed during async work
-        if !session::is_current(epoch) {
-            return false;
-        }
-        if let Err(e) = update_local_user(username, profile, security, epoch).await {
-            warn!("Failed to update local user: {e}");
-        }
+    if changed
+        && let Err(e) = update_local_user(username, profile, security, guard).await
+    {
+        warn!("Failed to update local user: {e}");
     }
 
     changed
@@ -149,7 +167,7 @@ async fn update_local_user(
     username: &str,
     profile: SyncProfile,
     security: SyncSecurity,
-    epoch: u64,
+    guard: &session::SessionGuard,
 ) -> anyhow::Result<()> {
     let mut user = user::load_user(username)
         .await?
@@ -162,10 +180,9 @@ async fn update_local_user(
 
     user::store::store_user_bytes(username, &user.to_packed_capnp()?).await?;
 
-    // Only update in-memory signal if session hasn't changed
-    if session::is_current(epoch) {
+    let _committed = guard.commit(|| {
         USER.write().replace(user);
-    }
+    });
 
     Ok(())
 }

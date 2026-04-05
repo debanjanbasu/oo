@@ -1,6 +1,7 @@
 //! Conversation invite/join handlers.
 
 use anyhow::{Context, Result};
+use dioxus::logger::tracing::warn;
 use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
@@ -8,17 +9,16 @@ use crate::{
         contact::{ChatContact, ContactList, ContactStatus},
         conversation::{ConversationEntry, ConversationIndex},
         local_store,
-        manifest::{ConversationKeyRing, SUBKEY_KEY_RING},
+        manifest::{ConvSubkey, ConversationKeyRing},
         record, signal,
     },
     helpers::{
         encryption::unwrap_conversation_key,
-        sync::{
-            automerge::from_automerge,
-            store_trait::DhtSyncable,
-        },
+        sync::automerge::from_automerge,
         user_ctx::UserCtx,
     },
+    models::pending_operation::OpType,
+    sync::mutate::MutationResult,
     veilid::{store, sync_manager},
 };
 
@@ -32,7 +32,7 @@ async fn resolve_invite_secret(
     inviter_key: &RecordKey,
 ) -> Result<SharedSecret> {
     let key_ring_bytes = sync_manager::with_record(manifest_key.clone(), None, |key| async move {
-        store::load_unencrypted(&key, SUBKEY_KEY_RING, true)
+        store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
             .await?
             .context("Key ring not found on manifest")
     }).await?;
@@ -52,30 +52,35 @@ async fn resolve_invite_secret(
 
 /// Saves local conversation/contact state after accepting an invite.
 async fn save_invite_local_state(
-    account_id: &str,
+    ctx: &UserCtx,
     manifest_key_str: &str,
     owner_username: &str,
     owner_identity_key: &str,
     title: &str,
 ) -> Result<()> {
-    let _guard = crate::helpers::store_lock::lock_store(account_id.as_bytes()).await;
+    let key = manifest_key_str.to_string();
+    let owner = owner_username.to_string();
+    let title = title.to_string();
+    crate::sync::mutate::mutate::<ConversationIndex, ()>(ctx, |index| {
+        index.add_entry(ConversationEntry::new(&key, &owner, &title));
+        Ok(MutationResult::modified(()))
+    }).await?;
 
-    let mut conv_index = ConversationIndex::load_local(account_id.as_bytes())
-        .await
-        .unwrap_or_default();
-    conv_index.add_entry(ConversationEntry::new(manifest_key_str, owner_username, title));
-    conv_index.save_local(account_id.as_bytes()).await?;
+    let owner = owner_username.to_string();
+    let owner_key = owner_identity_key.to_string();
+    let key = manifest_key_str.to_string();
+    crate::sync::mutate::mutate::<ContactList, ()>(ctx, |list| {
+        if list.find_by_username(&owner).is_none() {
+            let mut contact = ChatContact::new(&owner, &owner_key, &owner);
+            contact.conversation_record_key = key;
+            contact.status = ContactStatus::Active;
+            list.add_contact(contact);
+            Ok(MutationResult::modified(()))
+        } else {
+            Ok(MutationResult::unchanged(()))
+        }
+    }).await?;
 
-    let mut contact_list = ContactList::load_local(account_id.as_bytes())
-        .await
-        .unwrap_or_default();
-    if contact_list.find_by_username(owner_username).is_none() {
-        let mut contact = ChatContact::new(owner_username, owner_identity_key, owner_username);
-        contact.conversation_record_key = manifest_key_str.to_string();
-        contact.status = ContactStatus::Active;
-        contact_list.add_contact(contact);
-        contact_list.save_local(account_id.as_bytes()).await?;
-    }
     Ok(())
 }
 
@@ -115,9 +120,13 @@ pub async fn handle_conversation_invite(
         .map_or_else(|| "Unknown".to_string(), |m| m.username.clone());
 
     save_invite_local_state(
-        &ctx.account_id, manifest_key_str, &owner_username,
+        &ctx, manifest_key_str, &owner_username,
         &manifest.owner_identity_key, &manifest.title,
     ).await?;
+
+    if let Err(e) = ctx.enqueue_for_target(OpType::ConvFeedSync, manifest_key_str).await {
+        warn!("Failed to enqueue ConvFeedSync after invite: {e}");
+    }
 
     let my_feed_subkey = record::member_feed_subkey(member_index);
     for member in &roster.members {

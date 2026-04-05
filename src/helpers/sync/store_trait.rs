@@ -1,288 +1,231 @@
-//! Shared traits and macros for models that persist locally and sync to DHT.
+//! Traits for models that sync to DHT via automerge CRDT.
 //!
-//! [`DhtSyncable`] eliminates duplicated load/save/sync boilerplate across
-//! models. [`Mergeable`] standardises conflict-free merge for the DHT watcher.
-//! Use [`impl_dht_syncable!`] to implement `DhtSyncable` in one line.
-
-use std::collections::HashMap;
+//! [`CrdtModel`] is the unified trait — dual-format storage for performance:
+//! Cap'n Proto for fast local reads, automerge docs for CRDT merge.
+//! [`DhtSubkey`] handles simple identity subkeys (profile, security, etc.).
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
+    compression::codec::CompressionDomain,
     helpers::{
-        automerge::from_automerge,
-        migration::{enqueue_stale_rewrite, migrate_and_unpack},
+        automerge::{from_automerge, merge_and_hydrate, reconcile_doc},
+        sync::snapshots::{self, DEFAULT_COMPACTION_THRESHOLD, RetentionPolicy},
         user_ctx::UserCtx,
     },
-    identity::models::{ChildPointer, FeatureId, SyncPointers},
-    models::{
-        pending_operation::OpType,
-        user::Packable,
-    },
-    compression::codec::CompressionDomain,
-    veilid::{store, sync_manager, table_store::Table},
+    identity::models::FeatureId,
+    models::pending_operation::OpType,
+    veilid::{store, sync_manager, table_store},
 };
 
-/// A model that can be saved locally (`TableDB`) and synced to DHT via automerge.
+// ── CrdtModel ───────────────────────────────────────────────────────────
+
+/// Column 0: Cap'n Proto snapshot (fast zero-copy reads).
+const COL_SNAPSHOT: u32 = 0;
+
+/// Column 1: Automerge document bytes (CRDT merge operations).
+const COL_AUTOMERGE: u32 = 1;
+
+/// Number of columns per `CrdtModel` table.
+const TABLE_COLS: u32 = 2;
+
+/// A model persisted locally with dual-format storage and synced to DHT.
 ///
-/// Extends [`Packable`] with DHT-specific storage constants. All async methods
-/// have default implementations.
-///
-/// **Public API:** Use [`IdentityContext::persist()`] or [`IdentityContext::persist_to()`]
-/// instead of calling trait methods directly. The trait methods are internal
-/// building blocks used by the sync infrastructure.
-pub trait DhtSyncable: Packable + Default + Reconcile + Hydrate {
-    /// Local `TableDB` table name.
-    const TABLE: &'static str;
-    /// Number of columns in the table.
-    const TABLE_COLS: u32;
-    /// Column index for this model.
-    const COL: u32;
-    /// DHT subkey within the record.
-    const SUBKEY: u32;
-    /// Compression domain (`Structured` or `Plain`).
-    const DOMAIN: CompressionDomain;
+/// **Read path**: Cap'n Proto snapshot (col 0) — zero-copy, fast.
+/// **Write path**: Cap'n Proto snapshot (col 0) only — fast, single write.
+/// **Sync path**: automerge doc (col 1) reconciled on-demand before DHT push/pull.
+/// **Merge path**: automerge `doc.merge()` (col 1) — true CRDT semantics.
+/// **DHT path**: automerge `reconcile_write` — loads existing, reconciles, stores.
+pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
+    /// Unique identifier. Core: `"totp"`, `"contacts"`, `"conversations"`.
+    const ID: &'static str;
+
+    /// Human-readable name for logs.
+    const DISPLAY_NAME: &'static str;
+
+    /// DHT subkey within the child record (almost always 0).
+    const SUBKEY: u32 = 0;
+
+    /// Expected subkeys for the child DHT record.
+    const CHILD_SUBKEYS: u16 = 1;
+
     /// Pending operation type for queue-based sync.
     const OP_TYPE: OpType;
 
-    /// Load from local `TableDB`. Returns `Default` if no entry exists.
-    ///
-    /// On stale data (`version < SCHEMA_VERSION`):
-    /// - Breaking migrations (registered in `MIGRATION_REGISTRY`) run synchronously.
-    /// - Non-breaking staleness spawns a background re-write to clean deprecated bytes.
-    async fn load_local(key: &[u8]) -> Result<Self> {
-        let Some(bytes) =
-            Self::table().await?.load_opt(Self::COL, key).await?
-        else {
-            return Ok(Self::default());
-        };
-
-        let (data, version) = migrate_and_unpack(
-            Self::TYPE_NAME,
-            Self::SCHEMA_VERSION,
-            bytes,
-            Self::unpack,
-        )?;
-
-        // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
-        if version < Self::SCHEMA_VERSION {
-            let cleaned = data.pack()?;
-            enqueue_stale_rewrite(
-                Self::TABLE,
-                Self::TABLE_COLS,
-                Self::COL,
-                key.to_vec(),
-                cleaned,
-                Self::TYPE_NAME,
-            );
-        }
-
-        Ok(data)
-    }
-
-    /// Save to local `TableDB`.
-    async fn save_local(&self, key: &[u8]) -> Result<()> {
-        let buf = self.pack()?;
-        Self::table().await?.store(Self::COL, key, &buf).await
-    }
-
-    /// Sync to DHT via automerge CRDT reconciliation.
-    async fn sync_to_dht(
-        &self,
-        record_key: RecordKey,
-        keypair: KeyPair,
-        secret: &SharedSecret,
-    ) -> Result<()> {
-        store::reconcile_write(record_key, Some(keypair), Self::SUBKEY, secret, false, self).await
-    }
-
-    /// Load from DHT via automerge hydration.
-    async fn load_from_dht(record_key: RecordKey, secret: &SharedSecret) -> Result<Self> {
-        let bytes =
-            sync_manager::read_subkey(record_key, Self::SUBKEY, secret, Self::DOMAIN).await?;
-        from_automerge(&bytes)
-    }
-
-    /// Save local + enqueue for background DHT sync.
-    /// This is the default local-first pattern: always persist locally, queue DHT writes.
-    /// The drain loop loads fresh data from local store, so the payload is empty.
-    async fn save_local_then_enqueue(&self, ctx: &UserCtx) -> Result<()> {
-        let bytes = self.pack()?;
-        Self::table().await?.store(Self::COL, ctx.storage_key(), &bytes).await?;
-        ctx.enqueue(Self::OP_TYPE, Vec::<u8>::new()).await
-    }
-
-    /// Returns a cached table handle for this type.
-    async fn table() -> Result<Table> {
-        Table::open(Self::TABLE, Self::TABLE_COLS).await
-    }
-
-}
-
-/// A collection that can merge remote state into local state.
-/// Returns `true` if any changes were applied.
-pub trait Mergeable {
-    /// Merge remote data into `self`, returning `true` if anything changed.
-    fn merge(&mut self, remote: &Self) -> bool;
-}
-
-/// Generic merge: update existing items by key when remote is newer, push new ones, then sort.
-///
-/// Uses a two-phase approach: immutable lookup followed by mutable apply.
-/// Callers pass borrowed keys (e.g. `&str`) to avoid cloning on every item.
-pub fn merge_by_key<T: Clone, K: Eq + std::hash::Hash + ?Sized>(
-    local: &mut Vec<T>,
-    remote: &[T],
-    key: impl for<'a> Fn(&'a T) -> &'a K,
-    timestamp: impl Fn(&T) -> u64,
-    sort: impl FnMut(&mut [T]),
-) -> bool {
-    if remote.is_empty() {
-        return false;
-    }
-
-    // Phase 1: build lookup and categorise remote items by index.
-    let key_to_idx: HashMap<&K, usize> =
-        local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
-
-    let mut updates = Vec::new();
-    let mut adds = Vec::new();
-
-    for (ri, remote_item) in remote.iter().enumerate() {
-        if let Some(&idx) = key_to_idx.get(key(remote_item)) {
-            if timestamp(remote_item) > timestamp(&local[idx]) {
-                updates.push((idx, ri));
-            }
-        } else {
-            adds.push(ri);
-        }
-    }
-
-    // Phase 2: apply mutations after releasing the immutable borrow.
-    drop(key_to_idx);
-    apply_merge(local, remote, &updates, &adds, sort)
-}
-
-/// Merge variant for callers that produce owned keys (e.g. tuple composites).
-///
-/// Same two-phase semantics as [`merge_by_key`] but the key function returns
-/// an owned `K` instead of a reference, for types where a borrowed key cannot
-/// be expressed without GATs (e.g. `(String, String)`).
-pub fn merge_by_owned_key<T: Clone, K: Eq + std::hash::Hash>(
-    local: &mut Vec<T>,
-    remote: &[T],
-    key: impl Fn(&T) -> K,
-    timestamp: impl Fn(&T) -> u64,
-    sort: impl FnMut(&mut [T]),
-) -> bool {
-    if remote.is_empty() {
-        return false;
-    }
-
-    let key_to_idx: HashMap<K, usize> =
-        local.iter().enumerate().map(|(i, t)| (key(t), i)).collect();
-
-    let mut updates = Vec::new();
-    let mut adds = Vec::new();
-
-    for (ri, remote_item) in remote.iter().enumerate() {
-        if let Some(&idx) = key_to_idx.get(&key(remote_item)) {
-            if timestamp(remote_item) > timestamp(&local[idx]) {
-                updates.push((idx, ri));
-            }
-        } else {
-            adds.push(ri);
-        }
-    }
-
-    drop(key_to_idx);
-    apply_merge(local, remote, &updates, &adds, sort)
-}
-
-/// Apply classified updates and additions to `local`, then sort if changed.
-///
-/// Shared phase-2 logic for [`merge_by_key`] and [`merge_by_owned_key`].
-fn apply_merge<T: Clone>(
-    local: &mut Vec<T>,
-    remote: &[T],
-    updates: &[(usize, usize)],
-    adds: &[usize],
-    mut sort: impl FnMut(&mut [T]),
-) -> bool {
-    let changed = !updates.is_empty() || !adds.is_empty();
-    for &(local_idx, remote_idx) in updates {
-        local[local_idx] = remote[remote_idx].clone();
-    }
-    for &remote_idx in adds {
-        local.push(remote[remote_idx].clone());
-    }
-    if changed {
-        sort(local);
-    }
-    changed
-}
-
-/// A collection that can merge by key with automatic `last_updated` tracking.
-///
-/// Implementors provide item accessors and key/timestamp extractors.
-/// The blanket `Mergeable` impl handles the merge logic.
-pub trait MergeableByKey: Mergeable {
-    type Item: Clone + PartialEq;
-    type Key: Eq + std::hash::Hash;
-
-    fn items(&self) -> &[Self::Item];
-    fn items_mut(&mut self) -> &mut Vec<Self::Item>;
-    fn item_key(item: &Self::Item) -> Self::Key;
-    fn item_timestamp(item: &Self::Item) -> u64;
-    fn sort_items(items: &mut [Self::Item]);
-    fn last_updated(&self) -> u64;
-    fn set_last_updated(&mut self, ts: u64);
-}
-
-impl<T: MergeableByKey> Mergeable for T {
-    fn merge(&mut self, remote: &Self) -> bool {
-        let changed = merge_by_owned_key(
-            self.items_mut(),
-            remote.items(),
-            T::item_key,
-            T::item_timestamp,
-            T::sort_items,
-        );
-        if changed {
-            self.set_last_updated(self.last_updated().max(remote.last_updated()));
-        }
-        changed
-    }
-}
-
-/// A [`DhtSyncable`] model stored in a child DHT record, resolvable from the
-/// parent identity's `SyncPointers` subkey.
-///
-/// Implementing this trait enables generic `resolve → load_local → sync_to_dht`
-/// flows in the sync queue and DHT watcher, eliminating per-type boilerplate.
-pub trait DhtSyncableChild: DhtSyncable {
-    /// Typed identifier for this feature (used in Registry).
+    /// Feature ID for child record resolution.
     fn feature_id() -> FeatureId;
-    /// Expected subkey count for the child DHT record.
-    const CHILD_SUBKEYS: u16;
 
-    /// Extract this child's pointer from the parent's `SyncPointers`.
-    fn child_pointer(pointers: &SyncPointers) -> Option<&ChildPointer> {
-        pointers.pointer_for(&Self::feature_id())
-    }
+    /// Current schema version for migration support.
+    const SCHEMA_VERSION: u32 = 1;
 
-    /// Set this child's pointer in the parent's `SyncPointers`.
-    fn set_child_pointer(pointers: &mut SyncPointers, cp: ChildPointer) {
-        pointers.set_pointer_for(Self::feature_id(), cp);
-    }
+    /// Serialize to Cap'n Proto packed bytes for fast local storage.
+    fn pack(&self) -> Result<Vec<u8>>;
+
+    /// Deserialize from Cap'n Proto packed bytes.
+    /// Returns `(data, stored_schema_version)`.
+    fn unpack(bytes: &[u8]) -> Result<(Self, u32)>;
 }
 
-/// A type that can be read from / written to a specific DHT subkey.
+/// Derive the `TableDB` table name from model ID.
+fn table_name<T: CrdtModel>() -> String {
+    format!("oo_{}", T::ID)
+}
+
+// ── Read operations ─────────────────────────────────────────────────────
+
+/// Load a model from local Cap'n Proto snapshot (fast path).
+/// Falls back to automerge doc if snapshot is missing (migration).
+/// Returns `Default` if neither exists.
+pub async fn load_local<T: CrdtModel>(key: &[u8]) -> Result<T> {
+    let name = table_name::<T>();
+
+    // Fast path: Cap'n Proto snapshot
+    if let Some(bytes) = table_store::load_opt(&name, TABLE_COLS, COL_SNAPSHOT, key).await? {
+        let (value, version) = T::unpack(&bytes)?;
+        if version < T::SCHEMA_VERSION {
+            let repacked = value.pack()?;
+            let key = key.to_vec();
+            crate::helpers::spawn(async move {
+                let _ =
+                    table_store::store(&table_name::<T>(), TABLE_COLS, COL_SNAPSHOT, &key, &repacked)
+                        .await;
+            });
+        }
+        return Ok(value);
+    }
+
+    // Fallback: automerge doc (migration from pre-dual-format data)
+    if let Some(bytes) = table_store::load_opt(&name, TABLE_COLS, COL_AUTOMERGE, key).await? {
+        return from_automerge(&bytes);
+    }
+
+    Ok(T::default())
+}
+
+// ── Write operations ────────────────────────────────────────────────────
+
+/// Save a model locally: Cap'n Proto snapshot only (col 0).
 ///
-/// Unlike [`DhtSyncable`], these types have no local `TableDB` storage —
-/// they exist only as DHT subkeys (e.g. `SyncProfile`, `SyncSecurity`).
+/// The automerge doc (col 1) is reconciled on-demand when needed for
+/// DHT sync (see [`ensure_automerge_current`] / [`pull_and_merge`]).
+pub async fn save_local<T: CrdtModel>(key: &[u8], value: &T) -> Result<()> {
+    let snapshot = crate::helpers::async_utils::spawn_blocking({
+        let value = value.clone();
+        move || value.pack()
+    })
+    .await??;
+    table_store::store(&table_name::<T>(), TABLE_COLS, COL_SNAPSHOT, key, &snapshot).await
+}
+
+/// Save local + enqueue for background DHT sync.
+pub async fn save_and_enqueue<T: CrdtModel>(
+    key: &[u8],
+    value: &T,
+    ctx: &UserCtx,
+) -> Result<()> {
+    save_local::<T>(key, value).await?;
+    ctx.enqueue(T::OP_TYPE, Vec::<u8>::new()).await
+}
+
+// ── DHT operations ──────────────────────────────────────────────────────
+
+/// Load raw automerge doc bytes from DHT.
+pub async fn load_from_dht<T: CrdtModel>(
+    record_key: RecordKey,
+    secret: &SharedSecret,
+) -> Result<Vec<u8>> {
+    sync_manager::read_subkey(record_key, T::SUBKEY, secret, CompressionDomain::Structured).await
+}
+
+/// Ensures the automerge doc (col 1) reflects the current snapshot (col 0).
+///
+/// Loads the snapshot, reconciles it into the existing automerge doc (or creates
+/// a fresh doc if none exists), saves the updated doc, and returns its bytes.
+/// Returns `None` if no snapshot exists (new/empty model — falls back to
+/// existing automerge doc for the migration path).
+async fn ensure_automerge_current<T: CrdtModel>(
+    name: &str,
+    key: &[u8],
+) -> Result<Option<Vec<u8>>> {
+    let snapshot_bytes = table_store::load_opt(name, TABLE_COLS, COL_SNAPSHOT, key).await?;
+    let Some(snapshot_bytes) = snapshot_bytes else {
+        return table_store::load_opt(name, TABLE_COLS, COL_AUTOMERGE, key).await;
+    };
+
+    let (current_value, _version) = T::unpack(&snapshot_bytes)?;
+    let existing_doc = table_store::load_opt(name, TABLE_COLS, COL_AUTOMERGE, key).await?;
+
+    let doc_bytes = crate::helpers::async_utils::spawn_blocking(move || {
+        reconcile_doc(existing_doc.as_deref(), &current_value)
+    })
+    .await??;
+
+    table_store::store(name, TABLE_COLS, COL_AUTOMERGE, key, &doc_bytes).await?;
+
+    if doc_bytes.len() > DEFAULT_COMPACTION_THRESHOLD {
+        let key = key.to_vec();
+        let snapshot = snapshot_bytes;
+        let doc = doc_bytes.clone();
+        crate::helpers::spawn(async move {
+            let _ = snapshots::maybe_compact::<T>(
+                &key,
+                &doc,
+                &snapshot,
+                DEFAULT_COMPACTION_THRESHOLD,
+                RetentionPolicy::default(),
+            )
+            .await;
+        });
+    }
+
+    Ok(Some(doc_bytes))
+}
+
+/// Pull remote doc from DHT, merge with local automerge doc, save both formats.
+/// Returns `true` if local state changed.
+pub async fn pull_and_merge<T: CrdtModel>(
+    account_id: &str,
+    user_key: &RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> Result<bool> {
+    let child_key = crate::identity::record::resolve_child_key_for_id(
+        user_key.clone(),
+        secret,
+        keypair,
+        T::ID,
+        T::CHILD_SUBKEYS,
+    )
+    .await?;
+    let remote_bytes = load_from_dht::<T>(child_key, secret).await?;
+    let storage_key = account_id.as_bytes();
+    let _guard = crate::helpers::store_lock::lock_store(storage_key).await;
+
+    let name = table_name::<T>();
+
+    // Bring local automerge doc up to date with current snapshot before merging.
+    // The doc may be stale since save_local only writes the snapshot.
+    let local_bytes = ensure_automerge_current::<T>(&name, storage_key).await?;
+
+    let (merged_bytes, merged_value): (Vec<u8>, T) =
+        merge_and_hydrate(local_bytes.as_deref(), &remote_bytes)?;
+
+    let changed = local_bytes.as_deref() != Some(merged_bytes.as_slice());
+    if changed {
+        table_store::store(&name, TABLE_COLS, COL_AUTOMERGE, storage_key, &merged_bytes).await?;
+        let snapshot = merged_value.pack()?;
+        table_store::store(&name, TABLE_COLS, COL_SNAPSHOT, storage_key, &snapshot).await?;
+    }
+    Ok(changed)
+}
+
+// ── DhtSubkey ───────────────────────────────────────────────────────────
+
+/// A type read/written to a specific DHT subkey (no local `TableDB` storage).
+///
+/// Used for identity subkeys: `SyncProfile`, `SyncSecurity`, `SyncAppState`, `SyncPointers`.
 pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
     /// DHT subkey within the identity record.
     const SUBKEY: u32;
@@ -306,61 +249,3 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         store::reconcile_write(record_key, keypair, Self::SUBKEY, secret, false, self).await
     }
 }
-
-/// Implements [`Packable`] + [`DhtSyncable`] for a type given its storage
-/// constants and Cap'n Proto pack/unpack functions.
-///
-/// # Example
-///
-/// ```ignore
-/// impl_dht_syncable!(ContactList {
-///     table: "oo_chat_contacts",
-///     cols: 1,
-///     col: 0,
-///     subkey: CONTACTS_SUBKEY,
-///     domain: CompressionDomain::Structured,
-///     op_type: OpType::ChatContacts,
-///     schema_version: 1,
-///     type_name: "ChatContactList",
-///     pack: pack_contact_list,
-///     unpack: unpack_contact_list,
-/// });
-/// ```
-macro_rules! impl_dht_syncable {
-    ($type:ty {
-        table: $table:expr,
-        cols: $cols:expr,
-        col: $col:expr,
-        subkey: $subkey:expr,
-        domain: $domain:expr,
-        op_type: $op_type:expr,
-        schema_version: $version:expr,
-        type_name: $type_name:expr,
-        pack: $pack:expr,
-        unpack: $unpack:expr $(,)?
-    }) => {
-        impl $crate::models::user::Packable for $type {
-            const SCHEMA_VERSION: u32 = $version;
-            const TYPE_NAME: &'static str = $type_name;
-
-            fn pack(&self) -> ::anyhow::Result<Vec<u8>> {
-                $pack(self)
-            }
-
-            fn unpack(bytes: &[u8]) -> ::anyhow::Result<(Self, u32)> {
-                $unpack(bytes)
-            }
-        }
-
-        impl $crate::helpers::sync::store_trait::DhtSyncable for $type {
-            const TABLE: &'static str = $table;
-            const TABLE_COLS: u32 = $cols;
-            const COL: u32 = $col;
-            const SUBKEY: u32 = $subkey;
-            const DOMAIN: $crate::compression::codec::CompressionDomain = $domain;
-            const OP_TYPE: $crate::models::pending_operation::OpType = $op_type;
-        }
-    };
-}
-
-pub(crate) use impl_dht_syncable;

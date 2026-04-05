@@ -21,14 +21,14 @@ pub fn PendingTimelineRow(op_type: OpType, attempts: u32, scheduled_at: u64) -> 
             div { class: "timeline-middle",
                 span { class: "icon-[heroicons--clock] size-3 text-primary" }
             }
-            div { class: "timeline-end bg-base-200 rounded-field px-3 py-2 text-xs ms-4",
+            div { class: "timeline-end bg-base-200 rounded-field px-3 py-2 ms-4",
                 div { class: "flex items-center gap-2",
-                    span { class: "font-medium", "{op_type_name(op_type)}" }
+                    span { "{op_type.display_name()}" }
                     if attempts > 0 {
-                        span { class: "badge badge-xs badge-warning", "attempt {attempts}" }
+                        span { class: "badge badge-warning", "attempt {attempts}" }
                     }
                 }
-                div { class: "text-base-content/40 text-[10px]", "{status_text}" }
+                div { class: "text-base-content/40", "{status_text}" }
             }
             hr {}
         }
@@ -47,15 +47,15 @@ pub fn DeadLetterTimelineRow(
             div { class: "timeline-middle",
                 span { class: "icon-[line-md--alert-circle] size-3 text-error" }
             }
-            div { class: "timeline-end bg-error/5 border border-error/20 rounded-field px-3 py-2 text-xs ms-4",
+            div { class: "timeline-end bg-error/5 border border-error/20 rounded-field px-3 py-2 ms-4",
                 div { class: "flex justify-between items-start",
                     div { class: "flex-1 min-w-0",
                         div { class: "flex items-center gap-2",
-                            span { class: "font-medium", "{op_type_name(op_type)}" }
+                            span { "{op_type.display_name()}" }
                             span { class: "text-base-content/40", "{format_time(created_at)}" }
                         }
                         if !last_error.is_empty() {
-                            p { class: "text-error mt-1 truncate text-[10px]", "{last_error}" }
+                            p { class: "text-error mt-1 truncate", "{last_error}" }
                         }
                     }
                     DeadLetterActions { id }
@@ -71,7 +71,7 @@ fn DeadLetterActions(id: u64) -> Element {
     rsx! {
         div { class: "flex gap-1 ml-2 shrink-0",
             button {
-                class: "btn btn-secondary btn-xs",
+                class: "btn btn-secondary",
                 onclick: move |_| {
                     spawn(async move {
                         if let Err(e) = pending_ops::retry_from_dead_letter(id).await {
@@ -82,7 +82,7 @@ fn DeadLetterActions(id: u64) -> Element {
                 "Retry"
             }
             button {
-                class: "btn btn-xs btn-ghost",
+                class: "btn btn-ghost",
                 onclick: move |_| {
                     spawn(async move {
                         if let Err(e) = pending_ops::dismiss_from_dead_letter(id).await {
@@ -93,29 +93,6 @@ fn DeadLetterActions(id: u64) -> Element {
                 "Dismiss"
             }
         }
-    }
-}
-
-const fn op_type_name(op_type: OpType) -> &'static str {
-    match op_type {
-        OpType::Profile => "Profile",
-        OpType::Security => "Security",
-        OpType::ProfileAndSecurity => "Profile+Security",
-        OpType::AppState => "App State",
-        OpType::Directory => "Directory",
-        OpType::Totp => "TOTP",
-        OpType::Pointers => "Pointers",
-        OpType::Chat => "Chat",
-        OpType::ChatContacts => "Contacts",
-        OpType::CreateIdentity => "Identity",
-        OpType::Keypair => "Keypair",
-        OpType::ReencryptSubkeys => "Re-encrypt",
-        OpType::DictPublish => "Dictionary sync",
-        OpType::ConvFeedSync => "Feed sync",
-        OpType::ConvManifestSync => "Manifest sync",
-        OpType::ConvRosterSync => "Roster sync",
-        OpType::ConvKeyRingSync => "Key ring sync",
-        OpType::Model(_) => "Model sync",
     }
 }
 

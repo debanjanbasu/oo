@@ -25,7 +25,7 @@ use crate::helpers::async_utils::sleep_ms;
 /// cancel / camera error.
 #[component]
 pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
-    const CANCEL_BUTTON_CLASS: &str = "btn btn-sm";
+    const CANCEL_BUTTON_CLASS: &str = "btn";
 
     // On native targets, delegate to the existing FFI scanner immediately.
     #[cfg(not(target_arch = "wasm32"))]
@@ -63,7 +63,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
                 autofocus: true,
                 div { class: "flex flex-col items-center gap-4",
                     span { class: "icon-[line-md--loading-twotone-loop] text-white size-8" }
-                    p { class: "text-white text-sm", "Camera scanner active…" }
+                    p { class: "text-white", "Camera scanner active…" }
                     button { class: CANCEL_BUTTON_CLASS, onclick: cancel_click, "Cancel" }
                 }
             }
@@ -246,10 +246,10 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
             return rsx! {
                 div { class: "fixed inset-0 z-50 bg-black/85 grid place-items-center p-4",
                     div { class: "w-full max-w-sm rounded-box border border-base-content/20 bg-base-100/10 backdrop-blur-sm p-4 space-y-3",
-                        p { class: "text-white text-sm font-semibold", "Camera unavailable" }
-                        p { class: "text-white/80 text-xs", "{err}" }
+                        p { class: "text-white", "Camera unavailable" }
+                        p { class: "text-white/80", "{err}" }
                         button {
-                            class: "btn btn-sm w-full",
+                            class: "btn w-full",
                             onclick: cancel_click,
                             "Close"
                         }
@@ -280,7 +280,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
 
                 // Bottom bar with hint and cancel.
                 div { class: "absolute inset-x-0 bottom-0 z-10 flex items-center justify-between px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-linear-to-t from-black/95 via-black/75 to-transparent",
-                    p { class: "text-white/80 text-xs", "Point camera at a QR code" }
+                    p { class: "text-white/80", "Point camera at a QR code" }
                     button { class: CANCEL_BUTTON_CLASS, onclick: cancel_click, "Cancel" }
                 }
             }

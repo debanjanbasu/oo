@@ -13,6 +13,10 @@ The compression system provides versioned zstd compression with trained dictiona
 | `src/compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `src/compression/recompression.rs` | Migrates old data to current dictionary version |
 | `src/veilid/dict_sync.rs` | Cross-device dictionary sync via DHT subkeys 5–6 |
+| `src/helpers/sync/training_status.rs` | `TRAINING_STATUS` global signal (trainer lifecycle) |
+| `src/helpers/sync/upgrade_status.rs` | `UPGRADE_STATUS` global signal (recompression progress) |
+| `src/components/overlays/activity_bar.rs` | Compact status surface for training/recompression indicators |
+| `src/components/overlays/activity_modal.rs` | Detailed background-task status (training + migration progress) |
 
 ## Compression Domains
 
@@ -212,6 +216,7 @@ A background task spawned via `spawn_trainer()` that loops on three wake sources
 5. Validate improvement against current dictionaries using fixed test data. Must exceed **1.0%** (`MIN_IMPROVEMENT_PERCENT`).
 6. If improved: swap the dictionary for the new version.
 7. Enqueue `OpType::DictPublish` for DHT sync.
+8. Update `TRAINING_STATUS` (`InProgress` while training, `Idle { last_trained_epoch_ms }` on completion).
 
 ### Stage 5: Dictionary Swap (`codec.rs`)
 
@@ -241,6 +246,8 @@ When dictionaries are swapped, data compressed with old versions should be migra
 4. For each record: read version header → if older than current → decompress with old dict → recompress with current dict → store back.
 5. Decrement `OLD_VERSION_COUNT` by migrated count.
 6. **Cleanup:** Delete old dictionary blobs from TableDB, keeping current and one previous version.
+
+`UPGRADE_STATUS` is set/advanced/cleared during migration so UI surfaces can show live progress (`total`, `completed`, domain).
 
 ## Cross-Device Dictionary Sync (`dict_sync.rs`)
 

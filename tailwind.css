@@ -7,13 +7,25 @@
 }
 
 @plugin "daisyui/theme" {
+    name: "bumblebee";
+    --radius-selector: 0.5rem;
+    --radius-field: 0.375rem;
+    --radius-box: 0.5rem;
+    --size-selector: 0.2rem;
+    --size-field: 0.2rem;
+    --border: 1px;
+    --depth: 1;
+    --noise: 0;
+}
+
+@plugin "daisyui/theme" {
     name: "bumblebee-dark";
     prefersdark: true;
     color-scheme: dark;
 
     --color-base-100: oklch(0% 0 0);
-    --color-base-200: oklch(13% 0.005 67);
-    --color-base-300: oklch(25% 0.005 67);
+    --color-base-200: oklch(18% 0 0);
+    --color-base-300: oklch(28% 0 0);
     --color-base-content: oklch(90% 0 0);
 
     --color-primary: oklch(85% 0.199 91.936);
@@ -35,11 +47,11 @@
     --color-error: oklch(70% 0.191 22.216);
     --color-error-content: oklch(20% 0.06 22);
 
-    --radius-selector: 1rem;
-    --radius-field: 0.5rem;
-    --radius-box: 1rem;
-    --size-selector: 0.25rem;
-    --size-field: 0.25rem;
+    --radius-selector: 0.5rem;
+    --radius-field: 0.375rem;
+    --radius-box: 0.5rem;
+    --size-selector: 0.2rem;
+    --size-field: 0.2rem;
     --border: 1px;
     --depth: 1;
     --noise: 0;
@@ -47,10 +59,10 @@
 
 @plugin "@iconify/tailwind4" {
     prefixes: "line-md", "heroicons";
-    scale: 1.2;
 }
 
 @source "./src/**/*.{rs,html,css}";
+@source "./shared/**/*.json";
 
 @theme {
     --font-base:

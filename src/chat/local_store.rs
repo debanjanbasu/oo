@@ -4,18 +4,23 @@
 //! `oo_chat_key_rings`, `oo_chat_conv_keys`, `oo_chat_feed_meta`,
 //! `oo_chat_feed_pages`) with one `oo_conversations` table storing a
 //! `LocalConversation` per manifest record key.
+//!
+//! Uses dual-format storage:
+//!   - Column 0: Cap'n Proto snapshot for fast reads
+//!   - Column 1: Automerge document for CRDT history
 
 use anyhow::{Context, Result};
+use autosurgeon::{Hydrate, Reconcile};
 
 use crate::{
+    chat::{
+        feed::{FeedMessage, MessagePage, ParticipantFeedMeta},
+        manifest::{ConversationKeyRing, ConversationManifest, ConversationRoster},
+    },
     helpers::{
         automerge::{from_automerge, reconcile_to_automerge},
         capnp::{pack, unpack},
         user_ctx::UserCtx,
-    },
-    chat::{
-        feed::{FeedMessage, MessagePage, ParticipantFeedMeta},
-        manifest::{ConversationKeyRing, ConversationManifest, ConversationRoster},
     },
     models::generated::local_conversation_capnp,
     veilid::table_store::Table,
@@ -24,16 +29,25 @@ use crate::{
 /// Single-table name for all conversation data.
 const CONV_TABLE: &str = "oo_conversations";
 
-/// Current schema version for `LocalConversation`.
-const LOCAL_CONV_VERSION: u32 = 1;
+/// Number of columns: snapshot (Cap'n Proto) + automerge (CRDT history).
+const CONV_TABLE_COLS: u32 = 2;
+
+/// Column for the Cap'n Proto snapshot (fast reads).
+const COL_SNAPSHOT: u32 = 0;
+
+/// Column for the automerge document (CRDT history).
+const COL_AUTOMERGE: u32 = 1;
+
+/// Current schema version for the `LocalConversation` Cap'n Proto struct.
+const LOCAL_CONV_SCHEMA_VERSION: u32 = 1;
 
 /// All conversation state cached locally, keyed by manifest record key string.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Reconcile, Hydrate)]
 pub struct LocalConversation {
     pub manifest: ConversationManifest,
     pub roster: ConversationRoster,
     pub key_ring: ConversationKeyRing,
-    pub conv_key_bytes: [u8; 32],
+    pub conv_key_bytes: Vec<u8>,
     pub my_feed_meta: ParticipantFeedMeta,
     pub messages: Vec<FeedMessage>,
 }
@@ -44,7 +58,7 @@ impl Default for LocalConversation {
             manifest: ConversationManifest::new_direct("", ""),
             roster: ConversationRoster::default(),
             key_ring: ConversationKeyRing::default(),
-            conv_key_bytes: [0u8; 32],
+            conv_key_bytes: vec![0u8; 32],
             my_feed_meta: ParticipantFeedMeta::default(),
             messages: Vec::new(),
         }
@@ -62,30 +76,31 @@ impl LocalConversation {
         self.conv_key_bytes = Self::secret_to_bytes(secret);
     }
 
-    fn secret_to_bytes(secret: &veilid_core::SharedSecret) -> [u8; 32] {
+    fn secret_to_bytes(secret: &veilid_core::SharedSecret) -> Vec<u8> {
         let b = secret.value().bytes();
-        let mut out = [0u8; 32];
         let len = b.len().min(32);
-        out[..len].copy_from_slice(&b[..len]);
-        out
+        b[..len].to_vec()
     }
 
     /// Returns the conversation key bytes as a `veilid_core::SharedSecret`.
     pub fn conv_secret(&self) -> veilid_core::SharedSecret {
+        let mut arr = [0u8; 32];
+        let len = self.conv_key_bytes.len().min(32);
+        arr[..len].copy_from_slice(&self.conv_key_bytes[..len]);
         veilid_core::SharedSecret::new(
             veilid_core::VALID_CRYPTO_KINDS[0],
-            veilid_core::BareSharedSecret::new(&self.conv_key_bytes),
+            veilid_core::BareSharedSecret::new(&arr),
         )
     }
 
     pub fn has_conv_key(&self) -> bool {
-        self.conv_key_bytes != [0u8; 32]
+        self.conv_key_bytes.len() == 32 && self.conv_key_bytes.iter().any(|&b| b != 0)
     }
 
     /// Wraps a `MessagePage` view over the stored messages.
-    pub fn as_message_page(&self) -> MessagePage {
+    pub fn as_message_page(&self) -> super::feed::MessagePage {
         let page_seq_end = self.messages.last().map_or(0, |m| m.seq);
-        MessagePage {
+        super::feed::MessagePage {
             messages: self.messages.clone(),
             prev_page_key: String::new(),
             page_seq_start: 0,
@@ -94,86 +109,21 @@ impl LocalConversation {
     }
 }
 
-// ── Persistence ────────────────────────────────────────────────────────────
+// ── Cap'n Proto serialization ─────────────────────────────────────────────
 
-/// Composes a storage key scoped to the user's identity.
-/// Uses `\0` separator since neither identity keys nor manifest keys contain null bytes.
-fn storage_key(identity_key: &str, manifest_key: &str) -> Vec<u8> {
-    let mut key = Vec::with_capacity(identity_key.len() + 1 + manifest_key.len());
-    key.extend_from_slice(identity_key.as_bytes());
-    key.push(0);
-    key.extend_from_slice(manifest_key.as_bytes());
-    key
-}
-
-/// Load a conversation from local storage. Returns `Default` if not found.
-/// Resolves the current user's account ID automatically.
-pub async fn load(manifest_key: &str) -> Result<LocalConversation> {
-    let ctx = UserCtx::try_current().context("Not logged in")?;
-    let table = Table::open(CONV_TABLE, 1).await?;
-    let key = storage_key(ctx.account_id.as_ref(), manifest_key);
-    let Some(bytes) = table.load_opt(0, &key).await? else {
-        return Ok(LocalConversation::default());
-    };
-    unpack_local_conversation(&bytes)
-}
-
-/// Save a conversation to local storage.
-/// Resolves the current user's account ID automatically.
-pub async fn save(manifest_key: &str, conv: &LocalConversation) -> Result<()> {
-    let ctx = UserCtx::try_current().context("Not logged in")?;
-    let buf = pack_local_conversation(conv)?;
-    let key = storage_key(ctx.account_id.as_ref(), manifest_key);
-    Table::open(CONV_TABLE, 1).await?.store(0, &key, &buf).await
-}
-
-/// Load for a specific account — used by sync queue where the operation's
-/// user may differ from the current USER signal.
-pub async fn load_for_account(account_id: &str, manifest_key: &str) -> Result<LocalConversation> {
-    let table = Table::open(CONV_TABLE, 1).await?;
-    let key = storage_key(account_id, manifest_key);
-    let Some(bytes) = table.load_opt(0, &key).await? else {
-        return Ok(LocalConversation::default());
-    };
-    unpack_local_conversation(&bytes)
-}
-
-/// Save for a specific account — used by sync queue.
-pub async fn save_for_account(account_id: &str, manifest_key: &str, conv: &LocalConversation) -> Result<()> {
-    let buf = pack_local_conversation(conv)?;
-    let key = storage_key(account_id, manifest_key);
-    Table::open(CONV_TABLE, 1).await?.store(0, &key, &buf).await
-}
-
-/// Delete all conversations for a given account. Scans all keys in the table
-/// and removes those prefixed with `{account_id}\0`.
-pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
-    let table = Table::open(CONV_TABLE, 1).await?;
-    let raw = table.raw();
-    let prefix = format!("{account_id}\0");
-    let prefix_bytes = prefix.as_bytes();
-    for key in raw.get_keys(0).await? {
-        if key.starts_with(prefix_bytes) {
-            let _ = raw.delete(0, &key).await;
-        }
-    }
-    Ok(())
-}
-
-
-// ── Serialization ──────────────────────────────────────────────────────────
-
+/// Packs a `LocalConversation` into a Cap'n Proto snapshot.
+/// Each sub-model is individually serialized to automerge bytes and stored as
+/// `Data` blobs in the Cap'n Proto envelope.
 fn pack_local_conversation(conv: &LocalConversation) -> Result<Vec<u8>> {
     let manifest_bytes = reconcile_to_automerge(None, &conv.manifest)?;
     let roster_bytes = reconcile_to_automerge(None, &conv.roster)?;
     let key_ring_bytes = reconcile_to_automerge(None, &conv.key_ring)?;
     let feed_meta_bytes = reconcile_to_automerge(None, &conv.my_feed_meta)?;
-
     let page = conv.as_message_page();
     let messages_bytes = reconcile_to_automerge(None, &page)?;
 
     pack::<local_conversation_capnp::LocalConversation>(|mut root| {
-        root.schema_version().set(LOCAL_CONV_VERSION);
+        root.schema_version().set(LOCAL_CONV_SCHEMA_VERSION);
         root.manifest().set_slice(&manifest_bytes);
         root.roster().set_slice(&roster_bytes);
         root.key_ring_automerge().set_slice(&key_ring_bytes);
@@ -183,8 +133,10 @@ fn pack_local_conversation(conv: &LocalConversation) -> Result<Vec<u8>> {
     })
 }
 
-fn unpack_local_conversation(bytes: &[u8]) -> Result<LocalConversation> {
+/// Unpacks a Cap'n Proto snapshot into a `LocalConversation` and its stored schema version.
+fn unpack_local_conversation(bytes: &[u8]) -> Result<(LocalConversation, u32)> {
     unpack::<local_conversation_capnp::LocalConversation, _>(bytes, |root| {
+        let version = root.schema_version();
         let manifest_data = root.manifest().get().as_slice();
         let manifest: ConversationManifest = if manifest_data.is_empty() {
             ConversationManifest::new_direct("", "")
@@ -206,10 +158,7 @@ fn unpack_local_conversation(bytes: &[u8]) -> Result<LocalConversation> {
             from_automerge(key_ring_data)?
         };
 
-        let conv_key_data = root.conv_key_bytes().get().as_slice();
-        let mut conv_key_bytes = [0u8; 32];
-        let copy_len = conv_key_data.len().min(32);
-        conv_key_bytes[..copy_len].copy_from_slice(&conv_key_data[..copy_len]);
+        let conv_key_bytes = root.conv_key_bytes().get().as_slice().to_vec();
 
         let feed_meta_data = root.my_feed_meta().get().as_slice();
         let my_feed_meta: ParticipantFeedMeta = if feed_meta_data.is_empty() {
@@ -226,13 +175,109 @@ fn unpack_local_conversation(bytes: &[u8]) -> Result<LocalConversation> {
             page.messages
         };
 
-        Ok(LocalConversation {
+        Ok((LocalConversation {
             manifest,
             roster,
             key_ring,
             conv_key_bytes,
             my_feed_meta,
             messages,
-        })
+        }, version))
     })
+}
+
+// ── Persistence ────────────────────────────────────────────────────────────
+
+/// Composes a storage key scoped to the user's identity.
+/// Uses `\0` separator since neither identity keys nor manifest keys contain null bytes.
+fn storage_key(identity_key: &str, manifest_key: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(identity_key.len() + 1 + manifest_key.len());
+    key.extend_from_slice(identity_key.as_bytes());
+    key.push(0);
+    key.extend_from_slice(manifest_key.as_bytes());
+    key
+}
+
+async fn load_with_key(key: &[u8]) -> Result<LocalConversation> {
+    let table = Table::open(CONV_TABLE, CONV_TABLE_COLS).await?;
+    if let Some(bytes) = table.load_opt(COL_SNAPSHOT, key).await? {
+        let (conv, version) = unpack_local_conversation(&bytes)?;
+        if version < LOCAL_CONV_SCHEMA_VERSION {
+            let repacked = pack_local_conversation(&conv)?;
+            let key = key.to_vec();
+            crate::helpers::spawn(async move {
+                let t: Result<()> = async {
+                    let table = Table::open(CONV_TABLE, CONV_TABLE_COLS).await?;
+                    table.store(COL_SNAPSHOT, &key, &repacked).await
+                }.await;
+                if let Err(e) = t {
+                    dioxus::logger::tracing::warn!("Failed to repack stale LocalConversation: {e}");
+                }
+            });
+        }
+        return Ok(conv);
+    }
+    if let Some(bytes) = table.load_opt(COL_AUTOMERGE, key).await? {
+        return from_automerge(&bytes);
+    }
+    Ok(LocalConversation::default())
+}
+
+async fn save_with_key(key: &[u8], conv: &LocalConversation) -> Result<()> {
+    let conv_clone = conv.clone();
+    let snapshot = crate::helpers::async_utils::spawn_blocking(move || {
+        pack_local_conversation(&conv_clone)
+    })
+    .await??;
+    let table = Table::open(CONV_TABLE, CONV_TABLE_COLS).await?;
+    table.store(COL_SNAPSHOT, key, &snapshot).await
+}
+
+/// Load a conversation from local storage. Returns `Default` if not found.
+/// Resolves the current user's account ID automatically.
+///
+/// Fast path: reads from Cap'n Proto snapshot (col 0).
+/// Fallback: reads from automerge doc (col 1) for migration.
+pub async fn load(manifest_key: &str) -> Result<LocalConversation> {
+    let ctx = UserCtx::try_current().context("Not logged in")?;
+    load_with_key(&storage_key(ctx.account_id.as_ref(), manifest_key)).await
+}
+
+/// Save a conversation to local storage.
+/// Resolves the current user's account ID automatically.
+///
+/// Writes Cap'n Proto snapshot (col 0) only for fast reads.
+pub async fn save(manifest_key: &str, conv: &LocalConversation) -> Result<()> {
+    let ctx = UserCtx::try_current().context("Not logged in")?;
+    save_with_key(&storage_key(ctx.account_id.as_ref(), manifest_key), conv).await
+}
+
+/// Load for a specific account — used by sync queue where the operation's
+/// user may differ from the current USER signal.
+///
+/// Fast path: Cap'n Proto snapshot (col 0), fallback: automerge (col 1).
+pub async fn load_for_account(account_id: &str, manifest_key: &str) -> Result<LocalConversation> {
+    load_with_key(&storage_key(account_id, manifest_key)).await
+}
+
+/// Save for a specific account — used by sync queue.
+/// Writes Cap'n Proto snapshot (col 0) only.
+pub async fn save_for_account(account_id: &str, manifest_key: &str, conv: &LocalConversation) -> Result<()> {
+    save_with_key(&storage_key(account_id, manifest_key), conv).await
+}
+
+/// Delete all conversations for a given account. Scans all keys in the table
+/// and removes those prefixed with `{account_id}\0`.
+pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
+    let table = Table::open(CONV_TABLE, CONV_TABLE_COLS).await?;
+    let raw = table.raw();
+    let prefix = format!("{account_id}\0");
+    let prefix_bytes = prefix.as_bytes();
+    for key in raw.get_keys(0).await? {
+        if key.starts_with(prefix_bytes) {
+            let _ = raw.delete(COL_SNAPSHOT, &key).await;
+            let _ = raw.delete(COL_AUTOMERGE, &key).await;
+        }
+    }
+    Ok(())
 }

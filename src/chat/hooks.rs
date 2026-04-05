@@ -23,8 +23,7 @@ use crate::{
         store_lock::lock_store,
         user_ctx::UserCtx,
     },
-    models::pending_operation::{OpType, PendingOperation},
-    sync::{pending_ops, queue as sync_queue},
+    models::pending_operation::OpType,
     CONVERSATION_META,
 };
 
@@ -230,13 +229,11 @@ async fn do_send_message(
     }
 
     // Enqueue for DHT sync — target is the conversation (SMPL) record key
-    let seq = pending_ops::next_sequence_number();
-    let mut op = PendingOperation::new(username, OpType::ConvFeedSync, Vec::new(), seq);
-    op.target_key = Some(ck.to_string());
-    if let Err(e) = pending_ops::enqueue(op).await {
+    if let Some(ctx) = UserCtx::try_current()
+        && let Err(e) = ctx.enqueue_for_target(OpType::ConvFeedSync, ck).await
+    {
         warn!("Failed to enqueue conv feed sync: {e}");
     }
-    sync_queue::notify_sync();
 
     if session::is_current(epoch) {
         messages.write().push(FeedMessage {

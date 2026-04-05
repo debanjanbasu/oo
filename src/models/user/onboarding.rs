@@ -1,18 +1,17 @@
 use super::{
     User, auth,
-    load_user,
+    require_user,
     password::hash_pin,
     session_crypto::get_session_crypto,
     store, store_user,
-    sync::{enqueue_user_sync, enqueue_create_identity},
+    sync::enqueue_create_identity,
 };
 use crate::{
-    helpers::post_register::validate_pin,
+    compression::samples::collect_fields,
+    helpers::{post_register::validate_pin, user_ctx::UserCtx},
     models::pending_operation::OpType,
-    compression::{patterns::extract_structured_pattern, samples::collect_structured},
 };
-use anyhow::{Context, Result, bail};
-use dioxus::logger::tracing::warn;
+use anyhow::{Result, bail};
 
 /// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
 /// Also creates the DHT identity record if not yet set.
@@ -26,7 +25,7 @@ pub async fn update_onboarding(
     if !pin.is_empty() && !validate_pin(pin) {
         bail!("Invalid PIN");
     }
-    let mut user = load_user(username).await?.context("user not found")?;
+    let mut user = require_user(username).await?;
     if !pin.is_empty() {
         user.security.pin_hash = hash_pin(pin).await?;
     } else if user.security.pin_hash.is_empty() {
@@ -37,22 +36,14 @@ pub async fn update_onboarding(
     user.security.biometrics_enabled = biometrics_enabled;
 
     store_user(&user).await?;
-    if let Err(e) = collect_structured(
-        extract_structured_pattern(&[
-            "username",
-            "dob",
-            "terms_accepted",
-        ]),
-    ) {
-        warn!("Structured sample collection failed: {e}");
-    }
+    collect_fields(&["username", "dob", "terms_accepted"]);
 
     // Queue identity creation + profile sync for background processing.
     // No network dependency — always succeeds offline.
     if user.dht_key().is_empty() {
-        enqueue_create_identity(username, user.account_id()).await?;
+        enqueue_create_identity(&user).await?;
     } else {
-        enqueue_user_sync(user.username(), user.dht_key(), user.account_id(), OpType::Profile, Vec::new()).await?;
+        UserCtx::from_user(&user).enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
     }
 
     let password_hash = match store::load_password_hash_opt(username).await? {
@@ -74,21 +65,14 @@ pub async fn update_security(username: &str, pin: &str, biometrics_enabled: bool
     if !pin.is_empty() && !validate_pin(pin) {
         bail!("Invalid PIN");
     }
-    let mut user = load_user(username).await?.context("user not found")?;
+    let mut user = require_user(username).await?;
     if !pin.is_empty() {
         user.security.pin_hash = hash_pin(pin).await?;
     }
     user.security.biometrics_enabled = biometrics_enabled;
     store_user(&user).await?;
-    if let Err(e) = collect_structured(
-        extract_structured_pattern(&[
-            "pin_hash",
-            "biometrics_enabled",
-        ]),
-    ) {
-        warn!("Structured sample collection failed: {e}");
-    }
-    enqueue_user_sync(user.username(), user.dht_key(), user.account_id(), OpType::Security, Vec::new()).await?;
+    collect_fields(&["pin_hash", "biometrics_enabled"]);
+    UserCtx::from_user(&user).enqueue_if_identity(OpType::Security, Vec::<u8>::new()).await?;
     Ok(user)
 }
 
@@ -100,18 +84,10 @@ pub async fn update_biometrics(username: &str, biometrics_enabled: bool) -> Resu
 /// Updates the user's date of birth.
 /// Syncs profile subkey to DHT in the background or queues if offline.
 pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
-    let mut user = load_user(username).await?.context("user not found")?;
+    let mut user = require_user(username).await?;
     user.profile.dob = dob_yyyymmdd;
     store_user(&user).await?;
-    if let Err(e) = collect_structured(
-        extract_structured_pattern(&[
-            "username",
-            "dob",
-            "terms_accepted",
-        ]),
-    ) {
-        warn!("Structured sample collection failed: {e}");
-    }
-    enqueue_user_sync(user.username(), user.dht_key(), user.account_id(), OpType::Profile, Vec::new()).await?;
+    collect_fields(&["username", "dob", "terms_accepted"]);
+    UserCtx::from_user(&user).enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
     Ok(())
 }

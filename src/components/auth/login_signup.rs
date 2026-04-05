@@ -95,11 +95,11 @@ pub fn LoginSignup() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-md gap-2 text-xs",
+            fieldset { class: "fieldset w-full max-w-md gap-2",
                 div {
                     input {
                         r#type: "text",
-                        class: "input input-sm validator w-full",
+                        class: "input validator w-full",
                         value: username,
                         name: "username",
                         autocomplete: "username",
@@ -115,7 +115,7 @@ pub fn LoginSignup() -> Element {
                     div { class: "join-item grow relative",
                         input {
                             r#type: "password",
-                            class: "input input-sm validator join-item w-full",
+                            class: "input validator join-item w-full",
                             value: password,
                             name: "password",
                             autocomplete: "current-password",
@@ -132,7 +132,7 @@ pub fn LoginSignup() -> Element {
                     }
                     if show_create() {
 button {
-class: "btn btn-secondary btn-sm btn-square join-item",
+class: "btn btn-secondary btn-square join-item",
                             "aria-label": "Create local user",
                             disabled: submitting(),
                             onclick: move |_| {
@@ -164,7 +164,7 @@ class: "btn btn-secondary btn-sm btn-square join-item",
                     label { class: "label cursor-pointer gap-4 justify-center my-4",
                         input {
                             r#type: "checkbox",
-                            class: "checkbox checkbox-sm",
+                            class: "checkbox",
                             checked: remember_me,
                             "aria-label": "Remember on this device",
                             oninput: move |ev| remember_me.set(ev.checked()),

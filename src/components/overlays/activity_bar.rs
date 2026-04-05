@@ -138,7 +138,7 @@ pub fn ActivityBar() -> Element {
 
             // Pending count badge
             if summary.pending_count > 0 {
-                span { class: "badge badge-xs badge-secondary", "{summary.pending_count}" }
+                span { class: "badge badge-secondary", "{summary.pending_count}" }
             }
         }
     }

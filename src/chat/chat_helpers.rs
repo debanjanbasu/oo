@@ -15,9 +15,10 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         store_lock::lock_store,
-        sync::store_trait::DhtSyncable,
+        sync::store_trait,
         user_ctx::UserCtx,
     },
+    models::pending_operation::OpType,
 };
 
 /// Errors from parsing contact input strings.
@@ -179,7 +180,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     // Use store lock to prevent concurrent contact list mutations (bug #4)
     let _guard = lock_store(ctx.username.as_bytes()).await;
 
-    let mut contact_list = ContactList::load_local(ctx.storage_key())
+    let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key())
         .await
         .map_err(ChatInputError::SaveFailed)?;
 
@@ -192,7 +193,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     let contact = ChatContact::new(&username, &dht_key_str, &username);
     contact_list.add_contact(contact);
     contact_list
-        .save_local_then_enqueue(&ctx)
+        .persist_and_sync(&ctx)
         .await
         .map_err(ChatInputError::SaveFailed)?;
 
@@ -240,18 +241,31 @@ async fn setup_conversation_dht(
     }
     crate::chat::local_store::save(&manifest_key_str, &conv).await?;
 
-    let mut conv_index = ConversationIndex::load_local(ctx.storage_key())
-        .await
-        .unwrap_or_default();
+    let mut conv_index = crate::helpers::sync::store_trait::load_local::<ConversationIndex>(
+        ctx.storage_key(),
+    )
+    .await
+    .unwrap_or_default();
     conv_index.add_entry(ConversationEntry::new(&manifest_key_str, username, username));
-    conv_index.save_local_then_enqueue(ctx).await?;
+    conv_index.persist_and_sync(ctx).await?;
 
-    if let Some(c) = contact_list.contacts.iter_mut().find(|c| c.username == username) {
-        c.conversation_record_key = manifest_key_str;
+    for op_type in [
+        OpType::ConvManifestSync,
+        OpType::ConvRosterSync,
+        OpType::ConvKeyRingSync,
+        OpType::ConvFeedSync,
+    ] {
+        if let Err(e) = ctx.enqueue_for_target(op_type, &manifest_key_str).await {
+            warn!("Failed to enqueue {op_type:?} for new conversation: {e}");
+        }
+    }
+
+    if let Some(c) = contact_list.contacts.values_mut().find(|c| c.username == username) {
+        c.conversation_record_key.clone_from(&manifest_key_str);
         c.status = ContactStatus::Active;
         c.updated_at = now_epoch_millis();
     }
-    contact_list.save_local_then_enqueue(ctx).await?;
+    contact_list.persist_and_sync(ctx).await?;
 
     if let Ok(my_identity_key) = veilid_core::RecordKey::from_str(ctx.dht_key.as_ref()) {
         crate::chat::signal::send_signal(

@@ -10,7 +10,7 @@ A single process-level `LazyLock<Mutex<ConversationManager>>` (`CONV_MANAGER` in
 
 | Collection | Type | Contents |
 |---|---|---|
-| `ConversationManager.active` | `HashSet<String>` | SMPL record keys for all watched conversations |
+| `ConversationManager.active` | `HashSet<Arc<str>>` | SMPL record keys for all watched conversations |
 
 ## Data Flow
 
@@ -213,7 +213,7 @@ Veilid drops all active watches on network detach. When reattachment occurs with
 ### Logout Cleanup — `cancel_all_watches()`
 
 ```
-1. Drain HashSet → Vec<String>
+1. Drain HashSet → `Vec<Arc<str>>`
 2. For each key:
    ├─ cancel_dht_watch(key)
    └─ close_dht_record(key)
@@ -221,7 +221,7 @@ Veilid drops all active watches on network detach. When reattachment occurs with
 
 ### Active Check — `is_watched_conversation(key)`
 
-O(1) lookup against the `HashSet<String>`. Used by `identity/watcher.rs` to route `ValueChange` events to conversation handling vs identity handling.
+O(1) lookup against the `HashSet<Arc<str>>`. Used by `identity/watcher.rs` to route `ValueChange` events to conversation handling vs identity handling.
 
 ## Direct Peer Signaling Integration
 

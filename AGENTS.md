@@ -30,6 +30,22 @@ What triggers a doc update:
 
 **Rule:** Treat the commit as incomplete if docs are stale. Review both files in the same PR/commit as the code change.
 
+# Agent Fast Start
+
+Use this file as the **execution ruleset**. Use linked docs in `docs/` for deep architecture details.
+
+## Task Routing Matrix (read before editing)
+
+| If your task touches... | Read first |
+|---|---|
+| DHT subkeys, child records, `FeatureId`, SMPL record layout | [docs/dht-architecture.md](docs/dht-architecture.md) |
+| Pending operations, drain loop, retries/DLQ, handler dispatch | [docs/sync-pipeline.md](docs/sync-pipeline.md) |
+| Watch lifecycle, `ValueChange` handling, conversation watch manager | [docs/watch-system.md](docs/watch-system.md) |
+| `app_message`, typing/read signals, route blobs, peer route resolution | [docs/peer-signaling.md](docs/peer-signaling.md) |
+| Session guards, spawn patterns, signal safety, lock usage | [docs/concurrency.md](docs/concurrency.md) |
+| zstd dictionary training/recompression/versioning | [docs/compression.md](docs/compression.md) |
+| Tailwind/DaisyUI/CSS-first conventions and page sizing | [docs/ui-conventions.md](docs/ui-conventions.md) |
+
 # Project Overview
 
 This is a local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI platform built with Dioxus. The application features:
@@ -37,6 +53,8 @@ This is a local-first, decentralized, peer-to-peer, distributed, agentic, reacti
 * User authentication with password/PIN/biometric verification
 * Decentralized identity management via Veilid DHT
 * Cross-device synchronization using Cap'n Proto serialization
+* Activity telemetry and recovery UI (queue, DLQ, training, recompression)
+* Reusable QR acquisition/share flows across pairing, contacts, and TOTP
 * Multi-platform support (Web, Desktop, Mobile)
 * Advanced UI with Tailwind CSS, DaisyUI, and custom plugins
 
@@ -49,7 +67,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 * **DHT Storage**: DFLT(16) identity records with subkeys for profile, security, app state, encrypted keypair, and pointers to child records; child records (e.g. DFLT(1) for TOTP) hold feature-specific data
 * **Registry Pattern**: Subkey 4 acts as a dynamic `Registry` (Automerge map of `feature_id -> record_key`) enabling near-infinite growth beyond the top-level record's 8KB limit.
 * **Local Storage**: Veilid TableDB with automatic zstd compression
-* **Conflict Resolution**: Automerge CRDTs via autosurgeon for cross-device syncing
+* **Conflict Resolution**: Automerge CRDTs via autosurgeon with native `doc.merge()` for cross-device syncing
 * **Security**: End-to-end AEAD encryption. Identity records use password-derived secrets (Argon2 with `OO_APP_PEPPER`). Conversation records use a per-conversation symmetric key distributed via DH-wrapped key ring (manifest subkey 2).
 * **Pipeline**: All data → ZSTD compression (level 22, trained dictionary) → AEAD encryption → storage. Automerge CRDTs for conflict-free sync.
 
@@ -57,7 +75,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 
 See `README.md § DHT Record Structure` for the full subkey map (0–15).
 
-**Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `identity::record::resolve_child_key_for::<T>()`. New features must claim the next available subkey and update both README.md and this file. `FeatureId` is a string-based newtype (`struct FeatureId(pub Arc<str>)`) — not an enum.
+**Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `identity::record::resolve_child_key_for_id()`. New features must claim the next available subkey and update both README.md and this file. `FeatureId` is a string-based newtype (`struct FeatureId(pub Arc<str>)`) — not an enum.
 
 Subkey 8 carries the active route blob for direct `app_message` delivery.
 
@@ -69,36 +87,50 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `veilid/core/updates.rs` | Veilid update callback, attachment handler |
 | `veilid/config.rs` | Platform-specific Veilid data directory |
 | `veilid/startup.rs` | Pre-network initialization (compression + samples) |
-| `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs); `reconcile_write` / `reconcile_write_open` helpers for Automerge DHT writes (load → reconcile → store) |
+| `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs); `reconcile_write` / `reconcile_write_open` for CRDT DHT writes (load existing → reconcile → store) |
 | `veilid/table_store.rs` | Local key-value storage with compression + handle caching |
 | `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
 | `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–6: meta + blob) |
 | `veilid/change_dispatcher.rs` | Coalescing dispatcher for DHT `ValueChange` events (dedup + concurrency limiting) |
-| `identity/record.rs` | Identity-specific layer with automerge; child record management |
+| `identity/record.rs` | Identity-specific layer with automerge; child record management (`resolve_child_key_for_id`) |
 | `identity/watcher.rs` | DHT ValueChange watcher for identity record updates |
-| `identity/context.rs` | Identity sync context (`sync_subkey`, `sync_child`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
+| `identity/context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `identity/models.rs` | CRDT types — `Reconcile` + `Hydrate` via autosurgeon |
 | `chat/invite.rs` | Conversation invite/join handlers |
 | `chat/signal.rs` | `PeerSignal` enum + wire format, route lifecycle, `send_signal()`, `publish_local_route()`, `handle_app_message()` dispatch |
-| `chat/record.rs` | SMPL conversation record CRUD + conv sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`); `ConvSyncCtx` bundles preamble state (`record_key`, `conv`, `secret`); `hydrate_conversation` / `hydrate_all_conversations` for new-device pairing |
+| `chat/record.rs` | SMPL conversation record CRUD + conv sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`); shared preamble helpers (`conv_target_and_local`, `ConvSyncCtx`); `hydrate_conversation` / `hydrate_all_conversations` for new-device pairing |
 | `chat/watcher.rs` | DHT ValueChange watcher for SMPL conversation record changes |
 | `chat/hooks.rs` | `use_chat_store` hook: messages, typing, send/watch lifecycle (cached peer keys, group-aware signaling) |
 | `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow |
-| `chat/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry) |
+| `chat/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
 | `chat/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) |
-| `chat/local_store.rs` | Local conversation storage and caching |
-| `chat/manager.rs` | Conversation manager (HashSet) + DHT watch lifecycle (watch/unwatch/renew/reestablish/cancel) |
+| `chat/local_store.rs` | Local conversation storage and caching (dual-format: Cap'n Proto + automerge) |
+| `chat/manager.rs` | Conversation manager (`HashSet<Arc<str>>`) + DHT watch lifecycle (watch/unwatch/renew/reestablish/cancel) |
 | `chat/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper |
 | `chat/contact.rs` | Contact management and resolution |
+| `components/auth/login_signup.rs` | Reactive credential check + inline account creation flow |
+| `components/auth/pairing.rs` | Device pairing UI: QR/deep-link generation, scan/import entry points, PIN+password verification flow |
+| `components/features/totp.rs` | TOTP setup/manage UI flow (manual secret + QR enrollment) |
+| `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index/meta |
+| `components/features/chat/conversation_view.rs` | Conversation timeline UI, typing throttle, and send interactions |
+| `components/shared/qr_acquire_buttons.rs` | Shared camera scan + image-upload QR intake controls |
+| `components/shared/qr_scanner_overlay.rs` | Fullscreen QR scanner overlay (WASM camera + native FFI fallback) |
+| `components/shared/qr_share_card.rs` | Shared QR card with download, image share, copy, and rich share text actions |
+| `components/shared/shared_widgets.rs` | Shared page primitives (`CenteredPage`, `OrDividerLink`) used across auth and onboarding |
+| `components/shared/page_not_found.rs` | Fallback route UI with glitch-styled 404 rendering |
+| `components/overlays/activity_bar.rs` | Top-right status indicator (network + queue/training/recompression state) |
+| `components/overlays/activity_modal.rs` | Activity detail modal (queue + DLQ timeline + background task state) |
+| `components/overlays/activity_timeline_row.rs` | Timeline row primitives + dead-letter retry/dismiss actions |
+| `components/overlays/post_register.rs` | Post-registration success overlay + route handoff helpers |
 | `sync/queue.rs` | Multi-user background drain loop with active-user prioritization, retry, and DLQ |
 | `sync/pending_ops.rs` | Queue persistence with dedup indexes and dead letter queue |
 | `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
-| `sync/model.rs` | `SyncModel` trait — unified model trait for local-first DHT-synced data |
-| `sync/storage.rs` | Generic storage ops (`load_local`, `save_local`, `load_from_dht`, `sync_to_dht`, `pull_and_merge`) for `SyncModel` types |
-| `sync/handler.rs` | Dynamic handler registry (replaces `execute_operation` match arm in `queue.rs`) |
+| `sync/model.rs` | Re-exports `CrdtModel` from `store_trait` |
+| `sync/storage.rs` | Re-exports `load_local` and `pull_and_merge` from `store_trait` |
+| `sync/handler.rs` | Dynamic op + model handler registries (replace monolithic `execute_operation` / `dispatch_model` matches) |
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
-| `sync/init.rs` | Handler registration — all core op types registered at startup |
+| `sync/init.rs` | Table-driven op handler registration at startup |
 | `compression/codec.rs` | Versioned zstd with single trained dictionary (Structured + Plain domains) |
 | `compression/trainer.rs` | Background dictionary training (1hr min interval) |
 | `compression/recompression.rs` | Migrate old-version compressed data |
@@ -110,8 +142,17 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `helpers/session.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
 | `helpers/user_ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
+| `helpers/platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/PNG/link generation |
+| `helpers/platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + image decode) |
+| `helpers/platform/share.rs` | Copy/share/download helpers + invite URL/deep-link builders |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
 | `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
+| `helpers/sync/sync_status.rs` | `SYNC_STATUS` global signal + queue phase tracking |
+| `helpers/sync/training_status.rs` | `TRAINING_STATUS` global signal for dictionary trainer lifecycle |
+| `helpers/sync/upgrade_status.rs` | `UPGRADE_STATUS` global signal for recompression progress |
+| `helpers/validation/login_signup.rs` | Shared username/password validators across auth/security/pairing |
+| `helpers/sync/snapshots.rs` | Snapshot archive, auto-compaction (16 KB threshold), retention policy, time-travel API |
+| `components/settings/snapshots.rs` | Data & Backups UI (snapshot browser, retention settings) |
 
 # Project Structure
 
@@ -122,11 +163,11 @@ Key directories for coding context:
 | Directory | What lives here |
 |-----------|----------------|
 | `src/router/` | Route enums (`AuthRoute`, `OnboardingRoute`, `Route`), nav layout, route persistence |
-| `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` |
+| `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` (includes QR primitives + activity overlays) |
 | `src/chat/` | Chat domain: conversation records, manifest/feed models, hooks, watchers, invite, signaling, contact management, local store, watch lifecycle, conv sync |
 | `src/identity/` | Identity domain: DHT identity record sync, CRDT models, identity watcher, identity sync context |
-| `src/sync/` | Sync pipeline: pending ops, drain loop, network-change orchestrator, `SyncModel` trait, handler registry, unified mutation API |
-| `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, `validation/`, plus standalone utils (chat helpers moved to `src/chat/`) |
+| `src/sync/` | Sync pipeline: pending ops, drain loop, network-change orchestrator, `CrdtModel` trait, handler registry, unified mutation API |
+| `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, `validation/`, plus standalone utils (chat helpers moved to `src/chat/`; sync also exposes queue/training/recompression status signals) |
 | `src/models/` | Data models: `user/` (sub-structs: `UserIdentity`, `EncryptedKeypair`, `UserProfile`, `UserSecurity`, `UserRuntime`; `Packable` trait), `totp.rs`, `pending_operation.rs` (chat models merged into `src/chat/`, sync models into `src/identity/`) |
 | `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression |
 | `src/veilid/` | Veilid DHT layer: API lifecycle (`core/`), DHT store, table store, sync manager, dict sync |
@@ -227,123 +268,34 @@ Models use `pack`/`unpack` from `helpers/capnp.rs`. See `src/models/user/mod.rs`
 
 ---
 
-# Tailwind CSS (Current Best Practices)
+# UI Conventions
 
-Reference: [Tailwind CSS Documentation](https://tailwindcss.com)
+UI-specific conventions were moved to [docs/ui-conventions.md](docs/ui-conventions.md) to keep this file focused on high-signal execution guidance.
 
-Current Tailwind is CSS-first. Prefer configuring in CSS and avoid legacy `tailwind.config.js` unless migrating old code.
+Keep these high-priority rules in mind:
 
-## Setup
-
-See `tailwind.css` for the full config. Key plugins: `@tailwindcss/typography`, `daisyui` (`bumblebee` light + `bumblebee-dark` OLED dark theme with `--prefersdark`), `@iconify/tailwind4` (line-md, heroicons). Source scanning: `@source "./src/**/*.{rs,html,css}"`. Font: IBM3270 monospace family. Theme preference (`"system"` / `"light"` / `"dark"`) stored in `THEME` global signal, persisted in `AppState`, and synced across devices via DHT.
-
-## Guidance
-
-* Use `@import "tailwindcss";` not legacy `@tailwind base/components/utilities`.
-* Keep class names statically detectable — no dynamic class strings from partial strings.
-* Use `@source` when classes come from external folders or generated strings.
-* Use `@iconify/tailwind4` for icons (`icon-[line-md--alert-circle-twotone-loop]`).
-* Use the important suffix syntax (`class="font-bold!"`) when needed.
-* Use `prose` class (from `@tailwindcss/typography`) for text-heavy containers.
-
----
-
-# DaisyUI (Current Best Practices)
-
-Reference: [DaisyUI Documentation](https://daisyui.com)
-
-* Configure via CSS `@plugin` blocks, not JS config.
-* Switch themes via `data-theme`, not arbitrary class names.
-* Prefer semantic tokens (`primary`, `base-*`, `info`) for cross-theme consistency.
-* Prefer semantic radius (`rounded-box`, `rounded-field`, `rounded-selector`).
-* Avoid `@apply` for DaisyUI modifier classes; use component structure and theme tokens.
-* Let `prose` handle heading sizes — don't add manual `text-2xl`, `font-bold` inside `prose`.
-
----
-
-# Native CSS & HTML First
-
-Prefer native browser capabilities over Rust-side UI state management. Reserve Dioxus signals for business logic and async state only.
-
-## Patterns to prefer
-
-* **Hidden checkbox + `:checked` + sibling/descendant selectors** for show/hide toggles, popups, and animation triggers (e.g., `peer-checked:`, `#id:checked ~ *`).
-* **HTML `<details>`/`<summary>`** for accordions and collapsible sections.
-* **Radio inputs** for mutually-exclusive accordion steps (DaisyUI `collapse` with `name` group).
-* **CSS `::before`/`::after` with `:has()`** for conditional indicators (e.g., checkmarks on completed steps).
-* **`:valid`/`:invalid`/`:placeholder-shown`** and `pattern`/`required` attributes for form validation hints.
-* **CSS `@keyframes` + class toggles** for animations — drive the class via a checkbox or a single shared signal, not per-element signals.
-* **Tailwind inline classes** in RSX for styling. Only use `overrides.css` when DaisyUI `@layer` specificity makes Tailwind utilities ineffective.
-
-## When Rust signals are appropriate
-
-* Async operation state (loading spinners, fetch results).
-* Business logic derived from server/DB responses.
-* Drag-and-drop reorder logic (DOM manipulation CSS cannot do).
-* Cross-component shared state via Context API.
-
-## Anti-patterns to avoid
-
-* Per-element boolean signals purely for CSS class toggling — use a single parent-level class or checkbox instead.
-* Rust `format!` to conditionally build class strings for visual state — prefer CSS selectors that react to HTML state.
-* `use_signal` for show/hide when a checkbox + `peer-checked:` or `<details>` would suffice.
-
----
-
-# Page Text Sizing Convention
-
-All full-page content rendered inside `CenteredPage` must follow a consistent text sizing pattern to keep the UI compact and uniform across screens.
-
-## Standard pattern
-
-```rust
-rsx! {
-    CenteredPage {
-        div { class: "w-full max-w-md text-xs",
-            h1 { class: "text-base font-bold text-center mb-4", "Page Title" }
-            // … page content inherits text-xs …
-        }
-    }
-}
-```
-
-## Rules
-
-* **Outer wrapper**: Always include `text-xs` on the `w-full max-w-md` wrapper div. This sets the compact base size for the entire page.
-* **Page heading (`h1`)**: Use `text-base font-bold` — never `text-xl` or larger.
-* **Section headings (`h2`)**: Use `text-sm font-semibold` — never `card-title` (DaisyUI's `card-title` overrides `text-xs` inheritance with its own ~1.25rem size).
-* **Body text**: Let it inherit `text-xs` from the wrapper. Use `text-sm` only when intentional emphasis is needed.
-* **Inputs/buttons**: Use `-sm` size variants (`input-sm`, `btn-sm`) for consistency.
-* **DaisyUI `card-title`**: Avoid inside `text-xs` pages — it injects its own larger font size, breaking the compact layout. Use `text-sm font-semibold` instead.
+* Prefer static, directly-detectable Tailwind class names (avoid dynamic class-string construction).
+* Prefer native HTML/CSS state (`:checked`, `<details>`, validity selectors) over per-element Rust signal toggles for visual-only state.
+* Keep page-level sizing aligned with the `CenteredPage` convention documented in [docs/ui-conventions.md](docs/ui-conventions.md#page-text-sizing-convention).
 
 ---
 
 # DHT Sync & Device Pairing
 
-* **Unified sync pipeline**: All mutations follow: save local → enqueue `PendingOperation` → background drain loop → DHT. There is no immediate DHT write path.
-* **Drain loop**: `sync/queue.rs` drains ops for **all local users** (not just the logged-in one), with the active user's ops prioritized first via stable sort. Builds a `DhtContext` once per operation and dispatches via the dynamic handler registry (`sync/handler.rs`). Session epoch guards are not used in the drain loop (they remain in identity watcher and UI signal updates).
-* **Retry & DLQ**: Failed operations retry up to 5 times with backoff, then move to a dead letter queue persisted in TableDB. Dead-lettered ops are retryable from the UI.
-* **`enqueue_user_sync`**: Single entry point in `models/user/sync.rs` accepting `(username, dht_key, op_type, payload)`. All user-level ops route through it.
-* **`enqueue_with_target`**: For conversation-specific records, sets `target_key` on `PendingOperation` so the drain loop opens the correct DHT record.
-* Pairing: existing device generates QR + 6-digit PIN → new device scans/pastes, enters PIN + password → `new_device_login` pulls from DHT.
-* **Eager conversation hydration**: During new-device login, `hydrate_all_conversations` pulls ALL conversation data (key rings, manifests, rosters, message history) from DHT so the new device has a complete chat history immediately.
-* Pairing copy/share semantics: **Copy** uses deep-link only (`oo://pair?data=...`); **Share** sends a bundle (QR image + multiline details containing PIN, deep link, landing link, raw payload, and remaining time).
-* Add-contact copy/share semantics: **Copy** remains compact identity (`oo:username#dht_key`); **Share** sends a richer bundle (QR image + multiline details with identity + links/payload).
-* Normalization alignment: pairing input accepts deep link, landing `#p/`, or raw payload; add-contact input accepts compact identity, landing `#c/`, `oo://chat?data=...`, legacy chat query, or raw `username|dht_key`.
-* Native FFI follows the same pattern as biometric: `#[manganis::ffi]` + `spawn_blocking`. Plugins live in `native/apple/Sources/` and `native/android/`. Windows uses in-process `windows` crate APIs.
-* Deep link scheme: `oo://pair?data=<base64url>` registered in Info.plist (`CFBundleURLTypes`).
-* **Direct Peer Signaling**: Ephemeral signals (typing, read receipts, "new data" nudges) use Veilid `app_message` via private routes for ~50ms delivery. DHT writes remain the durable fallback for offline peers. Route blobs are published to identity record subkey 8 on attach/reconnect and cached locally with 5-minute TTL.
-* **Privacy routing**: All DHT operations use Veilid safety routes (`with_default_safety()`) for anonymized read/write. DHT storage nodes cannot identify the requesting node.
-* **Watch strategy (O(1) per conversation)**: Each conversation is a single SMPL record — one watch covers all subkeys (manifest, roster, key ring, and all member feeds). `PeerSignal::NewData{conv_key, member_subkey}` via `app_message` provides targeted single-subkey pulls for instant delivery.
-* **Watch renewal**: DHT watches auto-renew when `ValueChange.count == 0` (watch expired). Subkey filtering avoids unnecessary DHT reads — only changed subkeys are fetched.
-* **Roster change handling**: When a roster `ValueChange` fires, the updated manifest and roster are loaded from DHT and saved locally.
-* **Ephemeral vs durable separation**: Typing indicators are `app_message`-only (no DHT persistence). Read receipts persist via DHT for cross-device sync. `ConversationMetaSnapshot` tracks `typing_at` + `typers_count` for group-safe typing (one peer's `StopTyping` won't cancel another's indicator), `read_up_to`/`read_at` for read receipts, and `last_feed_update` to trigger UI refreshes when new messages are merged.
-* **Conversation architecture (SMPL)**: Single `DHTSchema::smpl(3, members)` record per conversation — 3 owner subkeys (0 manifest, 1 roster, 2 key ring) + 2 subkeys per member (feed meta, head page). 1:1 is a 2-member group — no special case. Messages live in participant-owned subkeys within the SMPL record. Clients merge all active feeds locally by timestamp.
-* **Conversation key model (group-first AEAD)**: Owner generates a random `SharedSecret` per conversation. The key is wrapped (AEAD-encrypted) per-member using DH key exchange and stored as a `ConversationKeyRing` in owner subkey 2 (plain-compressed, no AEAD — the wrapping IS the encryption). Each member unwraps via `dh(my_secret, owner_public)`. All conversation subkeys (manifest, roster, feeds, head pages) are encrypted with this single conversation key, enabling any member to decrypt any subkey.
-* **Conversation key cache**: Unwrapped conversation keys are cached in the unified `oo_conversations` TableDB (inside `LocalConversation.conv_key_bytes`). Recovery path: if cache is empty, the key ring is loaded from local storage and re-unwrapped.
-* **Conversation records**: Created with `DHTSchema::smpl` (multi-writer). The owner's identity keypair owns the record; each member is added as a SMPL member with their own 2-subkey range for writing feed meta and head page data.
-* **Chat OpTypes**: `ConvFeedSync` (write head page + feed meta to member's subkeys in SMPL record), `ConvManifestSync` (write manifest owner subkey), `ConvRosterSync` (write roster owner subkey), `ConvKeyRingSync` (write key ring owner subkey). All dispatched via `IdentityContext` + `chat::record` functions.
-* Error handling: bubble with `?`; use `.context()` only to convert `Option` → `Result`.
+Keep these operational invariants in mind:
+
+* Durable data is **always local-first**: save local → enqueue `PendingOperation` → background drain loop → DHT.
+* The queue drains for **all local users**, prioritizing the active user first; retries back off and dead-letter after max attempts.
+* Pairing flow: existing device generates QR/PIN, new device enters PIN+password, then hydrates identity + conversations from DHT.
+* Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
+* Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring.
+
+For details, read:
+
+* [docs/sync-pipeline.md](docs/sync-pipeline.md)
+* [docs/dht-architecture.md](docs/dht-architecture.md)
+* [docs/watch-system.md](docs/watch-system.md)
+* [docs/peer-signaling.md](docs/peer-signaling.md)
 
 ## Deep-Dive Documentation
 
@@ -355,6 +307,7 @@ For architectural details beyond this summary, see `docs/`:
 * **[docs/peer-signaling.md](docs/peer-signaling.md)** — PeerSignal wire format, private route lifecycle, group-aware delivery
 * **[docs/concurrency.md](docs/concurrency.md)** — Session epoch guard, store locks, spawn patterns, GlobalSignal safety
 * **[docs/compression.md](docs/compression.md)** — Versioned zstd, dictionary training pipeline, cross-device dictionary sync
+* **[docs/ui-conventions.md](docs/ui-conventions.md)** — Tailwind/DaisyUI guidance, CSS-first interaction patterns, and page sizing convention
 
 See also: [README.md](README.md) for quick start, features, global signals, and project structure tree.
 
@@ -379,7 +332,7 @@ Three primary spawn patterns, designed for simplicity and safety:
 
 ### Global Signals (require Dioxus runtime)
 
-See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`. Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
+See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`, `SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, plus UI-local `SHOW_ACTIVITY_MODAL` (`components/overlays/mod.rs`). Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
 
 # Logging
 
@@ -387,7 +340,7 @@ Use Dioxus's built-in logger via `dioxus::logger::tracing::{info, warn, error, d
 
 # Clone Avoidance Guidelines
 
-**Prefer references over cloning unless ownership transfer is required.** Use `&str` over `String`, `&[u8]` over `Vec<u8>`. Use `Arc<str>` for frequently-cloned strings (usernames, IDs). `User.username` and `User.dht_key` are `Arc<str>` — use `username()` for `&str`, `dht_key_arc()` for `Arc<str>`. Runtime map keys (`CONVERSATION_META`, `ConversationManager`, `ROUTE_CACHE`, `TYPING_META`, `change_dispatcher`) use `Arc<str>` — avoid `.to_string()` for map keys; prefer `Arc::from(s)` or `.into()`.
+**Prefer references over cloning unless ownership transfer is required.** Use `&str` over `String`, `&[u8]` over `Vec<u8>`. Use `Arc<str>` for frequently-cloned strings (usernames, IDs). `User.username` and `User.dht_key` are `Arc<str>` — use `username()` for `&str`, `dht_key_arc()` for `Arc<str>`. Runtime map keys (`CONVERSATION_META`, `ConversationManager`, `ROUTE_CACHE`, `change_dispatcher`) use `Arc<str>` — avoid `.to_string()` for map keys; prefer `Arc::from(s)` or `.into()`.
 
 When cloning is appropriate: sending across async boundaries (`spawn`), releasing `GlobalSignal` read guards before `.await`, serialization, Veilid API (`RecordKey`, `KeyPair`).
 

@@ -21,7 +21,7 @@ use crate::{
 /// What context a handler needs resolved before dispatch.
 #[derive(Clone, Copy)]
 pub enum CtxRequirement {
-    /// No context needed (e.g., `AppState`, `Directory`).
+    /// No context needed (e.g., `Directory`).
     None,
     /// Needs `IdentityContext` resolved from `op.username`.
     Identity,
@@ -72,15 +72,7 @@ pub fn register_handler(op_type: OpType, entry: HandlerEntry) -> Result<()> {
 }
 
 /// Execute a pending operation by looking up its handler.
-///
-/// `Model(id)` variants are dispatched via [`dispatch_model`] instead of
-/// the registry (each model ID is a distinct enum variant value).
 pub async fn dispatch(op: &PendingOperation) -> Result<()> {
-    if let OpType::Model(id) = op.op_type {
-        let ctx = IdentityContext::for_user(&op.username).await?;
-        return dispatch_model(id, &ctx).await;
-    }
-
     let (ctx_req, run) = {
         let map = registry()
             .read()
@@ -101,14 +93,4 @@ pub async fn dispatch(op: &PendingOperation) -> Result<()> {
     };
 
     run(op, &exec_ctx).await
-}
-
-/// Dispatch a `Model(id)` operation to the matching `sync_child` call.
-pub async fn dispatch_model(id: &str, ctx: &IdentityContext) -> Result<()> {
-    match id {
-        "totp" => ctx.sync_child::<crate::models::totp::TotpTokenList>().await,
-        "contacts" => ctx.sync_child::<crate::chat::contact::ContactList>().await,
-        "conversations" => ctx.sync_child::<crate::chat::conversation::ConversationIndex>().await,
-        _ => Err(anyhow!("unknown model ID: {id}")),
-    }
 }

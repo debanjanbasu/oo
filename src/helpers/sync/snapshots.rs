@@ -1,0 +1,262 @@
+//! Snapshot archive and CRDT compaction for [`CrdtModel`] types.
+//!
+//! **Compaction**: When an automerge doc exceeds a size threshold, a timestamped
+//! Cap'n Proto snapshot is archived and the working doc is replaced with a fresh
+//! one (no history). Cross-device merge still works because `reconcile_write`
+//! produces the correct current state regardless of history depth.
+//!
+//! **Time-travel**: Users can browse archived snapshots and restore individual
+//! items that were deleted. Restore merges items back into the current state
+//! (additive, never destructive).
+//!
+//! **Retention**: Users control how long snapshots are kept (30d / 90d / forever).
+
+use anyhow::Result;
+use autosurgeon::{Hydrate, Reconcile};
+use dioxus::logger::tracing::info;
+
+use crate::{
+    helpers::async_utils::now_epoch_millis,
+    veilid::table_store,
+};
+
+use super::store_trait::CrdtModel;
+
+/// Table storing archived snapshots for all `CrdtModel` types.
+const SNAPSHOTS_TABLE: &str = "oo_snapshots";
+
+/// Columns: 0 = snapshot index (list of timestamps), 1 = snapshot data blobs.
+const SNAPSHOTS_COLS: u32 = 2;
+const COL_INDEX: u32 = 0;
+const COL_DATA: u32 = 1;
+
+/// Default compaction threshold in bytes. When the automerge doc exceeds this,
+/// a snapshot is taken and the doc is compacted to a fresh document.
+pub const DEFAULT_COMPACTION_THRESHOLD: usize = 16_384; // 16 KB
+
+/// Maximum number of snapshots to keep per model per user (hard cap).
+const MAX_SNAPSHOTS: usize = 100;
+
+// ── Retention policy ────────────────────────────────────────────────────
+
+/// User-configurable retention policy for CRDT snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reconcile, Hydrate)]
+pub enum RetentionPolicy {
+    /// Keep snapshots for 30 days.
+    #[default]
+    Days30,
+    /// Keep snapshots for 90 days.
+    Days90,
+    /// Keep all snapshots indefinitely.
+    Forever,
+}
+
+impl RetentionPolicy {
+    /// Returns the retention window in milliseconds, or `None` for `Forever`.
+    const fn retention_ms(self) -> Option<u64> {
+        match self {
+            Self::Days30 => Some(30 * 24 * 60 * 60 * 1000),
+            Self::Days90 => Some(90 * 24 * 60 * 60 * 1000),
+            Self::Forever => None,
+        }
+    }
+}
+
+// ── Snapshot entry ──────────────────────────────────────────────────────
+
+/// A single archived snapshot with metadata.
+#[derive(Debug, Clone)]
+pub struct SnapshotEntry {
+    /// Milliseconds since epoch when the snapshot was taken.
+    pub timestamp: u64,
+    /// Size of the Cap'n Proto snapshot in bytes.
+    pub size: u32,
+}
+
+// ── Storage keys ────────────────────────────────────────────────────────
+
+/// Builds the index key for a model's snapshot list.
+fn index_key(model_id: &str, account_key: &[u8]) -> Vec<u8> {
+    let mut key = Vec::with_capacity(model_id.len() + 1 + account_key.len());
+    key.extend_from_slice(model_id.as_bytes());
+    key.push(0);
+    key.extend_from_slice(account_key);
+    key
+}
+
+/// Builds the data key for a specific snapshot blob.
+fn data_key(model_id: &str, account_key: &[u8], timestamp: u64) -> Vec<u8> {
+    let mut key = index_key(model_id, account_key);
+    key.push(0);
+    key.extend_from_slice(&timestamp.to_le_bytes());
+    key
+}
+
+// ── Index serialization (simple binary: count + [timestamp, size] pairs) ─
+
+fn serialize_index(entries: &[SnapshotEntry]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(4 + entries.len() * 12);
+    #[allow(clippy::cast_possible_truncation)]
+    let count = entries.len() as u32;
+    buf.extend_from_slice(&count.to_le_bytes());
+    for entry in entries {
+        buf.extend_from_slice(&entry.timestamp.to_le_bytes());
+        buf.extend_from_slice(&entry.size.to_le_bytes());
+    }
+    buf
+}
+
+fn deserialize_index(bytes: &[u8]) -> Vec<SnapshotEntry> {
+    if bytes.len() < 4 {
+        return Vec::new();
+    }
+    let count = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let mut entries = Vec::with_capacity(count);
+    let mut offset = 4;
+    for _ in 0..count {
+        if offset + 12 > bytes.len() {
+            break;
+        }
+        let timestamp = u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap_or_default());
+        let size = u32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap_or_default());
+        entries.push(SnapshotEntry { timestamp, size });
+        offset += 12;
+    }
+    entries
+}
+
+// ── Public API ──────────────────────────────────────────────────────────
+
+/// Check if the automerge doc needs compaction and perform it if so.
+///
+/// Called after every `save_local`. If the doc exceeds the threshold:
+/// 1. Archive current Cap'n Proto snapshot with timestamp
+/// 2. Replace automerge doc with a fresh one (no history)
+/// 3. Apply retention policy to prune old snapshots
+///
+/// Returns `true` if compaction occurred.
+pub async fn maybe_compact<T: CrdtModel>(
+    account_key: &[u8],
+    doc_bytes: &[u8],
+    snapshot_bytes: &[u8],
+    threshold: usize,
+    policy: RetentionPolicy,
+) -> Result<bool> {
+    if doc_bytes.len() <= threshold {
+        return Ok(false);
+    }
+
+    let model_table = format!("oo_{}", T::ID);
+    let now = now_epoch_millis();
+
+    // 1. Archive the current snapshot
+    let dk = data_key(T::ID, account_key, now);
+    table_store::store(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk, snapshot_bytes).await?;
+
+    // 2. Update snapshot index
+    let ik = index_key(T::ID, account_key);
+    let mut entries = load_index(&ik).await;
+    #[allow(clippy::cast_possible_truncation)]
+    entries.push(SnapshotEntry {
+        timestamp: now,
+        size: snapshot_bytes.len() as u32,
+    });
+
+    // 3. Apply retention policy
+    prune_entries::<T>(account_key, &mut entries, policy).await;
+    table_store::store(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_INDEX, &ik, &serialize_index(&entries)).await?;
+
+    // 4. Replace automerge doc with fresh (no history)
+    let fresh_doc = crate::helpers::automerge::reconcile_doc(None, &T::unpack(snapshot_bytes).map(|(v, _)| v)?)?;
+    table_store::store(&model_table, 2, 1, account_key, &fresh_doc).await?;
+
+    info!(
+        "Compacted {} automerge doc: {}B → {}B, archived snapshot #{} ({}B)",
+        T::DISPLAY_NAME,
+        doc_bytes.len(),
+        fresh_doc.len(),
+        entries.len(),
+        snapshot_bytes.len(),
+    );
+
+    Ok(true)
+}
+
+/// List all archived snapshots for a model.
+pub async fn list_snapshots<T: CrdtModel>(account_key: &[u8]) -> Result<Vec<SnapshotEntry>> {
+    let ik = index_key(T::ID, account_key);
+    Ok(load_index(&ik).await)
+}
+
+/// Create a manual snapshot (user-initiated "save backup point").
+pub async fn create_manual_snapshot<T: CrdtModel>(
+    account_key: &[u8],
+    value: &T,
+) -> Result<u64> {
+    let snapshot_bytes = value.pack()?;
+    let now = now_epoch_millis();
+    let dk = data_key(T::ID, account_key, now);
+    table_store::store(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk, &snapshot_bytes).await?;
+
+    let ik = index_key(T::ID, account_key);
+    let mut entries = load_index(&ik).await;
+    #[allow(clippy::cast_possible_truncation)]
+    entries.push(SnapshotEntry {
+        timestamp: now,
+        size: snapshot_bytes.len() as u32,
+    });
+
+    // Enforce hard cap
+    if entries.len() > MAX_SNAPSHOTS {
+        let to_remove = entries.len() - MAX_SNAPSHOTS;
+        for entry in entries.drain(..to_remove) {
+            let old_dk = data_key(T::ID, account_key, entry.timestamp);
+            let _ = table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &old_dk).await;
+        }
+    }
+
+    table_store::store(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_INDEX, &ik, &serialize_index(&entries)).await?;
+    Ok(now)
+}
+
+// ── Internal helpers ────────────────────────────────────────────────────
+
+async fn load_index(ik: &[u8]) -> Vec<SnapshotEntry> {
+    table_store::load_opt(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_INDEX, ik)
+        .await
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |b| deserialize_index(&b))
+}
+
+async fn prune_entries<T: CrdtModel>(
+    account_key: &[u8],
+    entries: &mut Vec<SnapshotEntry>,
+    policy: RetentionPolicy,
+) {
+    let now = now_epoch_millis();
+
+    // Time-based retention
+    if let Some(window) = policy.retention_ms() {
+        let cutoff = now.saturating_sub(window);
+        let mut i = 0;
+        while i < entries.len() {
+            if entries[i].timestamp < cutoff {
+                let dk = data_key(T::ID, account_key, entries[i].timestamp);
+                let _ = table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk).await;
+                entries.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    // Hard cap
+    if entries.len() > MAX_SNAPSHOTS {
+        let to_remove = entries.len() - MAX_SNAPSHOTS;
+        for entry in entries.drain(..to_remove) {
+            let dk = data_key(T::ID, account_key, entry.timestamp);
+            let _ = table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk).await;
+        }
+    }
+}

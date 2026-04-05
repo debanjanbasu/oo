@@ -2,7 +2,6 @@
 
 pub mod handler;
 pub mod init;
-pub mod model;
 pub mod mutate;
 pub mod orchestrator;
 pub mod pending_ops;

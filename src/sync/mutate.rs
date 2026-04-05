@@ -1,16 +1,15 @@
-//! Unified mutation API for syncable models.
+//! Unified mutation API for CRDT models.
 //!
-//! Every data mutation — core or plugin — goes through [`mutate`].
-//! Handles locking, loading, saving, and sync queue enqueuing transparently.
+//! Every data mutation goes through [`mutate`]. Handles locking, loading,
+//! saving (as automerge doc bytes), and sync queue enqueuing.
 
 use anyhow::Result;
 
-use crate::{
-    helpers::{store_lock::lock_store, user_ctx::UserCtx},
-    models::pending_operation::OpType,
+use crate::helpers::{
+    store_lock::lock_store,
+    sync::store_trait::{self as crdt, CrdtModel},
+    user_ctx::UserCtx,
 };
-
-use super::{model::SyncModel, storage};
 
 /// Result of a mutation closure.
 pub struct MutationResult<R = ()> {
@@ -38,29 +37,24 @@ impl<R> MutationResult<R> {
     }
 }
 
-/// Load, lock, mutate, save, and enqueue a [`SyncModel`] — one call.
+/// Load, lock, mutate, save, and enqueue a [`CrdtModel`].
 ///
 /// The closure receives `&mut T` and returns whether changes were made.
-/// If changed, the model is saved locally and a sync op is enqueued.
-///
-/// **No awaits in the closure** — the store lock is held for the duration.
-pub async fn mutate<T: SyncModel, R>(
+/// If changed, the model is reconciled into the local automerge doc and
+/// a sync op is enqueued.
+pub async fn mutate<T: CrdtModel, R>(
     ctx: &UserCtx,
     f: impl FnOnce(&mut T) -> Result<MutationResult<R>>,
 ) -> Result<R> {
     let _guard = lock_store(ctx.storage_key()).await;
-    let mut model = storage::load_local::<T>(ctx.storage_key()).await?;
+    let mut model = crdt::load_local::<T>(ctx.storage_key()).await?;
     let outcome = f(&mut model)?;
 
     if outcome.changed {
-        storage::save_local(&model, ctx.storage_key()).await?;
-        ctx.enqueue(OpType::Model(T::ID), Vec::<u8>::new()).await?;
+        crdt::save_local::<T>(ctx.storage_key(), &model).await?;
+        ctx.enqueue(T::OP_TYPE, Vec::<u8>::new()).await?;
     }
 
     Ok(outcome.value)
 }
 
-/// Read-only load of a [`SyncModel`] (no lock needed).
-pub async fn load<T: SyncModel>(ctx: &UserCtx) -> Result<T> {
-    storage::load_local::<T>(ctx.storage_key()).await
-}

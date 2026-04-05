@@ -12,6 +12,7 @@
 }
 
 @source "../**/*.{astro,html,js,ts}";
+@source "../../../shared/**/*.json";
 
 @font-face {
   font-family: "IBM3270";

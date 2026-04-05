@@ -5,7 +5,7 @@
 //! durable fallback — signals are fire-and-forget accelerators.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     str::FromStr,
     sync::{Arc, OnceLock},
 };
@@ -214,21 +214,10 @@ struct CachedRoute {
     fetched_at: u64,
 }
 
-#[derive(Default)]
-struct TypingMeta {
-    by_peer: HashSet<Arc<str>>,
-    last_updated: u64,
-}
-
 static ROUTE_CACHE: OnceLock<RwLock<HashMap<Arc<str>, CachedRoute>>> = OnceLock::new();
-static TYPING_META: OnceLock<RwLock<HashMap<Arc<str>, TypingMeta>>> = OnceLock::new();
 
 fn route_cache() -> &'static RwLock<HashMap<Arc<str>, CachedRoute>> {
     ROUTE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-fn typing_meta() -> &'static RwLock<HashMap<Arc<str>, TypingMeta>> {
-    TYPING_META.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 /// Evict a cached route (on send failure or logout).
@@ -249,7 +238,6 @@ pub async fn clear_route_cache() {
             let _ = api.release_private_route(route.route_id);
         }
     }
-    typing_meta().write().await.clear();
 }
 
 /// Resolve a peer's route from DHT identity record subkey 8, with caching.
@@ -408,16 +396,6 @@ fn increment_typing_snapshot(key: Arc<str>, now: u64) {
     });
 }
 
-fn set_typing_snapshot(key: Arc<str>, now: u64, typers_count: u32) {
-    CONVERSATION_META.with_mut(|map| {
-        let entry = map
-            .entry(key)
-            .or_insert_with(ConversationMetaSnapshot::default);
-        entry.typing_at = if typers_count == 0 { 0 } else { now };
-        entry.typers_count = typers_count;
-    });
-}
-
 fn decrement_typing_snapshot(key: &str) {
     CONVERSATION_META.with_mut(|map| {
         if let Some(entry) = map.get_mut(key) {
@@ -429,41 +407,42 @@ fn decrement_typing_snapshot(key: &str) {
     });
 }
 
-async fn apply_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
-    let mut typing = typing_meta().write().await;
-    let typers_count = {
-        let meta = typing.entry(Arc::clone(&key)).or_default();
-        meta.by_peer.insert(peer);
-        meta.last_updated = now;
-        u32::try_from(meta.by_peer.len()).unwrap_or(u32::MAX)
-    };
-    drop(typing);
-    set_typing_snapshot(key, now, typers_count);
+fn apply_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
+    CONVERSATION_META.with_mut(|map| {
+        let entry = map
+            .entry(key)
+            .or_insert_with(ConversationMetaSnapshot::default);
+        entry.typing_peers.insert(peer);
+        entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
+        entry.typing_at = now;
+    });
 }
 
-async fn clear_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
-    let mut typing = typing_meta().write().await;
-    let (known_peer_set, typers_count, should_remove) = if let Some(meta) = typing.get_mut(&*key) {
-        meta.by_peer.remove(&*peer);
-        meta.last_updated = now;
-        let count = u32::try_from(meta.by_peer.len()).unwrap_or(u32::MAX);
-        (true, count, meta.by_peer.is_empty())
-    } else {
-        (false, 0, false)
-    };
-    if should_remove {
-        typing.remove(&key);
-    }
-    drop(typing);
-    if known_peer_set {
-        set_typing_snapshot(key, now, typers_count);
-    } else {
-        decrement_typing_snapshot(&key);
-    }
+fn clear_typing_from_peer(key: &str, peer: &str, now: u64) {
+    CONVERSATION_META.with_mut(|map| {
+        if let Some(entry) = map.get_mut(key) {
+            if entry.typing_peers.is_empty() {
+                entry.typers_count = entry.typers_count.saturating_sub(1);
+                if entry.typers_count == 0 {
+                    entry.typing_at = 0;
+                } else {
+                    entry.typing_at = now;
+                }
+            } else {
+                entry.typing_peers.remove(peer);
+                entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
+                entry.typing_at = if entry.typers_count == 0 { 0 } else { now };
+            }
+        }
+    });
+}
+
+fn conv_key_arc(conv_key: &RecordKey) -> Arc<str> {
+    Arc::from(conv_key.to_string())
 }
 
 fn handle_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
-    let key: Arc<str> = conv_key.to_string().into();
+    let key = conv_key_arc(conv_key);
     if !is_watched_conversation(&key) {
         return;
     }
@@ -471,7 +450,7 @@ fn handle_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
     if let Some(peer) = source_identity {
         let peer: Arc<str> = peer.into();
         spawn(async move {
-            apply_typing_from_peer(key, peer, now).await;
+            apply_typing_from_peer(key, peer, now);
         });
     } else {
         spawn(async move {
@@ -481,12 +460,12 @@ fn handle_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
 }
 
 fn handle_stop_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
-    let key: Arc<str> = conv_key.to_string().into();
+    let key = conv_key_arc(conv_key);
     let now = now_epoch_millis();
     if let Some(peer) = source_identity {
         let peer: Arc<str> = peer.into();
         spawn(async move {
-            clear_typing_from_peer(key, peer, now).await;
+            clear_typing_from_peer(&key, &peer, now);
         });
     } else {
         spawn(async move {
@@ -513,9 +492,10 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
             handle_stop_typing_signal(&conv_key, source_identity);
         }
         PeerSignal::ReadUpTo { conv_key, timestamp } => {
+            let key = conv_key_arc(&conv_key);
             spawn(async move {
                 CONVERSATION_META.with_mut(|map| {
-                    if let Some(entry) = map.get_mut(conv_key.to_string().as_str())
+                    if let Some(entry) = map.get_mut(&*key)
                         && timestamp > entry.read_up_to
                     {
                         entry.read_up_to = timestamp;

@@ -3,6 +3,9 @@
 //! `UserCtx` captures the authenticated user's identity fields in a single
 //! read, avoiding repeated signal access and the manual extraction dance
 //! that previously spread across 20+ files.
+//!
+//! Construct via [`UserCtx::try_current()`] (from the Dioxus runtime) or
+//! [`UserCtx::from_user()`] (from a `&User` reference outside the runtime).
 
 use std::sync::Arc;
 
@@ -42,6 +45,18 @@ impl UserCtx {
         })
     }
 
+    /// Construct from a `User` reference — for use outside the Dioxus runtime
+    /// (e.g., onboarding, password change).
+    #[must_use]
+    pub fn from_user(user: &crate::models::user::User) -> Self {
+        Self {
+            username: user.username_arc(),
+            account_id: user.account_id_arc(),
+            dht_key: user.dht_key_arc(),
+            keypair: user.runtime.keypair.clone(),
+        }
+    }
+
     /// Local `TableDB` key — `account_id` as bytes.
     #[must_use]
     pub fn storage_key(&self) -> &[u8] {
@@ -59,6 +74,24 @@ impl UserCtx {
     /// Creates and enqueues a `PendingOperation`, then notifies the sync loop.
     pub async fn enqueue(&self, op_type: OpType, payload: impl Into<veilid_core::bytes::Bytes>) -> Result<()> {
         let op = self.new_op(op_type, payload);
+        pending_ops::enqueue(op).await?;
+        crate::sync::queue::notify_sync();
+        Ok(())
+    }
+
+    /// Enqueue a sync op only if the user has a DHT identity.
+    /// No-op (returns `Ok(())`) for pre-onboarding users.
+    pub async fn enqueue_if_identity(&self, op_type: OpType, payload: impl Into<veilid_core::bytes::Bytes>) -> Result<()> {
+        if self.dht_key.is_empty() {
+            return Ok(());
+        }
+        self.enqueue(op_type, payload).await
+    }
+
+    /// Enqueue a conversation-targeted sync op (sets `target_key`).
+    pub async fn enqueue_for_target(&self, op_type: OpType, target_key: &str) -> Result<()> {
+        let mut op = self.new_op(op_type, Vec::<u8>::new());
+        op.target_key = Some(target_key.to_string());
         pending_ops::enqueue(op).await?;
         crate::sync::queue::notify_sync();
         Ok(())

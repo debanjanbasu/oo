@@ -47,15 +47,15 @@ pub fn ConversationView(conversation_key: String) -> Element {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md text-xs flex flex-col h-[calc(100vh-5rem)]",
+            div { class: "w-full max-w-md flex flex-col h-[calc(100vh-5rem)]",
                 // Header
                 div { class: "flex items-center gap-3 mb-3",
                     a {
-                        class: "btn btn-ghost btn-sm btn-circle",
+                        class: "btn btn-ghost btn-circle",
                         href: "/chat",
                         span { class: "icon-[heroicons--arrow-left]" }
                     }
-                    h1 { class: "text-base font-bold flex-1", "Chat" }
+                    h1 { class: "flex-1", "Chat" }
                 }
 
                 // Messages area
@@ -67,7 +67,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                             rsx! {
                                 div { class: "text-center text-base-content/50 py-8",
                                     p { "No messages yet." }
-                                    p { class: "text-sm mt-1", "Send a message to start the conversation." }
+                                    p { class: "mt-1", "Send a message to start the conversation." }
                                 }
                             }
                         } else {
@@ -88,7 +88,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                                 if !is_mine {
                                                     div { class: "chat-header",
                                                         "{msg.sender_username}"
-                                                        time { class: "text-xs opacity-50 ml-1", "{time_str}" }
+                                                        time { class: "opacity-50 ml-1", "{time_str}" }
                                                     }
                                                 }
                                                 div { class: "{color_class}", "{msg.content}" }
@@ -100,7 +100,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                 if *is_typing.read() {
                                     div { class: "chat chat-start",
                                         div { class: "chat-bubble opacity-50",
-                                            span { class: "loading loading-dots loading-xs" }
+                                            span { class: "loading loading-dots" }
                                         }
                                     }
                                 }
@@ -112,7 +112,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                 // Input area
                 div { class: "flex gap-2 mt-2",
                     textarea {
-                        class: "textarea textarea-bordered flex-1 text-xs resize-none",
+                        class: "textarea textarea-bordered flex-1 resize-none",
                         rows: "2",
                         placeholder: "Type a message...",
                         value: input_text,
@@ -132,7 +132,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         },
                     }
                     button {
-                        class: "btn btn-secondary btn-sm self-end",
+                        class: "btn btn-secondary self-end",
                         disabled: input_text.read().trim().is_empty(),
                         onclick: move |_| do_send.call(()),
                         span { class: "icon-[heroicons--paper-airplane]" }

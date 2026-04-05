@@ -115,7 +115,7 @@ fn FontFace() -> Element {
             crossorigin: "anonymous",
         }
         document::Style {
-            "@font-face {{ font-family: 'IBM3270'; font-style: normal; font-weight: 400; font-display: swap; src: url('{FONT_WOFF2}') format('woff2'); }}"
+            "@font-face {{ font-family: 'IBM3270'; font-display: swap; src: url('{FONT_WOFF2}') format('woff2'); }}"
         }
     }
 }
@@ -126,7 +126,6 @@ fn App() -> Element {
     // use_hook runs during init (not after first paint), which is appropriate
     // for fire-and-forget tasks that don't depend on rendered state.
     use_hook(|| {
-        models::app_state::init_persist_queue();
         compression::trainer::spawn_trainer();
         compression::recompression::spawn_recompressor();
     });
@@ -166,17 +165,18 @@ fn App() -> Element {
     use_resource(move || async move {
         let username = identity();
         let epoch = helpers::session::current_epoch();
-        if let Some(ref username) = username {
-            let state = AppState::hydrate(username, &NAV_ITEMS).await?;
+        if username.is_some() {
+            let account_id = USER.with(|u| u.as_ref().map(|u| u.account_id().to_string()));
+            let Some(account_id) = account_id else { return Ok(()); };
+            let state = helpers::sync::store_trait::load_local::<AppState>(
+                account_id.as_bytes(),
+            ).await.unwrap_or_default();
             if !helpers::session::is_current(epoch) {
                 return Ok(());
             }
-            *NAV_BAR_ITEMS.write() = state.nav_bar_items;
-            *THEME.write() = state.theme;
-            // Only restore the persisted route if the router hasn't already
-            // seeded `LAST_ACTIVE_ROUTE` from the browser URL (see NavLayout).
-            // Without this guard, a stale persisted route (e.g. `/ai`) would
-            // overwrite the current URL the user actually refreshed on.
+            *NAV_BAR_ITEMS.write() = state.reconcile_nav(&NAV_ITEMS);
+            let theme = if state.theme.is_empty() { "system".to_owned() } else { state.theme };
+            *THEME.write() = theme;
             if LAST_ACTIVE_ROUTE.peek().is_empty() {
                 *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
             }
@@ -207,7 +207,7 @@ fn App() -> Element {
             match hydration.read().as_ref() {
                 None => rsx! {
                     CenteredPage {
-                        p { class: "text-base-content/40 text-sm tracking-widest",
+                        p { class: "text-base-content/40",
                             GlitchText { text: "oo", delay_ms: 50, cycles: 4 }
                         }
                     }

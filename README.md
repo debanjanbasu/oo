@@ -13,8 +13,11 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
 - **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), direct peer signaling (typing, read receipts, message nudges via Veilid `app_message`), and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) and **Share** sends a richer QR + multiline bundle
-- **Device Pairing** — Scan a QR code + enter a 6-digit PIN to sync identity across devices, with eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT). **Copy** uses deep-link-only (`oo://pair?data=...`); **Share** sends QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
+- **Device Pairing** — Scan a QR code + enter a 6-digit PIN to sync identity across devices, with eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT; each conversation batches encrypted subkey reads per record-open). **Copy** uses deep-link-only (`oo://pair?data=...`); **Share** sends QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
+- **Data & Backups** — Time-travel snapshots with auto-compaction (16 KB threshold), configurable retention policy (30/90 days or forever), snapshot browser UI
+- **Activity & Recovery** — Activity bar + modal for network quality, queue depth, dead-letter retry/dismiss actions, dictionary training, and recompression progress
+- **QR Workflows** — Shared QR scan/upload/share components used across pairing, contacts, and TOTP setup
 - **AI** — Placeholder (coming soon)
 - **Calendar** — Placeholder (coming soon)
 - **Calls** — Placeholder (coming soon)
@@ -79,8 +82,8 @@ npx @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css
 | UI | Dioxus (git) | Cross-platform reactive framework with router |
 | Styling | Tailwind CSS v4 + DaisyUI + `@iconify/tailwind4` | Design system (`bumblebee` light + `bumblebee-dark` OLED dark theme) |
 | Network | Veilid | Decentralized P2P networking and DHT storage |
-| Serialization | recapn (Cap'n Proto) | Binary encoding for TableDB and DHT |
-| Conflict resolution | automerge + autosurgeon | CRDT-based cross-device sync |
+| Serialization | recapn (Cap'n Proto) + automerge | Dual-format storage (Cap'n Proto col 0 + automerge col 1) for CrdtModel tables and LocalConversation |
+| Conflict resolution | automerge + autosurgeon | CRDT-based cross-device sync via native `doc.merge()` |
 | Encryption | Veilid crypto (AEAD + Argon2) | End-to-end encrypted storage |
 | Compression | zstd (level 22) | Single trained dictionary (Structured + Plain) |
 
@@ -89,15 +92,15 @@ npx @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css
 Every mutation follows one path:
 
 ```
- ┌─────────────┐    ┌──────────────────┐    ┌─────────────────┐    ┌───────────┐
- │  Serialize   │───▶│  Save to local   │───▶│  Enqueue         │───▶│ Background│
- │  (Cap'n Proto)│    │  (Veilid TableDB)│    │  PendingOperation│    │ DHT sync  │
- └─────────────┘    └──────────────────┘    └─────────────────┘    └─────┬─────┘
-                                                                         │
-                                                              ┌──────────▼──────────┐
-                                                              │ Success → done       │
-                                                              │ Fail (5x) → DLQ     │
-                                                              └─────────────────────┘
+ ┌──────────────┐    ┌──────────────────┐    ┌─────────────────┐    ┌───────────┐
+ │  Serialize    │───▶│  Save to local   │───▶│  Enqueue         │───▶│ Background│
+ │  (dual-format │    │  (Veilid TableDB)│    │  PendingOperation│    │ DHT sync  │
+ │  Cap'n Proto  │    │  col 0: capnp    │    └─────────────────┘    └─────┬─────┘
+ │  + automerge) │    │  col 1: automerge│                                │
+ └──────────────┘    └──────────────────┘                       ┌──────────▼──────────┐
+                                                               │ Success → done       │
+                                                               │ Fail (5x) → DLQ     │
+                                                               └─────────────────────┘
 ```
 
 The drain loop in `sync/queue.rs` processes ops for **all local users** (active user prioritized first via stable sort), builds a single `DhtContext` per operation (user + key + keypair + secret), and dispatches via the dynamic handler registry (`sync/handler.rs`). Handlers are registered at startup in `sync/init.rs`. Automerge DHT writes use `reconcile_write` / `reconcile_write_open` helpers in `veilid/store.rs` (load → reconcile → store in one call).
@@ -163,7 +166,7 @@ Each user identity is stored as a single DFLT(16) DHT record with independently 
 | 8 | Active route blob (current device's private route for `app_message` delivery) | Unencrypted, timestamped |
 | 9–15 | Reserved | — |
 
-Subkey 4 acts as a dynamic registry enabling near-infinite growth beyond the 8 KB record limit. Features resolve child record keys via `identity::record::resolve_child_key_for::<T>()`.
+Subkey 4 acts as a dynamic registry enabling near-infinite growth beyond the 8 KB record limit. Features resolve child record keys via `identity::record::resolve_child_key_for_id()`.
 
 ### Conversation Records (SMPL Architecture)
 
@@ -210,7 +213,7 @@ Local mutation
   → failure after 5 retries: move to Dead Letter Queue (persisted, retryable from UI)
 ```
 
-Remote updates arrive via DHT ValueChange watches (`identity/watcher.rs`, `chat/watcher.rs`) and are merged using Automerge CRDTs (models derive `Reconcile` + `Hydrate` via autosurgeon).
+Remote updates arrive via DHT ValueChange watches (`identity/watcher.rs`, `chat/watcher.rs`) and are merged using native `doc.merge()` in `pull_and_merge` (models derive `Reconcile` + `Hydrate` via autosurgeon). Auto-compaction archives snapshots when docs exceed 16 KB.
 
 ---
 
@@ -239,7 +242,15 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 | `LAST_ACTIVE_ROUTE` | `String` | Route restoration across sessions |
 | `THEME` | `String` | UI theme preference (`"system"`, `"light"`, `"dark"`) — persisted in `AppState` and synced via DHT |
 | `NETWORK_STATUS` | `NetworkStatus` | Veilid attachment state |
-| `CONVERSATION_META` | `HashMap<String, ConversationMetaSnapshot>` | DHT watcher + `app_message` updates: `(read_up_to, read_at, typing_at)` per conversation — `typing_at` is ephemeral (set via `app_message`, not persisted to DHT) |
+| `CONVERSATION_META` | `HashMap<Arc<str>, ConversationMetaSnapshot>` | DHT watcher + `app_message` updates per conversation: `read_up_to`, `read_at`, `typing_at`, `typers_count`, and `typing_peers` (ephemeral typing state from `app_message`, not persisted to DHT) |
+| `SYNC_STATUS` | `SyncPhase` | Queue phase (`Idle`, `Processing`, `Drained`) with pending + dead-letter counts |
+| `TRAINING_STATUS` | `TrainingState` | Dictionary trainer state (`InProgress` or `Idle { last_trained_epoch_ms }`) |
+| `UPGRADE_STATUS` | `UpgradeState` | Recompression migration progress (`domain`, `total`, `completed`) |
+| `SHOW_ACTIVITY_MODAL` | `bool` | UI-local activity modal visibility state (`components/overlays/mod.rs`) |
+
+`SYNC_STATUS`, `TRAINING_STATUS`, and `UPGRADE_STATUS` are declared in `helpers/sync/` and power the `ActivityBar` / `ActivityModal` operational UI.
+
+`RetentionPolicy` (Days30 / Days90 / Forever) is stored inside `SyncAppState` and synced across devices via DHT — not a standalone global signal.
 
 ---
 
@@ -258,7 +269,7 @@ src/
 │   ├── local_store.rs         # Chat local storage helpers
 │   ├── manager.rs             # Conversation manager + DHT watch lifecycle
 │   ├── manifest.rs            # Manifest, roster, key ring models
-│   ├── record.rs              # SMPL conversation record CRUD + conv sync + hydrate_conversation/hydrate_all_conversations
+│   ├── record.rs              # SMPL conversation record CRUD + shared conv sync preamble + hydrate_conversation/hydrate_all_conversations
 │   ├── signal.rs              # Direct peer signaling, route management, app_message dispatch
 │   └── watcher.rs             # DHT ValueChange watcher for conversation records
 ├── identity/                  # Identity record sync (context, CRUD, watcher, CRDT models)
@@ -267,11 +278,11 @@ src/
 │   ├── record.rs              # Identity record CRUD, child record management
 │   └── watcher.rs             # DHT ValueChange watcher for identity records
 ├── sync/                      # Shared sync infrastructure
-│   ├── model.rs               # SyncModel trait (unified model for core + plugins)
-│   ├── storage.rs             # Generic load/save/sync/pull_and_merge ops for SyncModel types
-│   ├── handler.rs             # Dynamic handler registry for sync operations
+│   ├── model.rs               # CrdtModel trait (unified model for core + plugins)
+│   ├── storage.rs             # Generic load/save/sync/pull_and_merge ops for CrdtModel types
+│   ├── handler.rs             # Dynamic op + model handler registries for sync dispatch
 │   ├── mutate.rs              # Unified mutation API (mutate/load)
-│   ├── init.rs                # Handler registration at startup
+│   ├── init.rs                # Table-driven op/model handler registration at startup
 │   ├── orchestrator.rs        # Network-change Notify for background tasks
 │   ├── pending_ops.rs         # Queue persistence with dedup indexes + DLQ
 │   └── queue.rs               # Multi-user background drain loop with retry
@@ -283,15 +294,36 @@ src/
 │   └── helpers.rs             # Route persistence
 ├── components/
 │   ├── auth/                  # Login/signup, device pairing, PIN gate
-│   ├── settings/              # Account, profile, security (PIN/password/biometrics)
+│   │   ├── login_signup.rs    # Reactive credential checks + inline create-user action
+│   │   └── pairing.rs         # Pairing UI (QR/deep-link copy-share, scan/import, PIN+password verify)
+│   ├── settings/              # Account, profile, security (PIN/password/biometrics), snapshots (data & backups)
+│   │   └── security/          # Security sub-components (`pin_change.rs`, `biometric_toggle.rs`, `password_change.rs`)
 │   ├── features/              # TOTP, chat, AI, calendar, calls
+│   │   ├── totp.rs            # TOTP setup/management page and QR enrollment flow
+│   │   └── chat/              # `chat_list.rs` + `conversation_view.rs` (contacts list + message timeline)
 │   ├── shared/                # CenteredPage, QR widgets, glitch text, placeholder
-│   └── overlays/              # Activity bar, sync modal, error toast, post-register
+│   │   ├── qr_acquire_buttons.rs # Reusable camera scan + image upload controls
+│   │   ├── qr_scanner_overlay.rs # Fullscreen scanner (WASM getUserMedia, native FFI)
+│   │   ├── qr_share_card.rs   # Reusable QR card (download/copy/share bundles)
+│   │   ├── shared_widgets.rs  # Shared page primitives (`CenteredPage`, `OrDividerLink`)
+│   │   └── page_not_found.rs  # Route fallback UI with glitch-styled 404 rendering
+│   └── overlays/              # Activity bar, activity modal, error toast, post-register
+│       ├── activity_bar.rs    # Compact status chip (network + queue/training/upgrade indicators)
+│       ├── activity_modal.rs  # Queue + DLQ timeline with background-task detail
+│       ├── activity_timeline_row.rs # Pending/DLQ timeline rows + retry/dismiss actions
+│       └── post_register.rs   # Post-registration success overlay + route handoff helpers
 ├── helpers/
 │   ├── crypto/                # Encryption, pairing, auth, biometrics
-│   ├── platform/              # QR scanner, share, deep links (platform-specific)
-│   ├── sync/                  # Legacy store traits (DhtSyncable, DhtSyncableChild — being replaced by SyncModel), sync status, automerge
-│   ├── validation/            # Login/signup + post-register validation
+│   ├── platform/              # QR scanner/rendering, native sharing, deep links (platform-specific)
+│   │   ├── qr.rs              # `ShareableQrData` and rendering bundle (SVG/PNG + links)
+│   │   ├── qr_scanner.rs      # Cross-platform scanner bridge (WASM camera + native FFI + image decode)
+│   │   └── share.rs           # Copy/share/download helpers + invite URL/deep-link builders
+│   ├── sync/                  # CrdtModel storage helpers, snapshots, sync/training/upgrade status signals
+│   │   ├── sync_status.rs     # Queue phase + pending/dead-letter counts (`SYNC_STATUS`)
+│   │   ├── training_status.rs # Dictionary training state (`TRAINING_STATUS`)
+│   │   └── upgrade_status.rs  # Recompression progress (`UPGRADE_STATUS`)
+│   ├── validation/            # Shared login/signup/password validation rules
+│   │   └── login_signup.rs    # Username + password validators reused across auth/security flows
 │   ├── async_utils.rs          # Cross-platform time + sleep helpers (WASM-safe)
 │   ├── capnp.rs               # Cap'n Proto pack/unpack helpers
 │   ├── hooks.rs               # Reusable Dioxus hooks (countdown timer)
@@ -364,6 +396,7 @@ If the pepper is missing at compile time, password hashing falls back to no pepp
 | [docs/peer-signaling.md](docs/peer-signaling.md) | PeerSignal wire format, private route lifecycle, group-aware signal delivery |
 | [docs/concurrency.md](docs/concurrency.md) | Session epoch guard, store locks, spawn patterns, GlobalSignal safety |
 | [docs/compression.md](docs/compression.md) | Versioned zstd, dictionary training pipeline, cross-device dictionary sync |
+| [docs/ui-conventions.md](docs/ui-conventions.md) | Tailwind/DaisyUI guidance, CSS-first interaction patterns, and page sizing convention |
 
 ## Contributing
 

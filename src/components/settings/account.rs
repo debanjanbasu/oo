@@ -2,6 +2,7 @@
 
 use crate::{
     helpers::{
+        about,
         auth::{delete_current_account, log_out},
         biometric,
     },
@@ -25,7 +26,7 @@ pub fn Account() -> Element {
     let busy = logging_out() || deleting();
 
     rsx! {
-        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6 text-xs",
+        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6",
             // ── Profile header ──
             ul { class: "list bg-base-200 rounded-box shadow-md",
                 li { class: "list-row items-center",
@@ -69,6 +70,16 @@ pub fn Account() -> Element {
                         }
                     }
                 }
+                Link { to: Route::Snapshots, class: "list-row",
+                    span {
+                        class: "icon-[line-md--cloud-down-twotone]",
+                        "aria-hidden": "true",
+                    }
+                    div {
+                        div { "Data & Backups" }
+                        div { "Snapshots · Retention · Time Travel" }
+                    }
+                }
                 Link { to: Route::Pairing, class: "list-row",
                     span {
                         class: "icon-[line-md--laptop-twotone]",
@@ -108,18 +119,67 @@ pub fn Account() -> Element {
                     }
                     div { "Notifications" }
                 }
-                li { class: "list-row",
+            }
+
+            // ── About (collapsible) ──
+            div { class: "collapse collapse-arrow bg-base-200 rounded-box shadow-md",
+                input { r#type: "checkbox", class: "peer" }
+                div { class: "collapse-title flex items-center gap-3",
                     span {
                         class: "icon-[line-md--question-circle-twotone]",
                         "aria-hidden": "true",
                     }
-                    div { "About" }
+                    div {
+                        div { "About" }
+                        div { "v{env!(\"CARGO_PKG_VERSION\")}" }
+                    }
+                }
+                div { class: "collapse-content text-base-content/70",
+                    p { class: "text-base-content mb-2", "oo — {about::TAGLINE}" }
+                    ul { class: "space-y-2",
+                        {about::FEATURES.iter().map(|f| rsx! {
+                            li { class: "flex items-start gap-2",
+                                span { class: "{f.icon} shrink-0 mt-0.5" }
+                                "{f.short}"
+                            }
+                        })}
+                    }
+                    div { class: "flex flex-wrap gap-2 pt-3",
+                        a {
+                            class: "btn btn-ghost",
+                            href: about::VEILID_URL,
+                            target: "_blank",
+                            span { class: "icon-[line-md--external-link-rounded]" }
+                            "Veilid"
+                        }
+                        a {
+                            class: "btn btn-ghost",
+                            href: about::AUTOMERGE_URL,
+                            target: "_blank",
+                            span { class: "icon-[line-md--external-link-rounded]" }
+                            "Automerge"
+                        }
+                        a {
+                            class: "btn btn-ghost",
+                            href: about::DIOXUS_URL,
+                            target: "_blank",
+                            span { class: "icon-[line-md--external-link-rounded]" }
+                            "Dioxus"
+                        }
+                        a {
+                            class: "btn btn-ghost",
+                            href: about::ZSTD_URL,
+                            target: "_blank",
+                            span { class: "icon-[line-md--external-link-rounded]" }
+                            "Zstd"
+                        }
+                    }
                 }
             }
 
             // ── Logout ──
             button {
-                class: "btn btn-error btn-sm btn-block",
+                class: "btn btn-error btn-block",
                 disabled: busy,
                 onclick: move |_| async move {
                     logging_out.set(true);
@@ -132,7 +192,7 @@ pub fn Account() -> Element {
             // ── Danger zone: Delete account ──
             div { class: "collapse collapse-arrow border border-error/30 bg-base-200 rounded-box",
                 input { r#type: "checkbox", class: "peer" }
-                div { class: "collapse-title text-error font-semibold", "Danger Zone" }
+                div { class: "collapse-title text-error", "Danger Zone" }
                 div { class: "collapse-content space-y-3",
                     p { class: "text-base-content/70",
                         "Permanently delete your account and all local data. "
@@ -140,7 +200,7 @@ pub fn Account() -> Element {
                     }
                     // Use a DaisyUI modal for confirmation
                     button {
-                        class: "btn btn-error btn-sm btn-outline btn-block",
+                        class: "btn btn-error btn-outline btn-block",
                         disabled: busy,
                         onclick: move |_| {
                             eval(r"document.getElementById('delete-confirm-modal')?.showModal()");
@@ -157,19 +217,19 @@ pub fn Account() -> Element {
 
         // ── Delete confirmation modal (CSS dialog) ──
         dialog { id: "delete-confirm-modal", class: "modal",
-            div { class: "modal-box text-xs",
-                h3 { class: "text-base font-bold text-error", "Delete your account?" }
+            div { class: "modal-box",
+                h3 { class: "text-error", "Delete your account?" }
                 p { class: "py-4",
                     "All local data will be permanently erased. "
                     "Your identity on the network will remain but you will lose access to it from this device."
                 }
                 div { class: "modal-action flex gap-2",
                     form { method: "dialog",
-                        button { class: "btn btn-sm", disabled: deleting(), "Cancel" }
+                        button { class: "btn", disabled: deleting(), "Cancel" }
                     }
                     button {
                         r#type: "button",
-                        class: "btn btn-error btn-sm",
+                        class: "btn btn-error",
                         disabled: deleting(),
                         onclick: move |_| async move {
                             deleting.set(true);

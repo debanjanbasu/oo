@@ -23,7 +23,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
 
     rsx! {
                 ul { class: "list bg-base-200 rounded-box shadow-md",
-                    li { class: "p-4 pb-0 tracking-wide", "Account Password" }
+                    li { class: "p-4 pb-0", "Account Password" }
                     li { class: "list-row",
                         fieldset { class: "fieldset list-col-grow gap-2",
                             {
@@ -33,7 +33,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 rsx! {
                                     div { class: "w-full",
                                         label {
-                                            class: "input input-sm validator w-full",
+                                            class: "input validator w-full",
                                             class: if is_error { "validator-error" },
                                             input {
                                                 r#type: "password",
@@ -58,7 +58,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 }
                             }
                             div { class: "w-full",
-                                label { class: "input input-sm validator w-full",
+                                label { class: "input validator w-full",
                                     input {
                                         r#type: "password",
                                         placeholder: "New Password",
@@ -78,7 +78,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 rsx! {
                                     div { class: "w-full",
                                         label {
-                                            class: "input input-sm validator w-full",
+                                            class: "input validator w-full",
                                             class: if pw_mismatch { "validator-error" },
                                             input {
                                                 r#type: "password",
@@ -101,7 +101,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 }
                             }
     button {
-    class: "btn btn-secondary btn-sm w-full",
+    class: "btn btn-secondary w-full",
                                 disabled: !can_submit(),
                                 onclick: move |_| {
                                     let name = username();

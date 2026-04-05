@@ -1,34 +1,26 @@
 //! TOTP token models, storage, and sync utilities.
 
-use crate::{
-    helpers::{
-        async_utils::{now_epoch_millis, now_epoch_secs},
-        capnp::{pack, unpack},
-        sync::store_trait::{impl_dht_syncable, DhtSyncable, DhtSyncableChild, MergeableByKey},
-        totp::TotpToken,
-        user_ctx::UserCtx,
-    },
-    models::{generated::totp_capnp, pending_operation::OpType},
-    identity::models::FeatureId,
-    compression::codec::CompressionDomain,
-};
+use std::collections::HashMap;
+
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use totp_rs::{Algorithm, Secret, TOTP};
 
-/// Subkey index within the TOTP child DHT record.
-const CHILD_SUBKEY: u32 = 0;
-
-/// Current schema version for the `TotpTokenList` Cap'n Proto struct.
-const SCHEMA_VERSION: u32 = 1;
-
-/// Expected number of subkeys for the TOTP child record.
-/// Bump this to trigger auto-migration via `ensure_child_record`.
-pub const TOTP_EXPECTED_SUBKEYS: u16 = 1;
+use crate::{
+    helpers::{
+        async_utils::{now_epoch_millis, now_epoch_secs},
+        capnp::{pack, unpack},
+        sync::store_trait::{save_and_enqueue, CrdtModel},
+        totp::TotpToken,
+        user_ctx::UserCtx,
+    },
+    identity::models::FeatureId,
+    models::{generated::totp_capnp, pending_operation::OpType},
+};
 
 /// Hash algorithm for TOTP token generation.
 ///
-/// Variant names match the strings stored in Cap'n Proto and automerge,
+/// Variant names match the strings stored in automerge,
 /// preserving backward compatibility with existing data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
 pub enum TotpAlgorithm {
@@ -38,7 +30,7 @@ pub enum TotpAlgorithm {
 }
 
 impl TotpAlgorithm {
-    /// String representation matching Cap'n Proto `Text` field values.
+    /// String representation matching legacy Cap'n Proto `Text` field values.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -116,6 +108,11 @@ impl TotpTokenData {
         }
     }
 
+    /// Composite key for `HashMap` storage: `"{issuer}\0{account_name}"`.
+    pub fn map_key(&self) -> String {
+        format!("{}\0{}", self.issuer, self.account_name)
+    }
+
     fn to_totp(&self) -> Result<TOTP> {
         let secret = Secret::Encoded(self.secret.clone());
         let bytes = secret
@@ -163,18 +160,19 @@ impl From<TotpToken> for TotpTokenData {
 /// List of TOTP tokens for a user.
 #[derive(Debug, Clone, Default, Reconcile, Hydrate)]
 pub struct TotpTokenList {
-    pub tokens: Vec<TotpTokenData>,
+    pub tokens: HashMap<String, TotpTokenData>,
     pub last_updated: u64,
 }
 
 impl TotpTokenList {
     /// Adds a token, returning `false` if a duplicate (same issuer + account) already exists.
     pub fn add_token(&mut self, token: TotpTokenData) -> bool {
-        if self.tokens.iter().any(|t| t.issuer == token.issuer && t.account_name == token.account_name) {
+        let key = token.map_key();
+        if self.tokens.contains_key(&key) {
             return false;
         }
         self.last_updated = now_epoch_millis();
-        self.tokens.push(token);
+        self.tokens.insert(key, token);
         true
     }
 
@@ -184,6 +182,7 @@ impl TotpTokenList {
     pub fn add_from_uri(&mut self, uri: &str) -> Result<TotpTokenData> {
         let token = crate::helpers::totp::parse_totp_uri(uri)?;
         let data = TotpTokenData::from(token);
+        data.calculate_token().map_err(|e| anyhow::anyhow!("Invalid TOTP secret: {e}"))?;
         anyhow::ensure!(
             self.add_token(data.clone()),
             "Token for {}/{} already exists",
@@ -193,95 +192,27 @@ impl TotpTokenList {
         Ok(data)
     }
 
+    /// Removes the token matching `issuer` and `account_name`. Returns `true` if found.
     pub fn remove_token(&mut self, issuer: &str, account_name: &str) -> bool {
-        let initial_len = self.tokens.len();
-        self.tokens
-            .retain(|t| !(t.issuer == issuer && t.account_name == account_name));
-        self.tokens.len() < initial_len
+        let key = format!("{issuer}\0{account_name}");
+        self.tokens.remove(&key).is_some()
     }
 
     /// Persists changes locally and enqueues for DHT sync.
     pub async fn persist_and_sync(&self, ctx: &UserCtx) -> Result<()> {
-        self.save_local_then_enqueue(ctx).await
+        save_and_enqueue::<Self>(ctx.storage_key(), self, ctx).await
     }
 }
 
-impl MergeableByKey for TotpTokenList {
-    type Item = TotpTokenData;
-    type Key = (String, String);
-
-    fn items(&self) -> &[Self::Item] {
-        &self.tokens
-    }
-
-    fn items_mut(&mut self) -> &mut Vec<Self::Item> {
-        &mut self.tokens
-    }
-
-    fn item_key(item: &Self::Item) -> Self::Key {
-        (item.issuer.clone(), item.account_name.clone())
-    }
-
-    fn item_timestamp(item: &Self::Item) -> u64 {
-        item.updated_at.max(item.created_at)
-    }
-
-    fn sort_items(items: &mut [Self::Item]) {
-        items.sort_by(|a, b| (&a.issuer, &a.account_name).cmp(&(&b.issuer, &b.account_name)));
-    }
-
-fn last_updated(&self) -> u64 {
-    self.last_updated
-}
-
-fn set_last_updated(&mut self, ts: u64) {
-    self.last_updated = ts;
-}
-}
-
-impl DhtSyncableChild for TotpTokenList {
-    fn feature_id() -> FeatureId { FeatureId::new("totp") }
-    const CHILD_SUBKEYS: u16 = TOTP_EXPECTED_SUBKEYS;
-}
-
-// ── DhtSyncable via macro ───────────────────────────────────────────────
-
-impl_dht_syncable!(TotpTokenList {
-    table: "oo_totp",
-    cols: 1,
-    col: 0,
-    subkey: CHILD_SUBKEY,
-    domain: CompressionDomain::Structured,
-    op_type: OpType::Totp,
-    schema_version: SCHEMA_VERSION,
-    type_name: "TotpTokenList",
-    pack: pack_totp_list,
-    unpack: unpack_totp_list,
-});
-
-// ── SyncModel ───────────────────────────────────────────────────────────
-
-impl crate::sync::model::SyncModel for TotpTokenList {
-    const ID: &'static str = "totp";
-    const DISPLAY_NAME: &'static str = "TotpTokenList";
-    const SCHEMA_VERSION: u32 = SCHEMA_VERSION;
-    const CHILD_SUBKEYS: u16 = TOTP_EXPECTED_SUBKEYS;
-    const SUBKEY: u32 = CHILD_SUBKEY;
-
-    fn pack(&self) -> Result<Vec<u8>> { pack_totp_list(self) }
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> { unpack_totp_list(bytes) }
-}
-
-// ── Cap'n Proto helpers ──────────────────────────────────────────────────
+const TOTP_SCHEMA_VERSION: u32 = 1;
 
 fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
     pack::<totp_capnp::TotpTokenList>(|mut root| {
-        root.schema_version().set(SCHEMA_VERSION);
+        root.schema_version().set(TOTP_SCHEMA_VERSION);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.tokens.len() as u32;
         let mut tokens = root.tokens().init(len);
-
-        for (i, token) in list.tokens.iter().enumerate() {
+        for (i, token) in list.tokens.values().enumerate() {
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
             let mut entry = tokens.at(idx).get();
@@ -291,21 +222,20 @@ fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
             entry.algorithm().set_str(token.algorithm.as_str());
             entry.digits().set(token.digits);
             entry.period().set(token.period);
-entry.created_at().set(token.created_at);
-entry.updated_at().set(token.updated_at);
-}
-root.last_updated().set(list.last_updated);
-})
+            entry.created_at().set(token.created_at);
+            entry.updated_at().set(token.updated_at);
+        }
+        root.last_updated().set(list.last_updated);
+    })
 }
 
 fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
     unpack::<totp_capnp::TotpTokenList, _>(bytes, |root| {
         let list = root.tokens().get();
-        let mut tokens = Vec::with_capacity(list.len() as usize);
-
+        let mut tokens = HashMap::with_capacity(list.len() as usize);
         for i in 0..list.len() {
             let token = list.at(i);
-            tokens.push(TotpTokenData {
+            let data = TotpTokenData {
                 issuer: token.issuer().get().as_str()?.to_string(),
                 account_name: token.account_name().get().as_str()?.to_string(),
                 secret: token.secret().get().as_str()?.to_string(),
@@ -314,12 +244,25 @@ fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
                 period: token.period(),
                 created_at: token.created_at(),
                 updated_at: token.updated_at(),
-            });
+            };
+            tokens.insert(data.map_key(), data);
         }
-
-        Ok((TotpTokenList {
-    tokens,
-    last_updated: root.last_updated(),
-}, root.schema_version()))
+        Ok((
+            TotpTokenList { tokens, last_updated: root.last_updated() },
+            root.schema_version(),
+        ))
     })
+}
+
+impl CrdtModel for TotpTokenList {
+    const ID: &'static str = "totp";
+    const DISPLAY_NAME: &'static str = "TotpTokenList";
+    const OP_TYPE: OpType = OpType::Totp;
+    fn feature_id() -> FeatureId { FeatureId::new("totp") }
+
+    fn pack(&self) -> Result<Vec<u8>> { pack_totp_list(self) }
+
+    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
+        unpack_totp_list(bytes)
+    }
 }
