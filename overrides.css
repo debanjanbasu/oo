@@ -6,6 +6,7 @@ body,
     overflow: hidden;
     overscroll-behavior: none;
 }
+
 html {
     height: 100dvh;
 }
@@ -44,8 +45,16 @@ input:-webkit-autofill {
     color: var(--color-error);
 }
 
+/* All inputs: xs sizing + secondary (orange) accent */
+input, select, textarea {
+    --input-color: var(--color-secondary) !important;
+}
+
+input:invalid,
+select:invalid,
+textarea:invalid,
 .validator-error,
-.validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown))) {
+.validator:is(:has(:invalid)) {
     --input-color: var(--color-error) !important;
 }
 

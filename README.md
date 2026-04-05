@@ -4,7 +4,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 **Author:** Debanjan Basu
 **Platforms:** Desktop (macOS / Linux / Windows) · Web (WASM) · Mobile (iOS / Android)
-**Rust:** Nightly 1.96.0+ (edition 2024) · **Default feature:** `native`
+**Rust:** Nightly 1.96.0+ (edition 2024) · **Default feature:** `mobile`
 
 ---
 
@@ -46,10 +46,13 @@ cp .env.example .env
 
 ### Development
 
-Native (macOS / Windows / Linux — GPU-accelerated via Blitz/Vello/WGPU):
+Desktop (run on the host OS):
 
 ```bash
-dotenvx run -- ~/.cargo/bin/dx serve --platform native
+dotenvx run -- ~/.cargo/bin/dx serve --platform macos                           # Apple Silicon (M1+)
+dotenvx run -- ~/.cargo/bin/dx serve --platform windows --target x86_64-pc-windows-msvc   # x86-64-v3 (Haswell+)
+dotenvx run -- ~/.cargo/bin/dx serve --platform linux --target x86_64-unknown-linux-gnu    # x86-64-v3 (Haswell+)
+dotenvx run -- ~/.cargo/bin/dx serve --platform linux --target aarch64-unknown-linux-gnu   # ARM64
 ```
 
 Web (requires LLVM):
@@ -62,13 +65,31 @@ dotenvx run -- ~/.cargo/bin/dx serve --platform web
 
 ```bash
 # iOS device
-dotenvx run -- ~/.cargo/bin/dx build --platform native --target aarch64-apple-ios
+dotenvx run -- ~/.cargo/bin/dx build --platform ios
 
-# iOS simulator (CPU renderer — no WGPU, but full UI works)
-dotenvx run -- ~/.cargo/bin/dx build --platform native --target aarch64-apple-ios-sim
+# iOS simulator
+dotenvx run -- ~/.cargo/bin/dx build --platform ios --target aarch64-apple-ios-sim
 
 # Android
-dotenvx run -- ~/.cargo/bin/dx build --platform native --target aarch64-linux-android
+dotenvx run -- ~/.cargo/bin/dx build --platform android
+```
+
+### Release / Distribution
+
+Dev builds use `target-cpu=native` for maximum performance on the build machine. For distribution, pin the CPU baseline in CI to ensure compatibility:
+
+```bash
+# macOS — M1 baseline (all Apple Silicon Macs)
+RUSTFLAGS="-C target-cpu=apple-m1" dotenvx run -- ~/.cargo/bin/dx build --release --platform macos
+
+# iOS/iPadOS — A9 baseline (iPhone 6s+/iPad 5th gen+, oldest devices running iOS 16)
+RUSTFLAGS="-C target-cpu=apple-a9" dotenvx run -- ~/.cargo/bin/dx build --release --platform ios
+
+# Android — generic aarch64 baseline (covers all 64-bit Android devices)
+dotenvx run -- ~/.cargo/bin/dx build --release --platform android
+
+# Linux / Windows — Haswell+ baseline (x86-64-v3)
+RUSTFLAGS="-C target-cpu=x86-64-v3" dotenvx run -- ~/.cargo/bin/dx build --release --platform linux
 ```
 
 ### Build Verification

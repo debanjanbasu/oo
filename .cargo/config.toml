@@ -31,6 +31,8 @@ profile-rustflags = true
 # VFE (-Zvirtual-function-elimination) requires nightly + LTO + embed-bitcode=yes,
 # but the current nightly LLVM crashes with "Do not know how to promote this operator!"
 # on bumpalo/core. lto = "fat" in Cargo.toml provides whole-program DCE.
+# Release builds: clear dev flags; CI should set target-cpu per platform.
+# macOS: RUSTFLAGS="-C target-cpu=apple-m1" (M1 baseline for distribution)
 [profile.release]
 rustflags = []
 
@@ -48,13 +50,9 @@ rustflags = [
     "-C", "panic=abort",
 ]
 
-# Apple Silicon: enable all M1+ SIMD/crypto features.
-# Regenerate with: rustc --print cfg -C target-cpu=apple-m1 | grep feature | cut -d'"' -f2 | sed 's/^/+/' | paste -sd, - | sed 's/^/target-feature=/'
+# Apple Silicon: native CPU detection for dev, apple-m1 baseline for release.
 [target.aarch64-apple-darwin]
-rustflags = [
-    "-C", "target-feature=+aes,+crc,+dit,+dotprod,+dpb,+dpb2,+fcma,+fhm,+flagm,+flagm2,+fp16,+frintts,+jsconv,+lor,+lse,+lse2,+neon,+paca,+pacg,+pan,+pmuv3,+ras,+rcpc,+rcpc2,+rdm,+sb,+sha2,+sha3,+ssbs,+v8.1a,+v8.2a,+v8.3a,+v8.4a,+vh",
-    "-C", "panic=abort",
-]
+rustflags = ["-C", "target-cpu=native", "-C", "panic=abort"]
 
 # iOS Simulator
 [target.aarch64-apple-ios-sim]

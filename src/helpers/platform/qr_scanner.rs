@@ -11,7 +11,7 @@
 use crate::helpers::sync::background_errors::report_nonfatal;
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use crate::helpers::ffi_boundary::{normalize_ffi_result_string, parse_ffi_bool_result};
-#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android", target_arch = "wasm32")))]
 use crate::helpers::ffi_boundary::parse_ffi_bool;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::task::spawn_blocking;
@@ -305,7 +305,7 @@ fn plugin_can_scan(plugin: &QRScannerPlugin) -> bool {
     parse_ffi_bool_result(canScan(plugin))
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android", target_arch = "wasm32")))]
 fn plugin_can_scan(plugin: &QRScannerPlugin) -> bool {
     parse_ffi_bool(&canScan(plugin))
 }
@@ -315,7 +315,7 @@ fn plugin_scan(plugin: &QRScannerPlugin) -> String {
     normalize_ffi_result_string(scan(plugin))
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android", target_arch = "wasm32")))]
 fn plugin_scan(plugin: &QRScannerPlugin) -> String {
     scan(plugin)
 }
@@ -325,7 +325,7 @@ fn plugin_scan_image(plugin: &QRScannerPlugin) -> String {
     normalize_ffi_result_string(scanImage(plugin))
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_arch = "wasm32")))]
 fn plugin_scan_image(_: &QRScannerPlugin) -> String {
     String::new()
 }

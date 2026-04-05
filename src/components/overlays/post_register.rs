@@ -89,7 +89,7 @@ pub fn PostRegister() -> Element {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md",
+            div { class: "w-full max-w-sm",
                 div { class: "text-center",
                     h1 { class: "mb-4", "Finish Setup" }
                     p { class: "text-base-content/60",

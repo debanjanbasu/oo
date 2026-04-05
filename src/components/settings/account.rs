@@ -28,7 +28,7 @@ pub fn Account() -> Element {
     let open_delete_modal = use_modal_opener("delete-confirm-modal");
 
     rsx! {
-        div { class: "mx-auto max-w-md p-4 pb-20 space-y-6",
+        div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
             // ── Profile header ──
             ul { class: "list bg-base-200 rounded-box shadow-md",
                 li { class: "list-row items-center",
@@ -109,9 +109,9 @@ pub fn Account() -> Element {
                             *THEME.write() = val;
                             persist_nav_order();
                         },
-                        option { value: "system", "System" }
-                        option { value: "light", "Light" }
-                        option { value: "dark", "Dark" }
+                        option { value: "system", "🖥 System" }
+                        option { value: "light", "☀ Light" }
+                        option { value: "dark", "🌙 Dark" }
                     }
                 }
                 li { class: "list-row",

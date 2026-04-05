@@ -6,10 +6,9 @@
 
 #![allow(non_snake_case)]
 
-use crate::helpers::{
-    ffi_boundary::normalize_ffi_result_string,
-    sync::background_errors::report_nonfatal,
-};
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+use crate::helpers::ffi_boundary::normalize_ffi_result_string;
+use crate::helpers::sync::background_errors::report_nonfatal;
 
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime

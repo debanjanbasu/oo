@@ -90,7 +90,7 @@ pub fn spawn_trainer() {
 
 /// Check conditions and train if appropriate.
 async fn maybe_train() -> anyhow::Result<()> {
-    if !NETWORK_STATUS.read().is_attached {
+    if UserCtx::try_current().is_none() || !NETWORK_STATUS.read().is_attached {
         return Ok(());
     }
 

@@ -99,7 +99,7 @@ pub fn LoginSignup() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-md gap-2",
+            fieldset { class: "fieldset w-full max-w-xs gap-2",
                 div {
                     input {
                         r#type: "text",

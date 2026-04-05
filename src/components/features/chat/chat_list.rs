@@ -89,7 +89,7 @@ pub fn ChatList() -> Element {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md",
+            div { class: "w-full max-w-sm",
                 div { class: "flex items-center justify-between mb-4",
                     h1 { "Chat" }
 button {

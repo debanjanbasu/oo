@@ -76,7 +76,6 @@ Use this file as the **execution ruleset**. Use linked docs in `docs/` for deep 
 | Session guards, spawn patterns, signal safety, lock usage | [docs/concurrency.md](docs/concurrency.md) |
 | zstd dictionary training/recompression/versioning | [docs/compression.md](docs/compression.md) |
 | Tailwind/DaisyUI/CSS-first conventions and page sizing | [docs/ui-conventions.md](docs/ui-conventions.md) |
-| Native renderer migration, Blitz gaps, `eval` removal, `nokhwa` camera | [docs/native-migration.md](docs/native-migration.md) |
 
 # Project Overview
 
@@ -290,7 +289,7 @@ Until this section is removed, treat the project as a no-new-tests phase:
 * Verify changes with build/lint/runtime checks instead:
   * `cargo check`
   * `cargo clippy -- -D warnings`
-  * `dotenvx run -- ~/.cargo/bin/dx build --platform native`
+  * `dotenvx run -- ~/.cargo/bin/dx build --platform macos`
   * `dotenvx run -- ~/.cargo/bin/dx build --platform web` (when web behavior is touched)
 * For behavior changes, provide concise manual verification steps in notes.
 * Only add tests when the user explicitly asks for tests, or when extending an existing test suite already present for the target area.
@@ -330,7 +329,7 @@ Only use `Instant` or `SystemTime::now()` inside `#[cfg(not(target_arch = "wasm3
 
 Key deps are git-based: `dioxus` (with `router`), `manganis`, `veilid-core`, `recapn`. See `Cargo.toml` for exact revisions.
 
-Platform features: `default = ["native"]`, plus `web`. The `native` feature uses Blitz/Vello/WGPU for GPU-native rendering on desktop and mobile (replaces the former `desktop` and `mobile` webview features). Each feature gates the Dioxus renderer and Veilid backend (`default-wasm` vs `default-tokio`). See [docs/native-migration.md](docs/native-migration.md) for the full platform matrix and migration plan.
+Platform features: `default = ["mobile"]`, plus `web` and `desktop`. The `desktop` feature uses Dioxus desktop (webview-based rendering). The `mobile` feature uses Dioxus mobile (webview-based rendering for iOS/Android). Each feature gates the Dioxus renderer and Veilid backend (`default-wasm` vs `default-tokio`).
 
 This project is client-side only. Do not introduce SSR/fullstack/server-function patterns unless explicitly requested.
 

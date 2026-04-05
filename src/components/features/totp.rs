@@ -94,7 +94,7 @@ pub fn Totp() -> Element {
 
     rsx! {
       CenteredPage {
-        div { class: "w-full max-w-md",
+        div { class: "w-full max-w-sm",
           h1 { class: "text-center mb-6", "Authenticator" }
 
           // Add token form

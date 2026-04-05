@@ -2,7 +2,7 @@
 //! and a hidden-checkbox popup for overflow items.
 
 use crate::{
-    components::{ActivityBar, ActivityModal, ErrorToast},
+    components::ErrorToast,
     helpers::spawn,
     router::{
         helpers::{current_path, persist_nav_order},
@@ -322,8 +322,6 @@ pub fn NavLayout() -> Element {
                     }
                 }
             }
-            ActivityBar {}
-            ActivityModal {}
         }
     }
 }

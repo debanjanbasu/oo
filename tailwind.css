@@ -8,14 +8,6 @@
 
 @plugin "daisyui/theme" {
     name: "bumblebee";
-    --radius-selector: 0.5rem;
-    --radius-field: 0.375rem;
-    --radius-box: 0.5rem;
-    --size-selector: 0.2rem;
-    --size-field: 0.2rem;
-    --border: 1px;
-    --depth: 1;
-    --noise: 0;
 }
 
 @plugin "daisyui/theme" {
@@ -47,14 +39,6 @@
     --color-error: oklch(70% 0.191 22.216);
     --color-error-content: oklch(20% 0.06 22);
 
-    --radius-selector: 0.5rem;
-    --radius-field: 0.375rem;
-    --radius-box: 0.5rem;
-    --size-selector: 0.2rem;
-    --size-field: 0.2rem;
-    --border: 1px;
-    --depth: 1;
-    --noise: 0;
 }
 
 @plugin "@iconify/tailwind4" {

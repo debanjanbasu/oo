@@ -45,7 +45,7 @@ pub fn Pairing() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-md gap-2",
+            fieldset { class: "fieldset w-full max-w-xs gap-2",
                 if is_logged_in() {
                     ShareModeSection {}
                 } else {

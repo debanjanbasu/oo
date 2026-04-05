@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use dioxus::{document::eval, prelude::*};
+use dioxus::prelude::*;
 
 use crate::{
     chat::hooks::use_chat_store,
@@ -42,19 +42,11 @@ pub fn ConversationView(conversation_key: String) -> Element {
         send_error.set(send_internal_error());
     });
 
-    use_effect(move || {
-        let len = messages.read().len();
-        if len > 0 {
-            eval("
-                let el = document.getElementById('chat-messages');
-                if (el) el.scrollTop = el.scrollHeight;
-            ");
-        }
-    });
+
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md flex flex-col h-[calc(100vh-5rem)]",
+            div { class: "w-full max-w-sm flex flex-col h-[calc(100vh-5rem)]",
                 // Header
                 div { class: "flex items-center gap-3 mb-3",
                     a {
@@ -65,8 +57,8 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     h1 { class: "flex-1", "Chat" }
                 }
 
-                // Messages area
-                div { id: "chat-messages", class: "flex-1 overflow-y-auto space-y-2 p-2",
+                // Messages area — flex-col-reverse auto-scrolls to bottom
+                div { class: "flex-1 overflow-y-auto flex flex-col-reverse space-y-2 space-y-reverse p-2",
                     {
                         let my_username = identity_memo();
                         let message_list = messages.read();
@@ -79,7 +71,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                             }
                         } else {
                             rsx! {
-                                for msg in message_list.iter() {
+                                for msg in message_list.iter().rev() {
                                     {
                                         let is_mine = my_username
                                             .as_ref()

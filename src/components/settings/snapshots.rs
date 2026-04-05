@@ -74,7 +74,7 @@ pub fn Snapshots() -> Element {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-md space-y-4",
+            div { class: "w-full max-w-sm space-y-4",
                 h1 { class: "text-center mb-2", "Data & Backups" }
                 p { class: "text-center text-base-content/60 mb-4",
                     "Browse and restore from automatic snapshots."

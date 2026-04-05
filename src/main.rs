@@ -19,7 +19,7 @@ use std::{
 };
 
 use crate::{
-    components::{CenteredPage, ErrorToast, GlitchText, PinGate},
+    components::{ActivityBar, ActivityModal, CenteredPage, ErrorToast, GlitchText, PinGate},
     helpers::{
         auth::admit_user,
         network::NetworkStatus,
@@ -135,16 +135,12 @@ fn App() -> Element {
         compression::recompression::spawn_recompressor();
     });
 
-    // Reactively apply the theme to <html> whenever THEME changes.
-    // "system" removes data-theme so CSS `--prefersdark` handles OS detection.
-    use_effect(move || {
-        let theme = THEME.read();
-        let js = match theme.as_str() {
-            "light" => "document.documentElement.setAttribute('data-theme','bumblebee')".to_owned(),
-            "dark" => "document.documentElement.setAttribute('data-theme','bumblebee-dark')".to_owned(),
-            _ => "document.documentElement.removeAttribute('data-theme')".to_owned(),
-        };
-        eval(&js);
+    // Derive the DaisyUI data-theme value from the THEME signal.
+    // "system" → no attribute (CSS prefers-color-scheme handles it).
+    let data_theme = use_memo(move || match THEME.read().as_str() {
+        "light" => Some("bumblebee"),
+        "dark" => Some("bumblebee-dark"),
+        _ => None,
     });
 
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
@@ -180,8 +176,9 @@ fn App() -> Element {
                 return Ok(());
             }
             *NAV_BAR_ITEMS.write() = state.reconcile_nav(&NAV_ITEMS);
-            let theme = if state.theme.is_empty() { "system".to_owned() } else { state.theme };
-            *THEME.write() = theme;
+            if !state.theme.is_empty() {
+                *THEME.write() = state.theme;
+            }
             if LAST_ACTIVE_ROUTE.peek().is_empty() {
                 *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
             }
@@ -205,34 +202,39 @@ fn App() -> Element {
         document::Link { rel: "icon", href: FAVICON }
         document::Stylesheet { href: TAILWIND_CSS }
         FontFace {}
-        ErrorBoundary {
-            handle_error: move |error: ErrorContext| rsx! {
-                ErrorToast { error }
-            },
-            match hydration.read().as_ref() {
-                None => rsx! {
-                    CenteredPage {
-                        p { class: "text-base-content/40",
-                            GlitchText { text: "oo", delay_ms: 50, cycles: 4 }
-                        }
-                    }
+        div {
+            "data-theme": data_theme,
+            ErrorBoundary {
+                handle_error: move |error: ErrorContext| rsx! {
+                    ErrorToast { error }
                 },
-                Some(Err(err)) => {
-                    let msg = err.to_string();
-                    rsx! {
+                match hydration.read().as_ref() {
+                    None => rsx! {
                         CenteredPage {
-                            div { class: "alert alert-error max-w-md shadow-lg",
-                                span {
-                                    class: "icon-[line-md--alert-circle-twotone-loop]",
-                                    "aria-hidden": "true",
+                            p { class: "text-base-content/40",
+                                GlitchText { text: "oo", delay_ms: 50, cycles: 4 }
+                            }
+                        }
+                    },
+                    Some(Err(err)) => {
+                        let msg = err.to_string();
+                        rsx! {
+                            CenteredPage {
+                                div { class: "alert alert-error max-w-sm shadow-lg",
+                                    span {
+                                        class: "icon-[line-md--alert-circle-twotone-loop]",
+                                        "aria-hidden": "true",
+                                    }
+                                    span { "{msg}" }
                                 }
-                                span { "{msg}" }
                             }
                         }
                     }
+                    Some(Ok(())) => rsx! { ActiveRouter {} },
                 }
-                Some(Ok(())) => rsx! { ActiveRouter {} },
             }
+            ActivityBar {}
+            ActivityModal {}
         }
     }
 }
