@@ -1,10 +1,6 @@
 //! Chat helper utilities.
 
-use std::str::FromStr;
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use dioxus::logger::tracing::warn;
-use veilid_core::RecordKey;
 
 use crate::{
     chat::{
@@ -14,11 +10,13 @@ use crate::{
     },
     helpers::{
         async_utils::now_epoch_millis,
+        sync::background_errors::report_nonfatal,
         store_lock::lock_store,
         sync::store_trait,
         user_ctx::UserCtx,
     },
     models::pending_operation::OpType,
+    veilid::core::parse_record_key,
 };
 
 /// Errors from parsing contact input strings.
@@ -38,52 +36,6 @@ pub enum ChatInputError {
     NoIdentity,
     #[error("Save failed: {0}")]
     SaveFailed(#[from] anyhow::Error),
-}
-
-fn parse_legacy_chat_link(input: &str) -> Option<(String, String)> {
-    let query = input.strip_prefix("oo://chat?")?;
-    let mut username = None::<String>;
-    let mut dht = None::<String>;
-
-    for pair in query.split('&') {
-        let (key, value) = pair.split_once('=')?;
-        match key {
-            "user" => username = Some(percent_decode(value)),
-            "dht" => dht = Some(percent_decode(value)),
-            _ => {}
-        }
-    }
-
-    Some((username?, dht?))
-}
-
-/// Minimal percent-decoding for URL query values (`%XX` → byte).
-fn percent_decode(input: &str) -> String {
-    let mut out = Vec::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len()
-            && let Some(hi) = hex_val(bytes[i + 1])
-            && let Some(lo) = hex_val(bytes[i + 2])
-        {
-            out.push(hi << 4 | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-}
-
-const fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> {
@@ -111,16 +63,8 @@ fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> 
         return Ok((username.trim().to_string(), dht_key.trim().to_string()));
     }
 
-    if trimmed.starts_with("oo://chat?")
-        && !trimmed.starts_with("oo://chat?data=")
-        && let Some((username, dht_key)) = parse_legacy_chat_link(trimmed)
-    {
-        return Ok((username, dht_key));
-    }
-
     let payload = if let Some(encoded) = trimmed
         .strip_prefix("oo://chat?data=")
-        .or_else(|| trimmed.strip_prefix("oo://chat/?data="))
     {
         let decoded = URL_SAFE_NO_PAD
             .decode(encoded)
@@ -139,9 +83,7 @@ fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> 
         return Err(ChatInputError::InvalidFormat);
     };
 
-    // Backward compatibility: accept an optional third field (legacy temporary expiry),
-    // but do not enforce it when adding contacts.
-    if parts.next().is_some() && parts.next().is_some() {
+    if parts.next().is_some() {
         return Err(ChatInputError::InvalidFormat);
     }
 
@@ -160,7 +102,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     }
 
     // Validate DHT key format early before any expensive operations
-    if RecordKey::from_str(&dht_key_str).is_err() {
+    if parse_record_key(&dht_key_str).is_err() {
         return Err(ChatInputError::InvalidDhtKey);
     }
 
@@ -204,7 +146,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         )
         .await
     {
-        warn!("Failed to set up conversation DHT: {e}");
+        report_nonfatal("chat.chat_helpers", "Failed to set up conversation DHT", e);
     }
 
     Ok(())
@@ -256,7 +198,11 @@ async fn setup_conversation_dht(
         OpType::ConvFeedSync,
     ] {
         if let Err(e) = ctx.enqueue_for_target(op_type, &manifest_key_str).await {
-            warn!("Failed to enqueue {op_type:?} for new conversation: {e}");
+            report_nonfatal(
+                "chat.chat_helpers",
+                "Failed to enqueue operation for new conversation",
+                format!("{op_type:?}: {e}"),
+            );
         }
     }
 
@@ -267,7 +213,7 @@ async fn setup_conversation_dht(
     }
     contact_list.persist_and_sync(ctx).await?;
 
-    if let Ok(my_identity_key) = veilid_core::RecordKey::from_str(ctx.dht_key.as_ref()) {
+    if let Ok(my_identity_key) = parse_record_key(ctx.dht_key.as_ref()) {
         crate::chat::signal::send_signal(
             dht_key_str,
             &crate::chat::signal::PeerSignal::ConversationInvite {

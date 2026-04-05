@@ -11,8 +11,11 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 use crate::{
     compression::codec::CompressionDomain,
     helpers::{
-        automerge::{from_automerge, merge_and_hydrate, reconcile_doc},
-        sync::snapshots::{self, DEFAULT_COMPACTION_THRESHOLD, RetentionPolicy},
+        sync::{
+            automerge::{from_automerge, merge_and_hydrate, reconcile_to_automerge},
+            background_errors::spawn_report,
+            snapshots::{self, DEFAULT_COMPACTION_THRESHOLD, RetentionPolicy},
+        },
         user_ctx::UserCtx,
     },
     identity::models::FeatureId,
@@ -23,13 +26,13 @@ use crate::{
 // ── CrdtModel ───────────────────────────────────────────────────────────
 
 /// Column 0: Cap'n Proto snapshot (fast zero-copy reads).
-const COL_SNAPSHOT: u32 = 0;
+pub const COL_SNAPSHOT: u32 = 0;
 
 /// Column 1: Automerge document bytes (CRDT merge operations).
-const COL_AUTOMERGE: u32 = 1;
+pub const COL_AUTOMERGE: u32 = 1;
 
-/// Number of columns per `CrdtModel` table.
-const TABLE_COLS: u32 = 2;
+/// Number of columns in dual-format local tables (snapshot + automerge).
+pub const DUAL_FORMAT_TABLE_COLS: u32 = 2;
 
 /// A model persisted locally with dual-format storage and synced to DHT.
 ///
@@ -66,6 +69,11 @@ pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
     /// Deserialize from Cap'n Proto packed bytes.
     /// Returns `(data, stored_schema_version)`.
     fn unpack(bytes: &[u8]) -> Result<(Self, u32)>;
+
+    /// Save locally and enqueue for background DHT sync.
+    async fn persist_and_sync(&self, ctx: &UserCtx) -> Result<()> {
+        save_and_enqueue::<Self>(ctx.storage_key(), self, ctx).await
+    }
 }
 
 /// Derive the `TableDB` table name from model ID.
@@ -76,29 +84,32 @@ fn table_name<T: CrdtModel>() -> String {
 // ── Read operations ─────────────────────────────────────────────────────
 
 /// Load a model from local Cap'n Proto snapshot (fast path).
-/// Falls back to automerge doc if snapshot is missing (migration).
-/// Returns `Default` if neither exists.
+/// Returns `Default` if snapshot is missing.
 pub async fn load_local<T: CrdtModel>(key: &[u8]) -> Result<T> {
     let name = table_name::<T>();
 
     // Fast path: Cap'n Proto snapshot
-    if let Some(bytes) = table_store::load_opt(&name, TABLE_COLS, COL_SNAPSHOT, key).await? {
+    if let Some(bytes) =
+        table_store::load_opt(&name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key).await?
+    {
         let (value, version) = T::unpack(&bytes)?;
         if version < T::SCHEMA_VERSION {
             let repacked = value.pack()?;
             let key = key.to_vec();
-            crate::helpers::spawn(async move {
-                let _ =
-                    table_store::store(&table_name::<T>(), TABLE_COLS, COL_SNAPSHOT, &key, &repacked)
-                        .await;
+            spawn_report("sync.store_trait", "Failed to repack stale snapshot", async move {
+                table_store::store(
+                    &table_name::<T>(),
+                    DUAL_FORMAT_TABLE_COLS,
+                    COL_SNAPSHOT,
+                    &key,
+                    &repacked,
+                )
+                .await
             });
+            return Ok(value);
         }
-        return Ok(value);
-    }
 
-    // Fallback: automerge doc (migration from pre-dual-format data)
-    if let Some(bytes) = table_store::load_opt(&name, TABLE_COLS, COL_AUTOMERGE, key).await? {
-        return from_automerge(&bytes);
+        return Ok(value);
     }
 
     Ok(T::default())
@@ -116,7 +127,14 @@ pub async fn save_local<T: CrdtModel>(key: &[u8], value: &T) -> Result<()> {
         move || value.pack()
     })
     .await??;
-    table_store::store(&table_name::<T>(), TABLE_COLS, COL_SNAPSHOT, key, &snapshot).await
+    table_store::store(
+        &table_name::<T>(),
+        DUAL_FORMAT_TABLE_COLS,
+        COL_SNAPSHOT,
+        key,
+        &snapshot,
+    )
+    .await
 }
 
 /// Save local + enqueue for background DHT sync.
@@ -149,35 +167,42 @@ async fn ensure_automerge_current<T: CrdtModel>(
     name: &str,
     key: &[u8],
 ) -> Result<Option<Vec<u8>>> {
-    let snapshot_bytes = table_store::load_opt(name, TABLE_COLS, COL_SNAPSHOT, key).await?;
+    let snapshot_bytes =
+        table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key).await?;
     let Some(snapshot_bytes) = snapshot_bytes else {
-        return table_store::load_opt(name, TABLE_COLS, COL_AUTOMERGE, key).await;
+        return table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key).await;
     };
 
     let (current_value, _version) = T::unpack(&snapshot_bytes)?;
-    let existing_doc = table_store::load_opt(name, TABLE_COLS, COL_AUTOMERGE, key).await?;
+    let existing_doc =
+        table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key).await?;
 
     let doc_bytes = crate::helpers::async_utils::spawn_blocking(move || {
-        reconcile_doc(existing_doc.as_deref(), &current_value)
+        reconcile_to_automerge(existing_doc.as_deref(), &current_value)
     })
     .await??;
 
-    table_store::store(name, TABLE_COLS, COL_AUTOMERGE, key, &doc_bytes).await?;
+    table_store::store(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key, &doc_bytes).await?;
 
     if doc_bytes.len() > DEFAULT_COMPACTION_THRESHOLD {
         let key = key.to_vec();
         let snapshot = snapshot_bytes;
         let doc = doc_bytes.clone();
-        crate::helpers::spawn(async move {
-            let _ = snapshots::maybe_compact::<T>(
-                &key,
-                &doc,
-                &snapshot,
-                DEFAULT_COMPACTION_THRESHOLD,
-                RetentionPolicy::default(),
-            )
-            .await;
-        });
+        spawn_report(
+            "sync.store_trait",
+            "Failed to compact CRDT snapshot/doc pair",
+            async move {
+                snapshots::maybe_compact::<T>(
+                    &key,
+                    &doc,
+                    &snapshot,
+                    DEFAULT_COMPACTION_THRESHOLD,
+                    RetentionPolicy::default(),
+                )
+                .await
+                .map(|_| ())
+            },
+        );
     }
 
     Ok(Some(doc_bytes))
@@ -214,9 +239,23 @@ pub async fn pull_and_merge<T: CrdtModel>(
 
     let changed = local_bytes.as_deref() != Some(merged_bytes.as_slice());
     if changed {
-        table_store::store(&name, TABLE_COLS, COL_AUTOMERGE, storage_key, &merged_bytes).await?;
+        table_store::store(
+            &name,
+            DUAL_FORMAT_TABLE_COLS,
+            COL_AUTOMERGE,
+            storage_key,
+            &merged_bytes,
+        )
+        .await?;
         let snapshot = merged_value.pack()?;
-        table_store::store(&name, TABLE_COLS, COL_SNAPSHOT, storage_key, &snapshot).await?;
+        table_store::store(
+            &name,
+            DUAL_FORMAT_TABLE_COLS,
+            COL_SNAPSHOT,
+            storage_key,
+            &snapshot,
+        )
+        .await?;
     }
     Ok(changed)
 }

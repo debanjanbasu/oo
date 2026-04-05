@@ -4,7 +4,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 **Author:** Debanjan Basu
 **Platforms:** Desktop (macOS / Linux / Windows) · Web (WASM) · Mobile (iOS / Android)
-**Rust:** Nightly 1.96.0+ (edition 2024) · **Default feature:** `mobile`
+**Rust:** Nightly 1.96.0+ (edition 2024) · **Default feature:** `native`
 
 ---
 
@@ -46,16 +46,29 @@ cp .env.example .env
 
 ### Development
 
-Desktop:
+Native (macOS / Windows / Linux — GPU-accelerated via Blitz/Vello/WGPU):
 
 ```bash
-dotenvx run -- ~/.cargo/bin/dx serve --platform desktop
+dotenvx run -- ~/.cargo/bin/dx serve --platform native
 ```
 
 Web (requires LLVM):
 
 ```bash
 dotenvx run -- ~/.cargo/bin/dx serve --platform web
+```
+
+### Mobile
+
+```bash
+# iOS device
+dotenvx run -- ~/.cargo/bin/dx build --platform native --target aarch64-apple-ios
+
+# iOS simulator (CPU renderer — no WGPU, but full UI works)
+dotenvx run -- ~/.cargo/bin/dx build --platform native --target aarch64-apple-ios-sim
+
+# Android
+dotenvx run -- ~/.cargo/bin/dx build --platform native --target aarch64-linux-android
 ```
 
 ### Build Verification
@@ -103,7 +116,7 @@ Every mutation follows one path:
                                                                └─────────────────────┘
 ```
 
-The drain loop in `sync/queue.rs` processes ops for **all local users** (active user prioritized first via stable sort), builds a single `DhtContext` per operation (user + key + keypair + secret), and dispatches via the dynamic handler registry (`sync/handler.rs`). Handlers are registered at startup in `sync/init.rs`. Automerge DHT writes use `reconcile_write` / `reconcile_write_open` helpers in `veilid/store.rs` (load → reconcile → store in one call).
+The drain loop in `sync/queue.rs` processes ops for **all local users** (active user prioritized first via stable sort), builds a single `DhtContext` per operation (user + key + keypair + secret), and dispatches via the dynamic handler registry (`sync/handler.rs`). Handlers are registered at startup in `sync/init.rs` (identity/child/conversation/system groups), with system handlers living in `sync/system_ops.rs`. Automerge DHT writes use `reconcile_write` / `reconcile_write_open` helpers in `veilid/store.rs` (load → reconcile → store in one call).
 
 ---
 
@@ -213,6 +226,12 @@ Local mutation
   → failure after 5 retries: move to Dead Letter Queue (persisted, retryable from UI)
 ```
 
+`PendingOperation` uses dynamic `OpType::Model(model_id)` values for child-record
+sync handlers. Deserialization interns dynamic IDs to `&'static str` for stable
+dispatch identity. This pool is expected to remain small and bounded by model
+types in use; a soft guardrail logs once at 256 distinct dynamic IDs and triggers
+`debug_assert!` in debug builds, while release builds preserve current behavior.
+
 Remote updates arrive via DHT ValueChange watches (`identity/watcher.rs`, `chat/watcher.rs`) and are merged using native `doc.merge()` in `pull_and_merge` (models derive `Reconcile` + `Hydrate` via autosurgeon). Auto-compaction archives snapshots when docs exceed 16 KB.
 
 ---
@@ -227,6 +246,8 @@ Two compression domains, both at zstd level 22:
 | Plain | 3 (keypair blob) | No trained dictionary, raw zstd |
 
 A single trained dictionary serves all structured data (subkey 6). Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkey 6, and versioned for cross-device compatibility. A background trainer (`trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals. The recompression manager migrates data compressed with older dictionary versions.
+
+Structured decompression now requires a version header and an exact dictionary-version match (no legacy/frame/plain compatibility fallback). `CrdtModel` and `LocalConversation` local reads now use snapshot-only fast path and no longer fall back to column-1 automerge bytes when snapshots are missing.
 
 ---
 
@@ -246,11 +267,54 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 | `SYNC_STATUS` | `SyncPhase` | Queue phase (`Idle`, `Processing`, `Drained`) with pending + dead-letter counts |
 | `TRAINING_STATUS` | `TrainingState` | Dictionary trainer state (`InProgress` or `Idle { last_trained_epoch_ms }`) |
 | `UPGRADE_STATUS` | `UpgradeState` | Recompression migration progress (`domain`, `total`, `completed`) |
+| `BACKGROUND_ERRORS` | `Vec<BackgroundError>` | User-visible background non-fatal failures shown in Activity modal |
 | `SHOW_ACTIVITY_MODAL` | `bool` | UI-local activity modal visibility state (`components/overlays/mod.rs`) |
 
-`SYNC_STATUS`, `TRAINING_STATUS`, and `UPGRADE_STATUS` are declared in `helpers/sync/` and power the `ActivityBar` / `ActivityModal` operational UI.
+`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, and `BACKGROUND_ERRORS` are declared in `helpers/sync/` and power the `ActivityBar` / `ActivityModal` operational UI.
 
 `RetentionPolicy` (Days30 / Days90 / Forever) is stored inside `SyncAppState` and synced across devices via DHT — not a standalone global signal.
+
+## Error Surfacing Policy (E1)
+
+Use this matrix to keep user feedback consistent and avoid logs-only failures.
+
+| Failure class | Typical examples | Surface to user | Engineering handling |
+|---|---|---|---|
+| Expected inline errors (predictable user-interaction failures) | Wrong password/PIN, invalid QR payload, malformed input, missing required field | Inline near the active control (`text-error`) | Keep local `use_signal` error state with user-safe copy; do not send to `ErrorBoundary` |
+| Unexpected foreground failures | Action handler/storage/decode failures during active UI flows not expected in normal use | Bubble to nearest `ErrorBoundary` (fallback UI) | Use `?` / `throw_error` for unexpected paths; keep technical detail in logs/context |
+| Detached/background non-fatal failures | Queue retry issues, watcher merge/store failures, trainer/recompression non-fatal failures | Activity surfaces (`BACKGROUND_ERRORS` via Activity modal/bar) | Route through `helpers::sync::background_errors::{report_nonfatal, spawn_report}` |
+| Logging-only fire-and-forget | Best-effort cleanup/shutdown/delete cascades where no user action is possible | No dedicated UI surface required | `warn!` if useful; allow `let _ =` only for true cleanup or platform best-effort calls |
+
+### Global State Governance
+
+- App-level UI/session globals (`USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) live in `src/main.rs`.
+- Operational/status globals (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `BACKGROUND_ERRORS`) live in `src/helpers/sync/` beside their updater helpers.
+- Feature-local globals or static caches should live in their owning domain module (`src/chat/*`, `src/veilid/*`, `src/compression/*`) and stay out of unrelated shared modules.
+- When adding a global: prefer the narrowest owner module, define mutation helpers near the declaration, avoid writing from `tokio::spawn`, and document the new global in both `README.md` and `AGENTS.md` in the same change.
+
+### Global State Index
+
+Quick index of high-signal globals/statics for discoverability. This is intentionally curated (not every static), and should be updated when ownership or lifecycle changes.
+
+| State | Owner module | Backing type | Lifecycle / ownership note |
+|---|---|---|---|
+| `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META` | `src/main.rs` | `GlobalSignal<...>` | App-level UI/session signals; read/write on Dioxus runtime (`spawn`, not `tokio::spawn`) |
+| `SHOW_ACTIVITY_MODAL` | `src/components/overlays/mod.rs` | `GlobalSignal<bool>` | UI-local overlay visibility; intentionally owned by overlays module |
+| `SYNC_STATUS` | `src/helpers/sync/sync_status.rs` | `GlobalSignal<SyncPhase>` | Queue phase and counts surfaced in Activity UI |
+| `TRAINING_STATUS` | `src/helpers/sync/training_status.rs` | `GlobalSignal<TrainingState>` | Compression training lifecycle status |
+| `UPGRADE_STATUS` | `src/helpers/sync/upgrade_status.rs` | `GlobalSignal<UpgradeState>` | Recompression migration progress |
+| `BACKGROUND_ERRORS` | `src/helpers/sync/background_errors.rs` | `GlobalSignal<Vec<BackgroundError>>` | User-visible background non-fatal failures |
+| `CONV_MANAGER` | `src/main.rs` | `LazyLock<Mutex<ConversationManager>>` | Process-local watch ownership and lifecycle coordinator |
+| `LOCAL_ROUTE`, `ROUTE_CACHE` | `src/chat/signal.rs` | `OnceLock<RwLock<...>>` | Ephemeral private-route publish/cache state for `app_message` delivery |
+| `SYNC_QUEUE`, `IS_PROCESSING` | `src/sync/queue.rs` | `OnceLock<SyncQueue>`, `AtomicBool` | Single queue runtime + processing guard for drain loop |
+| `indexes()/INSTANCE`, `SEQ_COUNTER` | `src/sync/pending_ops.rs` | `OnceLock<RwLock<Indexes>>`, `AtomicU64` | In-memory dedup/index state and monotonic enqueue sequencing |
+| `VEILID_API`, `UPDATE_SENDER`, `CHANGE_SENDER`, `ROUTING_CONTEXT` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` | Veilid API handle, update dispatcher wiring, and routing-context cache |
+| `TABLE_CACHE`, `TABLE_OPEN_LOCK` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache + serialized open path |
+| `REGISTRY` (handlers), `REGISTRY` (store locks), `MIGRATION_REGISTRY`, `REWRITE_QUEUE` | `src/sync/handler.rs`, `src/helpers/store_lock.rs`, `src/helpers/migration.rs` | `OnceLock` / `LazyLock` | Runtime registries for sync dispatch, per-key lock ownership, and migration rewrite pipeline |
+| `REGISTRY`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, sample collector queue pressure, and recompression metrics |
+| `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
+| `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/helpers/session.rs`, `src/models/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
+| `ID_COUNTER`, `INTERNED_IDS`, `DYNAMIC_MODEL_ID_LIMIT_WARNED` | `src/models/pending_operation.rs` | `AtomicU64`, `OnceLock<Mutex<HashSet<&'static str>>>`, `AtomicBool` | Pending-op IDs and interned model-id pool guardrails |
 
 ---
 
@@ -264,7 +328,10 @@ src/
 │   ├── contact.rs             # Contact model
 │   ├── conversation.rs        # Conversation model + ConversationIndex mutation helper
 │   ├── feed.rs                # Participant feed + message page models
-│   ├── hooks.rs               # use_chat_store hook: messages, typing, send/watch
+│   ├── hooks.rs               # use_chat_store composition layer (wires send/typing/watch flows + shared chat state)
+│   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, delivery/persist flow, inline send errors)
+│   ├── typing_flow.rs         # Typing indicators (throttle/debounce + peer signal fanout)
+│   ├── watch_lifecycle.rs     # Conversation watch lifecycle orchestration (start/renew/reestablish/stop)
 │   ├── invite.rs              # Conversation invite/join handlers
 │   ├── local_store.rs         # Chat local storage helpers
 │   ├── manager.rs             # Conversation manager + DHT watch lifecycle
@@ -278,56 +345,69 @@ src/
 │   ├── record.rs              # Identity record CRUD, child record management
 │   └── watcher.rs             # DHT ValueChange watcher for identity records
 ├── sync/                      # Shared sync infrastructure
-│   ├── model.rs               # CrdtModel trait (unified model for core + plugins)
-│   ├── storage.rs             # Generic load/save/sync/pull_and_merge ops for CrdtModel types
 │   ├── handler.rs             # Dynamic op + model handler registries for sync dispatch
 │   ├── mutate.rs              # Unified mutation API (mutate/load)
-│   ├── init.rs                # Table-driven op/model handler registration at startup
+│   ├── init.rs                # Table-driven handler registration (identity/child/conversation/system)
 │   ├── orchestrator.rs        # Network-change Notify for background tasks
 │   ├── pending_ops.rs         # Queue persistence with dedup indexes + DLQ
-│   └── queue.rs               # Multi-user background drain loop with retry
+│   ├── queue.rs               # Multi-user background drain loop with retry
+│   └── system_ops.rs          # System sync handlers extracted from init (AppState + directory)
 ├── router/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
 │   ├── nav_layout.rs          # Reorderable dock navigation
-│   ├── account_layout.rs      # Account settings layout
-│   ├── nav_item.rs              # NavItemData + NavItemId enum, static NAV_ITEMS array
+│   ├── nav_item.rs            # NavItemData + NavItemId enum, static NAV_ITEMS array
 │   └── helpers.rs             # Route persistence
 ├── components/
 │   ├── auth/                  # Login/signup, device pairing, PIN gate
 │   │   ├── login_signup.rs    # Reactive credential checks + inline create-user action
-│   │   └── pairing.rs         # Pairing UI (QR/deep-link copy-share, scan/import, PIN+password verify)
-│   ├── settings/              # Account, profile, security (PIN/password/biometrics), snapshots (data & backups)
+│   │   ├── pairing.rs         # Pairing UI (QR/deep-link copy-share, scan/import, PIN+password verify)
+│   │   └── pin_gate.rs        # PIN verification gate for session resume
+│   ├── settings/              # Account/profile/security/snapshots + shared dialog helpers
 │   │   └── security/          # Security sub-components (`pin_change.rs`, `biometric_toggle.rs`, `password_change.rs`)
 │   ├── features/              # TOTP, chat, AI, calendar, calls
 │   │   ├── totp.rs            # TOTP setup/management page and QR enrollment flow
-│   │   └── chat/              # `chat_list.rs` + `conversation_view.rs` (contacts list + message timeline)
+│   │   └── chat/              # `chat_list.rs` + `conversation_view.rs` + `add_contact.rs` (conversation view surfaces send failures inline)
 │   ├── shared/                # CenteredPage, QR widgets, glitch text, placeholder
 │   │   ├── qr_acquire_buttons.rs # Reusable camera scan + image upload controls
 │   │   ├── qr_scanner_overlay.rs # Fullscreen scanner (WASM getUserMedia, native FFI)
 │   │   ├── qr_share_card.rs   # Reusable QR card (download/copy/share bundles)
 │   │   ├── shared_widgets.rs  # Shared page primitives (`CenteredPage`, `OrDividerLink`)
+│   │   ├── glitch_text.rs     # Animated glitch-styled text component
+│   │   ├── placeholder.rs     # Generic placeholder/empty-state widget
 │   │   └── page_not_found.rs  # Route fallback UI with glitch-styled 404 rendering
 │   └── overlays/              # Activity bar, activity modal, error toast, post-register
 │       ├── activity_bar.rs    # Compact status chip (network + queue/training/upgrade indicators)
 │       ├── activity_modal.rs  # Queue + DLQ timeline with background-task detail
 │       ├── activity_timeline_row.rs # Pending/DLQ timeline rows + retry/dismiss actions
+│       ├── error_toast.rs     # Transient error toast notifications
 │       └── post_register.rs   # Post-registration success overlay + route handoff helpers
 ├── helpers/
+│   ├── about.rs               # Build metadata (version, commit hash) from `shared/about.json`
 │   ├── crypto/                # Encryption, pairing, auth, biometrics
 │   ├── platform/              # QR scanner/rendering, native sharing, deep links (platform-specific)
+│   │   ├── deep_link.rs       # Deep link / universal link handling (platform-specific)
 │   │   ├── qr.rs              # `ShareableQrData` and rendering bundle (SVG/PNG + links)
 │   │   ├── qr_scanner.rs      # Cross-platform scanner bridge (WASM camera + native FFI + image decode)
 │   │   └── share.rs           # Copy/share/download helpers + invite URL/deep-link builders
 │   ├── sync/                  # CrdtModel storage helpers, snapshots, sync/training/upgrade status signals
+│   │   ├── automerge.rs       # Automerge document management (reconcile, merge, hydrate)
+│   │   ├── store_trait.rs     # `CrdtModel` + `DhtSubkey` traits for dual-format sync
+│   │   ├── background_errors.rs # Background error signal + report helpers (`spawn_report`, `report_nonfatal`)
+│   │   ├── merge_under_lock.rs # Shared lock/load/merge/save helper for watcher-side local merges
+│   │   ├── snapshots.rs       # Snapshot archive, auto-compaction, retention policy, time-travel API
 │   │   ├── sync_status.rs     # Queue phase + pending/dead-letter counts (`SYNC_STATUS`)
 │   │   ├── training_status.rs # Dictionary training state (`TRAINING_STATUS`)
 │   │   └── upgrade_status.rs  # Recompression progress (`UPGRADE_STATUS`)
-│   ├── validation/            # Shared login/signup/password validation rules
-│   │   └── login_signup.rs    # Username + password validators reused across auth/security flows
-│   ├── async_utils.rs          # Cross-platform time + sleep helpers (WASM-safe)
+│   ├── validation/            # Shared validation rules
+│   │   ├── login_signup.rs    # Username + password validators reused across auth/security flows
+│   │   ├── pairing.rs         # Pairing code/PIN validation helpers
+│   │   ├── post_register.rs   # Date and PIN helpers for post-registration onboarding
+│   │   └── totp.rs            # TOTP URI validation (parse, decode, generate)
+│   ├── async_utils.rs         # Cross-platform time + sleep helpers (WASM-safe)
 │   ├── capnp.rs               # Cap'n Proto pack/unpack helpers
+│   ├── ffi_boundary.rs        # Shared FFI boundary parsing/normalization helpers
 │   ├── hooks.rs               # Reusable Dioxus hooks (countdown timer)
-│   ├── migration.rs            # Versioned schema migration registry
+│   ├── migration.rs           # Versioned schema migration registry
 │   ├── network.rs             # Network status monitoring (NetworkStatus type)
 │   ├── session.rs             # Session epoch guard, SessionGuard, spawn_session_scoped — stale async task cancellation
 │   ├── store_lock.rs          # Per-key async mutex for serializing local record mutations
@@ -370,6 +450,16 @@ landing/                       # Astro static site → oo-app.pages.dev
 ├── public/.well-known/        # Apple/Android app association files
 └── dist/                      # Build output (deployed to Cloudflare Pages)
 ```
+
+### Boundary Guardrails
+
+- `src/helpers/` is for cross-domain primitives only (platform bridges, sync infrastructure, shared validation/utilities). If logic is specific to one domain (chat, identity, user auth, compression), keep it in that domain module.
+- Avoid broad utility buckets; prefer small, purpose-specific helper modules with clear owners and call sites.
+- `src/models/user/` should route cross-file behavior through internal service boundaries:
+  - crypto-sensitive transforms in crypto/password-focused modules
+  - session/auth state transitions in auth/session-focused modules
+  - persistence and queue handoff in store/sync-focused modules
+- Keep orchestrators thin: they coordinate these boundaries, but should not become new catch-all implementation files.
 
 ---
 

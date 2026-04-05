@@ -86,22 +86,16 @@ decompress(data, domain)
         │
         ├── empty data → return empty Bytes
         │
-        ├── data < 8 bytes (no version header)
-        │       └── legacy fallback: decompress with v1 dict or plain
-        │
-        └── read version from first 8 bytes
+        └── require 8-byte version header
                 │
                 ├── domain = Plain → plain zstd decompress
                 │
                 └── domain = Structured
                         │
-                        ├── Try: registry.get_dict(domain, version) → decompress
+                        ├── require registry.get_dict(domain, version)
                         │
-                        ├── Fallback: registry.get_current_dict(domain) → decompress
-                        │    (logs warning about missing version)
-                        │
-                        └── Last resort: plain decompress (no dictionary)
-                             (logs warning — data may be pre-versioning)
+                        └── decompress with exact-version dictionary
+                             (missing version is a hard error)
 ```
 
 **Constant:** `MAX_DECOMPRESSED_BYTES = 10 MB` — safety limit for decompression output.

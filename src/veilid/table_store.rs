@@ -24,6 +24,14 @@ const DICTS_TABLE: &str = "oo_dicts";
 /// Column count for the dictionaries table.
 const DICTS_COLS: u32 = 1;
 
+/// Tiny dictionary payloads are stored raw to avoid async compression overhead.
+const DICT_TINY_BYPASS_BYTES: usize = 64;
+
+/// Envelope prefix for dictionary-table payload encoding.
+const DICT_PAYLOAD_MAGIC: &[u8; 4] = b"OOD1";
+const DICT_MODE_RAW: u8 = 0;
+const DICT_MODE_COMPRESSED: u8 = 1;
+
 /// A typed handle to a `TableDB` table that captures table name and column count,
 /// eliminating the need to repeat these parameters on every operation.
 #[derive(Clone)]
@@ -165,20 +173,39 @@ async fn open_dicts() -> Result<Arc<TableDB>> {
     Ok(Table::open(DICTS_TABLE, DICTS_COLS).await?.raw())
 }
 
+fn wrap_dict_payload(mode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DICT_PAYLOAD_MAGIC.len() + 1 + payload.len());
+    out.extend_from_slice(DICT_PAYLOAD_MAGIC);
+    out.push(mode);
+    out.extend_from_slice(payload);
+    out
+}
+
+fn parse_dict_payload(bytes: &[u8]) -> Option<(u8, &[u8])> {
+    (bytes.len() > DICT_PAYLOAD_MAGIC.len()
+        && bytes.starts_with(DICT_PAYLOAD_MAGIC))
+        .then_some((bytes[DICT_PAYLOAD_MAGIC.len()], &bytes[DICT_PAYLOAD_MAGIC.len() + 1..]))
+}
+
 /// Store a dictionary blob compressed with plain zstd (no trained dictionary).
 /// This avoids circular dependency — dict blobs don't need themselves to decompress.
 pub async fn store_dict(key: &[u8], value: &[u8]) -> Result<()> {
-    let compressed = compression::compress(value.to_vec(), CompressionDomain::Plain).await?;
+    let encoded = if value.len() <= DICT_TINY_BYPASS_BYTES {
+        wrap_dict_payload(DICT_MODE_RAW, value)
+    } else {
+        let compressed = compression::compress(value.to_vec(), CompressionDomain::Plain).await?;
+        wrap_dict_payload(DICT_MODE_COMPRESSED, &compressed)
+    };
     open_dicts()
         .await?
-        .store(0, key, &compressed)
+        .store(0, key, &encoded)
         .await
         .context("failed to store dict")
 }
 
 /// Load a dictionary blob, decompressed with plain zstd.
 pub async fn load_dict_opt(key: &[u8]) -> Result<Option<Vec<u8>>> {
-    let Some(compressed) = open_dicts()
+    let Some(stored) = open_dicts()
         .await?
         .load(0, key)
         .await
@@ -186,8 +213,25 @@ pub async fn load_dict_opt(key: &[u8]) -> Result<Option<Vec<u8>>> {
     else {
         return Ok(None);
     };
-    let decompressed = compression::decompress(compressed, CompressionDomain::Plain).await?;
-    Ok(Some(decompressed.to_vec()))
+
+    if let Some((mode, payload)) = parse_dict_payload(&stored) {
+        return match mode {
+            DICT_MODE_RAW => Ok(Some(payload.to_vec())),
+            DICT_MODE_COMPRESSED => Ok(Some(
+                compression::decompress(payload.to_vec(), CompressionDomain::Plain)
+                    .await?
+                    .to_vec(),
+            )),
+            _ => Err(anyhow::anyhow!("unknown dict payload mode: {mode}")),
+        };
+    }
+
+    // Backward compatibility for pre-envelope compressed dict payloads.
+    Ok(Some(
+        compression::decompress(stored, CompressionDomain::Plain)
+            .await?
+            .to_vec(),
+    ))
 }
 
 /// Delete a dictionary blob.

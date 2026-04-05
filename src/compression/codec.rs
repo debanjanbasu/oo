@@ -236,32 +236,47 @@ pub async fn decompress(
         return Ok(Bytes::new());
     }
 
-    if data.len() < VERSION_HEADER_BYTES {
-        let decompressed = spawn_blocking(move || {
-            match domain {
-                CompressionDomain::Plain => decompress_plain_blocking(&data),
-                CompressionDomain::Structured => {
-                    decompress_with_version_blocking(&data, 1)
-                }
-            }
-        })
-        .await??;
-        return Ok(Bytes::from(decompressed));
-    }
-
-    let version = u64::from_le_bytes(data[..VERSION_HEADER_BYTES].try_into()?);
-    let compressed = data.slice(VERSION_HEADER_BYTES..);
-
-    let decompressed = spawn_blocking(move || {
-        match domain {
-            CompressionDomain::Plain => decompress_plain_blocking(&compressed),
-            CompressionDomain::Structured => {
-                decompress_with_version_blocking(&compressed, version)
-            }
-        }
-    })
-    .await??;
+    let decompressed =
+        spawn_blocking(move || decompress_framed_blocking(&data, domain)).await??;
     Ok(Bytes::from(decompressed))
+}
+
+fn decompress_framed_blocking(
+    data: &[u8],
+    domain: CompressionDomain,
+) -> Result<Vec<u8>> {
+    let (version, payload) = decode_framed_payload(data)?;
+    decompress_for_domain_blocking(payload, domain, version)
+}
+
+fn decode_framed_payload(data: &[u8]) -> Result<(u64, &[u8])> {
+    if data.len() < VERSION_HEADER_BYTES {
+        return Err(anyhow::anyhow!(
+            "missing compression version header (len={} < {})",
+            data.len(),
+            VERSION_HEADER_BYTES
+        ));
+    }
+    Ok((parse_frame_version(data), &data[VERSION_HEADER_BYTES..]))
+}
+
+fn parse_frame_version(data: &[u8]) -> u64 {
+    let mut header = [0_u8; VERSION_HEADER_BYTES];
+    header.copy_from_slice(&data[..VERSION_HEADER_BYTES]);
+    u64::from_le_bytes(header)
+}
+
+fn decompress_for_domain_blocking(
+    data: &[u8],
+    domain: CompressionDomain,
+    version: u64,
+) -> Result<Vec<u8>> {
+    match domain {
+        CompressionDomain::Plain => decompress_plain_blocking(data),
+        CompressionDomain::Structured => {
+            decompress_with_version_blocking(data, version)
+        }
+    }
 }
 
 fn decompress_with_version_blocking(
@@ -270,31 +285,22 @@ fn decompress_with_version_blocking(
 ) -> Result<Vec<u8>> {
     let registry = read_registry();
 
-    // Try the requested version first
     if let Some(dict) = registry.get_dict(CompressionDomain::Structured, version) {
-        let mut decoder = Decompressor::with_dictionary(&dict)?;
-        return decoder
-            .decompress(data, MAX_DECOMPRESSED_BYTES)
+        return decompress_structured_with_dict(data, &dict)
             .map_err(|e| anyhow::anyhow!("decompression failed: {e}"));
     }
 
-    // Version not found — fall back to current version
-    if version != registry.current_version
-        && let Some(dict) = registry.get_current_dict(CompressionDomain::Structured)
-    {
-        warn!("compression: requested dict version {version} not found, falling back to current");
-        let mut decoder = Decompressor::with_dictionary(&dict)?;
-        return decoder
-            .decompress(data, MAX_DECOMPRESSED_BYTES)
-            .map_err(|e| anyhow::anyhow!("decompression failed with current dict: {e}"));
-    }
+    Err(anyhow::anyhow!(
+        "missing dictionary for structured payload version={version} current_version={}",
+        registry.current_version
+    ))
+}
 
-    // Drop registry before the final fallback
-    drop(registry);
-
-    // Last resort: try plain decompression (no dictionary)
-    warn!("compression: all dictionary decompression failed, attempting plain decompression — data may be pre-versioning");
-    decompress_plain_blocking(data)
+fn decompress_structured_with_dict(data: &[u8], dict: &[u8]) -> Result<Vec<u8>> {
+    let mut decoder = Decompressor::with_dictionary(dict)?;
+    decoder
+        .decompress(data, MAX_DECOMPRESSED_BYTES)
+        .map_err(anyhow::Error::from)
 }
 
 // ── Dictionary swapping ─────────────────────────────────────────────────────

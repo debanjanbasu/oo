@@ -11,15 +11,18 @@
 
 use anyhow::{Context, Result};
 use autosurgeon::{Hydrate, Reconcile};
-
 use crate::{
     chat::{
         feed::{FeedMessage, MessagePage, ParticipantFeedMeta},
         manifest::{ConversationKeyRing, ConversationManifest, ConversationRoster},
     },
     helpers::{
-        automerge::{from_automerge, reconcile_to_automerge},
         capnp::{pack, unpack},
+        sync::{
+            automerge::{from_automerge, reconcile_to_automerge},
+            background_errors::report_nonfatal,
+            store_trait::{COL_AUTOMERGE, COL_SNAPSHOT, DUAL_FORMAT_TABLE_COLS},
+        },
         user_ctx::UserCtx,
     },
     models::generated::local_conversation_capnp,
@@ -28,15 +31,6 @@ use crate::{
 
 /// Single-table name for all conversation data.
 const CONV_TABLE: &str = "oo_conversations";
-
-/// Number of columns: snapshot (Cap'n Proto) + automerge (CRDT history).
-const CONV_TABLE_COLS: u32 = 2;
-
-/// Column for the Cap'n Proto snapshot (fast reads).
-const COL_SNAPSHOT: u32 = 0;
-
-/// Column for the automerge document (CRDT history).
-const COL_AUTOMERGE: u32 = 1;
 
 /// Current schema version for the `LocalConversation` Cap'n Proto struct.
 const LOCAL_CONV_SCHEMA_VERSION: u32 = 1;
@@ -199,26 +193,22 @@ fn storage_key(identity_key: &str, manifest_key: &str) -> Vec<u8> {
 }
 
 async fn load_with_key(key: &[u8]) -> Result<LocalConversation> {
-    let table = Table::open(CONV_TABLE, CONV_TABLE_COLS).await?;
+    let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
     if let Some(bytes) = table.load_opt(COL_SNAPSHOT, key).await? {
         let (conv, version) = unpack_local_conversation(&bytes)?;
         if version < LOCAL_CONV_SCHEMA_VERSION {
             let repacked = pack_local_conversation(&conv)?;
             let key = key.to_vec();
-            crate::helpers::spawn(async move {
-                let t: Result<()> = async {
-                    let table = Table::open(CONV_TABLE, CONV_TABLE_COLS).await?;
+            crate::helpers::sync::background_errors::spawn_report(
+                "chat.local_store",
+                "Failed to repack stale LocalConversation",
+                async move {
+                    let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
                     table.store(COL_SNAPSHOT, &key, &repacked).await
-                }.await;
-                if let Err(e) = t {
-                    dioxus::logger::tracing::warn!("Failed to repack stale LocalConversation: {e}");
-                }
-            });
+                },
+            );
         }
         return Ok(conv);
-    }
-    if let Some(bytes) = table.load_opt(COL_AUTOMERGE, key).await? {
-        return from_automerge(&bytes);
     }
     Ok(LocalConversation::default())
 }
@@ -229,7 +219,7 @@ async fn save_with_key(key: &[u8], conv: &LocalConversation) -> Result<()> {
         pack_local_conversation(&conv_clone)
     })
     .await??;
-    let table = Table::open(CONV_TABLE, CONV_TABLE_COLS).await?;
+    let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
     table.store(COL_SNAPSHOT, key, &snapshot).await
 }
 
@@ -237,7 +227,6 @@ async fn save_with_key(key: &[u8], conv: &LocalConversation) -> Result<()> {
 /// Resolves the current user's account ID automatically.
 ///
 /// Fast path: reads from Cap'n Proto snapshot (col 0).
-/// Fallback: reads from automerge doc (col 1) for migration.
 pub async fn load(manifest_key: &str) -> Result<LocalConversation> {
     let ctx = UserCtx::try_current().context("Not logged in")?;
     load_with_key(&storage_key(ctx.account_id.as_ref(), manifest_key)).await
@@ -255,7 +244,7 @@ pub async fn save(manifest_key: &str, conv: &LocalConversation) -> Result<()> {
 /// Load for a specific account — used by sync queue where the operation's
 /// user may differ from the current USER signal.
 ///
-/// Fast path: Cap'n Proto snapshot (col 0), fallback: automerge (col 1).
+/// Fast path: Cap'n Proto snapshot (col 0).
 pub async fn load_for_account(account_id: &str, manifest_key: &str) -> Result<LocalConversation> {
     load_with_key(&storage_key(account_id, manifest_key)).await
 }
@@ -269,14 +258,26 @@ pub async fn save_for_account(account_id: &str, manifest_key: &str, conv: &Local
 /// Delete all conversations for a given account. Scans all keys in the table
 /// and removes those prefixed with `{account_id}\0`.
 pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
-    let table = Table::open(CONV_TABLE, CONV_TABLE_COLS).await?;
+    let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
     let raw = table.raw();
     let prefix = format!("{account_id}\0");
     let prefix_bytes = prefix.as_bytes();
     for key in raw.get_keys(0).await? {
         if key.starts_with(prefix_bytes) {
-            let _ = raw.delete(COL_SNAPSHOT, &key).await;
-            let _ = raw.delete(COL_AUTOMERGE, &key).await;
+            if let Err(e) = raw.delete(COL_SNAPSHOT, &key).await {
+                report_nonfatal(
+                    "chat.local_store",
+                    "Failed to delete LocalConversation snapshot row",
+                    e,
+                );
+            }
+            if let Err(e) = raw.delete(COL_AUTOMERGE, &key).await {
+                report_nonfatal(
+                    "chat.local_store",
+                    "Failed to delete LocalConversation automerge row",
+                    e,
+                );
+            }
         }
     }
     Ok(())

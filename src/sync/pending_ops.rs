@@ -16,7 +16,7 @@ use tokio::sync::RwLock;
 use veilid_core::TableDB;
 
 use crate::{
-    helpers::sync_status::refresh_sync_status,
+    helpers::sync::sync_status::refresh_sync_status,
     models::pending_operation::{seed_next_id, OpType, PendingOperation},
     sync::queue as sync_queue,
     veilid::table_store,
@@ -28,6 +28,8 @@ pub const COL_PENDING: u32 = 0;
 pub const COL_DEAD_LETTER: u32 = 1;
 
 pub const MAX_RETRIES: u8 = 5;
+pub const BACKOFF_BASE_MS: u64 = 1_000;
+pub const MAX_BACKOFF_MS: u64 = 3_600_000;
 
 // ---------------------------------------------------------------------------
 // Key helpers
@@ -115,6 +117,36 @@ impl Indexes {
         }
         self.dedup_by_id.insert(op.id, dk);
     }
+
+    fn upsert_pending_with_dedup(
+        &mut self,
+        op: &PendingOperation,
+        fallback_old: Option<&PendingOperation>,
+    ) {
+        self.upsert_pending(op, fallback_old);
+        self.set_dedup(op);
+    }
+
+    fn remove_pending_and_dedup(&mut self, id: u64, fallback_old: Option<&PendingOperation>) {
+        self.remove_pending(id, fallback_old);
+        self.remove_dedup(id);
+    }
+
+    fn move_pending_to_dead_letter(&mut self, op: &PendingOperation) {
+        self.remove_pending(op.id, Some(op));
+        self.dead_letter.insert(op.id);
+        self.remove_dedup(op.id);
+    }
+
+    fn retry_from_dead_letter(&mut self, op: &PendingOperation) {
+        self.dead_letter.remove(&op.id);
+        self.upsert_pending_with_dedup(op, None);
+    }
+
+    fn dismiss_dead_letter(&mut self, id: u64) {
+        self.dead_letter.remove(&id);
+        self.remove_dedup(id);
+    }
 }
 
 fn indexes() -> &'static RwLock<Indexes> {
@@ -128,6 +160,11 @@ fn indexes() -> &'static RwLock<Indexes> {
             dedup_by_id: HashMap::new(),
         })
     })
+}
+
+async fn with_indexes_mut<R>(f: impl FnOnce(&mut Indexes) -> R) -> R {
+    let mut idx = indexes().write().await;
+    f(&mut idx)
 }
 
 /// Rebuild the in-memory indexes by scanning the table store once.
@@ -188,6 +225,46 @@ async fn open_table() -> Result<Arc<TableDB>> {
     table_store::open_table(PENDING_OPS_TABLE, PENDING_OPS_COLS).await
 }
 
+async fn load_pending_opt(id: u64) -> Result<Option<PendingOperation>> {
+    table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(id)).await
+        .map(|opt| opt.and_then(|bytes| PendingOperation::from_bytes(&bytes).ok()))
+}
+
+async fn load_dead_letter_opt(id: u64) -> Result<Option<PendingOperation>> {
+    table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &id_to_key(id)).await
+        .map(|opt| opt.and_then(|bytes| PendingOperation::from_bytes(&bytes).ok()))
+}
+
+async fn store_pending(op: &PendingOperation) -> Result<()> {
+    table_store::store(
+        PENDING_OPS_TABLE,
+        PENDING_OPS_COLS,
+        COL_PENDING,
+        &id_to_key(op.id),
+        &op.to_bytes()?,
+    )
+    .await
+}
+
+async fn store_dead_letter(op: &PendingOperation) -> Result<()> {
+    table_store::store(
+        PENDING_OPS_TABLE,
+        PENDING_OPS_COLS,
+        COL_DEAD_LETTER,
+        &id_to_key(op.id),
+        &op.to_bytes()?,
+    )
+    .await
+}
+
+async fn delete_pending(id: u64) -> Result<()> {
+    table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(id)).await
+}
+
+async fn delete_dead_letter(id: u64) -> Result<()> {
+    table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &id_to_key(id)).await
+}
+
 async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<PendingOperation>> {
     let mut ops = Vec::with_capacity(ids.len());
     for id in ids {
@@ -226,35 +303,27 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     // leave a stale pending row behind.
     if let Some(old_id) = existing_id {
         op.id = old_id;
-        if let Some(bytes) = table_store::load_opt(
-            PENDING_OPS_TABLE,
-            PENDING_OPS_COLS,
-            COL_PENDING,
-            &id_to_key(old_id),
-        )
-        .await?
-            && let Ok(old_op) = PendingOperation::from_bytes(&bytes)
+        if let Some(old_op) = load_pending_opt(old_id).await?
         {
             op.sequence_number = old_op.sequence_number;
         }
     }
 
-    let key = id_to_key(op.id);
-    let value = op.to_bytes()?;
-    table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
+    store_pending(&op).await?;
 
-    let mut idx = indexes().write().await;
-    idx.upsert_pending(&op, None);
-    if should_squash {
-        if let Some(old_id) = idx.dedup.remove(&dedup_key)
-            && old_id != op.id
-        {
-            idx.dedup_by_id.remove(&old_id);
+    with_indexes_mut(|idx| {
+        idx.upsert_pending(&op, None);
+        if should_squash {
+            if let Some(old_id) = idx.dedup.remove(&dedup_key)
+                && old_id != op.id
+            {
+                idx.dedup_by_id.remove(&old_id);
+            }
+            idx.remove_dedup(op.id);
+            idx.set_dedup(&op);
         }
-        idx.remove_dedup(op.id);
-        idx.set_dedup(&op);
-    }
-    drop(idx);
+    })
+    .await;
 
     sync_queue::get_sync_queue().notify_enqueue();
     refresh_sync_status().await;
@@ -262,83 +331,59 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
 }
 
 pub async fn update_op(op: PendingOperation) -> Result<()> {
-    let key = id_to_key(op.id);
-    let value = op.to_bytes()?;
-
-    // Read old op BEFORE acquiring the write lock (avoid I/O inside lock)
-    let old_op = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?
-        .and_then(|b| PendingOperation::from_bytes(&b).ok());
+    // Read old op BEFORE acquiring the write lock (avoid I/O inside lock).
+    let old_op = load_pending_opt(op.id).await?;
 
     // Persist first — only update the index if the store succeeds.
-    table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key, &value).await?;
+    store_pending(&op).await?;
 
-    {
-        let mut idx = indexes().write().await;
-        idx.upsert_pending(&op, old_op.as_ref());
-        idx.set_dedup(&op);
-    }
+    with_indexes_mut(|idx| {
+        idx.upsert_pending_with_dedup(&op, old_op.as_ref());
+    })
+    .await;
 
     Ok(())
 }
 
 pub async fn remove(id: u64) -> Result<()> {
-    let key = id_to_key(id);
-    
-    let old_op = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?
-        .and_then(|bytes| PendingOperation::from_bytes(&bytes).ok());
+    let old_op = load_pending_opt(id).await?;
 
-    table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?;
+    delete_pending(id).await?;
 
-    {
-        let mut idx = indexes().write().await;
-        idx.remove_pending(id, old_op.as_ref());
-        idx.remove_dedup(id);
-    }
+    with_indexes_mut(|idx| {
+        idx.remove_pending_and_dedup(id, old_op.as_ref());
+    })
+    .await;
 
     refresh_sync_status().await;
     Ok(())
 }
 
 pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
-    let key = id_to_key(op.id);
-    let value = op.to_bytes()?;
+    delete_pending(op.id).await?;
+    store_dead_letter(&op).await?;
 
-    table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?;
-    table_store::store(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key, &value).await?;
-
-    {
-        let mut idx = indexes().write().await;
-        idx.remove_pending(op.id, Some(&op));
-        idx.dead_letter.insert(op.id);
-        idx.remove_dedup(op.id);
-    }
+    with_indexes_mut(|idx| {
+        idx.move_pending_to_dead_letter(&op);
+    })
+    .await;
 
     refresh_sync_status().await;
     Ok(())
 }
 
 pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
-    let key = id_to_key(id);
-
-    if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key).await? {
-        let mut op = PendingOperation::from_bytes(&bytes)?;
+    if let Some(mut op) = load_dead_letter_opt(id).await? {
         op.attempts = 0;
         op.last_error = String::new();
 
-        table_store::store(
-            PENDING_OPS_TABLE,
-            PENDING_OPS_COLS,
-            COL_PENDING,
-            &key,
-            &op.to_bytes()?,
-        )
-        .await?;
-        table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key).await?;
+        store_pending(&op).await?;
+        delete_dead_letter(id).await?;
 
-        let mut idx = indexes().write().await;
-        idx.dead_letter.remove(&id);
-        idx.upsert_pending(&op, None);
-        idx.set_dedup(&op);
+        with_indexes_mut(|idx| {
+            idx.retry_from_dead_letter(&op);
+        })
+        .await;
     }
 
     refresh_sync_status().await;
@@ -347,11 +392,11 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
 }
 
 pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
-    table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &id_to_key(id)).await?;
-    let mut idx = indexes().write().await;
-    idx.dead_letter.remove(&id);
-    idx.remove_dedup(id);
-    drop(idx);
+    delete_dead_letter(id).await?;
+    with_indexes_mut(|idx| {
+        idx.dismiss_dead_letter(id);
+    })
+    .await;
     refresh_sync_status().await;
     Ok(())
 }

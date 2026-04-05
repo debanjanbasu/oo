@@ -10,7 +10,14 @@ use autosurgeon::{Hydrate, Reconcile};
 
 use super::patterns::{ChatPattern, StructuredPattern};
 use crate::{
-    helpers::{async_utils::{now_epoch_millis, now_epoch_secs}, automerge::reconcile_to_automerge, user_ctx::UserCtx},
+    helpers::{
+        async_utils::{now_epoch_millis, now_epoch_secs},
+        sync::{
+            automerge::reconcile_to_automerge,
+            background_errors::report_nonfatal,
+        },
+        user_ctx::UserCtx,
+    },
     veilid::table_store,
 };
 
@@ -28,6 +35,40 @@ const COL_METADATA: u32 = 2;
 /// Build an identity-scoped storage key.
 fn scoped_key(identity_key: &str, suffix: &str) -> Vec<u8> {
     format!("{identity_key}\0{suffix}").into_bytes()
+}
+
+#[derive(Debug, Clone)]
+struct TrainingKeys {
+    chat: Vec<u8>,
+    structured: Vec<u8>,
+    metadata: Vec<u8>,
+}
+
+impl TrainingKeys {
+    fn for_account(account_id: &str) -> Self {
+        Self {
+            chat: scoped_key(account_id, "chat"),
+            structured: scoped_key(account_id, "structured"),
+            metadata: scoped_key(account_id, "metadata"),
+        }
+    }
+
+    fn for_current_account() -> Result<Self> {
+        let ctx = UserCtx::try_current().context("Not logged in")?;
+        Ok(Self::for_account(ctx.account_id.as_ref()))
+    }
+}
+
+async fn load_column_opt(column: u32, key: &[u8]) -> Result<Option<Vec<u8>>> {
+    table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key).await
+}
+
+async fn store_column(column: u32, key: &[u8], bytes: &[u8]) -> Result<()> {
+    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key, bytes).await
+}
+
+async fn delete_column(column: u32, key: &[u8]) -> Result<()> {
+    table_store::delete(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key).await
 }
 
 // ── Models ──────────────────────────────────────────────────────────────────
@@ -59,19 +100,13 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
         return Ok(());
     }
 
-    let ctx = UserCtx::try_current().context("Not logged in")?;
-    let account_id = ctx.account_id.as_ref();
-    let key_chat = scoped_key(account_id, "chat");
-    let key_structured = scoped_key(account_id, "structured");
+    let keys = TrainingKeys::for_current_account()?;
 
     // Load existing docs once
-    let existing_chat = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, &key_chat)
+    let existing_chat = load_column_opt(COL_CHAT_PATTERNS, &keys.chat).await?.unwrap_or_default();
+    let existing_struct = load_column_opt(COL_STRUCTURED_PATTERNS, &keys.structured)
         .await?
         .unwrap_or_default();
-    let existing_struct =
-        table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, &key_structured)
-            .await?
-            .unwrap_or_default();
 
     // Hydrate aggregated patterns from loaded docs
     let mut aggregated_chat = if existing_chat.is_empty() {
@@ -103,15 +138,15 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
     let chat_bytes = serialize_patterns(&aggregated_chat, if existing_chat.is_empty() { None } else { Some(&existing_chat) })?;
     let struct_bytes = serialize_patterns(&aggregated_structured, if existing_struct.is_empty() { None } else { Some(&existing_struct) })?;
 
-    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, &key_chat, &chat_bytes).await?;
-    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, &key_structured, &struct_bytes).await?;
+    store_column(COL_CHAT_PATTERNS, &keys.chat, &chat_bytes).await?;
+    store_column(COL_STRUCTURED_PATTERNS, &keys.structured, &struct_bytes).await?;
 
     Ok(())
 }
 
 /// Load aggregated patterns from `TableDB`.
 async fn load_aggregated(column: u32, key: &[u8]) -> Result<AggregatedPatterns> {
-    let Some(bytes) = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key).await? else {
+    let Some(bytes) = load_column_opt(column, key).await? else {
         return Ok(AggregatedPatterns::default());
     };
     deserialize_patterns(&bytes)
@@ -119,10 +154,8 @@ async fn load_aggregated(column: u32, key: &[u8]) -> Result<AggregatedPatterns> 
 
 /// Get the last training timestamp.
 pub async fn get_last_training() -> Result<u64> {
-    let ctx = UserCtx::try_current().context("Not logged in")?;
-    let account_id = ctx.account_id.as_ref();
-    let key_metadata = scoped_key(account_id, "metadata");
-    let Some(bytes) = table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_METADATA, &key_metadata).await? else {
+    let keys = TrainingKeys::for_current_account()?;
+    let Some(bytes) = load_column_opt(COL_METADATA, &keys.metadata).await? else {
         return Ok(0);
     };
     let metadata = deserialize_metadata(&bytes)?;
@@ -131,36 +164,48 @@ pub async fn get_last_training() -> Result<u64> {
 
 /// Reset after training: update timestamp and clear all patterns in one pass.
 pub async fn reset_after_training() -> Result<()> {
-    let ctx = UserCtx::try_current().context("Not logged in")?;
-    let account_id = ctx.account_id.as_ref();
-    let key_metadata = scoped_key(account_id, "metadata");
-    let key_chat = scoped_key(account_id, "chat");
-    let key_structured = scoped_key(account_id, "structured");
+    let keys = TrainingKeys::for_current_account()?;
 
     // Update timestamp
     let metadata = TrainingMetadata {
         last_training: now_epoch_secs(),
     };
     let bytes = serialize_metadata(&metadata);
-    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_METADATA, &key_metadata, &bytes).await?;
+    store_column(COL_METADATA, &keys.metadata, &bytes).await?;
 
     // Clear patterns — start fresh doc
     let empty = AggregatedPatterns::default();
     let empty_bytes = serialize_patterns(&empty, None)?;
-    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, &key_chat, &empty_bytes).await?;
-    table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, &key_structured, &empty_bytes).await?;
+    store_column(COL_CHAT_PATTERNS, &keys.chat, &empty_bytes).await?;
+    store_column(COL_STRUCTURED_PATTERNS, &keys.structured, &empty_bytes).await?;
 
     Ok(())
 }
 
 /// Delete all training data for a given account.
 pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
-    let key_chat = scoped_key(account_id, "chat");
-    let key_structured = scoped_key(account_id, "structured");
-    let key_metadata = scoped_key(account_id, "metadata");
-    let _ = table_store::delete(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_CHAT_PATTERNS, &key_chat).await;
-    let _ = table_store::delete(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_STRUCTURED_PATTERNS, &key_structured).await;
-    let _ = table_store::delete(SAMPLES_TABLE, SAMPLES_TABLE_COLS, COL_METADATA, &key_metadata).await;
+    let keys = TrainingKeys::for_account(account_id);
+    if let Err(e) = delete_column(COL_CHAT_PATTERNS, &keys.chat).await {
+        report_nonfatal(
+            "compression.training_queue",
+            "Failed to delete chat patterns during account cleanup",
+            e,
+        );
+    }
+    if let Err(e) = delete_column(COL_STRUCTURED_PATTERNS, &keys.structured).await {
+        report_nonfatal(
+            "compression.training_queue",
+            "Failed to delete structured patterns during account cleanup",
+            e,
+        );
+    }
+    if let Err(e) = delete_column(COL_METADATA, &keys.metadata).await {
+        report_nonfatal(
+            "compression.training_queue",
+            "Failed to delete training metadata during account cleanup",
+            e,
+        );
+    }
     Ok(())
 }
 
@@ -209,7 +254,7 @@ fn serialize_patterns(patterns: &AggregatedPatterns, existing: Option<&[u8]>) ->
 
 /// Deserialize patterns from bytes.
 fn deserialize_patterns(bytes: &[u8]) -> Result<AggregatedPatterns> {
-    crate::helpers::automerge::from_automerge(bytes)
+    crate::helpers::sync::automerge::from_automerge(bytes)
 }
 
 /// Serialize metadata to bytes (simple binary format).
@@ -255,12 +300,9 @@ pub fn patterns_to_training_samples(aggregated: &AggregatedPatterns) -> Vec<Vec<
 
 /// Load all patterns for training.
 pub async fn load_all_patterns() -> Result<(AggregatedPatterns, AggregatedPatterns)> {
-    let ctx = UserCtx::try_current().context("Not logged in")?;
-    let account_id = ctx.account_id.as_ref();
-    let key_chat = scoped_key(account_id, "chat");
-    let key_structured = scoped_key(account_id, "structured");
-    let chat_task = load_aggregated(COL_CHAT_PATTERNS, &key_chat);
-    let structured_task = load_aggregated(COL_STRUCTURED_PATTERNS, &key_structured);
+    let keys = TrainingKeys::for_current_account()?;
+    let chat_task = load_aggregated(COL_CHAT_PATTERNS, &keys.chat);
+    let structured_task = load_aggregated(COL_STRUCTURED_PATTERNS, &keys.structured);
     let (chat, structured) = tokio::try_join!(chat_task, structured_task)?;
     Ok((chat, structured))
 }

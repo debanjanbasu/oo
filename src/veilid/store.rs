@@ -8,42 +8,22 @@ use crate::{
         recompression,
     },
     helpers::{
-        automerge::reconcile_to_automerge,
-        encryption::crypto_system,
+        encryption::{crypto_system, decrypt_with_nonce, encrypt_with_nonce},
         spawn_blocking,
+        sync::automerge::reconcile_to_automerge,
     },
     veilid::{core::get_veilid_api, sync_manager},
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use tokio::sync::Mutex;
 use veilid_core::{
-    DHTRecordDescriptor, DHTSchema, KeyPair, Nonce, RecordKey, RoutingContext, SharedSecret,
+    DHTRecordDescriptor, DHTSchema, KeyPair, RecordKey, RoutingContext, SharedSecret,
     VALID_CRYPTO_KINDS,
 };
 use zstd::bulk::Compressor;
 
 /// Cached routing context — clearable on shutdown so Veilid restarts work.
 static ROUTING_CONTEXT: Mutex<Option<RoutingContext>> = Mutex::const_new(None);
-
-// ── Encryption helpers ───────────────────────────────────────────────
-
-/// Core nonce‑prefixed AEAD encryption (sync — usable from both async and
-/// `spawn_blocking` contexts).
-fn encrypt_with_nonce(
-    data: &[u8],
-    secret: &SharedSecret,
-    crypto: &veilid_core::CryptoSystemGuard<'_>,
-) -> Result<Vec<u8>> {
-    let nonce = crypto.random_nonce();
-    let encrypted = crypto
-        .encrypt_aead(data, &nonce, secret, None)
-        .context("AEAD encryption failed")?;
-    let nonce_bytes = nonce.bytes();
-    let mut out = Vec::with_capacity(nonce_bytes.len() + encrypted.len());
-    out.extend_from_slice(&nonce_bytes);
-    out.extend(encrypted);
-    Ok(out)
-}
 
 async fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     crypto_system!(crypto);
@@ -52,14 +32,7 @@ async fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
 
 async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     crypto_system!(crypto);
-    let nonce_len = crypto.nonce_length();
-    if data.len() < nonce_len {
-        bail!("ciphertext too short for nonce");
-    }
-    let nonce = Nonce::new(&data[..nonce_len]);
-    crypto
-        .decrypt_aead(&data[nonce_len..], &nonce, secret, None)
-        .context("AEAD decryption failed")
+    decrypt_with_nonce(data, secret, &crypto)
 }
 
 /// Compress and encrypt in a single blocking task.

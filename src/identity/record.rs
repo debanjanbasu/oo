@@ -17,9 +17,11 @@ use std::collections::HashMap;
 
 use crate::{
     helpers::{
-        automerge::{from_automerge, reconcile_to_automerge},
         encryption::{app_pepper, crypto_system},
-        sync::store_trait::{CrdtModel, DhtSubkey},
+        sync::{
+            automerge::{from_automerge, reconcile_to_automerge},
+            store_trait::{CrdtModel, DhtSubkey},
+        },
     },
     identity::models::{ChildPointer, FeatureId, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
     models::{
@@ -266,9 +268,6 @@ pub async fn reencrypt_subkeys(
     new_secret: &SharedSecret,
     user: &User,
 ) -> Result<()> {
-    let old_secret = old_secret.clone();
-    let new_secret = new_secret.clone();
-    let user = user.clone();
     sync_manager::with_record(dht_key.clone(), user.runtime.keypair.clone(), |key| async move {
         for subkey in [SyncProfile::SUBKEY, SyncSecurity::SUBKEY, SyncAppState::SUBKEY, SyncPointers::SUBKEY] {
             let Some(raw_bytes) = store::load_opt(
@@ -285,5 +284,3 @@ pub async fn reencrypt_subkeys(
     })
     .await
 }
-
-

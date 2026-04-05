@@ -1,18 +1,20 @@
 //! Identity sync context — DHT operations for identity DFLT records.
 
-use std::str::FromStr;
-
 use anyhow::{anyhow, Context, Result};
 use dioxus::logger::tracing::warn;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     helpers::{
-        automerge::from_automerge,
-        sync::store_trait::{CrdtModel, DhtSubkey},
+        sync::{
+            automerge::from_automerge,
+            background_errors::report_nonfatal,
+            store_trait::{CrdtModel, DhtSubkey},
+        },
     },
     identity::models::SyncPointers,
     models::user::{self, User},
+    veilid::core::parse_record_key,
     veilid::{dict_sync, store},
 };
 
@@ -38,7 +40,7 @@ impl IdentityContext {
             return Err(anyhow!("User has no DHT key"));
         }
 
-        let key = RecordKey::from_str(user.dht_key())
+        let key = parse_record_key(user.dht_key())
             .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
 
         let key_len = key.ref_value().ref_key().len();
@@ -119,7 +121,11 @@ impl IdentityContext {
                 if let Ok(bytes) = persisted_user.to_packed_capnp()
                     && let Err(persist_err) = crate::models::user::store::store_user_bytes(self.user.username(), &bytes).await
                 {
-                    warn!("Failed to persist cleared pointer: {persist_err}");
+                    report_nonfatal(
+                        "identity.context",
+                        "Failed to persist cleared sync pointer after schema validation fallback",
+                        persist_err,
+                    );
                 }
             }
         }

@@ -4,10 +4,9 @@
 //! (0–2) trigger manifest/roster/key-ring updates. Member subkeys
 //! trigger feed meta + head page merges.
 
-use std::{collections::HashSet, str::FromStr, sync::Arc};
+use std::{collections::HashSet, mem, sync::Arc};
 
-use dioxus::logger::tracing::warn;
-use veilid_core::{RecordKey, ValueSubkeyRangeSet};
+use veilid_core::ValueSubkeyRangeSet;
 
 use crate::{
     helpers::{async_utils::now_epoch_millis, session, store_lock::lock_store, user_ctx::UserCtx},
@@ -18,6 +17,9 @@ use crate::{
         manifest::{ConvSubkey, ConversationRoster},
         record,
     },
+    veilid::core::parse_record_key,
+    helpers::sync::automerge::from_automerge,
+    helpers::sync::{background_errors::report_nonfatal, merge_under_lock::merge_under_lock},
     veilid::{store, sync_manager},
     CONVERSATION_META,
 };
@@ -55,7 +57,7 @@ pub async fn handle_conversation_change(
         return;
     }
 
-    let Ok(manifest_key) = RecordKey::from_str(&manifest_key_str) else {
+    let Ok(manifest_key) = parse_record_key(&manifest_key_str) else {
         return;
     };
 
@@ -106,42 +108,57 @@ pub async fn handle_conversation_change(
 /// Merges a single remote page (raw automerge bytes) into local storage
 /// and updates conversation meta + preview.
 async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8]) {
-    let Ok(remote_page) = crate::helpers::automerge::from_automerge::<MessagePage>(raw) else {
+    let Ok(remote_page) = from_automerge::<MessagePage>(raw) else {
         return;
     };
 
-    let last_msg = {
-        let _guard = lock_store(manifest_key_str.as_bytes()).await;
-
-        let mut conv = local_store::load_for_account(account_id, manifest_key_str).await.unwrap_or_default();
-        let mut local_page = conv.as_message_page();
-
-        let mut seen: HashSet<(u64, String)> = local_page
-            .messages
-            .iter()
-            .map(|m| (m.seq, m.sender_username.clone()))
-            .collect();
-        let mut changed = false;
-        for msg in &remote_page.messages {
-            if seen.insert((msg.seq, msg.sender_username.clone())) {
-                local_page.messages.push(msg.clone());
-                local_page.page_seq_end = local_page.page_seq_end.max(msg.seq);
-                changed = true;
+    let merged = merge_under_lock(
+        manifest_key_str.as_bytes(),
+        || async {
+            local_store::load_for_account(account_id, manifest_key_str)
+                .await
+                .or(Ok(local_store::LocalConversation::default()))
+        },
+        |conv| {
+            let mut local_page = conv.as_message_page();
+            let mut seen: HashSet<(u64, String)> = local_page
+                .messages
+                .iter()
+                .map(|m| (m.seq, m.sender_username.clone()))
+                .collect();
+            let mut changed = false;
+            for msg in &remote_page.messages {
+                if seen.insert((msg.seq, msg.sender_username.clone())) {
+                    local_page.messages.push(msg.clone());
+                    local_page.page_seq_end = local_page.page_seq_end.max(msg.seq);
+                    changed = true;
+                }
             }
-        }
 
-        if !changed {
+            if changed {
+                local_page.messages.sort_by_key(|m| m.timestamp);
+                conv.messages = mem::take(&mut local_page.messages);
+            }
+
+            changed
+        },
+        |conv| async move {
+            local_store::save_for_account(account_id, manifest_key_str, &conv).await
+        },
+    )
+    .await;
+
+    let last_msg = match merged {
+        Ok(Some(conv)) => conv.messages.last().cloned(),
+        Ok(None) => return,
+        Err(e) => {
+            report_nonfatal("chat.watcher", "Failed to save merged page", e);
             return;
         }
+    };
 
-        local_page.messages.sort_by_key(|m| m.timestamp);
-        conv.messages = std::mem::take(&mut local_page.messages);
-        let last_msg = conv.messages.last().cloned();
-        if let Err(e) = local_store::save_for_account(account_id, manifest_key_str, &conv).await {
-            warn!("Failed to save merged page: {e}");
-        }
-
-        last_msg
+    let Some(last_msg) = last_msg else {
+        return;
     };
 
     CONVERSATION_META.with_mut(|map| {
@@ -150,15 +167,13 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
         entry.last_feed_update = now_epoch_millis();
     });
 
-    if let Some(last_msg) = last_msg {
-        super::conversation::update_conversation_preview(
-            manifest_key_str,
-            &last_msg.content,
-            last_msg.timestamp,
-            Some(&remote_page),
-        )
-        .await;
-    }
+    super::conversation::update_conversation_preview(
+        manifest_key_str,
+        &last_msg.content,
+        last_msg.timestamp,
+        Some(&remote_page),
+    )
+    .await;
 }
 
 /// Handle roster change — load updated roster from DHT and save locally.
@@ -173,7 +188,7 @@ async fn handle_roster_change(account_id: &str, manifest_key_str: &str, epoch: u
         return;
     }
 
-    let Ok(manifest_key) = RecordKey::from_str(manifest_key_str) else {
+    let Ok(manifest_key) = parse_record_key(manifest_key_str) else {
         return;
     };
 
@@ -191,6 +206,6 @@ async fn handle_roster_change(account_id: &str, manifest_key_str: &str, epoch: u
     updated.roster = roster;
 
     if let Err(e) = local_store::save_for_account(account_id, manifest_key_str, &updated).await {
-        warn!("Failed to save updated conversation: {e}");
+        report_nonfatal("chat.watcher", "Failed to save updated conversation", e);
     }
 }

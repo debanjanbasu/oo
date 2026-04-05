@@ -2,14 +2,45 @@ When installing any tool or dependency, ALWAYS search the internet for the lates
 
 # Documentation & Code Lookup Preference
 
-**ALWAYS prefer checking the library source code first** when understanding APIs or behavior:
-1. For Dioxus: Check `dioxus/packages/` in the git repo for actual implementation
-2. For Veilid: Check `veilid-core/src/` in the crate for actual API signatures
-3. For other dependencies: Check `crates.io` latest version, then `docs.rs`, then source
+**ALWAYS prefer checking LOCAL source code first** when understanding APIs or behavior. If a crate is already in `Cargo.toml`, its source is available locally — **never** search the web or fetch from GitHub when you can read the actual code from the cargo cache.
 
-When docs conflict with code, **code wins**. Official examples in the repository take precedence over written documentation.
+## Local Source Lookup (MANDATORY)
 
-You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer the latest official docs and repository examples over stale snippets.
+1. **Git dependencies** (e.g., `dioxus`, `veilid-core`, `recapn`): Source lives in `~/.cargo/git/checkouts/`. Find the correct checkout dir and revision:
+   ```
+   # Find the checkout directory
+   find ~/.cargo/git/checkouts -maxdepth 2 -name "<crate>*" -type d
+   # Find the active revision from Cargo.lock
+   grep -A3 'name = "<crate>"' Cargo.lock
+   ```
+2. **crates.io dependencies**: Source lives in `~/.cargo/registry/src/`. Find by crate name + version:
+   ```
+   find ~/.cargo/registry/src -maxdepth 1 -name "<crate>-<version>" -type d
+   ```
+3. **Only fall back to web** if the crate is NOT in `Cargo.toml` / `Cargo.lock` (i.e., you're evaluating a new dependency).
+
+## Lookup Priority
+
+| Priority | Source | When |
+|----------|--------|------|
+| 1 | `~/.cargo/git/checkouts/` | Git deps already in `Cargo.toml` |
+| 2 | `~/.cargo/registry/src/` | crates.io deps already in `Cargo.toml` |
+| 3 | Local `docs/` or `README.md` | Project-specific docs |
+| 4 | `docs.rs` / crate source on GitHub | Only for NEW deps not yet in the project |
+| 5 | Web search | Last resort for new/unknown APIs |
+
+## Key Local Paths
+
+| Dependency | Local Source Path |
+|------------|-------------------|
+| Dioxus | `~/.cargo/git/checkouts/dioxus-*/` → `packages/dioxus/`, `packages/native/`, etc. |
+| Veilid | `~/.cargo/git/checkouts/veilid-*/` → `veilid-core/src/` |
+| recapn | `~/.cargo/git/checkouts/recapn-*/` |
+| All others | `~/.cargo/registry/src/index.crates.io-*/` |
+
+When docs conflict with code, **code wins**. Local source is always more accurate than web documentation.
+
+You are an expert [Dioxus](https://dioxuslabs.com/learn) assistant. Prefer local source code and official repo examples over stale web snippets.
 
 Provide concise code examples with detailed descriptions
 
@@ -45,6 +76,7 @@ Use this file as the **execution ruleset**. Use linked docs in `docs/` for deep 
 | Session guards, spawn patterns, signal safety, lock usage | [docs/concurrency.md](docs/concurrency.md) |
 | zstd dictionary training/recompression/versioning | [docs/compression.md](docs/compression.md) |
 | Tailwind/DaisyUI/CSS-first conventions and page sizing | [docs/ui-conventions.md](docs/ui-conventions.md) |
+| Native renderer migration, Blitz gaps, `eval` removal, `nokhwa` camera | [docs/native-migration.md](docs/native-migration.md) |
 
 # Project Overview
 
@@ -70,6 +102,8 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 * **Conflict Resolution**: Automerge CRDTs via autosurgeon with native `doc.merge()` for cross-device syncing
 * **Security**: End-to-end AEAD encryption. Identity records use password-derived secrets (Argon2 with `OO_APP_PEPPER`). Conversation records use a per-conversation symmetric key distributed via DH-wrapped key ring (manifest subkey 2).
 * **Pipeline**: All data → ZSTD compression (level 22, trained dictionary) → AEAD encryption → storage. Automerge CRDTs for conflict-free sync.
+* **Compression decode policy**: Structured payloads must include a version header and decode with an exact dictionary version (no legacy frame fallback or plain-compat fallback).
+* **Local dual-format policy**: Snapshot column is authoritative for local reads; automerge column is maintained for CRDT merge/sync workflows, not migration fallback reads.
 
 ## DHT Record Structure
 
@@ -100,7 +134,10 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `chat/signal.rs` | `PeerSignal` enum + wire format, route lifecycle, `send_signal()`, `publish_local_route()`, `handle_app_message()` dispatch |
 | `chat/record.rs` | SMPL conversation record CRUD + conv sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`); shared preamble helpers (`conv_target_and_local`, `ConvSyncCtx`); `hydrate_conversation` / `hydrate_all_conversations` for new-device pairing |
 | `chat/watcher.rs` | DHT ValueChange watcher for SMPL conversation record changes |
-| `chat/hooks.rs` | `use_chat_store` hook: messages, typing, send/watch lifecycle (cached peer keys, group-aware signaling) |
+| `chat/hooks.rs` | `use_chat_store` composition hook: shared chat state + orchestration across send/typing/watch flow modules |
+| `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, peer-key usage, delivery/persist pipeline, inline send error updates) |
+| `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, conversation-scoped typing state updates) |
+| `chat/watch_lifecycle.rs` | Chat DHT watch lifecycle flow used by hooks/manager (start, renew, reestablish, cancel) |
 | `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow |
 | `chat/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
@@ -111,26 +148,30 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `chat/contact.rs` | Contact management and resolution |
 | `components/auth/login_signup.rs` | Reactive credential check + inline account creation flow |
 | `components/auth/pairing.rs` | Device pairing UI: QR/deep-link generation, scan/import entry points, PIN+password verification flow |
+| `components/auth/pin_gate.rs` | PIN verification gate for session resume |
 | `components/features/totp.rs` | TOTP setup/manage UI flow (manual secret + QR enrollment) |
+| `components/features/chat/add_contact.rs` | Add contact UI (input parsing + invite flow) |
 | `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index/meta |
 | `components/features/chat/conversation_view.rs` | Conversation timeline UI, typing throttle, and send interactions |
 | `components/shared/qr_acquire_buttons.rs` | Shared camera scan + image-upload QR intake controls |
 | `components/shared/qr_scanner_overlay.rs` | Fullscreen QR scanner overlay (WASM camera + native FFI fallback) |
 | `components/shared/qr_share_card.rs` | Shared QR card with download, image share, copy, and rich share text actions |
 | `components/shared/shared_widgets.rs` | Shared page primitives (`CenteredPage`, `OrDividerLink`) used across auth and onboarding |
+| `components/shared/glitch_text.rs` | Animated glitch-styled text component |
+| `components/shared/placeholder.rs` | Generic placeholder/empty-state widget |
 | `components/shared/page_not_found.rs` | Fallback route UI with glitch-styled 404 rendering |
 | `components/overlays/activity_bar.rs` | Top-right status indicator (network + queue/training/recompression state) |
 | `components/overlays/activity_modal.rs` | Activity detail modal (queue + DLQ timeline + background task state) |
 | `components/overlays/activity_timeline_row.rs` | Timeline row primitives + dead-letter retry/dismiss actions |
+| `components/overlays/error_toast.rs` | Transient error toast notifications |
 | `components/overlays/post_register.rs` | Post-registration success overlay + route handoff helpers |
 | `sync/queue.rs` | Multi-user background drain loop with active-user prioritization, retry, and DLQ |
 | `sync/pending_ops.rs` | Queue persistence with dedup indexes and dead letter queue |
 | `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
-| `sync/model.rs` | Re-exports `CrdtModel` from `store_trait` |
-| `sync/storage.rs` | Re-exports `load_local` and `pull_and_merge` from `store_trait` |
 | `sync/handler.rs` | Dynamic op + model handler registries (replace monolithic `execute_operation` / `dispatch_model` matches) |
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
-| `sync/init.rs` | Table-driven op handler registration at startup |
+| `sync/init.rs` | Table-driven handler registration at startup (identity/child/conversation/system groups) |
+| `sync/system_ops.rs` | System-level sync handlers extracted from init (AppState + directory sync) |
 | `compression/codec.rs` | Versioned zstd with single trained dictionary (Structured + Plain domains) |
 | `compression/trainer.rs` | Background dictionary training (1hr min interval) |
 | `compression/recompression.rs` | Migrate old-version compressed data |
@@ -142,17 +183,42 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `helpers/session.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
 | `helpers/user_ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
+| `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
+| `helpers/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
+| `helpers/platform/deep_link.rs` | Deep link / universal link handling (platform-specific) |
 | `helpers/platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/PNG/link generation |
 | `helpers/platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + image decode) |
 | `helpers/platform/share.rs` | Copy/share/download helpers + invite URL/deep-link builders |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
 | `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
+| `helpers/sync/automerge.rs` | Automerge document management (reconcile, merge, hydrate) |
+| `helpers/sync/background_errors.rs` | Global `BACKGROUND_ERRORS` signal + non-fatal reporting helpers (`spawn_report`, `report_nonfatal`) |
+| `helpers/sync/merge_under_lock.rs` | Shared watcher mutation helper for lock -> load -> merge -> save local storage flows |
+| `helpers/sync/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits for dual-format sync |
+| `helpers/sync/snapshots.rs` | Snapshot archive, auto-compaction (16 KB threshold), retention policy, time-travel API |
 | `helpers/sync/sync_status.rs` | `SYNC_STATUS` global signal + queue phase tracking |
 | `helpers/sync/training_status.rs` | `TRAINING_STATUS` global signal for dictionary trainer lifecycle |
 | `helpers/sync/upgrade_status.rs` | `UPGRADE_STATUS` global signal for recompression progress |
 | `helpers/validation/login_signup.rs` | Shared username/password validators across auth/security/pairing |
-| `helpers/sync/snapshots.rs` | Snapshot archive, auto-compaction (16 KB threshold), retention policy, time-travel API |
+| `helpers/validation/pairing.rs` | Pairing code/PIN validation helpers |
+| `helpers/validation/post_register.rs` | Date and PIN helpers for post-registration onboarding |
+| `helpers/validation/totp.rs` | TOTP URI validation (parse, decode, generate) |
+| `models/app_state.rs` | Persisted UI state (nav order, theme) — dual-format `CrdtModel` (Cap'n Proto + automerge) |
+| `helpers/async_utils.rs` | Cross-platform time + sleep helpers (`now_epoch_millis`, `now_epoch_secs`) — WASM-safe |
 | `components/settings/snapshots.rs` | Data & Backups UI (snapshot browser, retention settings) |
+| `components/settings/modal.rs` | Shared settings dialog open helper (`use_modal_opener`) |
+
+## Global State Governance
+
+- **App-level globals** (`USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`.
+- **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/helpers/sync/` with domain-specific update helpers.
+- **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`) instead of moving into shared utility modules.
+- **Discoverability index**: keep `README.md § Global State Index` updated whenever adding/removing/renaming statics, signals, or caches, and when ownership/lifecycle semantics change.
+- **When adding a new global/static**:
+  - declare it in the narrowest owning module
+  - provide nearby mutation/access helpers (avoid ad-hoc writes)
+  - never access `GlobalSignal` from `tokio::spawn`; use `spawn`/session guards
+  - update `README.md § Global Signals`, `README.md § Global State Index`, and this section in the same PR
 
 # Project Structure
 
@@ -166,7 +232,7 @@ Key directories for coding context:
 | `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` (includes QR primitives + activity overlays) |
 | `src/chat/` | Chat domain: conversation records, manifest/feed models, hooks, watchers, invite, signaling, contact management, local store, watch lifecycle, conv sync |
 | `src/identity/` | Identity domain: DHT identity record sync, CRDT models, identity watcher, identity sync context |
-| `src/sync/` | Sync pipeline: pending ops, drain loop, network-change orchestrator, `CrdtModel` trait, handler registry, unified mutation API |
+| `src/sync/` | Sync pipeline: pending ops, drain loop, network-change orchestrator, handler registry, unified mutation API (trait lives in `helpers/sync/store_trait.rs`) |
 | `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, `validation/`, plus standalone utils (chat helpers moved to `src/chat/`; sync also exposes queue/training/recompression status signals) |
 | `src/models/` | Data models: `user/` (sub-structs: `UserIdentity`, `EncryptedKeypair`, `UserProfile`, `UserSecurity`, `UserRuntime`; `Packable` trait), `totp.rs`, `pending_operation.rs` (chat models merged into `src/chat/`, sync models into `src/identity/`) |
 | `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression |
@@ -174,6 +240,23 @@ Key directories for coding context:
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
 | `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing |
 | `src/bin/` | Sample generator binary (`sample_generator.rs`) for dictionary training data |
+
+## Module Boundary Rules
+
+### `helpers/` boundary (prevent catch-all growth)
+
+- `src/helpers/` is reserved for cross-domain infrastructure and reusable primitives (platform bridges, sync plumbing, validation/utilities used by multiple domains).
+- If a helper is primarily used by one domain, keep or move it to that domain (`src/chat/`, `src/identity/`, `src/models/user/`, `src/compression/`).
+- Prefer narrow modules with explicit purpose over broad grab-bag helper files.
+
+### `models/user/` internal service boundaries
+
+- Keep internal boundaries explicit to reduce fan-out:
+  - **Crypto ops**: password/keypair/encryption transforms
+  - **Session/auth ops**: login state, pending user, session transitions
+  - **Store/sync ops**: local persistence, pending-op enqueue, hydration handoff
+- Cross-submodule calls should flow through these boundaries, not via ad-hoc direct calls between unrelated files.
+- Orchestrator functions are coordination points only; avoid embedding low-level crypto/storage details directly in orchestration layers.
 
 # Rust Coding Standards
 
@@ -183,6 +266,8 @@ Key directories for coding context:
 * Prefer concise, idiomatic Rust.
 * Leverage modern Dioxus error handling: Use `?` with `Ok(())` in closures (event handlers, async tasks) and `?` in component bodies to bubble errors to the nearest `ErrorBoundary`. Prefer a global `ErrorBoundary` for generic error handling to keep child components clean.
 * **Inline error signals for user-facing validation**: For predictable failures (wrong password, no QR found, invalid input), use a local `use_signal` with inline `text-error` display — do not bubble these to `ErrorBoundary`. Reserve `ErrorBoundary` / `throw_error` for unexpected or unrecoverable errors only.
+* **Interactive internal failures** (submit/click/typing flows) should surface immediately near the active input/control with a user-safe message; keep full technical detail in logs.
+* **Background non-fatal failures** should use `helpers::sync::background_errors::{spawn_report, report_nonfatal}` so they become visible in the Activity modal (`BACKGROUND_ERRORS`) and not logs-only.
 
 ## Clippy Strictness
 
@@ -205,7 +290,7 @@ Until this section is removed, treat the project as a no-new-tests phase:
 * Verify changes with build/lint/runtime checks instead:
   * `cargo check`
   * `cargo clippy -- -D warnings`
-  * `dotenvx run -- ~/.cargo/bin/dx build --platform desktop`
+  * `dotenvx run -- ~/.cargo/bin/dx build --platform native`
   * `dotenvx run -- ~/.cargo/bin/dx build --platform web` (when web behavior is touched)
 * For behavior changes, provide concise manual verification steps in notes.
 * Only add tests when the user explicitly asks for tests, or when extending an existing test suite already present for the target area.
@@ -245,7 +330,7 @@ Only use `Instant` or `SystemTime::now()` inside `#[cfg(not(target_arch = "wasm3
 
 Key deps are git-based: `dioxus` (with `router`), `manganis`, `veilid-core`, `recapn`. See `Cargo.toml` for exact revisions.
 
-Platform features: `default = ["mobile"]`, plus `web`, `desktop`. Each feature gates the Dioxus renderer and Veilid backend (`default-wasm` vs `default-tokio`).
+Platform features: `default = ["native"]`, plus `web`. The `native` feature uses Blitz/Vello/WGPU for GPU-native rendering on desktop and mobile (replaces the former `desktop` and `mobile` webview features). Each feature gates the Dioxus renderer and Veilid backend (`default-wasm` vs `default-tokio`). See [docs/native-migration.md](docs/native-migration.md) for the full platform matrix and migration plan.
 
 This project is client-side only. Do not introduce SSR/fullstack/server-function patterns unless explicitly requested.
 
@@ -286,6 +371,7 @@ Keep these operational invariants in mind:
 
 * Durable data is **always local-first**: save local → enqueue `PendingOperation` → background drain loop → DHT.
 * The queue drains for **all local users**, prioritizing the active user first; retries back off and dead-letter after max attempts.
+* `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
 * Pairing flow: existing device generates QR/PIN, new device enters PIN+password, then hydrates identity + conversations from DHT.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
 * Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring.

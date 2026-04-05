@@ -12,8 +12,10 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 use crate::{
     compression::codec::{self as compression, CompressionDomain},
     helpers::{
-        automerge::{from_automerge, reconcile_to_automerge},
-        sync::upgrade_status::{clear_upgrade_status, set_upgrade_status, UpgradeDomain},
+        sync::{
+            automerge::{from_automerge, reconcile_to_automerge},
+            upgrade_status::{clear_upgrade_status, set_upgrade_status, UpgradeDomain},
+        },
     },
     identity::models::SyncPointers,
 };

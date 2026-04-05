@@ -1,5 +1,6 @@
 use crate::veilid::table_store::{self, Table};
 use anyhow::Result;
+use crate::helpers::sync::background_errors::report_nonfatal;
 
 pub const USER_TABLE: &str = "oo_users";
 pub const USER_TABLE_COLS: u32 = 2;
@@ -128,45 +129,105 @@ const CRDT_TABLE_COLS: u32 = 2;
 /// - `oo_conversations` — prefix-scoped, delegated to `chat::local_store`
 /// - `oo_learned_samples` — prefix-scoped, delegated to `compression::training_queue`
 ///
-/// Legacy table names (`oo_chat_contacts`, `oo_chat_conv_idx`) are also
-/// cleaned for migration from pre-`CrdtModel` schemas.
-///
 /// Errors are silently ignored (delete cascade) to avoid preventing other tables from being cleaned.
 pub async fn delete_all_user_data(username: &str, account_id: &str) {
     let ukey = username.as_bytes();
     let akey = account_id.as_bytes();
 
     // Username-keyed tables
-    if let Ok(t) = users_table().await {
-        let _ = t.delete(COL_USER, ukey).await;
-        let _ = t.delete(COL_PASSWORD_HASH, ukey).await;
+    match users_table().await {
+        Ok(t) => {
+            if let Err(e) = t.delete(COL_USER, ukey).await {
+                report_nonfatal(
+                    "models.user.store",
+                    "Failed to delete user row during account cleanup",
+                    format!("username={username} error={e}"),
+                );
+            }
+            if let Err(e) = t.delete(COL_PASSWORD_HASH, ukey).await {
+                report_nonfatal(
+                    "models.user.store",
+                    "Failed to delete password-hash row during account cleanup",
+                    format!("username={username} error={e}"),
+                );
+            }
+        }
+        Err(e) => {
+            report_nonfatal(
+                "models.user.store",
+                "Failed to open users table during account cleanup",
+                format!("username={username} error={e}"),
+            );
+        }
     }
-    if let Ok(t) = session_table().await {
-        let _ = t.delete(SESSION_COL, LAST_ACTIVE_KEY).await;
-        let pk = pin_key(username);
-        let _ = t.delete(SESSION_COL, &pk).await;
+    match session_table().await {
+        Ok(t) => {
+            if let Err(e) = t.delete(SESSION_COL, LAST_ACTIVE_KEY).await {
+                report_nonfatal(
+                    "models.user.store",
+                    "Failed to delete last-active row during account cleanup",
+                    format!("username={username} error={e}"),
+                );
+            }
+            let pk = pin_key(username);
+            if let Err(e) = t.delete(SESSION_COL, &pk).await {
+                report_nonfatal(
+                    "models.user.store",
+                    "Failed to delete pin-attempt row during account cleanup",
+                    format!("username={username} error={e}"),
+                );
+            }
+        }
+        Err(e) => {
+            report_nonfatal(
+                "models.user.store",
+                "Failed to open session table during account cleanup",
+                format!("username={username} error={e}"),
+            );
+        }
     }
 
     // CrdtModel tables (dual-column: snapshot + automerge)
     for id in CRDT_MODEL_IDS {
         let table = format!("oo_{id}");
-        let _ = table_store::delete(&table, CRDT_TABLE_COLS, 0, akey).await;
-        let _ = table_store::delete(&table, CRDT_TABLE_COLS, 1, akey).await;
+        if let Err(e) = table_store::delete(&table, CRDT_TABLE_COLS, 0, akey).await {
+            report_nonfatal(
+                "models.user.store",
+                "Failed to delete CRDT snapshot column during account cleanup",
+                format!("table={table} account_id={account_id} error={e}"),
+            );
+        }
+        if let Err(e) = table_store::delete(&table, CRDT_TABLE_COLS, 1, akey).await {
+            report_nonfatal(
+                "models.user.store",
+                "Failed to delete CRDT automerge column during account cleanup",
+                format!("table={table} account_id={account_id} error={e}"),
+            );
+        }
     }
 
     // directory uses 1 column and is not a CrdtModel
-    let _ = table_store::delete("oo_directory", 1, 0, akey).await;
-
-    // Legacy table names (pre-CrdtModel migration)
-    for table in ["oo_chat_contacts", "oo_chat_conv_idx"] {
-        let _ = table_store::delete(table, 1, 0, akey).await;
+    if let Err(e) = table_store::delete("oo_directory", 1, 0, akey).await {
+        report_nonfatal(
+            "models.user.store",
+            "Failed to delete directory row during account cleanup",
+            format!("account_id={account_id} error={e}"),
+        );
     }
 
     // Conversation + training data use prefix-scoped keys — delegate to domain-specific cleaners
     if let Err(e) = crate::chat::local_store::delete_all_for_account(account_id).await {
-        let _ = e;
+        report_nonfatal(
+            "models.user.store",
+            "Failed to delete local conversations during account cleanup",
+            format!("account_id={account_id} error={e}"),
+        );
     }
     if let Err(e) = crate::compression::training_queue::delete_all_for_account(account_id).await {
-        let _ = e;
+        report_nonfatal(
+            "models.user.store",
+            "Failed to delete training samples during account cleanup",
+            format!("account_id={account_id} error={e}"),
+        );
     }
 }

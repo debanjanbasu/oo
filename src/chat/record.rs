@@ -4,10 +4,10 @@
 //! gets subkeys 0–2 (manifest, roster, key ring). Each member gets 2
 //! subkeys (feed meta, head message page) at offset `3 + member_index * 2`.
 
-use std::{collections::HashMap, future::Future, str::FromStr, sync::Arc};
+use std::{collections::HashMap, future::Future, sync::Arc};
 
 use anyhow::{anyhow, Context, Result};
-use dioxus::{logger::tracing::warn, prelude::ReadableExt};
+use dioxus::prelude::ReadableExt;
 use tokio::sync::Semaphore;
 use veilid_core::{BareMemberId, DHTSchema, DHTSchemaSMPLMember, RecordKey, SharedSecret};
 
@@ -22,11 +22,15 @@ use crate::{
     compression::codec::CompressionDomain,
     helpers::{
         async_utils::now_epoch_millis,
-        automerge::{from_automerge, reconcile_to_automerge},
         encryption::{generate_conversation_key, unwrap_conversation_key, wrap_conversation_key},
+        sync::{
+            automerge::{from_automerge, reconcile_to_automerge},
+            background_errors::report_nonfatal,
+        },
     },
     identity::context::IdentityContext,
     models::pending_operation::PendingOperation,
+    veilid::core::parse_record_key,
     veilid::{store, sync_manager},
     USER,
 };
@@ -75,7 +79,7 @@ pub async fn write_initial_feed_meta(
 /// Veilid public keys are 32 bytes = `MEMBER_ID_LENGTH`, so the raw key bytes
 /// are the member ID (identity mapping, no hashing).
 fn identity_to_member_id(identity_key: &str) -> Result<BareMemberId> {
-    let rk = RecordKey::from_str(identity_key)
+    let rk = parse_record_key(identity_key)
         .map_err(|e| anyhow::anyhow!("invalid identity key: {e}"))?;
     Ok(BareMemberId::new(rk.ref_value().ref_key().as_ref()))
 }
@@ -116,43 +120,49 @@ pub async fn create_smpl_conversation(
 
     let conv_key = generate_conversation_key().await?;
 
+    let my_identity_key = my_identity_key.to_owned();
+    let other_identity_key = other_identity_key.to_owned();
+    let my_username = my_username.to_owned();
+    let other_username = other_username.to_owned();
+
     let key_ring = ConversationKeyRing {
         entries: HashMap::from([
             (
-                my_identity_key.to_string(),
+                my_identity_key.clone(),
                 KeyRingEntry {
-                    identity_key: my_identity_key.to_string(),
-                    wrapped_key: wrap_conversation_key(&conv_key, &keypair, my_identity_key).await?,
+                    identity_key: my_identity_key.clone(),
+                    wrapped_key: wrap_conversation_key(&conv_key, &keypair, &my_identity_key).await?,
                 },
             ),
             (
-                other_identity_key.to_string(),
+                other_identity_key.clone(),
                 KeyRingEntry {
-                    identity_key: other_identity_key.to_string(),
-                    wrapped_key: wrap_conversation_key(&conv_key, &keypair, other_identity_key).await?,
+                    identity_key: other_identity_key.clone(),
+                    wrapped_key: wrap_conversation_key(&conv_key, &keypair, &other_identity_key)
+                        .await?,
                 },
             ),
         ]),
-        owner_identity_key: my_identity_key.to_string(),
+        owner_identity_key: my_identity_key.clone(),
     };
     let key_ring_bytes = reconcile_to_automerge(None, &key_ring)?;
 
-    let manifest = ConversationManifest::new_direct(my_identity_key, other_username);
+    let manifest = ConversationManifest::new_direct(&my_identity_key, &other_username);
     let manifest_bytes = reconcile_to_automerge(None, &manifest)?;
 
     let now = now_epoch_millis();
     let mut roster = ConversationRoster::default();
     roster.add_member(MemberEntry {
-        username: my_username.to_string(),
-        identity_key: my_identity_key.to_string(),
+        username: my_username,
+        identity_key: my_identity_key,
         role: MemberRole::Owner,
         status: MemberStatus::Active,
         joined_at: now,
         accepted_seq_end: 0,
     });
     roster.add_member(MemberEntry {
-        username: other_username.to_string(),
-        identity_key: other_identity_key.to_string(),
+        username: other_username,
+        identity_key: other_identity_key,
         role: MemberRole::Member,
         status: MemberStatus::Active,
         joined_at: now,
@@ -187,7 +197,7 @@ pub async fn load_manifest(
         manifest_key, ConversationManifest::SUBKEY, secret, CompressionDomain::Structured,
     )
     .await?;
-    crate::helpers::automerge::from_automerge(&bytes)
+    crate::helpers::sync::automerge::from_automerge(&bytes)
 }
 
 /// Loads the roster from a conversation DHT record.
@@ -199,7 +209,7 @@ pub async fn load_roster(
         manifest_key, ConversationRoster::SUBKEY, secret, CompressionDomain::Structured,
     )
     .await?;
-    crate::helpers::automerge::from_automerge(&bytes)
+    crate::helpers::sync::automerge::from_automerge(&bytes)
 }
 
 // ── Conversation sync functions ─────────────────────────────────────────
@@ -221,7 +231,7 @@ async fn conversation_secret(
         let mut updated = conv;
         updated.set_conv_key(&conv_key);
         if let Err(e) = super::local_store::save_for_account(account_id, target, &updated).await {
-            warn!("Failed to re-cache conversation key: {e}");
+            report_nonfatal("chat.record", "Failed to re-cache conversation key", e);
         }
         return Ok(conv_key);
     }
@@ -261,7 +271,7 @@ async fn conv_target_and_local(
     ctx: &IdentityContext,
 ) -> Result<(RecordKey, super::local_store::LocalConversation)> {
     let target = op.target_key.as_deref().context(label)?;
-    let record_key = RecordKey::from_str(target).map_err(|e| anyhow!("Invalid {label}: {e}"))?;
+    let record_key = parse_record_key(target).map_err(|e| anyhow!("Invalid {label}: {e}"))?;
     let conv = super::local_store::load_for_account(ctx.user.account_id(), target).await?;
     Ok((record_key, conv))
 }
@@ -282,7 +292,7 @@ where
 
 /// Sync feed meta + head page to the conversation SMPL record.
 pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
-    let my_identity_key = ctx.user.dht_key().to_string();
+    let my_identity_key = ctx.user.dht_key();
     with_conv_sync_ctx(
         op,
         "ConvFeedSync op missing target_key",
@@ -459,12 +469,16 @@ pub async fn hydrate_all_conversations(
 ) {
     const MAX_HYDRATE_CONCURRENCY: usize = 4;
 
-    let Ok(index) = crate::sync::storage::load_local::<super::conversation::ConversationIndex>(
+    let Ok(index) = crate::helpers::sync::store_trait::load_local::<super::conversation::ConversationIndex>(
         account_id.as_bytes(),
     )
     .await
     else {
-        warn!("Failed to load ConversationIndex for hydration");
+        report_nonfatal(
+            "chat.record",
+            "Failed to load ConversationIndex for hydration",
+            "load_local error",
+        );
         return;
     };
 
@@ -472,12 +486,20 @@ pub async fn hydrate_all_conversations(
 
     for entry in index.conversations.values() {
         let conversation_record_key = &entry.conversation_record_key;
-        let Ok(manifest_key) = RecordKey::from_str(conversation_record_key) else {
-            warn!("Invalid conversation key: {conversation_record_key}");
+        let Ok(manifest_key) = parse_record_key(conversation_record_key) else {
+            report_nonfatal(
+                "chat.record",
+                "Invalid conversation key during hydration",
+                conversation_record_key,
+            );
             continue;
         };
         let Ok(_permit) = Arc::clone(&semaphore).acquire_owned().await else {
-            warn!("Failed to acquire hydration permit for {conversation_record_key}");
+            report_nonfatal(
+                "chat.record",
+                "Failed to acquire hydration permit",
+                conversation_record_key,
+            );
             continue;
         };
         if let Err(e) = hydrate_conversation(
@@ -489,9 +511,13 @@ pub async fn hydrate_all_conversations(
         )
         .await
         {
-            warn!(
-                "Failed to hydrate conversation {} ({}): {e}",
-                entry.contact_username, conversation_record_key
+            report_nonfatal(
+                "chat.record",
+                "Failed to hydrate conversation after pairing",
+                format!(
+                    "{} ({}): {e}",
+                    entry.contact_username, conversation_record_key
+                ),
             );
         }
     }

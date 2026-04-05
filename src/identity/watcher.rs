@@ -3,13 +3,8 @@
 //! Dispatches incoming `ValueChange` events: chat watchers for manifest/feed
 //! records, identity pull for the user's own DHT record.
 
-use std::str::FromStr;
-
 use anyhow::anyhow;
-use dioxus::{
-    logger::tracing::warn,
-    prelude::ReadableExt,
-};
+use dioxus::prelude::ReadableExt;
 use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
@@ -19,14 +14,20 @@ use crate::{
         manager::is_watched_conversation,
         watcher as chat_watcher,
     },
+    components::report_overlay_error,
     helpers::{
         session,
-        sync_status::refresh_sync_status,
+        sync::{
+            background_errors::report_nonfatal,
+            merge_under_lock::merge_under_lock,
+            sync_status::refresh_sync_status,
+        },
     },
     identity::{models::{SyncProfile, SyncSecurity}, record as identity_record},
     models::totp::TotpTokenList,
-    sync::storage as sync_storage,
+    helpers::sync::store_trait::pull_and_merge,
     user,
+    veilid::core::parse_record_key,
     veilid::dict_sync,
     USER,
 };
@@ -55,7 +56,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             return;
         }
 
-        let Ok(user_key) = RecordKey::from_str(user.dht_key()) else {
+        let Ok(user_key) = parse_record_key(user.dht_key()) else {
             return;
         };
 
@@ -99,7 +100,11 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
                 pull_identity_children(&account_id, &user_key, &secret, kp).await;
 
             if let Err(e) = dict_sync::check_and_sync(user_key, &secret).await {
-                warn!("Dict sync check failed: {e}");
+                report_nonfatal("identity.watcher", "Dict sync check failed", e);
+                report_overlay_error(
+                    "identity.watcher",
+                    "Dictionary sync check failed. Compression sync may be stale.",
+                );
             }
 
             if user_changed || any_child_changed {
@@ -107,7 +112,11 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             }
         }
         Err(e) => {
-            warn!("Failed to pull from DHT: {e}");
+            report_nonfatal("identity.watcher", "Failed to pull identity from DHT", e);
+            report_overlay_error(
+                "identity.watcher",
+                "Could not refresh identity from network. Data may be outdated.",
+            );
         }
     }
 }
@@ -119,18 +128,34 @@ async fn pull_identity_children(
     keypair: &KeyPair,
 ) -> bool {
     let (totp_res, chat_res, contacts_res) = tokio::join!(
-        sync_storage::pull_and_merge::<TotpTokenList>(account_id, user_key, secret, keypair),
-        sync_storage::pull_and_merge::<ConversationIndex>(account_id, user_key, secret, keypair),
-        sync_storage::pull_and_merge::<ContactList>(account_id, user_key, secret, keypair),
+        pull_and_merge::<TotpTokenList>(account_id, user_key, secret, keypair),
+        pull_and_merge::<ConversationIndex>(account_id, user_key, secret, keypair),
+        pull_and_merge::<ContactList>(account_id, user_key, secret, keypair),
     );
     if let Err(e) = &totp_res {
-        warn!("Failed to pull TOTP child record: {e}");
+        report_nonfatal("identity.watcher", "Failed to pull TOTP child record", e);
+        report_overlay_error(
+            "identity.watcher",
+            "Failed to refresh authenticator entries from network.",
+        );
     }
     if let Err(e) = &chat_res {
-        warn!("Failed to pull conversation index child record: {e}");
+        report_nonfatal(
+            "identity.watcher",
+            "Failed to pull conversation index child record",
+            e,
+        );
+        report_overlay_error(
+            "identity.watcher",
+            "Failed to refresh conversation index from network.",
+        );
     }
     if let Err(e) = &contacts_res {
-        warn!("Failed to pull contacts child record: {e}");
+        report_nonfatal("identity.watcher", "Failed to pull contacts child record", e);
+        report_overlay_error(
+            "identity.watcher",
+            "Failed to refresh contacts from network.",
+        );
     }
     totp_res.unwrap_or(false) || chat_res.unwrap_or(false) || contacts_res.unwrap_or(false)
 }
@@ -157,7 +182,15 @@ async fn merge_and_notify(
     if changed
         && let Err(e) = update_local_user(username, profile, security, guard).await
     {
-        warn!("Failed to update local user: {e}");
+        report_nonfatal(
+            "identity.watcher",
+            "Failed to update local user after identity sync",
+            e,
+        );
+        report_overlay_error(
+            "identity.watcher",
+            "Failed to update local account snapshot after sync.",
+        );
     }
 
     changed
@@ -169,16 +202,29 @@ async fn update_local_user(
     security: SyncSecurity,
     guard: &session::SessionGuard,
 ) -> anyhow::Result<()> {
-    let mut user = user::load_user(username)
-        .await?
-        .ok_or_else(|| anyhow!("User not found"))?;
-
-    user.set_dob(profile.dob);
-    user.set_terms_accepted(profile.terms_accepted);
-    user.set_pin_hash(&security.pin_hash);
-    user.set_biometrics_enabled(security.biometrics_enabled);
-
-    user::store::store_user_bytes(username, &user.to_packed_capnp()?).await?;
+    let Some(user) = merge_under_lock(
+        username.as_bytes(),
+        || async {
+            user::load_user(username)
+                .await?
+                .ok_or_else(|| anyhow!("User not found"))
+        },
+        |local| {
+            local.set_dob(profile.dob);
+            local.set_terms_accepted(profile.terms_accepted);
+            local.set_pin_hash(&security.pin_hash);
+            local.set_biometrics_enabled(security.biometrics_enabled);
+            true
+        },
+        |updated| async move {
+            let bytes = updated.to_packed_capnp()?;
+            user::store::store_user_bytes(username, &bytes).await
+        },
+    )
+    .await?
+    else {
+        return Ok(());
+    };
 
     let _committed = guard.commit(|| {
         USER.write().replace(user);
