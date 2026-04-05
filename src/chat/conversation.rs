@@ -4,13 +4,13 @@ use std::{collections::{hash_map, HashMap, HashSet}, sync::Arc};
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::warn;
 
 use crate::{
     chat::feed::MessagePage,
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
+        sync::background_errors::report_nonfatal,
         sync::store_trait::CrdtModel,
         user_ctx::UserCtx,
     },
@@ -81,9 +81,7 @@ impl ConversationIndex {
     }
 
     pub async fn persist_and_sync(&self, ctx: &UserCtx) -> Result<()> {
-        crate::helpers::sync::store_trait::save_and_enqueue::<Self>(
-            ctx.storage_key(), self, ctx,
-        ).await
+        <Self as CrdtModel>::persist_and_sync(self, ctx).await
     }
 }
 
@@ -156,9 +154,8 @@ where
     let Some(ctx) = UserCtx::try_current() else {
         return;
     };
-    let conv_key = conv_key.to_string();
     let result = crate::sync::mutate::mutate::<ConversationIndex, ()>(&ctx, |index| {
-        let Some(entry) = index.conversations.get_mut(&conv_key) else {
+        let Some(entry) = index.conversations.get_mut(conv_key) else {
             return Ok(MutationResult::unchanged(()));
         };
         if !f(entry) {
@@ -168,7 +165,7 @@ where
         Ok(MutationResult::modified(()))
     }).await;
     if let Err(e) = result {
-        warn!("Failed to mutate ConversationIndex: {e}");
+        report_nonfatal("chat.conversation", "Failed to mutate ConversationIndex", e);
     }
 }
 

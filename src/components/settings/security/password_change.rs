@@ -2,6 +2,7 @@
 
 use crate::{
     helpers::login_signup::validate_password,
+    helpers::sync::background_errors::report_nonfatal,
     models::user::{self, password::PasswordChangeError},
 };
 use dioxus::prelude::*;
@@ -30,6 +31,10 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 let d = draft.read();
                                 let is_error = matches!(d.state, super::FormState::Error { .. });
                                 let cur_val = d.cur.clone();
+                                let error_message = match d.state {
+                                    super::FormState::Error { message } => Some(message),
+                                    _ => None,
+                                };
                                 rsx! {
                                     div { class: "w-full",
                                         label {
@@ -48,8 +53,8 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                             }
                                         }
                                         p { class: "validator-hint",
-                                            if is_error {
-                                                "Incorrect current password"
+                                            if let Some(message) = error_message {
+                                                "{message}"
                                             } else {
                                                 "Required"
                                             }
@@ -123,8 +128,14 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                                 draft.write().state = super::FormState::Error { message: "Incorrect current password" };
                                             }
                                             Err(e) => {
-                                                draft.write().state = super::FormState::Editing;
-                                                dioxus::core::throw_error(e);
+                                                report_nonfatal(
+                                                    "settings.password_change",
+                                                    "Password update failed",
+                                                    format!("{name}: {e}"),
+                                                );
+                                                draft.write().state = super::FormState::Error {
+                                                    message: "Unable to update password right now. Please try again.",
+                                                };
                                             }
                                         }
                                     }

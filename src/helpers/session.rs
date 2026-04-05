@@ -32,7 +32,9 @@ pub fn current_epoch() -> u64 {
 /// Returns the new epoch value.
 pub fn advance_epoch() -> u64 {
     let next = SESSION_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
-    let _ = session_tx().send(next);
+    if session_tx().send(next).is_err() {
+        // No active receivers; this is fine during early startup or teardown.
+    }
     next
 }
 
@@ -78,4 +80,25 @@ impl SessionGuard {
         }
     }
 
+}
+
+/// Spawns an async task that is canceled cooperatively when the session changes.
+pub fn spawn_session_scoped<F>(future: F)
+where
+    F: std::future::Future<Output = ()> + 'static,
+{
+    let guard = SessionGuard::capture();
+    crate::helpers::spawn(async move {
+        tokio::select! {
+            () = future => {}
+            changed = async {
+                let mut rx = guard.rx;
+                rx.changed().await
+            } => {
+                if changed.is_err() {
+                    // Sender dropped during shutdown; treat as cancellation.
+                }
+            }
+        }
+    });
 }

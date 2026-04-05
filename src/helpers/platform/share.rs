@@ -67,6 +67,42 @@ use {
     web_sys::{Blob, BlobPropertyBag, FilePropertyBag, ShareData, Url},
 };
 
+#[cfg(target_arch = "wasm32")]
+fn best_effort<T, E>(_result: Result<T, E>) {
+    // Browser capability hooks and cleanup calls are intentionally fire-and-forget.
+    // Failures here should not block the primary flow or fallback behavior.
+}
+
+#[cfg(target_arch = "wasm32")]
+fn svg_blob(svg: &str) -> Option<Blob> {
+    let bytes = svg.as_bytes();
+    let array = Uint8Array::new_with_length(bytes.len().try_into().unwrap_or(0));
+    array.copy_from(bytes);
+    let parts = Array::of1(&array.buffer());
+    let opts = BlobPropertyBag::new();
+    opts.set_type("image/svg+xml");
+    Blob::new_with_buffer_source_sequence_and_options(&parts, &opts).ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn svg_file(blob: &Blob, filename: &str) -> Option<web_sys::File> {
+    let file_bits = Array::of1(blob);
+    let file_opts = FilePropertyBag::new();
+    file_opts.set_type("image/svg+xml");
+    web_sys::File::new_with_blob_sequence_and_options(&file_bits, filename, &file_opts).ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn share_data_with_files(
+    navigator: &web_sys::Navigator,
+    data: &ShareData,
+    files: &Array,
+) -> bool {
+    best_effort(Reflect::set(data, &"files".into(), files));
+    navigator.can_share_with_data(data)
+        && JsFuture::from(navigator.share_with_data(data)).await.is_ok()
+}
+
 /// Attempts `navigator.share()` with a blob file, falling back to object-URL download.
 /// Returns `true` if the native share dialog was used, `false` if it fell back to download.
 #[cfg(target_arch = "wasm32")]
@@ -75,34 +111,17 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
         return false;
     };
 
-    let bytes = svg.as_bytes();
-    let array = Uint8Array::new_with_length(bytes.len().try_into().unwrap_or(0));
-    array.copy_from(bytes);
-    let parts = Array::of1(&array.buffer());
-    let opts = BlobPropertyBag::new();
-    opts.set_type("image/svg+xml");
-    let Ok(blob) = Blob::new_with_buffer_source_sequence_and_options(&parts, &opts) else {
+    let Some(blob) = svg_blob(svg) else {
         return false;
     };
 
     // Try native share with a File
     let navigator = window.navigator();
-    let file_bits = Array::of1(&blob);
-    let file_opts = FilePropertyBag::new();
-    file_opts.set_type("image/svg+xml");
-    if let Ok(file) = web_sys::File::new_with_blob_sequence_and_options(
-        &file_bits,
-        filename,
-        &file_opts,
-    ) {
+    if let Some(file) = svg_file(&blob, filename) {
         let files = Array::of1(&file);
         let data = ShareData::new();
-        let _ = Reflect::set(&data, &"files".into(), &files);
-        if navigator.can_share_with_data(&data) {
-            let promise = navigator.share_with_data(&data);
-            if JsFuture::from(promise).await.is_ok() {
-                return true;
-            }
+        if share_data_with_files(&navigator, &data, &files).await {
+            return true;
         }
     }
 
@@ -119,19 +138,23 @@ pub async fn copy_to_clipboard(text: &str) {
         return;
     };
     if window.is_secure_context() {
-        let _ = JsFuture::from(window.navigator().clipboard().write_text(text)).await;
+        best_effort(JsFuture::from(window.navigator().clipboard().write_text(text)).await);
     } else if let Some(doc) = window.document() {
         let ta = doc.create_element("textarea").ok();
         if let Some(el) = ta.as_ref().and_then(|e| e.dyn_ref::<web_sys::HtmlTextAreaElement>()) {
             el.set_value(text);
             if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
-                html_el.style().set_property("position", "fixed").ok();
-                html_el.style().set_property("opacity", "0").ok();
+                best_effort(html_el.style().set_property("position", "fixed"));
+                best_effort(html_el.style().set_property("opacity", "0"));
             }
-            doc.body().map(|b| b.append_child(el));
+            if let Some(body) = doc.body() {
+                best_effort(body.append_child(el));
+            }
             el.select();
             eval("document.execCommand('copy')");
-            doc.body().map(|b| b.remove_child(el));
+            if let Some(body) = doc.body() {
+                best_effort(body.remove_child(el));
+            }
         }
     }
 }
@@ -148,26 +171,26 @@ fn download_blob(blob: &Blob, filename: &str, window: &web_sys::Window) {
         return;
     };
     let Some(document) = window.document() else {
-        let _ = Url::revoke_object_url(&url);
+        best_effort(Url::revoke_object_url(&url));
         return;
     };
     if let Ok(el) = document.create_element("a") {
         let anchor = el.unchecked_ref::<web_sys::HtmlElement>();
-        let _ = anchor.set_attribute("href", &url);
-        let _ = anchor.set_attribute("download", filename);
+        best_effort(anchor.set_attribute("href", &url));
+        best_effort(anchor.set_attribute("download", filename));
         anchor.click();
         let closure = wasm_bindgen::closure::Closure::once(move || {
-            let _ = Url::revoke_object_url(&url);
+            best_effort(Url::revoke_object_url(&url));
         });
         if let Some(w) = web_sys::window() {
-            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(
+            best_effort(w.set_timeout_with_callback_and_timeout_and_arguments_0(
                 closure.as_ref().unchecked_ref(),
                 100,
-            );
+            ));
         }
         closure.forget();
     } else {
-        let _ = Url::revoke_object_url(&url);
+        best_effort(Url::revoke_object_url(&url));
     }
 }
 
@@ -228,29 +251,13 @@ pub async fn share_image_with_text(
         return ShareResult::Failed;
     };
 
-    let bytes = svg.as_bytes();
-    let array = Uint8Array::new_with_length(bytes.len().try_into().unwrap_or(0));
-    array.copy_from(bytes);
-    let parts = Array::of1(&array.buffer());
-    let opts = BlobPropertyBag::new();
-    opts.set_type("image/svg+xml");
-
-    if let Ok(blob) = Blob::new_with_buffer_source_sequence_and_options(&parts, &opts) {
-        let file_bits = Array::of1(&blob);
-        let file_opts = FilePropertyBag::new();
-        file_opts.set_type("image/svg+xml");
-        if let Ok(file) =
-            web_sys::File::new_with_blob_sequence_and_options(&file_bits, image_filename, &file_opts)
-        {
+    if let Some(blob) = svg_blob(svg) {
+        if let Some(file) = svg_file(&blob, image_filename) {
             let files = Array::of1(&file);
             let data = ShareData::new();
             data.set_text(text);
             data.set_title(title);
-            let _ = Reflect::set(&data, &"files".into(), &files);
-            let navigator = window.navigator();
-            if navigator.can_share_with_data(&data)
-                && JsFuture::from(navigator.share_with_data(&data)).await.is_ok()
-            {
+            if share_data_with_files(&window.navigator(), &data, &files).await {
                 return ShareResult::ImageAndText;
             }
         }

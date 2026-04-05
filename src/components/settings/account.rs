@@ -1,6 +1,7 @@
 //! Account page — profile overview, settings sections, logout, and account deletion.
 
 use crate::{
+    components::settings::modal::use_modal_opener,
     helpers::{
         about,
         auth::{delete_current_account, log_out},
@@ -9,7 +10,7 @@ use crate::{
     router::{helpers::persist_nav_order, Route},
     THEME, USER,
 };
-use dioxus::{document::eval, prelude::*};
+use dioxus::prelude::*;
 
 /// Account & settings page.
 #[component]
@@ -24,6 +25,7 @@ pub fn Account() -> Element {
     let mut logging_out = use_signal(|| false);
     let mut deleting = use_signal(|| false);
     let busy = logging_out() || deleting();
+    let open_delete_modal = use_modal_opener("delete-confirm-modal");
 
     rsx! {
         div { class: "mx-auto max-w-md p-4 pb-20 space-y-6",
@@ -202,9 +204,7 @@ pub fn Account() -> Element {
                     button {
                         class: "btn btn-error btn-outline btn-block",
                         disabled: busy,
-                        onclick: move |_| {
-                            eval(r"document.getElementById('delete-confirm-modal')?.showModal()");
-                        },
+                        onclick: open_delete_modal,
                         span {
                             class: "icon-[line-md--close-circle-twotone]",
                             "aria-hidden": "true",

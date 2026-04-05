@@ -33,9 +33,7 @@ pub struct AppState {
 impl AppState {
     /// Save locally and enqueue for background DHT sync.
     pub async fn persist_and_sync(self, ctx: &UserCtx) -> Result<()> {
-        crate::helpers::sync::store_trait::save_and_enqueue::<Self>(
-            ctx.storage_key(), &self, ctx,
-        ).await
+        <Self as CrdtModel>::persist_and_sync(&self, ctx).await
     }
 
     /// Reconcile stored nav order with canonical items.

@@ -17,10 +17,10 @@ keywords = [
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
+dioxus = { git = "https://github.com/debanjanbasu/dioxus.git", features = [
     "router",
 ] }
-manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
+manganis = { git = "https://github.com/debanjanbasu/dioxus.git" }
 veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", default-features = false }
 recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.8"
@@ -136,10 +136,9 @@ future_not_send = "allow"
 large_futures = "allow"
 
 [features]
-default = ["mobile"]
+default = ["native"]
 web = ["dioxus/web", "veilid-core/default-wasm"]
-desktop = ["dioxus/desktop", "veilid-core/default-tokio"]
-mobile = ["dioxus/mobile", "veilid-core/default-tokio"]
+native = ["dioxus/native", "veilid-core/default-tokio"]
 
 [profile.dev]
 opt-level = 1

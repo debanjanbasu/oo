@@ -9,13 +9,12 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use dioxus::logger::tracing::warn;
 use tokio::sync::{mpsc, Semaphore};
 use veilid_core::VeilidValueChange;
 
 use crate::{
     chat::manager::{is_watched_conversation, renew_watch},
-    helpers::spawn,
+    helpers::{spawn, sync::background_errors::report_nonfatal},
     identity::watcher,
 };
 
@@ -88,7 +87,11 @@ fn spawn_handler(
         let permit = match permits.acquire_owned().await {
             Ok(permit) => permit,
             Err(e) => {
-                warn!("Failed to acquire change-dispatch permit: {e}");
+                report_nonfatal(
+                    "veilid.change_dispatcher",
+                    "Failed to acquire change-dispatch permit",
+                    e,
+                );
                 let _ = done_tx.send(key);
                 return;
             }
@@ -107,6 +110,10 @@ pub fn enqueue(change: VeilidValueChange) {
     };
 
     if let Err(e) = sender.try_send(change) {
-        warn!("Dropping DHT change event: {e}");
+        report_nonfatal(
+            "veilid.change_dispatcher",
+            "Dropping DHT change event",
+            e,
+        );
     }
 }

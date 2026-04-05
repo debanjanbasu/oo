@@ -9,6 +9,7 @@ use crate::{
         qr::ShareableQrData,
         share::{self, compact_identity, contact_share_url},
         spawn,
+        sync::background_errors::report_nonfatal,
     },
     USER,
 };
@@ -128,7 +129,41 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                 let input = contact_input.read().trim().to_string();
                                 spawn(async move {
                                     if let Err(e) = add_contact_from_input(&input).await {
-                                        scan_error.set(Some(e.to_string()));
+                                        report_nonfatal(
+                                            "components.chat.add_contact",
+                                            "Failed to add contact",
+                                            &e,
+                                        );
+                                        scan_error.set(Some(match e {
+                                            crate::chat::chat_helpers::ChatInputError::InvalidFormat => {
+                                                "Invalid contact format. Use username|dht_key or scan a valid QR code."
+                                                    .to_string()
+                                            }
+                                            crate::chat::chat_helpers::ChatInputError::InvalidDhtKey => {
+                                                "Invalid contact key format."
+                                                    .to_string()
+                                            }
+                                            crate::chat::chat_helpers::ChatInputError::ContactExists => {
+                                                "This contact is already in your list."
+                                                    .to_string()
+                                            }
+                                            crate::chat::chat_helpers::ChatInputError::SelfContact => {
+                                                "You cannot add yourself as a contact."
+                                                    .to_string()
+                                            }
+                                            crate::chat::chat_helpers::ChatInputError::NoIdentity => {
+                                                "Finish onboarding before adding contacts."
+                                                    .to_string()
+                                            }
+                                            crate::chat::chat_helpers::ChatInputError::NotLoggedIn => {
+                                                "Sign in again and retry adding the contact."
+                                                    .to_string()
+                                            }
+                                            crate::chat::chat_helpers::ChatInputError::SaveFailed(_) => {
+                                                "Unable to save this contact right now. Please try again."
+                                                    .to_string()
+                                            }
+                                        }));
                                     } else {
                                         on_close.call(());
                                     }

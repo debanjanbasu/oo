@@ -6,12 +6,13 @@
 use std::{
     collections::HashSet,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
     },
 };
 
 use anyhow::{anyhow, Result};
+use dioxus::logger::tracing::warn;
 use veilid_core::bytes::Bytes;
 
 use crate::{
@@ -29,6 +30,16 @@ const PENDING_OP_SCHEMA_VERSION: u32 = 1;
 /// Monotonic counter to guarantee unique IDs even when multiple operations
 /// are created within the same millisecond.
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Soft guardrail for distinct dynamic model IDs interned per process.
+///
+/// `OpType::Model` IDs remain dynamically interned and leaked to preserve
+/// wire compatibility and stable `&'static str` semantics, but this threshold
+/// provides early signal if assumptions about bounded ID cardinality drift.
+const MAX_DYNAMIC_MODEL_IDS_SOFT: usize = 256;
+
+/// Ensures guardrail warnings are emitted once per process.
+static DYNAMIC_MODEL_ID_LIMIT_WARNED: AtomicBool = AtomicBool::new(false);
 
 /// Ensures newly generated operation IDs start at or above `next_id`.
 pub fn seed_next_id(next_id: u64) {
@@ -152,6 +163,19 @@ fn intern_model_id(s: &str) -> &'static str {
             let mut guard = set.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(&existing) = guard.get(other) {
                 return existing;
+            }
+            let distinct_dynamic_ids = guard.len();
+            if distinct_dynamic_ids >= MAX_DYNAMIC_MODEL_IDS_SOFT {
+                if !DYNAMIC_MODEL_ID_LIMIT_WARNED.swap(true, Ordering::AcqRel) {
+                    warn!(
+                        "PendingOperation OpType::Model intern pool reached soft limit ({MAX_DYNAMIC_MODEL_IDS_SOFT}); \
+                         continuing to intern to preserve behavior. distinct_dynamic_ids={distinct_dynamic_ids}, new_id={other}"
+                    );
+                }
+                debug_assert!(
+                    distinct_dynamic_ids < MAX_DYNAMIC_MODEL_IDS_SOFT,
+                    "PendingOperation OpType::Model intern pool exceeded soft limit: {distinct_dynamic_ids} >= {MAX_DYNAMIC_MODEL_IDS_SOFT}"
+                );
             }
             let leaked: &'static str = Box::leak(other.to_string().into_boxed_str());
             guard.insert(leaked);

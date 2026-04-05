@@ -6,6 +6,11 @@
 
 #![allow(non_snake_case)]
 
+use crate::helpers::{
+    ffi_boundary::normalize_ffi_result_string,
+    sync::background_errors::report_nonfatal,
+};
+
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
 // ---------------------------------------------------------------------------
@@ -49,18 +54,26 @@ use fallback::*;
 // Public API
 // ---------------------------------------------------------------------------
 
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+fn plugin_pending_url(plugin: &DeepLinkPlugin) -> String {
+    normalize_ffi_result_string(pendingUrl(plugin))
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+fn plugin_pending_url(plugin: &DeepLinkPlugin) -> String {
+    pendingUrl(plugin)
+}
+
 /// Returns the URL that opened the app, or an empty string if none.
 /// Consumes the pending URL (subsequent calls return empty until a new one arrives).
 pub fn pending_url() -> String {
     let Ok(plugin) = DeepLinkPlugin::new() else {
+        report_nonfatal(
+            "helpers.platform.deep_link",
+            "Deep-link plugin unavailable",
+            "plugin init failed",
+        );
         return String::new();
     };
-    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-    {
-        pendingUrl(&plugin).ok().unwrap_or_default()
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-    {
-        pendingUrl(&plugin)
-    }
+    plugin_pending_url(&plugin)
 }

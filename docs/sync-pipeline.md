@@ -24,7 +24,6 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 | `src/helpers/sync/automerge.rs` | Core automerge ops: `reconcile_doc`, `from_automerge`, `merge_docs`, `merge_and_hydrate` |
 | `src/sync/handler.rs` | Dynamic handler registry — `dispatch()` replaces `execute_operation` match arm |
 | `src/sync/init.rs` | Handler registration — `register_all_handlers()` + free functions (`sync_directory`, `create_identity`, `reencrypt_subkeys`) |
-| `src/sync/model.rs` | Re-exports `CrdtModel` from `store_trait` |
 | `src/sync/storage.rs` | Re-exports `load_local` and `pull_and_merge` from `store_trait` |
 | `src/sync/mutate.rs` | Unified mutation API: `mutate()` and `load()` |
 | `src/components/overlays/activity_bar.rs` | Compact network/sync/training/recompression status indicator |
@@ -70,16 +69,21 @@ The dedup index maps `(username, OpType) → op_id`. On collision, the old op is
 
 A `ProcessingGuard` ensures the `IS_PROCESSING` flag resets even on panic.
 
-### 5. IdentityContext Construction
+### 5. Handler Context Construction
 
-Built once per operation via `IdentityContext::for_user()`. Resolves:
+The drain loop calls `handler::dispatch(op)` which looks up the registered handler by `OpType`. Each handler declares a `CtxRequirement`:
+
+- **`CtxRequirement::None`** — handler runs with no identity context (e.g., system handlers like `sync_directory`).
+- **`CtxRequirement::Identity`** — dispatch builds an `OpExecCtx { identity: Some(IdentityContext::for_user(&op.username).await?) }` before invoking the handler.
+
+`IdentityContext::for_user()` resolves:
 
 - User's DHT record key
 - Keypair (from session crypto or stored encrypted keypair)
 - Encryption secret (derived from password)
 - Username
 
-Identity sync methods are implemented on `IdentityContext`. Conversation sync functions are standalone in `chat/record.rs` and receive the context as a parameter.
+Handlers access identity methods via `ctx.identity()?`, which unwraps the `Option<IdentityContext>` from `OpExecCtx`. Conversation sync functions are standalone in `chat/record.rs` and receive the context as a parameter.
 
 ### 6. Operation Dispatch
 
@@ -94,7 +98,7 @@ Dispatch uses a **handler registry** (`sync/handler.rs`) instead of a monolithic
 
 | OpType | Handler | Notes |
 |--------|---------|-------|
-| `AppState` | `ctx.sync_app_state()` | Loads local `oo_app_state` doc and reconcile-writes subkey 2 |
+| `AppState` | System handler | Loads local `AppState`, maps to `SyncAppState`, writes to identity subkey 2 via `DhtSubkey::write_to()` |
 | `Directory` | `sync_directory(op)` | Free function in `sync/init.rs` |
 | `CreateIdentity` | `create_identity(op)` | Free function in `sync/init.rs` |
 | `Profile` | `ctx.sync_subkey::<SyncProfile>()` | Automerge reconcile with DHT |

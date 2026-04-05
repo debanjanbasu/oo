@@ -60,8 +60,8 @@ pub fn ChatList() -> Element {
     // Load contacts when identity changes, after add-contact dialog closes,
     // or when the watcher merges new conversation data from DHT.
     use_resource(move || async move {
-        let _ = reload_trigger();
-        let _ = meta_version();
+        reload_trigger();
+        meta_version();
         let Some(account_id) = account_id_memo() else {
             return;
         };

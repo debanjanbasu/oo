@@ -44,9 +44,3 @@ pub fn merge_and_hydrate<T: Hydrate>(local: Option<&[u8]>, remote: &[u8]) -> Res
     let value: T = autosurgeon::hydrate(&doc)?;
     Ok((doc.save(), value))
 }
-
-/// Reconcile a value into existing doc bytes (or create new), returning the
-/// saved doc bytes.
-pub fn reconcile_doc<T: Reconcile>(existing: Option<&[u8]>, value: &T) -> Result<Vec<u8>> {
-    reconcile_to_automerge(existing, value)
-}

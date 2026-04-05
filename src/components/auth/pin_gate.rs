@@ -15,13 +15,13 @@ use crate::{
         biometric,
         hooks::use_countdown,
         session,
+        sync::background_errors::report_nonfatal,
         spawn,
     },
     models::user::{self, store},
     PENDING_USER,
 };
 use dioxus::prelude::*;
-use dioxus::logger::tracing::warn;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum PinState {
@@ -51,6 +51,7 @@ const COOLDOWN_SECS: u64 = 30;
 pub fn PinGate() -> Element {
     let mut pin = use_signal(String::new);
     let mut error = use_signal(|| false);
+    let mut internal_error = use_signal(|| None::<String>);
     let mut attempts = use_signal(|| 0u32);
     let mut state = use_signal(PinState::default);
     let mut lock_remaining = use_countdown(0);
@@ -67,16 +68,23 @@ pub fn PinGate() -> Element {
         use_resource(move || {
             let name = name.clone();
             async move {
-                if let Ok(count) = store::load_pin_attempts(&name).await
-                    && count > 0
-                {
-                    attempts.set(count);
-                    // Re-apply lockout if we were already past the threshold
-                    if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
-                        let until = now_epoch_secs() + COOLDOWN_SECS;
-                        state.set(PinState::Locked { until });
-                        lock_remaining.set(COOLDOWN_SECS);
+                match store::load_pin_attempts(&name).await {
+                    Ok(count) => {
+                        if count > 0 {
+                            attempts.set(count);
+                            // Re-apply lockout if we were already past the threshold
+                            if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
+                                let until = now_epoch_secs() + COOLDOWN_SECS;
+                                state.set(PinState::Locked { until });
+                                lock_remaining.set(COOLDOWN_SECS);
+                            }
+                        }
                     }
+                    Err(e) => report_nonfatal(
+                        "auth.pin_gate",
+                        "Failed to load persisted PIN attempts",
+                        e,
+                    ),
                 }
             }
         });
@@ -95,11 +103,14 @@ pub fn PinGate() -> Element {
         let pin_hash = pending.pin_hash().to_string();
         let name = pending.username().to_string();
         error.set(false);
+        internal_error.set(None);
         spawn(async move {
             let ok = match user::verify_pin_hash(&attempt, &pin_hash).await {
                 Ok(ok) => ok,
                 Err(e) => {
-                    warn!("PIN verification failed due to internal error: {e}");
+                    report_nonfatal("auth.pin_gate", "PIN verification failed", e);
+                    internal_error
+                        .set(Some("Unable to verify PIN right now. Please try again.".to_string()));
                     return;
                 }
             };
@@ -107,17 +118,37 @@ pub fn PinGate() -> Element {
                 return;
             }
             if ok {
-                let _ = store::clear_pin_attempts(&name).await;
+                if let Err(e) = store::clear_pin_attempts(&name).await {
+                    report_nonfatal(
+                        "auth.pin_gate",
+                        "Failed to clear PIN attempts after success",
+                        e,
+                    );
+                }
                 finalize_admission(pending);
             } else {
                 attempts.with_mut(|a| *a += 1);
                 let count = attempts();
-                let _ = store::store_pin_attempts(&name, count).await;
+                if let Err(e) = store::store_pin_attempts(&name, count).await {
+                    report_nonfatal("auth.pin_gate", "Failed to persist PIN attempts", e);
+                }
                 error.set(true);
 
                 if count >= WIPE_THRESHOLD {
-                    let _ = store::clear_pin_attempts(&name).await;
-                    let _ = store::clear_last_active().await;
+                    if let Err(e) = store::clear_pin_attempts(&name).await {
+                        report_nonfatal(
+                            "auth.pin_gate",
+                            "Failed to clear PIN attempts during wipe",
+                            e,
+                        );
+                    }
+                    if let Err(e) = store::clear_last_active().await {
+                        report_nonfatal(
+                            "auth.pin_gate",
+                            "Failed to clear last-active during PIN wipe",
+                            e,
+                        );
+                    }
                     session::advance_epoch();
                     // Wipe session — force full password re-entry
                     state.set(PinState::Wiped);
@@ -145,7 +176,13 @@ pub fn PinGate() -> Element {
             if PENDING_USER.read().is_none() {
                 return;
             }
-            let _ = store::clear_pin_attempts(user.username()).await;
+            if let Err(e) = store::clear_pin_attempts(user.username()).await {
+                report_nonfatal(
+                    "auth.pin_gate",
+                    "Failed to clear PIN attempts after biometric success",
+                    e,
+                );
+            }
             finalize_admission(user);
         }
     });
@@ -176,11 +213,16 @@ pub fn PinGate() -> Element {
                             disabled: is_locked,
                             pattern: "[0-9]{{6,}}",
                             autofocus: true,
-                            oninput: move |ev| pin.set(ev.value()),
+                            oninput: move |ev| {
+                                internal_error.set(None);
+                                pin.set(ev.value());
+                            },
                         }
                     }
                     p { class: "validator-hint",
-                        if is_locked {
+                        if let Some(err) = internal_error() {
+                            span { class: "text-error", "{err}" }
+                        } else if is_locked {
                             "Too many attempts. Try again in {remaining}s"
                         } else if error() {
                             "Incorrect PIN"

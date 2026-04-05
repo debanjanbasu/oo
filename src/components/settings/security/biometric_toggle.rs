@@ -1,6 +1,10 @@
 //! Biometric authentication toggle sub-component.
 
-use crate::{helpers::biometric, models::user, USER};
+use crate::{
+    helpers::{biometric, sync::background_errors::report_nonfatal},
+    models::user,
+    USER,
+};
 use dioxus::prelude::*;
 
 #[component]
@@ -46,7 +50,15 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bo
                                         });
                                     }
                                     Err(e) => {
-                                        toggle_error.set(Some(e.to_string()));
+                                        report_nonfatal(
+                                            "settings.biometric_toggle",
+                                            "Failed to update biometric setting",
+                                            format!("{name}: {e}"),
+                                        );
+                                        toggle_error.set(Some(
+                                            "Unable to update biometric setting right now. Please try again."
+                                                .to_string(),
+                                        ));
                                     }
                                 }
                                 Ok(())

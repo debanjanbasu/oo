@@ -1,12 +1,15 @@
 use std::borrow::Cow;
 
-use dioxus::{logger::tracing::warn, prelude::*};
+use dioxus::prelude::*;
 
 use crate::{
     helpers::async_utils::{format_relative_time, now_epoch_millis},
+    helpers::sync::background_errors::report_nonfatal,
     models::pending_operation::OpType,
     sync::pending_ops,
 };
+
+use super::report_overlay_error;
 
 #[component]
 pub fn PendingTimelineRow(op_type: OpType, attempts: u32, scheduled_at: u64) -> Element {
@@ -75,7 +78,15 @@ fn DeadLetterActions(id: u64) -> Element {
                 onclick: move |_| {
                     spawn(async move {
                         if let Err(e) = pending_ops::retry_from_dead_letter(id).await {
-                            warn!("Failed to retry dead-letter op: {e}");
+                            report_nonfatal(
+                                "components.activity_timeline_row",
+                                "Failed to retry dead-letter operation",
+                                &e,
+                            );
+                            report_overlay_error(
+                                "sync.dead_letter",
+                                "Failed to retry operation. See logs for details.",
+                            );
                         }
                     });
                 },
@@ -86,7 +97,15 @@ fn DeadLetterActions(id: u64) -> Element {
                 onclick: move |_| {
                     spawn(async move {
                         if let Err(e) = pending_ops::dismiss_from_dead_letter(id).await {
-                            warn!("Failed to dismiss dead-letter op: {e}");
+                            report_nonfatal(
+                                "components.activity_timeline_row",
+                                "Failed to dismiss dead-letter operation",
+                                &e,
+                            );
+                            report_overlay_error(
+                                "sync.dead_letter",
+                                "Failed to dismiss operation. See logs for details.",
+                            );
                         }
                     });
                 },

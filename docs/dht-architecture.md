@@ -18,7 +18,6 @@ All DHT operations go through a cached `RoutingContext` with `with_default_safet
 | `veilid/sync_manager.rs` | Record open/close lifecycle with guaranteed cleanup |
 | `identity/models.rs` | CRDT types (`SyncProfile`, `SyncPointers`, `FeatureId`, etc.) |
 | `helpers/sync/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits, dual-format local storage, and DHT merge helpers |
-| `sync/model.rs` | Re-export of `CrdtModel` from sync infrastructure |
 | `sync/storage.rs` | Re-exports `load_local` + `pull_and_merge` for `CrdtModel` types |
 | `sync/handler.rs` | Dynamic handler registry — replaces `execute_operation` match arm in `queue.rs` |
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
@@ -109,20 +108,20 @@ pub struct FeatureId(pub Arc<str>);
 ### CrdtModel Trait
 
 ```rust
-pub trait CrdtModel: Default + Reconcile + Hydrate + 'static {
+pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
     const ID: &'static str;
     const DISPLAY_NAME: &'static str;
     const SUBKEY: u32 = 0;
-    const CHILD_SUBKEYS: u16;
+    const CHILD_SUBKEYS: u16 = 1;
     const OP_TYPE: OpType;
+    const SCHEMA_VERSION: u32 = 1;
     fn feature_id() -> FeatureId;
     fn pack(&self) -> Result<Vec<u8>>;
-    fn unpack(bytes: &[u8]) -> Result<Self>;
+    fn unpack(bytes: &[u8]) -> Result<(Self, u32)>;
 }
 ```
 
-`CrdtModel` lives in `helpers/sync/store_trait.rs` and is re-exported from `sync/model.rs`.
-Dual-format local storage + DHT helpers (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) live in `helpers/sync/store_trait.rs`; `sync/storage.rs` re-exports `load_local` and `pull_and_merge`.
+`CrdtModel` lives in `helpers/sync/store_trait.rs`. Dual-format local storage + DHT helpers (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) also live there; `sync/storage.rs` re-exports `load_local` and `pull_and_merge`.
 
 ### Currently Registered Children
 
@@ -276,7 +275,7 @@ Core `IdentityContext` dispatch methods:
 |--------|--------|-------------|
 | `sync_subkey::<T>()` | Subkey ops | Loads local `T`, reconciles with DHT, writes back |
 | `sync_child_crdt::<T>()` | Child ops | Resolves child key, loads local `T`, reconcile-writes to child record |
-| `sync_app_state()` | `AppState` | Loads local app-state automerge doc and writes identity subkey 2 |
+| `sync_app_state()` | `AppState` | System handler in `sync/init.rs`: loads local `AppState`, maps to `SyncAppState`, writes via `DhtSubkey::write_to()` |
 | `sync_pointers()` | `Pointers` | Reconciles `SyncPointers` to subkey 4 |
 | `write_keypair()` | `Keypair` | Writes keypair blob via `store_unencrypted` |
 | `publish_dicts()` | `DictPublish` | Writes dictionary blobs via `store_encrypted_no_dict` |

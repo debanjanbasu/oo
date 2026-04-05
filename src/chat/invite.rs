@@ -1,7 +1,6 @@
 //! Conversation invite/join handlers.
 
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::warn;
 use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
@@ -14,6 +13,7 @@ use crate::{
     },
     helpers::{
         encryption::unwrap_conversation_key,
+        sync::background_errors::report_nonfatal,
         sync::automerge::from_automerge,
         user_ctx::UserCtx,
     },
@@ -58,21 +58,15 @@ async fn save_invite_local_state(
     owner_identity_key: &str,
     title: &str,
 ) -> Result<()> {
-    let key = manifest_key_str.to_string();
-    let owner = owner_username.to_string();
-    let title = title.to_string();
     crate::sync::mutate::mutate::<ConversationIndex, ()>(ctx, |index| {
-        index.add_entry(ConversationEntry::new(&key, &owner, &title));
+        index.add_entry(ConversationEntry::new(manifest_key_str, owner_username, title));
         Ok(MutationResult::modified(()))
     }).await?;
 
-    let owner = owner_username.to_string();
-    let owner_key = owner_identity_key.to_string();
-    let key = manifest_key_str.to_string();
     crate::sync::mutate::mutate::<ContactList, ()>(ctx, |list| {
-        if list.find_by_username(&owner).is_none() {
-            let mut contact = ChatContact::new(&owner, &owner_key, &owner);
-            contact.conversation_record_key = key;
+        if list.find_by_username(owner_username).is_none() {
+            let mut contact = ChatContact::new(owner_username, owner_identity_key, owner_username);
+            contact.conversation_record_key = manifest_key_str.to_string();
             contact.status = ContactStatus::Active;
             list.add_contact(contact);
             Ok(MutationResult::modified(()))
@@ -117,7 +111,7 @@ pub async fn handle_conversation_invite(
 
     let owner_username = roster.members.iter()
         .find(|m| m.identity_key == manifest.owner_identity_key)
-        .map_or_else(|| "Unknown".to_string(), |m| m.username.clone());
+        .map_or("Unknown", |m| m.username.as_str());
 
     save_invite_local_state(
         &ctx, manifest_key_str, &owner_username,
@@ -125,7 +119,11 @@ pub async fn handle_conversation_invite(
     ).await?;
 
     if let Err(e) = ctx.enqueue_for_target(OpType::ConvFeedSync, manifest_key_str).await {
-        warn!("Failed to enqueue ConvFeedSync after invite: {e}");
+        report_nonfatal(
+            "chat.invite",
+            "Failed to enqueue ConvFeedSync after invite",
+            e,
+        );
     }
 
     let my_feed_subkey = record::member_feed_subkey(member_index);

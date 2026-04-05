@@ -8,6 +8,7 @@ use crate::{
         async_utils::sleep_ms,
         share,
         spawn,
+        sync::background_errors::report_nonfatal,
         sync::store_trait::load_local,
         user_ctx::UserCtx,
         validation::totp::validate_totp_uri_full,
@@ -26,6 +27,7 @@ const TOAST_AUTO_DISMISS_MS: u64 = 3000;
 pub fn Totp() -> Element {
     let mut scanned_uri = use_signal(String::new);
     let mut success_message = use_signal(|| None::<String>);
+    let mut action_error = use_signal(|| None::<String>);
     let mut token_data: Signal<Vec<TotpTokenData>> = use_signal(Vec::new);
     let mut tick = use_signal(|| 0u64);
 
@@ -109,15 +111,23 @@ pub fn Totp() -> Element {
                   class: "input validator join-item w-full",
                   placeholder: "Paste otpauth:// URI, scan QR, or upload QR image",
                   value: scanned_uri,
-                  oninput: move |ev| scanned_uri.set(ev.value()),
+                  oninput: move |ev| {
+                      action_error.set(None);
+                      scanned_uri.set(ev.value());
+                  },
                 }
                 QrAcquireButtons {
-                  on_result: move |uri: String| scanned_uri.set(uri),
+                  on_result: move |uri: String| {
+                      action_error.set(None);
+                      scanned_uri.set(uri);
+                  },
                   scan_aria_label: "Scan TOTP QR code",
                   upload_aria_label: "Upload TOTP QR image",
                 }
               }
               if let Some(ref err) = validation_error() {
+                p { class: "validator-hint text-error", "{err}" }
+              } else if let Some(ref err) = *action_error.read() {
                 p { class: "validator-hint text-error", "{err}" }
               } else {
                 p { class: "validator-hint",
@@ -132,8 +142,13 @@ pub fn Totp() -> Element {
                   let uri = scanned_uri();
                   spawn(async move {
                     if let Err(e) = add_token(uri).await {
-                      dioxus::logger::tracing::warn!("Failed to add token: {e}");
+                      report_nonfatal("components.totp", "Failed to add token", &e);
+                      action_error.set(Some(
+                          "Unable to add token right now. Please check the URI and try again."
+                              .to_string(),
+                      ));
                     } else {
+                      action_error.set(None);
                       scanned_uri.set(String::new());
                       success_message.set(Some("Token added successfully!".to_string()));
                       spawn(async move {
@@ -155,7 +170,7 @@ pub fn Totp() -> Element {
 			}
 		} else {
 			{
-				let _ = tick();
+				tick();
 				let tokens = token_data.read();
 				// Use first token's period for the shared countdown (almost always 30s)
 				let period = tokens.first().map_or(30, |t| t.period);
@@ -184,13 +199,21 @@ pub fn Totp() -> Element {
 									TokenCard {
 										token: token.clone(),
 										code,
-										on_remove: move |()| {
-											spawn(async move {
-												if let Err(e) = remove_token(idx).await {
-													dioxus::core::throw_error(e);
-												}
-											});
-										},
+                                        on_remove: move |()| {
+                                            spawn(async move {
+                                                if let Err(e) = remove_token(idx).await {
+                                                    report_nonfatal(
+                                                        "components.totp",
+                                                        "Failed to remove token",
+                                                        &e,
+                                                    );
+                                                    action_error.set(Some(
+                                                        "Unable to remove token right now. Please try again."
+                                                            .to_string(),
+                                                    ));
+                                                }
+                                            });
+                                        },
 									}
 								}
 							})}

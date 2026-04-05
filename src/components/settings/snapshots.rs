@@ -4,13 +4,15 @@
 //! and restore items from archived CRDT snapshots.
 
 use dioxus::prelude::*;
-
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex},
     components::shared::CenteredPage,
     helpers::{
         async_utils::now_epoch_millis,
-        sync::snapshots::{self, RetentionPolicy},
+        sync::{
+            background_errors::report_nonfatal,
+            snapshots::{self, RetentionPolicy},
+        },
         user_ctx::UserCtx,
     },
     models::totp::TotpTokenList,
@@ -32,7 +34,7 @@ pub fn Snapshots() -> Element {
 
     let entries = use_resource(move || {
         let tab = active_tab();
-        let _ = reload();
+        reload();
         async move {
             let Some(ctx) = UserCtx::try_current() else {
                 return Vec::new();
@@ -48,7 +50,7 @@ pub fn Snapshots() -> Element {
 
     let create_snapshot = move |_| async move {
         let Some(ctx) = UserCtx::try_current() else { return };
-        let _ = match active_tab() {
+        if let Err(e) = match active_tab() {
             SnapshotTab::Totp => {
                 let Ok(v) = crate::helpers::sync::store_trait::load_local::<TotpTokenList>(ctx.storage_key()).await else { return };
                 snapshots::create_manual_snapshot::<TotpTokenList>(ctx.storage_key(), &v).await
@@ -61,7 +63,9 @@ pub fn Snapshots() -> Element {
                 let Ok(v) = crate::helpers::sync::store_trait::load_local::<ConversationIndex>(ctx.storage_key()).await else { return };
                 snapshots::create_manual_snapshot::<ConversationIndex>(ctx.storage_key(), &v).await
             }
-        };
+        } {
+            report_nonfatal("settings.snapshots", "Failed to create manual snapshot", e);
+        }
         reload.with_mut(|r| *r = r.wrapping_add(1));
     };
 

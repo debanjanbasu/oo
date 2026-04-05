@@ -8,14 +8,13 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use dioxus::logger::tracing::warn;
 use tokio::sync::Notify;
 
 use super::codec::{self, CompressionDomain, VERSION_HEADER_BYTES};
 use crate::helpers::{
     async_utils::sleep_ms,
-    session,
-    spawn,
+    session::spawn_session_scoped,
+    sync::background_errors::report_nonfatal,
     sync::upgrade_status::{
         clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
     },
@@ -72,18 +71,14 @@ pub fn notify_recompress() {
 /// Spawn the background recompression task.
 /// Wakes reactively when dictionaries are swapped, with a 1-hour fallback timer.
 pub fn spawn_recompressor() {
-    let epoch = session::current_epoch();
-    spawn(async move {
+    spawn_session_scoped(async move {
         loop {
             tokio::select! {
                 () = RECOMPRESS_NOTIFY.notified() => {}
                 () = sleep_ms(CHECK_INTERVAL_MS) => {}
             }
-            if !session::is_current(epoch) {
-                break;
-            }
             if let Err(e) = run_recompression_cycle().await {
-                warn!("Recompression cycle failed: {e}");
+                report_nonfatal("compression.recompression", "Recompression cycle failed", e);
             }
         }
     });
@@ -198,7 +193,13 @@ async fn maybe_recompress_raw(data: &[u8], domain: CompressionDomain) -> anyhow:
 async fn cleanup_old_dictionaries(current_version: u64) -> anyhow::Result<()> {
     for v in 1..current_version.saturating_sub(1) {
         let key = format!("structured.v{v}");
-        let _ = table_store::delete_dict(key.as_bytes()).await;
+        if let Err(e) = table_store::delete_dict(key.as_bytes()).await {
+            report_nonfatal(
+                "compression.recompression",
+                "Failed to delete old dictionary blob",
+                format!("{key}: {e}"),
+            );
+        }
     }
     Ok(())
 }

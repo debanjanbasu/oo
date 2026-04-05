@@ -15,10 +15,12 @@ use std::{
 };
 
 use anyhow::Result;
-use dioxus::logger::tracing::warn;
 use tokio::sync::mpsc;
 
-use crate::{helpers::spawn, veilid::table_store};
+use crate::{
+    helpers::{spawn, sync::background_errors::report_nonfatal},
+    veilid::table_store,
+};
 
 /// Migration function type: transforms old Cap'n Proto bytes to new bytes.
 pub type MigrationFn = fn(&[u8]) -> Result<Vec<u8>>;
@@ -52,11 +54,10 @@ fn rewrite_queue() -> &'static mpsc::UnboundedSender<RewriteJob> {
                 if let Err(e) =
                     table_store::store(job.table, job.cols, job.col, &job.key, &job.bytes).await
                 {
-                    warn!(
-                        "Queued stale rewrite failed for {} ({}:{}): {e}",
-                        job.type_name,
-                        job.table,
-                        job.col
+                    report_nonfatal(
+                        "helpers.migration",
+                        "Queued stale rewrite failed",
+                        format!("{} ({}:{}): {e}", job.type_name, job.table, job.col),
                     );
                 }
             }
@@ -81,7 +82,11 @@ pub fn enqueue_stale_rewrite(
         bytes,
         type_name,
     }) {
-        warn!("Failed to enqueue stale rewrite for {type_name}: {e}");
+        report_nonfatal(
+            "helpers.migration",
+            "Failed to enqueue stale rewrite",
+            format!("{type_name}: {e}"),
+        );
     }
 }
 

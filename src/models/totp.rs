@@ -10,7 +10,7 @@ use crate::{
     helpers::{
         async_utils::{now_epoch_millis, now_epoch_secs},
         capnp::{pack, unpack},
-        sync::store_trait::{save_and_enqueue, CrdtModel},
+        sync::store_trait::CrdtModel,
         totp::TotpToken,
         user_ctx::UserCtx,
     },
@@ -200,7 +200,7 @@ impl TotpTokenList {
 
     /// Persists changes locally and enqueues for DHT sync.
     pub async fn persist_and_sync(&self, ctx: &UserCtx) -> Result<()> {
-        save_and_enqueue::<Self>(ctx.storage_key(), self, ctx).await
+        <Self as CrdtModel>::persist_and_sync(self, ctx).await
     }
 }
 

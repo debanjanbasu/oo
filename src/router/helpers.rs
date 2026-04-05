@@ -5,10 +5,12 @@ use std::cell::RefCell;
 use dioxus::prelude::*;
 use dioxus_router::RouterConfig;
 
-use dioxus::logger::tracing::warn;
-
 use crate::{
-    helpers::{spawn, user_ctx::UserCtx},
+    helpers::{
+        spawn,
+        sync::background_errors::report_nonfatal,
+        user_ctx::UserCtx,
+    },
     models::app_state::AppState,
     router::Route,
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,
@@ -49,7 +51,7 @@ fn persist_with_route(last_active_route: String) {
     };
     spawn(async move {
         if let Err(e) = state.persist_and_sync(&ctx).await {
-            warn!("Failed to persist AppState: {e}");
+            report_nonfatal("router.helpers", "Failed to persist AppState", e);
         }
     });
 }

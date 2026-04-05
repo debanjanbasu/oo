@@ -8,6 +8,8 @@ pub mod activity_timeline_row;
 pub mod error_toast;
 pub mod post_register;
 
+use crate::helpers::sync::background_errors::push_background_error;
+
 static SHOW_ACTIVITY_MODAL: GlobalSignal<bool> = Signal::global(|| false);
 
 pub(super) fn activity_modal_visible() -> bool {
@@ -20,4 +22,9 @@ pub(super) fn show_activity_modal() {
 
 pub(super) fn hide_activity_modal() {
     *SHOW_ACTIVITY_MODAL.write() = false;
+}
+
+pub fn report_overlay_error(domain: &'static str, message: impl Into<String>) {
+    push_background_error(domain, message);
+    show_activity_modal();
 }

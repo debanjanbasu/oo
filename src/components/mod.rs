@@ -28,3 +28,5 @@ pub use {
     shared::page_not_found::PageNotFound,
     shared::CenteredPage,
 };
+
+pub use overlays::report_overlay_error;

@@ -6,6 +6,7 @@ use crate::{
     helpers::{
         biometric,
         post_register::{input_to_yyyymmdd, validate_dob, validate_pin, yyyymmdd_to_input},
+        sync::background_errors::report_nonfatal,
     },
     models::user,
     router::Route,
@@ -331,7 +332,14 @@ fn CompleteSetupButton(
                             save_error.set(None);
                         }
                         Err(e) => {
-                            save_error.set(Some(e.to_string()));
+                            report_nonfatal(
+                                "components.post_register",
+                                "Failed to complete onboarding",
+                                format!("{name}: {e}"),
+                            );
+                            save_error.set(Some(
+                                "Unable to complete setup right now. Please try again.".to_string(),
+                            ));
                         }
                     }
                     submitting.set(false);
@@ -364,7 +372,7 @@ fn StepCollapse(title: &'static str, open: bool, completed: bool, children: Elem
 /// Catch-all route handler: renders `PostRegister` for any unrecognised path.
 #[component]
 pub fn PostRegisterCatchAll(route: Vec<String>) -> Element {
-    let _ = route;
+    drop(route);
     rsx! {
         PostRegister {}
     }

@@ -17,7 +17,7 @@ use std::{
 
 use anyhow::Result;
 use std::collections::HashMap;
-use crate::helpers::spawn;
+use crate::helpers::{spawn, sync::background_errors::report_nonfatal};
 
 use super::patterns::{ChatPattern, StructuredPattern};
 
@@ -38,8 +38,7 @@ static PENDING_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Sample collector with LRU cache for chat and structured patterns.
 pub struct SampleCollector {
-    chat_cache: LruCache<PatternHash, ChatPattern>,
-    structured_cache: LruCache<PatternHash, StructuredPattern>,
+    caches: PatternCaches,
 }
 
 /// Hash wrapper for pattern deduplication.
@@ -89,21 +88,35 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
         }
     }
 
-    fn push(&mut self, key: K, value: V) {
-        if self.entries.contains_key(&key) {
-            // Existing key: move to back (most recently used)
-            // Search from back since recently used items are near the end
-            if let Some(pos) = self.order.iter().rposition(|k2| k2 == &key) {
-                self.order.remove(pos);
-            }
-        } else if self.entries.len() >= self.capacity.get() {
-            // New key at capacity: evict oldest
-            if let Some(old_key) = self.order.pop_front() {
-                self.entries.remove(&old_key);
-            }
+    fn upsert(&mut self, key: K, value: V) {
+        if self.move_existing_to_mru(&key) {
+            self.order.push_back(key.clone());
+            self.entries.insert(key, value);
+            return;
         }
+
+        self.evict_oldest_if_full();
         self.order.push_back(key.clone());
         self.entries.insert(key, value);
+    }
+
+    fn move_existing_to_mru(&mut self, key: &K) -> bool {
+        // Intentional O(n) scan in a bounded queue. Keep this simple until
+        // profiling shows this path as a bottleneck for the current capacity.
+        if let Some(pos) = self.order.iter().rposition(|k2| k2 == key) {
+            self.order.remove(pos);
+            return true;
+        }
+        false
+    }
+
+    fn evict_oldest_if_full(&mut self) {
+        if self.entries.len() < self.capacity.get() {
+            return;
+        }
+        if let Some(old_key) = self.order.pop_front() {
+            self.entries.remove(&old_key);
+        }
     }
 
     fn iter(&self) -> impl Iterator<Item = &V> {
@@ -116,37 +129,70 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
     }
 }
 
+/// Internal boundary for all pattern-cache interactions.
+struct PatternCaches {
+    chat: LruCache<PatternHash, ChatPattern>,
+    structured: LruCache<PatternHash, StructuredPattern>,
+}
+
+impl PatternCaches {
+    fn new() -> Self {
+        Self {
+            chat: LruCache::new(LRU_CAPACITY),
+            structured: LruCache::new(LRU_CAPACITY),
+        }
+    }
+
+    fn insert_chat(&mut self, pattern: ChatPattern) {
+        self.chat.upsert(PatternHash::from_chat(&pattern), pattern);
+    }
+
+    fn insert_structured(&mut self, pattern: StructuredPattern) {
+        self.structured
+            .upsert(PatternHash::from_structured(&pattern), pattern);
+    }
+
+    fn snapshot_chat(&self) -> Vec<ChatPattern> {
+        self.chat.iter().cloned().collect()
+    }
+
+    fn snapshot_structured(&self) -> Vec<StructuredPattern> {
+        self.structured.iter().cloned().collect()
+    }
+
+    fn clear(&mut self) {
+        self.chat.clear();
+        self.structured.clear();
+    }
+}
+
 impl SampleCollector {
     fn new() -> Self {
         Self {
-            chat_cache: LruCache::new(LRU_CAPACITY),
-            structured_cache: LruCache::new(LRU_CAPACITY),
+            caches: PatternCaches::new(),
         }
     }
 
     fn collect_chat(&mut self, pattern: ChatPattern) {
-        let hash = PatternHash::from_chat(&pattern);
-        self.chat_cache.push(hash, pattern);
+        self.caches.insert_chat(pattern);
         PENDING_COUNT.fetch_add(1, Ordering::Relaxed);
     }
 
     fn collect_structured(&mut self, pattern: StructuredPattern) {
-        let hash = PatternHash::from_structured(&pattern);
-        self.structured_cache.push(hash, pattern);
+        self.caches.insert_structured(pattern);
         PENDING_COUNT.fetch_add(1, Ordering::Relaxed);
     }
 
     fn snapshot_chat(&self) -> Vec<ChatPattern> {
-        self.chat_cache.iter().cloned().collect()
+        self.caches.snapshot_chat()
     }
 
     fn snapshot_structured(&self) -> Vec<StructuredPattern> {
-        self.structured_cache.iter().cloned().collect()
+        self.caches.snapshot_structured()
     }
 
     fn clear(&mut self) {
-        self.chat_cache.clear();
-        self.structured_cache.clear();
+        self.caches.clear();
         PENDING_COUNT.store(0, Ordering::Relaxed);
     }
 }
@@ -177,7 +223,9 @@ fn with_collector(f: impl FnOnce(&mut SampleCollector)) -> Result<()> {
         if pending_count() >= FLUSH_THRESHOLD {
             drop(guard);
             spawn(async {
-                let _ = flush().await;
+                if let Err(e) = flush().await {
+                    report_nonfatal("compression.samples", "Auto-flush failed", e);
+                }
             });
         }
     }
@@ -200,7 +248,11 @@ pub fn collect_fields(keys: &[&str]) {
     if let Err(e) = collect_structured(
         crate::compression::patterns::extract_structured_pattern(keys),
     ) {
-        dioxus::logger::tracing::warn!("Structured sample collection failed: {e}");
+        report_nonfatal(
+            "compression.samples",
+            "Structured sample collection failed",
+            e,
+        );
     }
 }
 

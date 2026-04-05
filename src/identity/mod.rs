@@ -3,4 +3,5 @@
 pub mod context;
 pub mod models;
 pub mod record;
+pub mod sync_ops;
 pub mod watcher;

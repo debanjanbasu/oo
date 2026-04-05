@@ -15,6 +15,7 @@ use crate::{
 #[component]
 pub fn ConversationView(conversation_key: String) -> Element {
     let mut input_text = use_signal(String::new);
+    let mut send_error = use_signal(|| None::<String>);
     let last_typing_sent = use_hook(|| Cell::new(0u64));
     
     // Initialize chat store
@@ -23,6 +24,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
     let is_typing = chat_store.is_typing;
     let send_message = chat_store.send_message;
     let send_typing = chat_store.send_typing;
+    let send_internal_error = chat_store.send_error;
 
     let identity_memo = use_memo(move || USER.read().as_ref().map(|u| u.username().to_string()));
 
@@ -31,8 +33,13 @@ pub fn ConversationView(conversation_key: String) -> Element {
         if text.is_empty() {
             return;
         }
+        send_error.set(None);
         input_text.set(String::new());
         send_message.call(text);
+    });
+
+    use_effect(move || {
+        send_error.set(send_internal_error());
     });
 
     use_effect(move || {
@@ -117,6 +124,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         placeholder: "Type a message...",
                         value: input_text,
                         oninput: move |ev| {
+                            send_error.set(None);
                             input_text.set(ev.value());
                             let now = now_epoch_millis();
                             if now - last_typing_sent.get() > 3000 {
@@ -137,6 +145,9 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         onclick: move |_| do_send.call(()),
                         span { class: "icon-[heroicons--paper-airplane]" }
                     }
+                }
+                if let Some(ref err) = *send_error.read() {
+                    p { class: "validator-hint text-error mt-1", "{err}" }
                 }
             }
         }

@@ -1,12 +1,15 @@
 //! Conversation manager — tracks active (watched) conversations and
 //! DHT watch lifecycle: watch, unwatch, renew, reestablish, cancel.
 
-use std::{collections::HashSet, str::FromStr, sync::{Arc, MutexGuard, PoisonError}};
+use std::{collections::HashSet, sync::{Arc, MutexGuard, PoisonError}};
 
-use dioxus::logger::tracing::warn;
-use veilid_core::RecordKey;
+use anyhow::Result;
+use veilid_core::{RecordKey, RoutingContext};
 
-use crate::veilid::core::get_veilid_api;
+use crate::{
+    helpers::sync::background_errors::report_nonfatal,
+    veilid::core::{get_veilid_api, parse_record_key},
+};
 
 /// Acquires the `CONV_MANAGER` mutex, recovering from poison.
 fn lock_manager() -> MutexGuard<'static, ConversationManager> {
@@ -51,6 +54,30 @@ impl ConversationManager {
     }
 }
 
+async fn open_and_watch(ctx: &RoutingContext, record_key: RecordKey) -> Result<()> {
+    drop(ctx.open_dht_record(record_key.clone(), None).await?);
+    if let Err(e) = ctx.watch_dht_values(record_key.clone(), None, None, None).await {
+        if let Err(close_err) = ctx.close_dht_record(record_key).await {
+            report_nonfatal(
+                "chat.manager",
+                "Failed to close DHT record after watch failure",
+                close_err,
+            );
+        }
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+async fn cancel_and_close(ctx: &RoutingContext, record_key: RecordKey) {
+    if let Err(e) = ctx.cancel_dht_watch(record_key.clone(), None).await {
+        report_nonfatal("chat.manager", "Failed to cancel DHT watch", e);
+    }
+    if let Err(e) = ctx.close_dht_record(record_key).await {
+        report_nonfatal("chat.manager", "Failed to close DHT record", e);
+    }
+}
+
 // ── Watch lifecycle ─────────────────────────────────────────────────
 
 /// Watch a conversation SMPL record for `ValueChange` notifications.
@@ -71,23 +98,14 @@ pub async fn watch_conversation(key: &str) {
         lock_manager().close(key);
         return;
     };
-    let Ok(record_key) = RecordKey::from_str(key) else {
+    let Ok(record_key) = parse_record_key(key) else {
         lock_manager().close(key);
         return;
     };
 
-    if let Err(e) = ctx.open_dht_record(record_key.clone(), None).await {
-        warn!("Failed to open DHT record for watching: {e}");
+    if let Err(e) = open_and_watch(&ctx, record_key).await {
+        report_nonfatal("chat.manager", "Failed to open/watch DHT values", e);
         lock_manager().close(key);
-        return;
-    }
-    // Watch all subkeys — SMPL record contains everything
-    if let Err(e) = ctx.watch_dht_values(record_key.clone(), None, None, None).await {
-        warn!("Failed to watch DHT values: {e}");
-        lock_manager().close(key);
-        if let Err(e) = ctx.close_dht_record(record_key).await {
-            warn!("Failed to close DHT record after watch failure: {e}");
-        }
     }
 }
 
@@ -102,14 +120,9 @@ pub async fn unwatch_conversation(key: &str) {
 
     if let Ok(api) = get_veilid_api().await
         && let Ok(ctx) = api.routing_context()
-        && let Ok(record_key) = RecordKey::from_str(key)
+        && let Ok(record_key) = parse_record_key(key)
     {
-        if let Err(e) = ctx.cancel_dht_watch(record_key.clone(), None).await {
-            warn!("Failed to cancel DHT watch: {e}");
-        }
-        if let Err(e) = ctx.close_dht_record(record_key).await {
-            warn!("Failed to close DHT record: {e}");
-        }
+        cancel_and_close(&ctx, record_key).await;
     }
 }
 
@@ -129,17 +142,14 @@ pub async fn reestablish_watches() {
     };
 
     for key_str in &keys {
-        if let Ok(record_key) = RecordKey::from_str(key_str) {
-            if let Err(e) = ctx.open_dht_record(record_key.clone(), None).await {
-                warn!("Failed to re-open DHT record {key_str}: {e}");
-                continue;
-            }
-            if let Err(e) = ctx.watch_dht_values(record_key.clone(), None, None, None).await {
-                warn!("Failed to re-watch DHT values {key_str}: {e}");
-                if let Err(e) = ctx.close_dht_record(record_key).await {
-                    warn!("Failed to close DHT record after re-watch failure: {e}");
-                }
-            }
+        if let Ok(record_key) = parse_record_key(key_str)
+            && let Err(e) = open_and_watch(&ctx, record_key).await
+        {
+            report_nonfatal(
+                "chat.manager",
+                "Failed to re-open/re-watch DHT values",
+                format!("{key_str}: {e}"),
+            );
         }
     }
 
@@ -151,14 +161,18 @@ pub async fn renew_watch(key: &str) {
         return;
     };
     let Ok(ctx) = api.routing_context() else { return };
-    let Ok(record_key) = RecordKey::from_str(key) else {
+    let Ok(record_key) = parse_record_key(key) else {
         return;
     };
     if let Err(e) = ctx
         .watch_dht_values(record_key, None, None, None)
         .await
     {
-        warn!("Failed to renew watch for {key}: {e}");
+        report_nonfatal(
+            "chat.manager",
+            "Failed to renew DHT watch",
+            format!("{key}: {e}"),
+        );
     }
 }
 
@@ -174,9 +188,8 @@ pub async fn cancel_all_watches() {
         && let Ok(ctx) = api.routing_context()
     {
         for key_str in &keys {
-            if let Ok(record_key) = RecordKey::from_str(key_str) {
-                let _ = ctx.cancel_dht_watch(record_key.clone(), None).await;
-                let _ = ctx.close_dht_record(record_key).await;
+            if let Ok(record_key) = parse_record_key(key_str) {
+                cancel_and_close(&ctx, record_key).await;
             }
         }
     }

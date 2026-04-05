@@ -1,5 +1,3 @@
-use std::str::FromStr;
-
 use super::{
     load_user, require_user, store, store_user,
     auth::decrypt_keypair,
@@ -10,11 +8,13 @@ use crate::{
     helpers::{
         encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
         login_signup::validate_password,
+        sync::background_errors::report_nonfatal,
         user_ctx::UserCtx,
     },
     models::pending_operation::OpType,
     sync::queue as sync_queue,
     identity::record as identity_record,
+    veilid::core::parse_record_key,
 };
 use anyhow::{Result, bail};
 use dioxus::prelude::ReadableExt;
@@ -27,8 +27,6 @@ pub enum PasswordChangeError {
     IncorrectPassword,
 }
 
-use dioxus::logger::tracing::warn;
-use veilid_core::RecordKey;
 use zeroize::{Zeroize, Zeroizing};
 
 /// Changes the user's password by re-encrypting the keypair.
@@ -70,8 +68,13 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     if let Some(hash) = store::load_password_hash_opt(username).await?
         && !hash.is_empty()
         && let Ok(new_hash) = hash_password_with_pepper(new_password).await.map(Zeroizing::new)
+        && let Err(e) = store::store_password_hash(username, new_hash.as_bytes()).await
     {
-        let _ = store::store_password_hash(username, new_hash.as_bytes()).await;
+        report_nonfatal(
+            "user.password",
+            "Failed to update remembered password hash after password change",
+            e,
+        );
     }
     // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
     if !user.dht_key().is_empty() {
@@ -79,12 +82,16 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
         UserCtx::from_user(&user).enqueue_if_identity(OpType::Keypair, Vec::<u8>::new()).await?;
 
         // Re-encrypt AEAD subkeys 0-2, 4 with new secret
-        if let Ok(dht_key) = RecordKey::from_str(user.dht_key())
+        if let Ok(dht_key) = parse_record_key(user.dht_key())
         {
             let old_secret = old_dht_secret.unwrap_or_else(|| old_secret_from_password.clone());
             // Try immediate re-encryption; fall back to queue on failure
             if let Err(e) = identity_record::reencrypt_subkeys(&dht_key, &old_secret, &new_secret, &user).await {
-                warn!("Immediate re-encryption failed, queueing: {e}");
+                report_nonfatal(
+                    "user.password",
+                    "Immediate re-encryption failed; queueing deferred re-encryption",
+                    e,
+                );
                 // Encrypt the old secret with the new secret before persisting
                 // to avoid storing key material in plaintext in the queue.
                 let nonce = crypto.random_nonce();
@@ -125,7 +132,7 @@ pub async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
     if pin_hash.is_empty() {
         return Ok(false);
     }
-    let _ = crate::helpers::encryption::get_cached_crypto_system().await?;
+    drop(crate::helpers::encryption::get_cached_crypto_system().await?);
     let pin = pin.as_bytes().to_vec();
     let hash = pin_hash.to_string();
     crate::helpers::async_utils::spawn_blocking(move || {

@@ -6,12 +6,10 @@
 
 use std::{
     collections::HashMap,
-    str::FromStr,
     sync::{Arc, OnceLock},
 };
 
 use anyhow::{Context, Result, bail};
-use dioxus::logger::tracing::warn;
 use dioxus::prelude::ReadableExt;
 use tokio::sync::RwLock;
 use veilid_core::{NodeId, RecordKey, RouteBlob, RouteId, Target, ValueSubkeyRangeSet};
@@ -23,7 +21,13 @@ use crate::{
         manager::is_watched_conversation,
         watcher::handle_conversation_change,
     },
-    helpers::{async_utils::now_epoch_millis, spawn},
+    components::report_overlay_error,
+    helpers::{
+        async_utils::now_epoch_millis,
+        spawn,
+        sync::background_errors::report_nonfatal,
+    },
+    veilid::core::parse_record_key,
     veilid::{core::get_veilid_api, store, sync_manager},
     CONVERSATION_META, USER,
 };
@@ -300,7 +304,7 @@ pub async fn publish_route_to_dht(
 /// Uses `sync_manager::with_record` to guarantee the record is closed even
 /// if the read fails or the task is cancelled.
 async fn load_route_from_dht(identity_key: &str) -> Option<Vec<u8>> {
-    let key = RecordKey::from_str(identity_key).ok()?;
+    let key = parse_record_key(identity_key).ok()?;
     let now = now_epoch_millis();
 
     let data = sync_manager::with_record(key, None, |k| async move {
@@ -375,14 +379,18 @@ pub async fn publish_local_route() {
         if user.dht_key().is_empty() {
             return;
         }
-        let Ok(key) = RecordKey::from_str(user.dht_key()) else {
+        let Ok(key) = parse_record_key(user.dht_key()) else {
             return;
         };
         (key, user.runtime.keypair.clone())
     };
 
     if let Err(e) = publish_route_to_dht(dht_key, keypair, &blob).await {
-        warn!("Failed to publish route to DHT: {e}");
+        report_nonfatal("chat.signal", "Failed to publish route to DHT", e);
+        report_overlay_error(
+            "chat.signal",
+            "Could not publish peer route. Realtime signals may be delayed.",
+        );
     }
 }
 
@@ -529,7 +537,11 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
                 )
                 .await
                 {
-                    warn!("Failed to handle conversation invite: {e}");
+                    report_nonfatal("chat.signal", "Failed to handle conversation invite", e);
+                    report_overlay_error(
+                        "chat.signal",
+                        "Failed to process an incoming conversation invite.",
+                    );
                 }
             });
         }

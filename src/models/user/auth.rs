@@ -6,9 +6,9 @@ use super::{
 use crate::helpers::{
     encryption::{app_pepper, derive_dht_secret_from_password, hash_password_with_pepper},
     login_signup::{validate_password, validate_username},
+    sync::background_errors::report_nonfatal,
 };
 use anyhow::{Result, bail};
-use dioxus::logger::tracing::warn;
 use std::{str, str::FromStr, sync::Arc};
 use veilid_core::{KeyPair, Nonce, SharedSecret};
 use zeroize::{Zeroize, Zeroizing};
@@ -78,22 +78,13 @@ pub async fn check_credentials(
     remember_me: bool,
 ) -> Result<AuthOutcome> {
     let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
-    match try_login(username, password_hash.as_bytes(), Some(remember_me)).await {
-        Ok(user) => Ok(AuthOutcome::Authenticated(Box::new(user))),
-        Err(LoginResult::NotFound) => Ok(AuthOutcome::NotFound),
-        Err(LoginResult::Incorrect) => Ok(AuthOutcome::Incorrect),
-        Err(LoginResult::Other(err)) => Err(err),
-    }
+    map_login_to_outcome(try_login(username, password_hash.as_bytes(), Some(remember_me)).await)
 }
 
 /// Verifies a password against the local user without mutating remember-me/session state.
 pub async fn verify_password(username: &str, password: &str) -> Result<bool> {
     let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
-    match try_login(username, password_hash.as_bytes(), None).await {
-        Ok(_) => Ok(true),
-        Err(LoginResult::NotFound | LoginResult::Incorrect) => Ok(false),
-        Err(LoginResult::Other(err)) => Err(err),
-    }
+    map_login_to_bool(try_login(username, password_hash.as_bytes(), None).await)
 }
 
 /// Attempts to auto-login a remembered user by loading a stored password hash.
@@ -104,16 +95,14 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     let Some(password_hash) = store::load_password_hash_opt(&username).await? else {
         return Ok(None);
     };
-    match try_login(&username, &password_hash, Some(true)).await {
-        Ok(user) => return Ok(Some(user)),
-        Err(LoginResult::Incorrect | LoginResult::NotFound) => {}
-        Err(LoginResult::Other(e)) => return Err(e),
+    if let Some(user) = map_login_to_user_opt(try_login(&username, &password_hash, Some(true)).await)? {
+        return Ok(Some(user));
     }
     if let Err(e) = store::delete_password_hash(&username).await {
-        warn!("Failed to delete stale password hash: {e}");
+        report_nonfatal("user.auth", "Failed to delete stale password hash", e);
     }
     if let Err(e) = store::clear_last_active().await {
-        warn!("Failed to clear last active: {e}");
+        report_nonfatal("user.auth", "Failed to clear last active", e);
     }
     Ok(None)
 }
@@ -123,10 +112,10 @@ pub async fn logout(username: &str) {
     crate::compression::samples::clear_collector();
     super::session_crypto::clear_session_crypto(username);
     if let Err(e) = store::delete_password_hash(username).await {
-        warn!("Failed to delete password hash on logout: {e}");
+        report_nonfatal("user.auth", "Failed to delete password hash on logout", e);
     }
     if let Err(e) = store::clear_last_active().await {
-        warn!("Failed to clear last active on logout: {e}");
+        report_nonfatal("user.auth", "Failed to clear last active on logout", e);
     }
 }
 
@@ -169,6 +158,27 @@ enum LoginResult {
     Incorrect,
     #[error(transparent)]
     Other(#[from] anyhow::Error),
+}
+
+fn map_login_to_user_opt(result: std::result::Result<User, LoginResult>) -> Result<Option<User>> {
+    match result {
+        Ok(user) => Ok(Some(user)),
+        Err(LoginResult::NotFound | LoginResult::Incorrect) => Ok(None),
+        Err(LoginResult::Other(err)) => Err(err),
+    }
+}
+
+fn map_login_to_outcome(result: std::result::Result<User, LoginResult>) -> Result<AuthOutcome> {
+    match result {
+        Ok(user) => Ok(AuthOutcome::Authenticated(Box::new(user))),
+        Err(LoginResult::NotFound) => Ok(AuthOutcome::NotFound),
+        Err(LoginResult::Incorrect) => Ok(AuthOutcome::Incorrect),
+        Err(LoginResult::Other(err)) => Err(err),
+    }
+}
+
+fn map_login_to_bool(result: std::result::Result<User, LoginResult>) -> Result<bool> {
+    map_login_to_user_opt(result).map(|user| user.is_some())
 }
 
 impl From<veilid_core::VeilidAPIError> for LoginResult {
@@ -231,10 +241,10 @@ async fn do_login(
         if remember_me {
             store::store_password_hash(username, password_hash).await?;
         } else if let Err(e) = store::delete_password_hash(username).await {
-            warn!("Failed to delete password hash: {e}");
+            report_nonfatal("user.auth", "Failed to delete password hash", e);
         }
         if let Err(e) = store::store_last_active(username).await {
-            warn!("Failed to store last active: {e}");
+            report_nonfatal("user.auth", "Failed to store last active", e);
         }
     }
     user.runtime.keypair = Some(keypair);

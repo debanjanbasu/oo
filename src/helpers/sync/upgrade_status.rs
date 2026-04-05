@@ -2,6 +2,8 @@
 
 use dioxus::prelude::*;
 
+use crate::helpers::sync::signal_mutation::{mutate_signal_state, set_signal_state};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UpgradeDomain {
     #[default]
@@ -38,15 +40,15 @@ impl UpgradeState {
 pub static UPGRADE_STATUS: GlobalSignal<UpgradeState> = Signal::global(UpgradeState::default);
 
 pub fn set_upgrade_status(domain: UpgradeDomain, total: u64) {
-    *UPGRADE_STATUS.write() = UpgradeState::InProgress {
+    set_signal_state!(UPGRADE_STATUS, UpgradeState::InProgress {
         domain,
         total,
         completed: 0,
-    };
+    });
 }
 
 pub fn increment_upgrade_progress(count: u64) {
-    UPGRADE_STATUS.with_mut(|s| {
+    mutate_signal_state!(UPGRADE_STATUS, s => {
         if let UpgradeState::InProgress { completed, .. } = s {
             *completed += count;
         }
@@ -54,5 +56,5 @@ pub fn increment_upgrade_progress(count: u64) {
 }
 
 pub fn clear_upgrade_status() {
-    *UPGRADE_STATUS.write() = UpgradeState::Idle;
+    set_signal_state!(UPGRADE_STATUS, UpgradeState::Idle);
 }

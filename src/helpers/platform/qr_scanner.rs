@@ -8,6 +8,11 @@
 
 #![allow(non_snake_case)]
 
+use crate::helpers::sync::background_errors::report_nonfatal;
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+use crate::helpers::ffi_boundary::{normalize_ffi_result_string, parse_ffi_bool_result};
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+use crate::helpers::ffi_boundary::parse_ffi_bool;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::task::spawn_blocking;
 #[cfg(target_arch = "wasm32")]
@@ -295,6 +300,47 @@ pub(crate) fn decode_rgba(rgba: &[u8], w: usize, h: usize) -> Option<String> {
 // Public API
 // ---------------------------------------------------------------------------
 
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+fn plugin_can_scan(plugin: &QRScannerPlugin) -> bool {
+    parse_ffi_bool_result(canScan(plugin))
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+fn plugin_can_scan(plugin: &QRScannerPlugin) -> bool {
+    parse_ffi_bool(&canScan(plugin))
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+fn plugin_scan(plugin: &QRScannerPlugin) -> String {
+    normalize_ffi_result_string(scan(plugin))
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+fn plugin_scan(plugin: &QRScannerPlugin) -> String {
+    scan(plugin)
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+fn plugin_scan_image(plugin: &QRScannerPlugin) -> String {
+    normalize_ffi_result_string(scanImage(plugin))
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+fn plugin_scan_image(_: &QRScannerPlugin) -> String {
+    String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn run_native_scan(task: fn() -> String, context: &'static str) -> String {
+    match spawn_blocking(task).await {
+        Ok(value) => value,
+        Err(e) => {
+            report_nonfatal("helpers.platform.qr_scanner", context, e);
+            String::new()
+        }
+    }
+}
+
 /// Returns `true` if the device has a camera capable of QR scanning.
 pub fn can_scan() -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -308,14 +354,7 @@ pub fn can_scan() -> bool {
         let Ok(plugin) = QRScannerPlugin::new() else {
             return false;
         };
-        #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-        {
-            canScan(&plugin).ok().as_deref().is_some_and(|s| s.eq_ignore_ascii_case("true"))
-        }
-        #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-        {
-            canScan(&plugin).eq_ignore_ascii_case("true")
-        }
+        plugin_can_scan(&plugin)
     }
 }
 
@@ -323,16 +362,14 @@ pub fn can_scan() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn scan_sync() -> String {
     let Ok(plugin) = QRScannerPlugin::new() else {
+        report_nonfatal(
+            "helpers.platform.qr_scanner",
+            "QR scanner plugin unavailable",
+            "plugin init failed",
+        );
         return String::new();
     };
-    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-    {
-        scan(&plugin).ok().unwrap_or_default()
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-    {
-        scan(&plugin)
-    }
+    plugin_scan(&plugin)
 }
 
 /// Async QR scan. On native platforms, runs the blocking FFI call via
@@ -341,7 +378,7 @@ fn scan_sync() -> String {
 pub async fn scan_async() -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        spawn_blocking(scan_sync).await.unwrap_or_default()
+        run_native_scan(scan_sync, "QR scan failed").await
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -353,17 +390,14 @@ pub async fn scan_async() -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn scan_image_sync() -> String {
     let Ok(plugin) = QRScannerPlugin::new() else {
+        report_nonfatal(
+            "helpers.platform.qr_scanner",
+            "QR image decode plugin unavailable",
+            "plugin init failed",
+        );
         return String::new();
     };
-    #[cfg(any(target_os = "ios", target_os = "macos"))]
-    {
-        scanImage(&plugin).ok().unwrap_or_default()
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
-    {
-        let _ = plugin;
-        String::new()
-    }
+    plugin_scan_image(&plugin)
 }
 
 /// Async image-file QR decode. Opens a file picker (no camera capture) and
@@ -371,7 +405,7 @@ fn scan_image_sync() -> String {
 pub async fn scan_image_file_async() -> String {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        spawn_blocking(scan_image_sync).await.unwrap_or_default()
+        run_native_scan(scan_image_sync, "QR image decode failed").await
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -388,4 +422,3 @@ pub const fn can_decode_image_file() -> bool {
 pub const fn can_decode_image_file() -> bool {
     false
 }
-

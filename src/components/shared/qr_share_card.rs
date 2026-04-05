@@ -91,9 +91,7 @@ pub fn QrShareCard(
                                 let text = Arc::clone(&effective_share_text);
                                 let title = Arc::clone(&effective_share_title);
                                 async move {
-                                    let _ =
-                                        share::share_image_with_text(&svg, image_filename, &text, &title)
-                                            .await;
+                                    share::share_image_with_text(&svg, image_filename, &text, &title).await;
                                 }
                             },
                             span { class: "icon-[heroicons--share]" }

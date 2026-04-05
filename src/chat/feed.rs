@@ -1,7 +1,7 @@
 //! Participant feed and message page models for group chat.
 
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::warn;
+use crate::helpers::sync::background_errors::report_nonfatal;
 
 // ── Enums ──────────────────────────────────────────────────────────────────
 
@@ -56,7 +56,6 @@ impl MessagePage {
 fn collect_chat_sample(sender: &str, content: &str) {
     let pattern = crate::compression::patterns::extract_chat_pattern(sender, content);
     if let Err(e) = crate::compression::samples::collect_chat(pattern) {
-        warn!("Chat sample collection failed: {e}");
+        report_nonfatal("chat.feed", "Chat sample collection failed", e);
     }
 }
-

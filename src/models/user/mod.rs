@@ -224,32 +224,6 @@ impl User {
     }
 }
 
-/// Generic trait for Cap'n Proto pack/unpack with schema versioning.
-pub trait Packable: Sized {
-    /// Current schema version stamped on write.
-    const SCHEMA_VERSION: u32;
-    /// Type name for migration registry lookups.
-    const TYPE_NAME: &'static str;
-
-    /// Serialize to Cap'n Proto packed bytes.
-    fn pack(&self) -> Result<Vec<u8>>;
-    /// Deserialize from Cap'n Proto packed bytes, returning `(data, schema_version)`.
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)>;
-}
-
-impl Packable for User {
-    const SCHEMA_VERSION: u32 = USER_SCHEMA_VERSION;
-    const TYPE_NAME: &'static str = USER_TYPE_NAME;
-
-    fn pack(&self) -> Result<Vec<u8>> {
-        self.to_packed_capnp()
-    }
-
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
-        Self::from_packed_capnp(bytes)
-    }
-}
-
 /// Loads a user from local storage by username.
 ///
 /// Load a user or fail with a "user not found" error.
@@ -268,22 +242,22 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
     };
 
     let (user, version) = migrate_and_unpack(
-        User::TYPE_NAME,
-        User::SCHEMA_VERSION,
+        USER_TYPE_NAME,
+        USER_SCHEMA_VERSION,
         bytes,
-        User::unpack,
+        User::from_packed_capnp,
     )?;
 
     // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
-    if version < User::SCHEMA_VERSION {
-        let cleaned = user.pack()?;
+    if version < USER_SCHEMA_VERSION {
+        let cleaned = user.to_packed_capnp()?;
         enqueue_stale_rewrite(
             store::USER_TABLE,
             store::USER_TABLE_COLS,
             0,
             username.as_bytes().to_vec(),
             cleaned,
-            User::TYPE_NAME,
+            USER_TYPE_NAME,
         );
     }
 

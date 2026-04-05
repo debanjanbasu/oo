@@ -4,15 +4,16 @@
 //! wakes via `tokio::sync::Notify` when new samples are flushed, or when
 //! network status changes. CPU-heavy work runs in `spawn_blocking`.
 
-use dioxus::{logger::tracing::warn, prelude::ReadableExt};
+use dioxus::prelude::ReadableExt;
 use tokio::sync::Notify;
 use zstd::bulk::Compressor;
 
 use crate::{
     helpers::{
         async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
-        session,
+        session::spawn_session_scoped,
         spawn, spawn_blocking,
+        sync::background_errors::report_nonfatal,
         sync::{TrainingState, TRAINING_STATUS},
         user_ctx::UserCtx,
     },
@@ -48,21 +49,40 @@ const BASE_SAMPLES: &str = include_str!("../../assets/dict/samples/structured.tx
 /// Notification signal — set by [`sample_collector`] when new samples are persisted.
 pub static TRAIN_NOTIFY: Notify = Notify::const_new();
 
+struct TrainingStatusGuard {
+    completed: bool,
+}
+
+impl TrainingStatusGuard {
+    fn start() -> Self {
+        *TRAINING_STATUS.write() = TrainingState::InProgress;
+        Self { completed: false }
+    }
+
+    const fn mark_completed(&mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for TrainingStatusGuard {
+    fn drop(&mut self) {
+        *TRAINING_STATUS.write() = TrainingState::Idle {
+            last_trained_epoch_ms: self.completed.then(now_epoch_millis),
+        };
+    }
+}
+
 /// Spawn the background training task.
 pub fn spawn_trainer() {
-    let epoch = session::current_epoch();
-    spawn(async move {
+    spawn_session_scoped(async move {
         loop {
             tokio::select! {
                 () = TRAIN_NOTIFY.notified() => {}
                 () = orchestrator::NETWORK_CHANGED.notified() => {}
                 () = sleep_ms(FALLBACK_INTERVAL_MS) => {}
             }
-            if !session::is_current(epoch) {
-                break;
-            }
             if let Err(e) = maybe_train().await {
-                warn!("Dictionary training failed: {e}");
+                report_nonfatal("compression.trainer", "Dictionary training failed", e);
             }
         }
     });
@@ -95,18 +115,9 @@ async fn maybe_train() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Set training status before starting
-    *TRAINING_STATUS.write() = TrainingState::InProgress;
-
-    let result = train_and_swap(&chat_patterns, &structured_patterns).await;
-
-    // Clear training status and record completion time
-    {
-        let trained_at = result.as_ref().ok().map(|()| now_epoch_millis());
-        *TRAINING_STATUS.write() = TrainingState::Idle { last_trained_epoch_ms: trained_at };
-    }
-
-    result?;
+    let mut guard = TrainingStatusGuard::start();
+    train_and_swap(&chat_patterns, &structured_patterns).await?;
+    guard.mark_completed();
 
     enqueue_dict_publish();
 
@@ -226,7 +237,7 @@ fn enqueue_dict_publish() {
 
     spawn(async move {
         if let Err(e) = ctx.enqueue(OpType::DictPublish, Vec::<u8>::new()).await {
-            warn!("Failed to enqueue DictPublish: {e}");
+            report_nonfatal("compression.trainer", "Failed to enqueue DictPublish", e);
         }
     });
 }

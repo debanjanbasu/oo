@@ -4,14 +4,15 @@ use std::{mem, sync::{Mutex, PoisonError}};
 use tokio::sync::mpsc;
 use veilid_core::VeilidUpdate;
 
-use dioxus::logger::tracing::warn;
-
 use crate::{
     chat::{
         manager::reestablish_watches,
         signal::{handle_app_message, publish_local_route},
     },
-    helpers::network::NetworkStatus as AppNetworkStatus,
+    helpers::{
+        network::NetworkStatus as AppNetworkStatus,
+        sync::background_errors::report_nonfatal,
+    },
     sync::{orchestrator, queue as sync_queue},
     veilid::change_dispatcher,
     NETWORK_STATUS,
@@ -25,9 +26,10 @@ pub(super) fn update_callback(update: VeilidUpdate) {
     if let Some(ref sender) = *guard
         && let Err(mpsc::error::TrySendError::Full(dropped)) = sender.try_send(update)
     {
-        warn!(
-            "Veilid update channel full (capacity 100) — dropped {:?}",
-            mem::discriminant(&dropped)
+        report_nonfatal(
+            "veilid.core.updates",
+            "Veilid update channel full and dropped event",
+            format!("{:?}", mem::discriminant(&dropped)),
         );
     }
 }

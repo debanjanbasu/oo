@@ -20,7 +20,12 @@ use std::{
 
 use crate::{
     components::{CenteredPage, ErrorToast, GlitchText, PinGate},
-    helpers::{auth::admit_user, network::NetworkStatus, spawn},
+    helpers::{
+        auth::admit_user,
+        network::NetworkStatus,
+        spawn,
+        sync::background_errors::report_nonfatal,
+    },
     chat::conversation::ConversationMetaSnapshot,
     models::{
         app_state::AppState,
@@ -145,7 +150,7 @@ fn App() -> Element {
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
-        let _ = get_veilid_api().await?;
+        drop(get_veilid_api().await?);
         // Load dictionaries, indexes, and hydrate user sequentially
         // (sequential to avoid tokio::try_join! which panics on WASM)
         compression::codec::reload_from_tablestore().await?;
@@ -187,7 +192,7 @@ fn App() -> Element {
     use_drop(|| {
         spawn(async {
             if let Err(e) = veilid_shutdown().await {
-                tracing::warn!("Veilid shutdown failed: {:?}", e);
+                report_nonfatal("main", "Veilid shutdown failed", e);
             }
         });
     });

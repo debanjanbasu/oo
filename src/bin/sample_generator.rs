@@ -11,6 +11,16 @@ use std::path::Path;
 
 use anyhow::Result;
 
+#[allow(clippy::all, clippy::pedantic, clippy::nursery)]
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/mod.rs"));
+}
+
+#[path = "../helpers/capnp.rs"]
+mod capnp;
+
+use generated::{chat_capnp, totp_capnp, user_capnp};
+
 fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=src/bin/sample_generator.rs");
 
@@ -56,7 +66,7 @@ fn generate_structured_samples(out_dir: &Path) -> Result<()> {
                 let period = periods[secret_idx % periods.len()];
 
                 let capnp_bytes =
-                    serialize_totp_token(issuer, account, secret, algorithm, digits, period);
+                    serialize_totp_token(issuer, account, secret, algorithm, digits, period)?;
                 capnp_samples.push(capnp_bytes);
             }
         }
@@ -75,7 +85,7 @@ fn generate_structured_samples(out_dir: &Path) -> Result<()> {
         #[allow(clippy::cast_possible_wrap)]
         #[allow(clippy::unreadable_literal)]
         let dob = 19_900_101 + i as i32;
-        let capnp_bytes = serialize_user_profile(username, dht_keys[i % dht_keys.len()], dob);
+        let capnp_bytes = serialize_user_profile(username, dht_keys[i % dht_keys.len()], dob)?;
         capnp_samples.push(capnp_bytes);
     }
 
@@ -102,7 +112,7 @@ fn generate_structured_samples(out_dir: &Path) -> Result<()> {
                 (chat_usernames[sender_idx], *msg)
             })
             .collect();
-        capnp_samples.push(serialize_message_list(&batch_messages));
+        capnp_samples.push(serialize_message_list(&batch_messages)?);
     }
 
     let capnp_path = out_dir.join("structured_capnp.bin");
@@ -112,21 +122,26 @@ fn generate_structured_samples(out_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn serialize_message_list(messages: &[(&str, &str)]) -> Vec<u8> {
-    let mut buf = Vec::new();
-    #[allow(clippy::cast_possible_truncation)]
-    buf.extend_from_slice(&(messages.len() as u32).to_le_bytes());
-
-    for (sender, content) in messages {
+fn serialize_message_list(messages: &[(&str, &str)]) -> Result<Vec<u8>> {
+    capnp::pack::<chat_capnp::ChatMessageList>(|mut root| {
+        root.schema_version().set(1);
+        root.last_updated().set(0);
         #[allow(clippy::cast_possible_truncation)]
-        buf.push(sender.len() as u8);
-        buf.extend_from_slice(sender.as_bytes());
-        #[allow(clippy::cast_possible_truncation)]
-        buf.extend_from_slice(&(content.len() as u32).to_le_bytes());
-        buf.extend_from_slice(content.as_bytes());
-    }
-
-    buf
+        let len = messages.len() as u32;
+        let mut list = root.messages().init(len);
+        for (i, (sender, content)) in messages.iter().enumerate() {
+            #[allow(clippy::cast_possible_truncation)]
+            let idx = i as u32;
+            let mut message = list.at(idx).get();
+            message.id().set_str(&format!("sample-{i}"));
+            message.sender_username().set_str(sender);
+            message.content().set_str(content);
+            #[allow(clippy::cast_possible_truncation)]
+            message.timestamp().set(i as u64);
+            message.delivery().set(chat_capnp::DeliveryState::Pending);
+            message.read_at().set(0);
+        }
+    })
 }
 
 fn serialize_totp_token(
@@ -136,36 +151,37 @@ fn serialize_totp_token(
     algorithm: &str,
     digits: u32,
     period: u32,
-) -> Vec<u8> {
-    let mut buf = Vec::new();
-    buf.extend_from_slice(b"issuer\0");
-    buf.extend_from_slice(issuer.as_bytes());
-    buf.extend_from_slice(b"\0account_name\0");
-    buf.extend_from_slice(account.as_bytes());
-    buf.extend_from_slice(b"\0secret\0");
-    buf.extend_from_slice(secret.as_bytes());
-    buf.extend_from_slice(b"\0algorithm\0");
-    buf.extend_from_slice(algorithm.as_bytes());
-    buf.extend_from_slice(b"\0digits\0");
-    buf.extend_from_slice(digits.to_string().as_bytes());
-    buf.extend_from_slice(b"\0period\0");
-    buf.extend_from_slice(period.to_string().as_bytes());
-    buf.push(b'\0');
-
-    buf
+) -> Result<Vec<u8>> {
+    capnp::pack::<totp_capnp::TotpTokenList>(|mut root| {
+        root.schema_version().set(1);
+        root.last_updated().set(0);
+        let mut tokens = root.tokens().init(1);
+        let mut token = tokens.at(0).get();
+        token.issuer().set_str(issuer);
+        token.account_name().set_str(account);
+        token.secret().set_str(secret);
+        token.algorithm().set_str(algorithm);
+        token.digits().set(digits);
+        token.period().set(period);
+        token.created_at().set(0);
+        token.updated_at().set(0);
+    })
 }
 
-fn serialize_user_profile(username: &str, dht_key: &str, dob: i32) -> Vec<u8> {
-    let mut buf = Vec::new();
-    buf.extend_from_slice(b"username\0");
-    buf.extend_from_slice(username.as_bytes());
-    buf.extend_from_slice(b"\0dht_key\0");
-    buf.extend_from_slice(dht_key.as_bytes());
-    buf.extend_from_slice(b"\0dob\0");
-    buf.extend_from_slice(dob.to_string().as_bytes());
-    buf.extend_from_slice(b"\0terms_accepted\0true\0biometrics_enabled\0false\0");
-
-    buf
+fn serialize_user_profile(username: &str, dht_key: &str, dob: i32) -> Result<Vec<u8>> {
+    capnp::pack::<user_capnp::User>(|mut root| {
+        root.schema_version().set(2);
+        root.username().set_str(username);
+        let mut key_pair = root.key_pair().init();
+        key_pair.ciphertext().set_slice(&[]);
+        key_pair.nonce().set_slice(&[]);
+        root.dht_key().set_str(dht_key);
+        root.dob().set(dob);
+        root.pin_hash().set_str("");
+        root.terms_accepted().set(true);
+        root.biometrics_enabled().set(false);
+        root.account_id().set_str(&format!("{username}-account"));
+    })
 }
 
 fn write_length_prefixed(path: &Path, samples: &[Vec<u8>]) -> Result<()> {

@@ -8,6 +8,7 @@ use crate::{
         async_utils::sleep_ms,
         auth::admit_user,
         login_signup::{validate_password, validate_username},
+        sync::background_errors::report_nonfatal,
     },
     models::user::{self, AuthOutcome},
 };
@@ -84,7 +85,10 @@ pub fn LoginSignup() -> Element {
                     status.set(Some(AuthStatus::Incorrect));
                 }
                 Err(err) => {
-                    status.set(Some(AuthStatus::Error(err.to_string().into())));
+                    report_nonfatal("auth.login_signup", "Credential check failed", &err);
+                    status.set(Some(AuthStatus::Error(
+                        "Unable to check credentials right now. Please try again.".into(),
+                    )));
                 }
             }
             if auth_generation() == generation {
@@ -145,8 +149,16 @@ class: "btn btn-secondary btn-square join-item",
                                     match user::signup(&u, &p, remember).await {
                                         Ok(user) => admit_user(user).await,
                                         Err(e) => {
+                                            report_nonfatal(
+                                                "auth.login_signup",
+                                                "Signup failed",
+                                                format!("{u}: {e}"),
+                                            );
                                             submitting.set(false);
-                                            signup_error.set(Some(e.to_string()));
+                                            signup_error.set(Some(
+                                                "Unable to create account right now. Please try again."
+                                                    .to_string(),
+                                            ));
                                             return;
                                         }
                                     }
@@ -201,7 +213,7 @@ class: "btn btn-secondary btn-square join-item",
 /// Catch-all route handler: renders `LoginSignup` for any unrecognised path.
 #[component]
 pub fn LoginSignupCatchAll(route: Vec<String>) -> Element {
-    let _ = route;
+    drop(route);
     rsx! {
         LoginSignup {}
     }

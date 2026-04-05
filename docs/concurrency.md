@@ -260,7 +260,7 @@ Captures a `SessionGuard` at spawn time and passes it to the closure. Auto-cance
 | `SYNC_STATUS` | `GlobalSignal<SyncPhase>` | Queue status (`Idle`, `Processing`, `Drained`) + pending/DLQ counts |
 | `TRAINING_STATUS` | `GlobalSignal<TrainingState>` | Dictionary trainer lifecycle status |
 | `UPGRADE_STATUS` | `GlobalSignal<UpgradeState>` | Recompression migration progress (`domain`, `total`, `completed`) |
-| `SHOW_ACTIVITY_MODAL` | `GlobalSignal<bool>` | UI-local toggle for `ActivityModal` visibility |
+| `SHOW_ACTIVITY_MODAL` | `GlobalSignal<bool>` | UI-local activity modal visibility (`components/overlays/mod.rs`) |
 
 ### Rules
 

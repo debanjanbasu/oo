@@ -19,6 +19,7 @@ use crate::{
     compression::codec::CompressionDomain,
     helpers::sync::store_trait::DhtSubkey,
     models::user::User,
+    veilid::core::parse_record_key,
 };
 
 /// Identifies a feature stored in a child DHT record.
@@ -125,7 +126,7 @@ pub struct ChildPointer {
 impl ChildPointer {
     /// Parses the stored key into a typed `RecordKey`.
     pub fn record_key(&self) -> anyhow::Result<RecordKey> {
-        RecordKey::from_str(&self.key).map_err(|e| anyhow!("invalid child pointer key: {e}"))
+        parse_record_key(&self.key).map_err(|e| anyhow!("invalid child pointer key: {e}"))
     }
 }
 

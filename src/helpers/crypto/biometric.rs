@@ -17,7 +17,11 @@
 #![allow(non_snake_case)]
 
 use crate::helpers::spawn_blocking;
-use dioxus::logger::tracing::warn;
+use crate::helpers::sync::background_errors::report_nonfatal;
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+use crate::helpers::ffi_boundary::parse_ffi_bool_result;
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+use crate::helpers::ffi_boundary::parse_ffi_bool;
 #[cfg(target_os = "windows")]
 use crate::helpers::async_utils::block_on_winrt;
 #[cfg(target_os = "windows")]
@@ -115,38 +119,46 @@ use fallback::*;
 // Public API — parses string booleans at the FFI boundary
 // ---------------------------------------------------------------------------
 
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+fn plugin_can_check(plugin: &BiometricPlugin) -> bool {
+    parse_ffi_bool_result(canCheck(plugin))
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+fn plugin_can_check(plugin: &BiometricPlugin) -> bool {
+    parse_ffi_bool(&canCheck(plugin))
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+fn plugin_authenticate(plugin: &BiometricPlugin, reason: String) -> bool {
+    parse_ffi_bool_result(authenticate(plugin, reason))
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+fn plugin_authenticate(plugin: &BiometricPlugin, reason: String) -> bool {
+    parse_ffi_bool(&authenticate(plugin, reason))
+}
+
 /// Synchronous availability check — safe to call in component render functions.
 pub fn can_check() -> bool {
     let Ok(plugin) = BiometricPlugin::new() else {
         return false;
     };
-    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-    {
-        canCheck(&plugin).ok().as_deref().is_some_and(|s| s.eq_ignore_ascii_case("true"))
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-    {
-        canCheck(&plugin).eq_ignore_ascii_case("true")
-    }
+    plugin_can_check(&plugin)
 }
 
 /// Synchronous biometric authentication (blocking FFI call).
 /// Prefer `authenticate_async` from async contexts.
 fn authenticate_sync(reason: &str) -> bool {
     let Ok(plugin) = BiometricPlugin::new() else {
+        report_nonfatal(
+            "helpers.crypto.biometric",
+            "Biometric plugin unavailable",
+            "plugin init failed",
+        );
         return false;
     };
-    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-    {
-        authenticate(&plugin, reason.to_owned())
-            .ok()
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case("true"))
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-    {
-        authenticate(&plugin, reason.to_owned()).eq_ignore_ascii_case("true")
-    }
+    plugin_authenticate(&plugin, reason.to_owned())
 }
 
 /// Async biometric authentication. Runs the blocking FFI call via the
@@ -157,7 +169,11 @@ pub async fn authenticate_async(reason: &str) -> bool {
     match spawn_blocking(move || authenticate_sync(&reason)).await {
         Ok(result) => result,
         Err(e) => {
-            warn!("biometric authenticate_async failed: {e}");
+            report_nonfatal(
+                "helpers.crypto.biometric",
+                "Biometric authentication failed",
+                e,
+            );
             false
         }
     }

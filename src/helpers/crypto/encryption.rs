@@ -3,11 +3,19 @@
 
 use anyhow::{Context as _, Result, bail};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{str::FromStr, sync::OnceLock};
+use std::sync::OnceLock;
 use tokio::sync::OnceCell;
-use veilid_core::{CryptoSystemGuard, Crypto, VALID_CRYPTO_KINDS, VeilidAPI, VeilidComponentGuard};
+use veilid_core::{
+    Crypto,
+    CryptoSystemGuard,
+    Nonce,
+    SharedSecret,
+    VALID_CRYPTO_KINDS,
+    VeilidAPI,
+    VeilidComponentGuard,
+};
 
-use crate::veilid::core::get_veilid_api;
+use crate::veilid::core::{get_veilid_api, parse_record_key};
 
 /// Returns the application pepper bytes, or an error if `OO_APP_PEPPER` was not set at build time.
 /// The pepper is expected to be base64-encoded in the environment variable.
@@ -27,7 +35,7 @@ pub fn app_pepper() -> Result<&'static [u8]> {
 /// Hashes a password with the application pepper.
 pub async fn hash_password_with_pepper(password: &str) -> Result<String> {
     // Ensure crypto cache is warm before entering blocking context
-    let _ = get_cached_crypto_system().await?;
+    drop(get_cached_crypto_system().await?);
     let pepper = app_pepper()?.to_vec();
     let password = password.as_bytes().to_vec();
     // Argon2 is intentionally slow — offload to background thread
@@ -90,7 +98,7 @@ pub(crate) use crypto_system;
 ///
 /// Convenience wrapper combining `hash_password_with_pepper` + `derive_shared_secret`.
 pub async fn derive_dht_secret_from_password(password: &str) -> Result<veilid_core::SharedSecret> {
-    let _ = get_cached_crypto_system().await?;
+    drop(get_cached_crypto_system().await?);
     let pepper = app_pepper()?.to_vec();
     let password = password.as_bytes().to_vec();
     crate::helpers::async_utils::spawn_blocking(move || {
@@ -113,7 +121,7 @@ pub fn derive_conversation_secret(
     their_identity_key: &str,
 ) -> Result<veilid_core::SharedSecret> {
     let cs = crypto_system_sync()?;
-    let their_record_key = veilid_core::RecordKey::from_str(their_identity_key)
+    let their_record_key = parse_record_key(their_identity_key)
         .map_err(|e| anyhow::anyhow!("invalid identity key: {e}"))?;
     let their_public = veilid_core::PublicKey::new(
         their_record_key.kind(),
@@ -134,6 +142,39 @@ pub fn crypto_system_sync() -> Result<CryptoSystemGuard<'static>> {
         .context("crypto system not initialized")
 }
 
+/// Encrypts payload with AEAD and prefixes nonce bytes.
+pub fn encrypt_with_nonce(
+    payload: &[u8],
+    secret: &SharedSecret,
+    crypto: &CryptoSystemGuard<'_>,
+) -> Result<Vec<u8>> {
+    let nonce = crypto.random_nonce();
+    let encrypted = crypto
+        .encrypt_aead(payload, &nonce, secret, None)
+        .context("AEAD encryption failed")?;
+    let nonce_bytes = nonce.bytes();
+    let mut out = Vec::with_capacity(nonce_bytes.len() + encrypted.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend(encrypted);
+    Ok(out)
+}
+
+/// Decrypts AEAD payload encoded as `[nonce || ciphertext]`.
+pub fn decrypt_with_nonce(
+    payload: &[u8],
+    secret: &SharedSecret,
+    crypto: &CryptoSystemGuard<'_>,
+) -> Result<Vec<u8>> {
+    let nonce_len = crypto.nonce_length();
+    if payload.len() < nonce_len {
+        bail!("ciphertext too short for nonce");
+    }
+    let nonce = Nonce::new(&payload[..nonce_len]);
+    crypto
+        .decrypt_aead(&payload[nonce_len..], &nonce, secret, None)
+        .context("AEAD decryption failed")
+}
+
 /// Generates a random conversation key for encrypting all conversation data.
 pub async fn generate_conversation_key() -> Result<veilid_core::SharedSecret> {
     let cs = get_cached_crypto_system().await?;
@@ -152,15 +193,8 @@ pub async fn wrap_conversation_key(
 ) -> Result<Vec<u8>> {
     let dh_secret = derive_conversation_secret(my_keypair, their_identity_key)?;
     let cs = get_cached_crypto_system().await?;
-    let nonce = cs.random_nonce();
-    let encrypted = cs
-        .encrypt_aead(&conv_key.value().bytes(), &nonce, &dh_secret, None)
-        .context("failed to wrap conversation key")?;
-    let nonce_bytes = nonce.bytes();
-    let mut out = Vec::with_capacity(nonce_bytes.len() + encrypted.len());
-    out.extend_from_slice(&nonce_bytes);
-    out.extend(encrypted);
-    Ok(out)
+    encrypt_with_nonce(&conv_key.value().bytes(), &dh_secret, &cs)
+        .context("failed to wrap conversation key")
 }
 
 /// Unwraps (AEAD-decrypts) a conversation key wrapped for this member.
@@ -174,13 +208,7 @@ pub async fn unwrap_conversation_key(
 ) -> Result<veilid_core::SharedSecret> {
     let dh_secret = derive_conversation_secret(my_keypair, owner_identity_key)?;
     let cs = get_cached_crypto_system().await?;
-    let nonce_len = cs.nonce_length();
-    if wrapped.len() < nonce_len {
-        bail!("wrapped conversation key too short for nonce");
-    }
-    let nonce = veilid_core::Nonce::new(&wrapped[..nonce_len]);
-    let decrypted = cs
-        .decrypt_aead(&wrapped[nonce_len..], &nonce, &dh_secret, None)
+    let decrypted = decrypt_with_nonce(wrapped, &dh_secret, &cs)
         .context("failed to unwrap conversation key")?;
     if decrypted.len() != 32 {
         bail!("unwrapped key has invalid length");

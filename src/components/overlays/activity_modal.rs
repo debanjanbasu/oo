@@ -4,7 +4,13 @@ use crate::{
     components::overlays::activity_bar::read_activity_summary,
     helpers::{
         async_utils::format_relative_time,
-        sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
+        sync::{
+            background_errors::{clear_background_errors, dismiss_background_error},
+            BACKGROUND_ERRORS,
+            SYNC_STATUS,
+            TRAINING_STATUS,
+            UPGRADE_STATUS,
+        },
     },
     models::pending_operation::PendingOperation,
     sync::pending_ops,
@@ -19,6 +25,7 @@ use super::{
 
 #[component]
 pub fn ActivityModal() -> Element {
+    let mut queue_load_error = use_signal(|| None::<String>);
     let activity_data = use_resource(move || async move {
         if !activity_modal_visible() {
             return None;
@@ -28,10 +35,28 @@ pub fn ActivityModal() -> Element {
             pending_ops::list_pending(),
             pending_ops::list_dead_letter(),
         );
-        Some((
-            pending.unwrap_or_default(),
-            dead_letter.unwrap_or_default(),
-        ))
+        match (pending, dead_letter) {
+            (Ok(pending_items), Ok(dead_letter_items)) => {
+                queue_load_error.set(None);
+                Some((pending_items, dead_letter_items))
+            }
+            (pending_res, dead_letter_res) => {
+                let pending_msg = pending_res
+                    .err()
+                    .map_or_else(String::new, |e| format!("pending: {e}"));
+                let dead_msg = dead_letter_res
+                    .err()
+                    .map_or_else(String::new, |e| format!("dead-letter: {e}"));
+                let separator = if !pending_msg.is_empty() && !dead_msg.is_empty() {
+                    "; "
+                } else {
+                    ""
+                };
+                let message = format!("Failed to load queue data ({pending_msg}{separator}{dead_msg})");
+                queue_load_error.set(Some(message));
+                Some((Vec::new(), Vec::new()))
+            }
+        }
     });
 
     if !activity_modal_visible() {
@@ -66,6 +91,8 @@ pub fn ActivityModal() -> Element {
     let dead_letter_count = u32::try_from(dl_items.len()).unwrap_or(u32::MAX);
     let has_background_activity = is_upgrading || is_training;
     let has_items = !pending_items.is_empty() || !dl_items.is_empty();
+    let background_errors = BACKGROUND_ERRORS.read().clone();
+    let has_background_errors = !background_errors.is_empty();
 
     rsx! {
         div {
@@ -98,6 +125,13 @@ pub fn ActivityModal() -> Element {
                     pending_count,
                     processing: sync_processing && pending_count > 0,
                     dead_letter_count,
+                }
+
+                if let Some(err) = queue_load_error() {
+                    div { class: "alert alert-error mb-4",
+                        span { class: "icon-[line-md--alert-circle-twotone-loop]" }
+                        span { "{err}" }
+                    }
                 }
 
                 if has_items {
@@ -142,7 +176,11 @@ pub fn ActivityModal() -> Element {
                     }
                 }
 
-                if loaded && !has_items && !has_background_activity {
+                if has_background_errors {
+                    BackgroundErrorsPanel { errors: background_errors }
+                }
+
+                if loaded && !has_items && !has_background_activity && !has_background_errors {
                     EmptyActivityState {}
                 }
             }
@@ -239,6 +277,41 @@ fn EmptyActivityState() -> Element {
         div { class: "text-center py-6 text-base-content/60",
             span { class: "icon-[line-md--confirm-circle-twotone] size-5 text-secondary" }
             p { class: "mt-2", "All clear — nothing in the queue" }
+        }
+    }
+}
+
+#[component]
+fn BackgroundErrorsPanel(errors: Vec<crate::helpers::sync::background_errors::BackgroundError>) -> Element {
+    rsx! {
+        div { class: "mb-4",
+            div { class: "mb-2 flex items-center justify-between",
+                h4 { class: "text-base-content/70", "Background Errors" }
+                button {
+                    class: "btn btn-ghost btn-xs",
+                    onclick: move |_| clear_background_errors(),
+                    "Clear all"
+                }
+            }
+            ul { class: "space-y-2",
+                for (idx, err) in errors.iter().enumerate() {
+                    li {
+                        key: "{idx}",
+                        class: "rounded-field border border-error/30 bg-error/10 px-3 py-2",
+                        div { class: "flex items-start justify-between gap-2",
+                            div {
+                                p { class: "text-error", "{err.domain}" }
+                                p { class: "text-base-content/80 break-all", "{err.message}" }
+                            }
+                            button {
+                                class: "btn btn-ghost btn-xs",
+                                onclick: move |_| dismiss_background_error(idx),
+                                "Dismiss"
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

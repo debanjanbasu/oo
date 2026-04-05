@@ -6,47 +6,45 @@ use crate::{
     helpers::{
         encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
         login_signup::validate_password,
-        spawn,
+        sync::background_errors::{report_nonfatal, spawn_report},
+        sync::store_trait::pull_and_merge,
     },
+    identity::models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
     identity::record as identity_record,
     models::{app_state::AppState, totp::TotpTokenList},
-    sync::storage as sync_storage,
     veilid::dict_sync,
 };
 use anyhow::{Result, bail};
-use dioxus::logger::tracing::warn;
-use veilid_core::KeyPair;
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 use zeroize::{Zeroize, Zeroizing};
 
-/// Creates a local user from a pairing payload (DHT key + keypair + password).
-///
-/// Pulls identity from DHT, re-encrypts the keypair with the provided
-/// password, and stores the user locally.
-pub async fn new_device_login(
-    dht_key: veilid_core::RecordKey,
-    keypair: KeyPair,
-    password: &str,
-    remember_me: bool,
+type HydratedIdentity = (
+    SyncProfile,
+    SyncSecurity,
+    SyncAppState,
+    SyncPointers,
+);
+
+async fn hydrate_identity_profile(dht_key: &RecordKey, dht_secret: &SharedSecret) -> Result<HydratedIdentity> {
+    identity_record::sync_from_dht(dht_key.clone(), dht_secret).await
+}
+
+async fn build_local_user(
+    dht_key: &RecordKey,
+    keypair: &KeyPair,
+    dht_secret: &SharedSecret,
+    profile: SyncProfile,
+    security: SyncSecurity,
+    pointers: SyncPointers,
 ) -> Result<User> {
-    if !validate_password(password) {
-        bail!("Invalid password");
-    }
-    let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
-    let dht_secret = derive_dht_secret_from_password(password).await?;
     crypto!(crypto);
-
-    // Pull identity from DHT
-    let (profile, security, app_state, pointers) =
-        identity_record::sync_from_dht(dht_key.clone(), &dht_secret).await?;
-
-    // Re-encrypt the keypair with this device's password
     let nonce = crypto.random_nonce();
     let mut plaintext_bytes = keypair.to_string().into_bytes();
     let keypair_encrypted = crypto
-        .encrypt_aead(&plaintext_bytes, &nonce, &dht_secret, None)?;
+        .encrypt_aead(&plaintext_bytes, &nonce, dht_secret, None)?;
     plaintext_bytes.zeroize();
 
-    let user = User {
+    Ok(User {
         identity: UserIdentity {
             username: profile.username.into(),
             dht_key: Arc::from(dht_key.to_string()),
@@ -68,23 +66,18 @@ pub async fn new_device_login(
             keypair: Some(keypair.clone()),
             sync_pointers: Some(pointers),
         },
-    };
-    store_user(&user).await?;
-    if remember_me {
-        store::store_password_hash(&user.identity.username, password_hash.as_bytes()).await?;
-    }
-    store::store_last_active(&user.identity.username).await?;
+    })
+}
 
-    set_session_crypto(&user.identity.username, keypair, dht_secret);
-
-    // Background sync: pull child records, app state, and dictionaries.
-    // Runs after session crypto is set so the user can use the app immediately.
-    // Automerge CRDTs ensure concurrent local mutations merge safely.
-    let username = user.username().to_string();
-    let account_id = user.account_id().to_string();
-    spawn(async move {
+fn post_pairing_hydration(
+    username: String,
+    account_id: String,
+    dht_key: RecordKey,
+    app_state: SyncAppState,
+) {
+    spawn_report("user.pairing", "Background pairing hydration failed", async move {
         let Some(session) = get_session_crypto(&username) else {
-            return;
+            return Ok(());
         };
 
         if !app_state.nav_order.is_empty() {
@@ -96,23 +89,23 @@ pub async fn new_device_login(
             if let Err(e) = crate::helpers::sync::store_trait::save_local::<AppState>(
                 account_id.as_bytes(), &local_state,
             ).await {
-                warn!("Failed to persist app state after pairing: {e}");
+                report_nonfatal("user.pairing", "Failed to persist app state after pairing", e);
             }
         }
 
         let (totp_res, contacts_res, conv_res) = tokio::join!(
-            sync_storage::pull_and_merge::<TotpTokenList>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
-            sync_storage::pull_and_merge::<ContactList>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
-            sync_storage::pull_and_merge::<ConversationIndex>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
+            pull_and_merge::<TotpTokenList>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
+            pull_and_merge::<ContactList>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
+            pull_and_merge::<ConversationIndex>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
         );
         if let Err(e) = totp_res {
-            warn!("Failed to pull TOTP list after pairing: {e}");
+            report_nonfatal("user.pairing", "Failed to pull TOTP list after pairing", e);
         }
         if let Err(e) = contacts_res {
-            warn!("Failed to pull contact list after pairing: {e}");
+            report_nonfatal("user.pairing", "Failed to pull contact list after pairing", e);
         }
         if let Err(e) = conv_res {
-            warn!("Failed to pull conversation index after pairing: {e}");
+            report_nonfatal("user.pairing", "Failed to pull conversation index after pairing", e);
         }
 
         // Eagerly hydrate ALL conversations — pull key rings, manifests,
@@ -125,10 +118,47 @@ pub async fn new_device_login(
         .await;
 
         if let Err(e) = dict_sync::check_and_sync(dht_key, &session.dht_secret).await {
-            warn!("Dict sync check failed after pairing: {e}");
+            report_nonfatal("user.pairing", "Dict sync check failed after pairing", e);
         }
+        Ok(())
     });
+}
+
+/// Creates a local user from a pairing payload (DHT key + keypair + password).
+///
+/// Pulls identity from DHT, re-encrypts the keypair with the provided
+/// password, and stores the user locally.
+pub async fn new_device_login(
+    dht_key: veilid_core::RecordKey,
+    keypair: KeyPair,
+    password: &str,
+    remember_me: bool,
+) -> Result<User> {
+    if !validate_password(password) {
+        bail!("Invalid password");
+    }
+    let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
+    let dht_secret = derive_dht_secret_from_password(password).await?;
+    let (profile, security, app_state, pointers) = hydrate_identity_profile(&dht_key, &dht_secret).await?;
+    let user = build_local_user(&dht_key, &keypair, &dht_secret, profile, security, pointers).await?;
+
+    store_user(&user).await?;
+    if remember_me {
+        store::store_password_hash(&user.identity.username, password_hash.as_bytes()).await?;
+    }
+    store::store_last_active(&user.identity.username).await?;
+
+    set_session_crypto(&user.identity.username, keypair, dht_secret);
+
+    // Background sync: pull child records, app state, and dictionaries.
+    // Runs after session crypto is set so the user can use the app immediately.
+    // Automerge CRDTs ensure concurrent local mutations merge safely.
+    post_pairing_hydration(
+        user.username().to_string(),
+        user.account_id().to_string(),
+        dht_key,
+        app_state,
+    );
 
     Ok(user)
 }
-
