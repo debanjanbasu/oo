@@ -22,9 +22,49 @@ use zstd::{
 use crate::{compression::recompression, helpers::spawn_blocking, veilid::table_store};
 
 #[cfg(not(target_arch = "wasm32"))]
-use parking_lot::RwLock;
+mod registry_lock {
+    use super::DictionaryRegistry;
+
+    pub(super) type RegistryLock = parking_lot::RwLock<DictionaryRegistry>;
+    pub(super) type ReadGuard = parking_lot::RwLockReadGuard<'static, DictionaryRegistry>;
+    pub(super) type WriteGuard = parking_lot::RwLockWriteGuard<'static, DictionaryRegistry>;
+
+    pub(super) fn read(lock: &'static RegistryLock) -> ReadGuard {
+        lock.read()
+    }
+
+    pub(super) fn write(lock: &'static RegistryLock) -> WriteGuard {
+        lock.write()
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
-use std::sync::RwLock;
+mod registry_lock {
+    use super::DictionaryRegistry;
+    use std::sync::{LockResult, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+    pub(super) type RegistryLock = RwLock<DictionaryRegistry>;
+    pub(super) type ReadGuard = RwLockReadGuard<'static, DictionaryRegistry>;
+    pub(super) type WriteGuard = RwLockWriteGuard<'static, DictionaryRegistry>;
+
+    fn recover_poison<T>(result: LockResult<T>) -> T {
+        result.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn read(lock: &'static RegistryLock) -> ReadGuard {
+        recover_poison(lock.read())
+    }
+
+    pub(super) fn write(lock: &'static RegistryLock) -> WriteGuard {
+        recover_poison(lock.write())
+    }
+}
+
+use registry_lock::{
+    ReadGuard as RegistryReadGuard,
+    RegistryLock,
+    WriteGuard as RegistryWriteGuard,
+};
 
 /// Embedded dictionary bytes — loaded at startup on all platforms.
 mod embedded {
@@ -57,38 +97,20 @@ pub enum CompressionDomain {
 // ── Dictionary registry (versioned) ──────────────────────────────────────────
 
 /// Global dictionary registry with versioning support.
-static REGISTRY: OnceLock<RwLock<DictionaryRegistry>> = OnceLock::new();
+static REGISTRY: OnceLock<RegistryLock> = OnceLock::new();
 
-fn get_registry() -> &'static RwLock<DictionaryRegistry> {
-    REGISTRY.get_or_init(|| RwLock::new(DictionaryRegistry::default()))
+fn get_registry() -> &'static RegistryLock {
+    REGISTRY.get_or_init(|| RegistryLock::new(DictionaryRegistry::default()))
 }
 
 /// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn read_registry() -> parking_lot::RwLockReadGuard<'static, DictionaryRegistry> {
-    get_registry().read()
+pub fn read_registry() -> RegistryReadGuard {
+    registry_lock::read(get_registry())
 }
 
 /// Acquire a write lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
-#[cfg(not(target_arch = "wasm32"))]
-fn write_registry() -> parking_lot::RwLockWriteGuard<'static, DictionaryRegistry> {
-    get_registry().write()
-}
-
-/// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
-#[cfg(target_arch = "wasm32")]
-pub fn read_registry() -> std::sync::RwLockReadGuard<'static, DictionaryRegistry> {
-    get_registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Acquire a write lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
-#[cfg(target_arch = "wasm32")]
-fn write_registry() -> std::sync::RwLockWriteGuard<'static, DictionaryRegistry> {
-    get_registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+fn write_registry() -> RegistryWriteGuard {
+    registry_lock::write(get_registry())
 }
 
 /// Registry holding multiple dictionary versions.
@@ -132,6 +154,10 @@ pub fn init() {
     drop(guard);
 }
 
+fn retained_version_start(version: u64) -> u64 {
+    version.saturating_sub(MAX_DICT_VERSIONS as u64 - 1).max(1)
+}
+
 /// Reload dictionary versions from `TableDB` after Veilid is available.
 pub async fn reload_from_tablestore() -> Result<()> {
     let Some(version_bytes) = table_store::load_dict_opt(b"current_version").await? else {
@@ -146,9 +172,7 @@ pub async fn reload_from_tablestore() -> Result<()> {
         }
     };
 
-    let start = table_version
-        .saturating_sub(MAX_DICT_VERSIONS as u64 - 1)
-        .max(1);
+    let start = retained_version_start(table_version);
 
     // Load dicts outside the lock to avoid holding it across awaits
     #[allow(clippy::cast_possible_truncation)]
@@ -347,4 +371,52 @@ pub async fn set_current_version(version: u64) -> Result<()> {
 
 pub fn train_dictionary(samples: &[&[u8]], dict_size: usize) -> Result<Vec<u8>> {
     from_samples(samples, dict_size).context("dictionary training failed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_framed_payload, retained_version_start, VERSION_HEADER_BYTES};
+
+    #[test]
+    fn retained_version_start_stays_at_one_for_early_versions() {
+        assert_eq!(retained_version_start(0), 1);
+        assert_eq!(retained_version_start(1), 1);
+        assert_eq!(retained_version_start(8), 1);
+    }
+
+    #[test]
+    fn retained_version_start_moves_window_after_limit() {
+        assert_eq!(retained_version_start(9), 2);
+        assert_eq!(retained_version_start(42), 35);
+    }
+
+    #[test]
+    fn decode_framed_payload_extracts_header_and_payload() {
+        let version = 42_u64;
+        let payload = b"structured-payload";
+        let mut framed = Vec::with_capacity(VERSION_HEADER_BYTES + payload.len());
+        framed.extend_from_slice(&version.to_le_bytes());
+        framed.extend_from_slice(payload);
+
+        let decoded = decode_framed_payload(&framed);
+        assert!(decoded.is_ok());
+
+        let Ok((decoded_version, decoded_payload)) = decoded else {
+            return;
+        };
+
+        assert_eq!(decoded_version, version);
+        assert_eq!(decoded_payload, payload);
+    }
+
+    #[test]
+    fn decode_framed_payload_rejects_missing_header() {
+        let result = decode_framed_payload(&[1, 2, 3, 4, 5, 6, 7]);
+        assert!(result.is_err());
+
+        if let Err(err) = result {
+            let message = err.to_string();
+            assert!(message.contains("missing compression version header"));
+        }
+    }
 }

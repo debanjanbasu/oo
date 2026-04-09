@@ -4,16 +4,16 @@
 //! gets subkeys 0–2 (manifest, roster, key ring). Each member gets 2
 //! subkeys (feed meta, head message page) at offset `3 + member_index * 2`.
 
-use std::{collections::HashMap, future::Future, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use dioxus::prelude::ReadableExt;
 use tokio::sync::Semaphore;
 use veilid_core::{BareMemberId, DHTSchema, DHTSchemaSMPLMember, RecordKey, SharedSecret};
 
 use crate::{
     chat::{
-        feed::{MessagePage, ParticipantFeedMeta},
+        feed::ParticipantFeedMeta,
         manifest::{
             ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster,
             KeyRingEntry, MemberEntry, MemberRole, MemberStatus,
@@ -33,6 +33,10 @@ use crate::{
     veilid::core::parse_record_key,
     veilid::{store, sync_manager},
     USER,
+};
+use super::{
+    record_hydration::collect_sorted_messages,
+    record_sync::{conv_target_and_local, with_conv_sync_ctx},
 };
 
 /// Owner subkey count in the SMPL schema (manifest, roster, key ring).
@@ -214,82 +218,6 @@ pub async fn load_roster(
 
 // ── Conversation sync functions ─────────────────────────────────────────
 
-/// Resolves the conversation key from local storage, with key ring recovery.
-async fn conversation_secret(
-    account_id: &str,
-    target: &str,
-    identity_key: &str,
-    keypair: &veilid_core::KeyPair,
-) -> Result<SharedSecret> {
-    let conv = super::local_store::load_for_account(account_id, target).await?;
-    if conv.has_conv_key() {
-        return Ok(conv.conv_secret());
-    }
-    if let Some(entry) = conv.key_ring.find_entry(identity_key)
-        && let Ok(conv_key) = unwrap_conversation_key(&entry.wrapped_key, keypair, &conv.manifest.owner_identity_key).await
-    {
-        let mut updated = conv;
-        updated.set_conv_key(&conv_key);
-        if let Err(e) = super::local_store::save_for_account(account_id, target, &updated).await {
-            report_nonfatal("chat.record", "Failed to re-cache conversation key", e);
-        }
-        return Ok(conv_key);
-    }
-    anyhow::bail!("Cannot resolve conversation key for {target}: no cached key and key ring unwrap failed")
-}
-
-/// Resolved conversation sync context — shared preamble for all `sync_conv_*` functions.
-struct ConvSyncCtx {
-    record_key: RecordKey,
-    conv: super::local_store::LocalConversation,
-    secret: SharedSecret,
-}
-
-async fn conv_sync_preamble(
-    op: &PendingOperation,
-    label: &'static str,
-    ctx: &IdentityContext,
-) -> Result<ConvSyncCtx> {
-    let (record_key, conv) = conv_target_and_local(op, label, ctx).await?;
-    let secret = if conv.has_conv_key() {
-        conv.conv_secret()
-    } else {
-        conversation_secret(
-            ctx.user.account_id(),
-            op.target_key.as_deref().context(label)?,
-            ctx.user.dht_key(),
-            &ctx.keypair,
-        )
-        .await?
-    };
-    Ok(ConvSyncCtx { record_key, conv, secret })
-}
-
-async fn conv_target_and_local(
-    op: &PendingOperation,
-    label: &'static str,
-    ctx: &IdentityContext,
-) -> Result<(RecordKey, super::local_store::LocalConversation)> {
-    let target = op.target_key.as_deref().context(label)?;
-    let record_key = parse_record_key(target).map_err(|e| anyhow!("Invalid {label}: {e}"))?;
-    let conv = super::local_store::load_for_account(ctx.user.account_id(), target).await?;
-    Ok((record_key, conv))
-}
-
-async fn with_conv_sync_ctx<F, Fut>(
-    op: &PendingOperation,
-    label: &'static str,
-    ctx: &IdentityContext,
-    run: F,
-) -> Result<()>
-where
-    F: FnOnce(ConvSyncCtx, veilid_core::KeyPair) -> Fut,
-    Fut: Future<Output = Result<()>>,
-{
-    let c = conv_sync_preamble(op, label, ctx).await?;
-    run(c, ctx.keypair.clone()).await
-}
-
 /// Sync feed meta + head page to the conversation SMPL record.
 pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
     let my_identity_key = ctx.user.dht_key();
@@ -437,13 +365,7 @@ pub async fn hydrate_conversation(
     let manifest: ConversationManifest = from_automerge(&manifest_bytes)?;
 
     // 4. Merge pages into messages
-    let mut messages = Vec::new();
-    for raw in pages.into_iter().flatten() {
-        if let Ok(page) = from_automerge::<MessagePage>(&raw) {
-            messages.extend(page.messages);
-        }
-    }
-    messages.sort_by_key(|m| m.timestamp);
+    let messages = collect_sorted_messages(pages);
 
     // 5. Build and save LocalConversation
     let mut conv = super::local_store::LocalConversation::with_conv_key(&secret);

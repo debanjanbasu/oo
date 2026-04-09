@@ -92,7 +92,6 @@ fn unpack_app_state(bytes: &[u8]) -> Result<(AppState, u32)> {
 impl CrdtModel for AppState {
     const ID: &'static str = "app_state";
     const DISPLAY_NAME: &'static str = "AppState";
-    const SCHEMA_VERSION: u32 = APP_STATE_SCHEMA_VERSION;
     const OP_TYPE: OpType = OpType::AppState;
 
     fn feature_id() -> FeatureId {

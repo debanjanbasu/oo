@@ -6,8 +6,7 @@ use super::{
 use crate::{
     helpers::{
         encryption::{
-            app_pepper, derive_dht_secret_from_password,
-            hash_password_with_pepper, hash_password_with_salt,
+            app_pepper, derive_dht_secret_from_password, hash_password_with_salt,
         },
         sync::background_errors::report_nonfatal,
     },
@@ -202,13 +201,12 @@ pub(super) async fn encrypt_keypair(
     })
 }
 
-/// Hash password using the user's salt (or pepper for legacy users).
+/// Hash password using the user's per-account salt.
 pub(super) async fn hash_for_user(password: &str, user: &User) -> Result<String> {
     if user.identity.salt.is_empty() {
-        hash_password_with_pepper(password).await
-    } else {
-        hash_password_with_salt(password, &user.identity.salt).await
+        bail!("missing user salt");
     }
+    hash_password_with_salt(password, &user.identity.salt).await
 }
 
 /// Decrypts a keypair from encrypted AEAD data using a password hash.
@@ -224,10 +222,8 @@ pub(super) async fn decrypt_keypair(
     let shared_secret = crypto.derive_shared_secret(password_hash, pepper)?;
     let nonce = Nonce::new(nonce_bytes);
     let aad = b"oo:keypair:v1";
-    // Try with AAD first (new format), fall back to None (legacy migration)
     let mut decrypted = crypto
         .decrypt_aead(encrypted, &nonce, &shared_secret, Some(aad))
-        .or_else(|_| crypto.decrypt_aead(encrypted, &nonce, &shared_secret, None))
         .map_err(|_| anyhow::anyhow!("decryption failed"))?;
     let result = KeyPair::from_str(str::from_utf8(&decrypted)?);
     decrypted.zeroize();
@@ -291,4 +287,19 @@ async fn do_login(
     }
     user.runtime.keypair = Some(keypair);
     Ok(user)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn hash_for_user_rejects_empty_salt() {
+        let user = User::default();
+        let result = hash_for_user("correct horse battery staple", &user).await;
+        assert!(result.is_err());
+        if let Err(err) = result {
+            assert!(err.to_string().contains("missing user salt"));
+        }
+    }
 }

@@ -60,9 +60,6 @@ pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
     /// Feature ID for child record resolution.
     fn feature_id() -> FeatureId;
 
-    /// Current schema version for migration support.
-    const SCHEMA_VERSION: u32 = 1;
-
     /// Serialize to Cap'n Proto packed bytes for fast local storage.
     fn pack(&self) -> Result<Vec<u8>>;
 
@@ -81,6 +78,15 @@ fn table_name<T: CrdtModel>() -> String {
     format!("oo_{}", T::ID)
 }
 
+fn reject_legacy_automerge_only_state(legacy_doc: Option<Vec<u8>>) -> Result<()> {
+    if legacy_doc.is_some() {
+        return Err(anyhow::anyhow!(
+            "unsupported legacy automerge-only state: snapshot missing"
+        ));
+    }
+    Ok(())
+}
+
 // ── Read operations ─────────────────────────────────────────────────────
 
 /// Load a model from local Cap'n Proto snapshot (fast path).
@@ -92,25 +98,15 @@ pub async fn load_local<T: CrdtModel>(key: &[u8]) -> Result<T> {
     if let Some(bytes) =
         table_store::load_opt(&name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key).await?
     {
-        let (value, version) = T::unpack(&bytes)?;
-        if version < T::SCHEMA_VERSION {
-            let repacked = value.pack()?;
-            let key = key.to_vec();
-            spawn_report("sync.store_trait", "Failed to repack stale snapshot", async move {
-                table_store::store(
-                    &table_name::<T>(),
-                    DUAL_FORMAT_TABLE_COLS,
-                    COL_SNAPSHOT,
-                    &key,
-                    &repacked,
-                )
-                .await
-            });
-            return Ok(value);
-        }
-
+        let (value, _version) = T::unpack(&bytes)?;
         return Ok(value);
     }
+
+    // Strict greenfield behavior: if legacy automerge-only data exists without
+    // a snapshot, fail explicitly instead of silently defaulting.
+    let legacy_doc =
+        table_store::load_opt(&name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key).await?;
+    reject_legacy_automerge_only_state(legacy_doc)?;
 
     Ok(T::default())
 }
@@ -161,8 +157,7 @@ pub async fn load_from_dht<T: CrdtModel>(
 ///
 /// Loads the snapshot, reconciles it into the existing automerge doc (or creates
 /// a fresh doc if none exists), saves the updated doc, and returns its bytes.
-/// Returns `None` if no snapshot exists (new/empty model — falls back to
-/// existing automerge doc for the migration path).
+/// Returns `None` if no snapshot exists.
 async fn ensure_automerge_current<T: CrdtModel>(
     name: &str,
     key: &[u8],
@@ -170,7 +165,10 @@ async fn ensure_automerge_current<T: CrdtModel>(
     let snapshot_bytes =
         table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key).await?;
     let Some(snapshot_bytes) = snapshot_bytes else {
-        return table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key).await;
+        let legacy_doc =
+            table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key).await?;
+        reject_legacy_automerge_only_state(legacy_doc)?;
+        return Ok(None);
     };
 
     let (current_value, _version) = T::unpack(&snapshot_bytes)?;
@@ -258,6 +256,60 @@ pub async fn pull_and_merge<T: CrdtModel>(
         .await?;
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::helpers::sync::store_trait::CrdtModel;
+
+    use anyhow::Result;
+    use autosurgeon::{Hydrate, Reconcile};
+
+    #[derive(Clone, Debug, Default, PartialEq, Eq, Reconcile, Hydrate)]
+    struct TestModel {
+        value: u8,
+    }
+
+    impl CrdtModel for TestModel {
+        const ID: &'static str = "store_trait_test_unused";
+        const DISPLAY_NAME: &'static str = "StoreTraitTestUnused";
+        const OP_TYPE: crate::models::pending_operation::OpType =
+            crate::models::pending_operation::OpType::Model("store_trait_test_unused");
+
+        fn feature_id() -> crate::identity::models::FeatureId {
+            crate::identity::models::FeatureId::new("store_trait_test_unused")
+        }
+
+        fn pack(&self) -> Result<Vec<u8>> {
+            Ok(vec![self.value])
+        }
+
+        fn unpack(_bytes: &[u8]) -> Result<(Self, u32)> {
+            Ok((Self { value: 7 }, 1))
+        }
+    }
+
+    #[test]
+    fn unpack_stale_snapshot_still_returns_value() {
+        let (value, version) = TestModel::unpack(&[1]).expect("unpack");
+        assert_eq!(value, TestModel { value: 7 });
+        assert_eq!(version, 1);
+    }
+
+    #[test]
+    fn reject_legacy_automerge_only_state_errors_when_doc_exists() {
+        let err = super::reject_legacy_automerge_only_state(Some(vec![1, 2, 3]))
+            .expect_err("legacy automerge-only state must error");
+        assert!(err
+            .to_string()
+            .contains("unsupported legacy automerge-only state"));
+    }
+
+    #[test]
+    fn reject_legacy_automerge_only_state_allows_empty_state() {
+        super::reject_legacy_automerge_only_state(None)
+            .expect("no legacy doc should be allowed");
+    }
 }
 
 // ── DhtSubkey ───────────────────────────────────────────────────────────

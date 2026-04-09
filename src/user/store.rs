@@ -47,8 +47,7 @@ pub async fn load_password_hash_opt(username: &str) -> Result<Option<Vec<u8>>> {
     else {
         return Ok(None);
     };
-    // Try to unwrap device-encrypted hash; fall back to raw for legacy (pre-wrap) hashes
-    Ok(Some(unwrap_password_hash(&stored).await.unwrap_or(stored)))
+    Ok(Some(unwrap_password_hash(&stored).await?))
 }
 
 pub async fn store_password_hash(username: &str, password_hash: &[u8]) -> Result<()> {

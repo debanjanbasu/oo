@@ -4,7 +4,7 @@
 //! On Windows, uses `MediaCapture` + `rqrr` for software QR decoding.
 //! On WASM, live camera via `getUserMedia` + canvas RGBA extraction + `rqrr`,
 //! with file-picker fallback for image uploads.
-//! On other platforms, returns empty (no camera access).
+//! On unsupported native targets, compilation fails explicitly.
 
 #![allow(non_snake_case)]
 
@@ -154,9 +154,6 @@ mod windows_impl {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Fallback (Linux desktop — no camera access)
-// ---------------------------------------------------------------------------
 #[cfg(not(any(
     target_os = "ios",
     target_os = "macos",
@@ -164,34 +161,15 @@ mod windows_impl {
     target_os = "windows",
     target_arch = "wasm32",
 )))]
-mod fallback {
-    pub struct QRScannerPlugin;
-    impl QRScannerPlugin {
-        pub fn new() -> Result<Self, &'static str> {
-            Ok(Self)
-        }
-    }
-    pub fn canScan(_: &QRScannerPlugin) -> String {
-        "false".to_string()
-    }
-    pub fn scan(_: &QRScannerPlugin) -> String {
-        String::new()
-    }
-}
+compile_error!(
+    "Unsupported target for QR scanner: implement a platform plugin module before building."
+);
 
 // ---------------------------------------------------------------------------
 // Unified internal imports
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "windows")]
 use windows_impl::*;
-#[cfg(not(any(
-    target_os = "ios",
-    target_os = "macos",
-    target_os = "android",
-    target_os = "windows",
-    target_arch = "wasm32",
-)))]
-use fallback::*;
 
 // ---------------------------------------------------------------------------
 // WASM: file-input → canvas RGBA → Rust grayscale → rqrr decode

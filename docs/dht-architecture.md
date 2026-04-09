@@ -41,7 +41,7 @@ Each user has exactly one identity record with 16 subkeys. The record is created
 | 4 | Registry / Pointers | AEAD | zstd + Structured dict | Automerge | `SyncPointers`: feature_id → child record map + dict_version |
 | 5 | Dict Meta | AEAD | zstd + Structured dict | Automerge | Dictionary version metadata (`SyncPointers.dict_version`) |
 | 6 | Dict Blob (Structured) | AEAD | zstd + Plain dict (no domain dict) | None | Trained zstd dictionary for Structured domain |
-| 7 | Reserved | — | — | — | Reserved (historical dictionary slot; currently unused) |
+| 7 | Reserved | — | — | — | Reserved (currently unused; allocated for future use) |
 | 8 | Route Blob | Unencrypted | None | None | Active route blob for `app_message` delivery: `[timestamp_ms: 8B LE][route_blob]` |
 | 9–15 | Reserved | — | — | — | Future use |
 
@@ -61,7 +61,7 @@ const SUBKEY_POINTERS:  u32 = 4;
 - **Subkey 5 (Dict Meta)**: Dictionary version metadata (`SyncPointers.dict_version`). AEAD-encrypted with Structured dict compression.
 - **Subkey 8 (Route Blob)**: Active private route blob for direct `app_message` delivery. Stored without encryption or compression via `store_unencrypted` with `[timestamp_ms LE][route_blob]`.
 - **Subkey 6 (Dictionary Blob)**: Uses `store_encrypted_no_dict()` / `load_opt_no_dict()` — AEAD-encrypted but compressed with `CompressionDomain::Plain` only. This avoids circular dependency (can't use a trained dictionary to compress the dictionary itself).
-- **Subkey 7 (Reserved)**: Kept unused to preserve compatibility with older layouts.
+- **Subkey 7 (Reserved)**: Currently unused and available for future allocation.
 
 ---
 

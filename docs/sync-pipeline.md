@@ -13,7 +13,8 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 | File | Purpose |
 |------|---------|
 | `src/sync/pending_ops.rs` | Queue persistence, dedup indexes, dead letter queue |
-| `src/sync/queue.rs` | Background drain loop with retry and backoff |
+| `src/sync/queue.rs` | Background drain orchestration (network gate, wake scheduling, dispatch loop) |
+| `src/sync/queue_policy.rs` | Queue policy helpers for ready window, active-user prioritization, and retry/dead-letter decisions |
 | `src/identity/context.rs` | `IdentityContext` — bundles record key, keypair, secret, user for sync |
 | `src/sync/orchestrator.rs` | System state machine (network status gating) |
 | `src/helpers/sync/store_trait.rs` | `CrdtModel` trait + dual-format storage (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) with auto-compaction |
@@ -63,7 +64,7 @@ The dedup index maps `(username, OpType) → op_id`. On collision, the old op is
 
 1. Waits on the `Notify` signal.
 2. Checks network gating: only processes when `is_attached && public_internet_ready`.
-3. Pops ops one at a time from the `BTreeSet` (ordered by scheduled time, then sequence number).
+3. Reads pending ops in index order, selects the ready window, and schedules wake-up for the earliest future op.
 4. Executes each op via `SyncQueue::execute_operation`.
 5. Uses a `recheck` flag — if new work arrives during processing, another drain cycle runs immediately after.
 
@@ -120,7 +121,7 @@ All DHT writes go through `sync_manager::with_record`, which opens/closes the DH
 
 ### 7. Retry
 
-Failed ops:
+Failed ops (via `queue_policy::retry_decision`):
 
 1. Increment `attempts` counter.
 2. Get exponential backoff: `2^attempts × 1000ms`, capped at 1 hour.
@@ -178,7 +179,7 @@ Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT
 | Col 0 | Cap'n Proto packed bytes | **Fast reads** — zero-copy deserialization for UI rendering |
 | Col 1 | Automerge document bytes | **CRDT merge** — full change history for conflict-free sync |
 
-**Read path**: `load_local::<T>()` reads Col 0 (Cap'n Proto) first. Falls back to Col 1 (automerge hydration) if Col 0 is missing (migration from pre-dual-format storage). Returns `Default` if neither exists.
+**Read path**: `load_local::<T>()` reads Col 0 (Cap'n Proto) first. If Col 0 is missing while Col 1 exists, it fails with an explicit unsupported legacy-state error (no silent fallback). Returns `Default` only when both columns are absent.
 
 **Write path**: `save_local::<T>()` writes both columns atomically — Cap'n Proto snapshot to Col 0, reconciled automerge doc to Col 1.
 

@@ -192,24 +192,23 @@ fn storage_key(identity_key: &str, manifest_key: &str) -> Vec<u8> {
     key
 }
 
+fn reject_legacy_automerge_only_state(legacy_doc: Option<Vec<u8>>) -> Result<()> {
+    if legacy_doc.is_some() {
+        return Err(anyhow::anyhow!(
+            "unsupported legacy local conversation state: snapshot missing"
+        ));
+    }
+    Ok(())
+}
+
 async fn load_with_key(key: &[u8]) -> Result<LocalConversation> {
     let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
     if let Some(bytes) = table.load_opt(COL_SNAPSHOT, key).await? {
-        let (conv, version) = unpack_local_conversation(&bytes)?;
-        if version < LOCAL_CONV_SCHEMA_VERSION {
-            let repacked = pack_local_conversation(&conv)?;
-            let key = key.to_vec();
-            crate::helpers::sync::background_errors::spawn_report(
-                "chat.local_store",
-                "Failed to repack stale LocalConversation",
-                async move {
-                    let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
-                    table.store(COL_SNAPSHOT, &key, &repacked).await
-                },
-            );
-        }
+        let (conv, _version) = unpack_local_conversation(&bytes)?;
         return Ok(conv);
     }
+    let legacy_doc = table.load_opt(COL_AUTOMERGE, key).await?;
+    reject_legacy_automerge_only_state(legacy_doc)?;
     Ok(LocalConversation::default())
 }
 
@@ -281,4 +280,51 @@ pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pack_with_version(conv: &LocalConversation, version: u32) -> Result<Vec<u8>> {
+        let manifest_bytes = reconcile_to_automerge(None, &conv.manifest)?;
+        let roster_bytes = reconcile_to_automerge(None, &conv.roster)?;
+        let key_ring_bytes = reconcile_to_automerge(None, &conv.key_ring)?;
+        let feed_meta_bytes = reconcile_to_automerge(None, &conv.my_feed_meta)?;
+        let page = conv.as_message_page();
+        let messages_bytes = reconcile_to_automerge(None, &page)?;
+
+        pack::<local_conversation_capnp::LocalConversation>(|mut root| {
+            root.schema_version().set(version);
+            root.manifest().set_slice(&manifest_bytes);
+            root.roster().set_slice(&roster_bytes);
+            root.key_ring_automerge().set_slice(&key_ring_bytes);
+            root.conv_key_bytes().set_slice(&conv.conv_key_bytes);
+            root.my_feed_meta().set_slice(&feed_meta_bytes);
+            root.messages_automerge().set_slice(&messages_bytes);
+        })
+    }
+
+    #[test]
+    fn unpack_stale_snapshot_still_loads() {
+        let conv = LocalConversation::default();
+        let stale_bytes = pack_with_version(&conv, 0).expect("pack stale");
+        let (loaded, _version) = unpack_local_conversation(&stale_bytes).expect("load snapshot");
+        assert_eq!(loaded.conv_key_bytes, conv.conv_key_bytes);
+    }
+
+    #[test]
+    fn reject_legacy_automerge_only_state_errors_when_doc_exists() {
+        let err = super::reject_legacy_automerge_only_state(Some(vec![9]))
+            .expect_err("legacy automerge-only state must error");
+        assert!(err
+            .to_string()
+            .contains("unsupported legacy local conversation state"));
+    }
+
+    #[test]
+    fn reject_legacy_automerge_only_state_allows_empty_state() {
+        super::reject_legacy_automerge_only_state(None)
+            .expect("empty state should be allowed");
+    }
 }

@@ -3,38 +3,24 @@
 //! - **Share** (logged in): generates a QR code + pairing PIN.
 //! - **Pair** (not logged in): scan/paste data, enter PIN + password.
 
+#[path = "pairing/flow.rs"]
+mod flow;
+
 use crate::{
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::{
         async_utils::sleep_ms,
         deep_link,
         hooks::use_countdown,
-        qr::ShareableQrData,
-        share::{self, pairing_share_url},
+        share,
         sync::background_errors::report_nonfatal,
     },
-    user::crypto::{
-        admit_user, decrypt_pairing_payload, extract_pairing_payload,
-        generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS,
-    },
+    user::crypto::PAIRING_TTL_SECS,
     user::validation::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
-    user,
-    veilid::core::parse_record_key,
     USER,
 };
-use anyhow::{Context, anyhow};
 use dioxus::prelude::*;
 use std::borrow::Cow;
-
-/// Generated pairing payload ready to share with the other device.
-#[derive(Clone)]
-struct PairingShare {
-    qr: ShareableQrData,
-    pin: String,
-    payload: String,
-    deep_link: String,
-    landing_url: String,
-}
 
 /// Pairing page shown in the auth flow for new-device login,
 /// or from the account page on an existing device.
@@ -62,7 +48,7 @@ pub fn Pairing() -> Element {
 
 #[component]
 fn ShareModeSection() -> Element {
-    let mut share_data = use_signal(|| None::<PairingShare>);
+    let mut share_data = use_signal(|| None::<flow::PairingShare>);
     let mut share_password = use_signal(String::new);
     let mut share_pw_error = use_signal(|| false);
     let mut share_gen_error = use_signal(|| None::<String>);
@@ -81,10 +67,13 @@ fn ShareModeSection() -> Element {
 
     use_effect(move || {
         let pw = share_password();
-        if USER.read().is_none() || pw.len() < 8 || share_data.read().is_some() || is_generating() {
-            return;
-        }
-        if last_share_attempt.read().as_ref() == Some(&pw) {
+        if !flow::should_auto_generate_share(
+            USER.read().is_some(),
+            &pw,
+            share_data.read().is_some(),
+            is_generating(),
+            last_share_attempt.read().as_deref(),
+        ) {
             return;
         }
         is_generating.set(true);
@@ -97,41 +86,14 @@ fn ShareModeSection() -> Element {
                 return;
             }
 
-            let result = async {
-                let (dht_key, kp, username) = {
-                    let user_guard = USER.read();
-                    let current_user = user_guard.as_ref().context("Not logged in")?;
-                    let dht_key_str = current_user.dht_key();
-                    anyhow::ensure!(!dht_key_str.is_empty(), "No DHT identity — complete onboarding first");
-                    let dht_key = parse_record_key(dht_key_str).map_err(|_| anyhow!("Invalid DHT key"))?;
-                    let kp = current_user.runtime.keypair.as_ref().context("Keypair not decrypted")?.clone();
-                    (dht_key, kp, current_user.username().to_owned())
-                };
-
-                if !user::verify_password(&username, &pw).await? {
-                    return Ok::<bool, anyhow::Error>(false);
+            match flow::generate_share(&pw).await {
+                Ok(flow::ShareGenerationResult::WrongPassword) => share_pw_error.set(true),
+                Ok(flow::ShareGenerationResult::Ready(data)) => {
+                    share_pw_error.set(false);
+                    share_data.set(Some(data));
+                    remaining_secs.set(PAIRING_TTL_SECS);
+                    generation.with_mut(|g| *g = g.wrapping_add(1));
                 }
-
-                let (payload, pin) = generate_pairing_payload(&dht_key, &kp, &pw).await?;
-                let deep_link = share::pairing_deep_link(&payload);
-                let landing_url = pairing_share_url(&payload);
-                let qr = ShareableQrData::generate(&payload, landing_url.clone()).await?;
-                share_data.set(Some(PairingShare {
-                    qr,
-                    pin,
-                    payload,
-                    deep_link,
-                    landing_url,
-                }));
-                remaining_secs.set(PAIRING_TTL_SECS);
-                generation.with_mut(|g| *g = g.wrapping_add(1));
-                Ok::<bool, anyhow::Error>(true)
-            }
-            .await;
-
-            match result {
-                Ok(false) => share_pw_error.set(true),
-                Ok(true) => share_pw_error.set(false),
                 Err(e) => {
                     report_nonfatal(
                         "auth.pairing",
@@ -229,14 +191,14 @@ fn PairModeSection() -> Element {
     let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
     let mut is_pairing = use_signal(|| false);
-    let mut last_pair_attempt = use_signal(|| None::<(String, String, String)>);
+    let mut last_pair_attempt = use_signal(|| None::<flow::PairAttempt>);
 
     use_resource(move || async move {
         let pending = deep_link::pending_url();
         if pending.is_empty() {
             return;
         }
-        payload_input.set(parse_pairing_url(&pending).unwrap_or(&pending).to_owned());
+        payload_input.set(flow::normalize_pairing_input(&pending));
     });
 
     let payload_valid = use_memo(move || {
@@ -272,30 +234,27 @@ fn PairModeSection() -> Element {
             last_pair_attempt.set(None);
             return;
         }
-        let payload = payload_input();
-        let pin = pin_input();
-        let password = password_input();
-        let attempt = (payload.clone(), pin.clone(), password.clone());
-        if is_pairing() || last_pair_attempt.read().as_ref() == Some(&attempt) {
+        let attempt = flow::PairAttempt::new(payload_input(), pin_input(), password_input());
+        if !flow::should_auto_pair(
+            pair_valid(),
+            is_pairing(),
+            last_pair_attempt.read().as_ref(),
+            &attempt,
+        ) {
             return;
         }
         is_pairing.set(true);
-        last_pair_attempt.set(Some(attempt));
+        last_pair_attempt.set(Some(attempt.clone()));
         spawn(async move {
             sleep_ms(250).await;
-            if payload != *payload_input.peek() || pin != *pin_input.peek() || password != *password_input.peek() {
+            if attempt.payload != *payload_input.peek()
+                || attempt.pin != *pin_input.peek()
+                || attempt.password != *password_input.peek()
+            {
                 is_pairing.set(false);
                 return;
             }
-            if let Err(e) = async {
-                let data = extract_pairing_payload(&payload).unwrap_or(&payload);
-                let (dht_key, keypair) = decrypt_pairing_payload(data, &pin, &password).await?;
-                let user = user::new_device_login(dht_key, keypair, &password, true).await?;
-                admit_user(user).await;
-                Ok::<(), anyhow::Error>(())
-            }
-            .await
-            {
+            if let Err(e) = flow::pair_device(&attempt).await {
                 report_nonfatal("auth.pairing", "Pairing failed", &e);
                 pair_error.set(Some(
                     "Unable to pair with that data right now. Please verify the details and try again."
@@ -317,13 +276,13 @@ fn PairModeSection() -> Element {
                 value: payload_input,
                 oninput: move |ev| {
                     reset_pair_state();
-                    payload_input.set(ev.value());
+                    payload_input.set(flow::normalize_pairing_input(&ev.value()));
                 },
             }
             QrAcquireButtons {
                 on_result: move |result: String| {
                     reset_pair_state();
-                    payload_input.set(parse_pairing_url(&result).unwrap_or(&result).to_owned());
+                    payload_input.set(flow::normalize_pairing_input(&result));
                 },
                 scan_aria_label: "Scan pairing QR code",
                 upload_aria_label: "Upload pairing QR image",

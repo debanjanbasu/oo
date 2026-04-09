@@ -187,6 +187,24 @@ fn parse_dict_payload(bytes: &[u8]) -> Option<(u8, &[u8])> {
         .then_some((bytes[DICT_PAYLOAD_MAGIC.len()], &bytes[DICT_PAYLOAD_MAGIC.len() + 1..]))
 }
 
+async fn decode_dict_payload(stored: Vec<u8>) -> Result<Vec<u8>> {
+    let Some((mode, payload)) = parse_dict_payload(&stored) else {
+        return Err(anyhow::anyhow!(
+            "missing dict payload envelope: expected OOD1 + mode byte"
+        ));
+    };
+
+    match mode {
+        DICT_MODE_RAW => Ok(payload.to_vec()),
+        DICT_MODE_COMPRESSED => Ok(
+            compression::decompress(payload.to_vec(), CompressionDomain::Plain)
+                .await?
+                .to_vec(),
+        ),
+        _ => Err(anyhow::anyhow!("unknown dict payload mode: {mode}")),
+    }
+}
+
 /// Store a dictionary blob compressed with plain zstd (no trained dictionary).
 /// This avoids circular dependency — dict blobs don't need themselves to decompress.
 pub async fn store_dict(key: &[u8], value: &[u8]) -> Result<()> {
@@ -214,24 +232,7 @@ pub async fn load_dict_opt(key: &[u8]) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     };
 
-    if let Some((mode, payload)) = parse_dict_payload(&stored) {
-        return match mode {
-            DICT_MODE_RAW => Ok(Some(payload.to_vec())),
-            DICT_MODE_COMPRESSED => Ok(Some(
-                compression::decompress(payload.to_vec(), CompressionDomain::Plain)
-                    .await?
-                    .to_vec(),
-            )),
-            _ => Err(anyhow::anyhow!("unknown dict payload mode: {mode}")),
-        };
-    }
-
-    // Backward compatibility for pre-envelope compressed dict payloads.
-    Ok(Some(
-        compression::decompress(stored, CompressionDomain::Plain)
-            .await?
-            .to_vec(),
-    ))
+    Ok(Some(decode_dict_payload(stored).await?))
 }
 
 /// Delete a dictionary blob.
@@ -242,4 +243,45 @@ pub async fn delete_dict(key: &[u8]) -> Result<()> {
         .await
         .context("failed to delete dict")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn decode_dict_payload_rejects_legacy_compressed_without_envelope() {
+        let payload = b"legacy dictionary payload";
+        let legacy = compression::compress(payload.to_vec(), CompressionDomain::Plain)
+            .await
+            .expect("legacy payload should compress");
+
+        let err = decode_dict_payload(legacy.to_vec())
+            .await
+            .expect_err("legacy payload should be rejected without dict envelope");
+
+        assert!(err.to_string().contains("missing dict payload envelope"));
+    }
+
+    #[tokio::test]
+    async fn decode_dict_payload_accepts_raw_envelope() {
+        let payload = b"raw dictionary payload";
+        let decoded = decode_dict_payload(wrap_dict_payload(DICT_MODE_RAW, payload))
+            .await
+            .expect("raw dict envelope should decode");
+        assert_eq!(decoded, payload);
+    }
+
+    #[tokio::test]
+    async fn decode_dict_payload_accepts_compressed_envelope() {
+        let payload = b"compressed dictionary payload";
+        let compressed = compression::compress(payload.to_vec(), CompressionDomain::Plain)
+            .await
+            .expect("dict payload should compress");
+
+        let decoded = decode_dict_payload(wrap_dict_payload(DICT_MODE_COMPRESSED, &compressed))
+            .await
+            .expect("compressed dict envelope should decode");
+        assert_eq!(decoded, payload);
+    }
 }

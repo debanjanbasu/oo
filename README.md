@@ -137,7 +137,7 @@ Every mutation follows one path:
                                                                └─────────────────────┘
 ```
 
-The drain loop in `sync/queue.rs` processes ops for **all local users** (active user prioritized first via stable sort), builds a single `DhtContext` per operation (user + key + keypair + secret), and dispatches via the dynamic handler registry (`sync/handler.rs`). Handlers are registered at startup in `sync/init.rs` (identity/child/conversation/system groups), with system handlers living in `sync/system_ops.rs`. Automerge DHT writes use `reconcile_write` / `reconcile_write_open` helpers in `veilid/store.rs` (load → reconcile → store in one call).
+The drain loop in `sync/queue.rs` processes ops for **all local users** and dispatches via the dynamic handler registry (`sync/handler.rs`). Queue-windowing, active-user prioritization, and retry scheduling/dead-letter decisions are centralized in `sync/queue_policy.rs` to keep queue orchestration focused. Handlers are registered at startup in `sync/init.rs` (identity/child/conversation/system groups), with system handlers living in `sync/system_ops.rs`. Automerge DHT writes use `reconcile_write` / `reconcile_write_open` helpers in `veilid/store.rs` (load → reconcile → store in one call).
 
 ---
 
@@ -196,7 +196,7 @@ Each user identity is stored as a single DFLT(16) DHT record with independently 
 | 4 | Feature Registry (`feature_id → child record key`) | Automerge CRDT map |
 | 5 | Dictionary metadata (`dict_version`) | Automerge CRDT |
 | 6 | Trained dictionary blob | Encrypt-only (no dict-compression) |
-| 7 | Reserved (formerly structured dictionary) | — |
+| 7 | Reserved (currently unused; available for future allocation) | — |
 | 8 | Active route blob (current device's private route for `app_message` delivery) | Unencrypted, timestamped |
 | 9–15 | Reserved | — |
 
@@ -385,7 +385,8 @@ src/
 │   ├── init.rs                # Table-driven handler registration (identity/child/conversation/system)
 │   ├── orchestrator.rs        # Network-change Notify for background tasks
 │   ├── pending_ops.rs         # Queue persistence with dedup indexes + DLQ
-│   ├── queue.rs               # Multi-user background drain loop with retry
+│   ├── queue.rs               # Multi-user background drain orchestration
+│   ├── queue_policy.rs        # Queue scheduling/prioritization/retry policy helpers
 │   └── system_ops.rs          # System sync handlers extracted from init (AppState + directory)
 ├── router/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums

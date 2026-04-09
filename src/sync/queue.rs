@@ -27,7 +27,10 @@ use crate::{
         },
     },
     models::pending_operation::PendingOperation,
-    sync::{handler, pending_ops},
+    sync::{
+        handler, pending_ops,
+        queue_policy::{self, RetryDecision},
+    },
     NETWORK_STATUS, USER,
 };
 
@@ -116,13 +119,20 @@ impl SyncQueue {
         mark_sync_processing_started();
         refresh_sync_status().await;
 
-        let ops = pending_ops::list_pending().await.unwrap_or_default();
-        let mut ready = self.collect_ready_ops(&ops);
-        Self::prioritize_ops(&mut ready);
+        let mut ready = pending_ops::list_pending().await.unwrap_or_default();
+        let now = now_epoch_millis();
+        let window = queue_policy::queue_window(&ready, now);
+        if let Some(next_wake_at) = window.next_wake_at {
+            self.schedule_wake_if_earlier(next_wake_at);
+        }
+        ready.truncate(window.ready_len);
 
-        for mut op in ready {
+        let active_username = USER.with(|u| u.as_ref().map(crate::user::User::username_arc));
+        queue_policy::prioritize_ready_ops(&mut ready, active_username.as_deref());
+
+        for op in ready {
             if let Err(e) = self.execute_operation(&op).await {
-                self.handle_failure(&mut op, e).await;
+                self.handle_failure(op, e).await;
                 continue;
             }
 
@@ -131,34 +141,7 @@ impl SyncQueue {
         // Guard drops here, auto-resets is_processing
     }
 
-    fn collect_ready_ops(&self, ops: &[PendingOperation]) -> Vec<PendingOperation> {
-        let now = now_epoch_millis();
-        let mut ready = Vec::new();
-        for op in ops {
-            if op.scheduled_at > now {
-                // Sorted by scheduled_at — schedule wake for earliest future op
-                self.schedule_wake_if_earlier(op.scheduled_at);
-                break;
-            }
-            ready.push(op.clone());
-        }
-        ready
-    }
-
-    fn prioritize_ops(ready: &mut [PendingOperation]) {
-        // Prioritize active user's ops first, then process other users' ops
-        let active_username = USER.with(|u| u.as_ref().map(crate::user::User::username_arc));
-        let is_active = |op: &PendingOperation| {
-            active_username.as_deref() == Some(op.username.as_ref())
-        };
-        ready.sort_by(|a, b| {
-            is_active(b).cmp(&is_active(a))
-                .then(a.scheduled_at.cmp(&b.scheduled_at))
-                .then(a.sequence_number.cmp(&b.sequence_number))
-        });
-    }
-
-    async fn handle_failure(&self, op: &mut PendingOperation, error: anyhow::Error) {
+    async fn handle_failure(&self, mut op: PendingOperation, error: anyhow::Error) {
         report_nonfatal(
             "sync.queue",
             "Sync operation failed",
@@ -166,27 +149,33 @@ impl SyncQueue {
         );
 
         // If this op was squashed while executing, don't persist stale error state
-        if !pending_ops::is_current(op).await {
+        if !pending_ops::is_current(&op).await {
             return;
         }
 
         op.attempts += 1;
         op.last_error = error.to_string();
 
-        if u32::from(pending_ops::MAX_RETRIES) <= op.attempts {
-            if let Err(error) = pending_ops::move_to_dead_letter(op.clone()).await {
-                report_nonfatal("sync.queue", "Failed to move op to dead letter", error);
+        match queue_policy::retry_decision(
+            op.attempts,
+            now_epoch_millis(),
+            pending_ops::MAX_RETRIES,
+            pending_ops::BACKOFF_BASE_MS,
+            pending_ops::MAX_BACKOFF_MS,
+        ) {
+            RetryDecision::MoveToDeadLetter => {
+                if let Err(error) = pending_ops::move_to_dead_letter(op).await {
+                    report_nonfatal("sync.queue", "Failed to move op to dead letter", error);
+                }
             }
-            return;
+            RetryDecision::RetryAt(scheduled_at) => {
+                op.scheduled_at = scheduled_at;
+                if let Err(error) = pending_ops::update_op(op).await {
+                    report_nonfatal("sync.queue", "Failed to update op backoff", error);
+                }
+                self.schedule_wake_if_earlier(scheduled_at);
+            }
         }
-
-        let delay =
-            (2u64.pow(op.attempts.min(10)) * pending_ops::BACKOFF_BASE_MS).min(pending_ops::MAX_BACKOFF_MS);
-        op.scheduled_at = now_epoch_millis() + delay;
-        if let Err(error) = pending_ops::update_op(op.clone()).await {
-            report_nonfatal("sync.queue", "Failed to update op backoff", error);
-        }
-        self.schedule_wake_if_earlier(op.scheduled_at);
     }
 
     async fn handle_success(&self, op_id: u64) {
