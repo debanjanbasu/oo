@@ -47,7 +47,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
     });
 
     rsx! {
-        div { class: "fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4",
+        div { class: "fixed inset-0 flex items-center justify-center z-50 p-4",
             onclick: move |_| on_close.call(()),
             div {
                 class: "card bg-base-200 shadow-xl w-full max-w-sm max-h-full",

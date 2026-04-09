@@ -156,15 +156,20 @@ fn App() -> Element {
 
     // Reactive: hydrate nav signals when user identity changes. Memo
     // deduplicates by username so field-only writes skip re-hydration.
+    // Also reacts to PENDING_USER so theme/nav restore before PIN gate.
     // Captures session epoch to discard stale hydrations after logout/login.
     let identity = use_memo(move || {
-        USER.read().as_ref().map(crate::user::User::username_arc)
+        let user = USER.read();
+        let pending = PENDING_USER.read();
+        user.as_ref().or(pending.as_ref()).map(crate::user::User::username_arc)
     });
     use_resource(move || async move {
         let username = identity();
         let epoch = helpers::session::current_epoch();
         if username.is_some() {
-            let account_id = USER.with(|u| u.as_ref().map(|u| u.account_id().to_string()));
+            let account_id = USER
+                .with(|u| u.as_ref().map(|u| u.account_id().to_string()))
+                .or_else(|| PENDING_USER.with(|u| u.as_ref().map(|u| u.account_id().to_string())));
             let Some(account_id) = account_id else { return Ok(()); };
             let state = helpers::sync::store_trait::load_local::<AppState>(
                 account_id.as_bytes(),

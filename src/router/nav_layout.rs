@@ -208,10 +208,10 @@ fn DockSection() -> Element {
                 // Backdrop: invisible by default, becomes visible + pointer-active via peer-checked.
                 label {
                     r#for: "show-more-toggle",
-                    class: "fixed inset-0 z-1 bg-black/40 cursor-default opacity-0 invisible peer-checked:opacity-100 peer-checked:visible pointer-events-none peer-checked:pointer-events-auto transition-opacity duration-100",
+                    class: "fixed inset-0 z-1 cursor-default opacity-0 invisible peer-checked:opacity-100 peer-checked:visible pointer-events-none peer-checked:pointer-events-auto transition-opacity duration-100",
                 }
                 // Overflow panel: positioned with bottom/inset instead of translate to avoid ghost offset.
-                div { class: "fixed inset-x-0 mx-auto w-full landscape:w-sm z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-14 landscape:peer-checked:bottom-0 rounded-t-box border border-b-0 border-neutral bg-base-200 shadow-[0_-4px_24px_rgba(0,0,0,0.25)] pt-2 pb-1",
+                div { class: "fixed inset-x-0 mx-auto w-full landscape:w-sm z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-14 landscape:peer-checked:bottom-0 rounded-t-box border border-b-0 border-neutral bg-base-200 shadow-xl pt-2 pb-1",
                     // Bottom-sheet handle
                     div { class: "mx-auto mb-2 h-1 w-10 rounded-full bg-neutral" }
                     div { class: "dock grid grid-cols-5 auto-rows-[3.5rem] gap-2 w-full pointer-events-auto",

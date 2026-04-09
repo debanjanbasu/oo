@@ -139,7 +139,7 @@ pub fn Snapshots() -> Element {
                         "No snapshots yet. Created automatically when data compacts."
                     }
                 } else {
-                    ul { class: "list bg-base-200 rounded-box shadow-sm",
+                    ul { class: "list bg-base-200 rounded-box shadow-sm [font-size:0.75rem]",
                         for entry in snapshot_entries.iter().rev() {
                             li { class: "list-row",
                                 div { class: "flex-1",

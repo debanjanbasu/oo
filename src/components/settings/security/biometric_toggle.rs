@@ -13,7 +13,7 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bo
     let mut toggle_error = use_signal(|| None::<String>);
 
     rsx! {
-        ul { class: "list bg-base-200 rounded-box shadow-md",
+        ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
             li { class: "list-row",
                 div { class: "list-col-grow",
                     div { "Biometric Authentication" }

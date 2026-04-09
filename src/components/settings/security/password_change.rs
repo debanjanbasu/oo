@@ -23,7 +23,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
     });
 
     rsx! {
-                ul { class: "list bg-base-200 rounded-box shadow-md",
+                ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
                     li { class: "p-4 pb-0", "Account Password" }
                     li { class: "list-row",
                         fieldset { class: "fieldset list-col-grow gap-2",

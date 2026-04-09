@@ -27,7 +27,7 @@ pub fn Account() -> Element {
     rsx! {
         div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
             // ── Profile header ──
-            ul { class: "list bg-base-200 rounded-box shadow-md",
+            ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
                 li { class: "list-row items-center",
                     div { class: "avatar avatar-placeholder",
                         div { class: "bg-neutral text-neutral-content w-10 rounded-full",
@@ -42,7 +42,7 @@ pub fn Account() -> Element {
             }
 
             // ── Settings sections ──
-            ul { class: "list bg-base-200 rounded-box shadow-md",
+            ul { class: "list bg-base-200 rounded-box shadow-md text-xs [font-size:0.75rem]",
                 Link { to: Route::Profile, class: "list-row",
                     span {
                         class: "icon-[line-md--person-twotone]",
@@ -236,7 +236,7 @@ pub fn Account() -> Element {
                     }
                 }
             }
-            form { method: "dialog", class: "modal-backdrop",
+            form { method: "dialog", class: "modal-backdrop bg-transparent",
                 button { "close" }
             }
         }

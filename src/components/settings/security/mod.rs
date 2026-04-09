@@ -48,7 +48,7 @@ pub fn Security() -> Element {
 
     rsx! {
         div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
-            ul { class: "list bg-base-200 rounded-box shadow-md",
+            ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
                 li { class: "list-row",
                     span { class: "icon-[line-md--security-twotone]", "aria-hidden": "true" }
                     div { "Security Settings" }
