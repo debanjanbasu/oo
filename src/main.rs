@@ -140,6 +140,18 @@ fn App() -> Element {
         _ => None,
     });
 
+    // Sync data-theme onto <html> so fixed-position elements (modals, dialogs)
+    // that escape the root div still inherit the correct DaisyUI theme.
+    use_effect(move || {
+        let js = match data_theme() {
+            Some(theme) => format!(
+                "document.documentElement.setAttribute('data-theme','{theme}')"
+            ),
+            None => "document.documentElement.removeAttribute('data-theme')".to_string(),
+        };
+        document::eval(&js);
+    });
+
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {

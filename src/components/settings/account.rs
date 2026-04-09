@@ -236,7 +236,7 @@ pub fn Account() -> Element {
                     }
                 }
             }
-            form { method: "dialog", class: "modal-backdrop bg-transparent",
+            form { method: "dialog", class: "modal-backdrop",
                 button { "close" }
             }
         }

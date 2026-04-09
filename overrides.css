@@ -9,6 +9,7 @@ body,
 
 html {
     height: 100dvh;
+    background-color: var(--color-base-100, #fff);
 }
 
 /* Theme Overrides: Custom color mappings */
@@ -20,6 +21,14 @@ html {
 /* Checkboxes: use secondary (orange) instead of primary (yellow) */
 .checkbox {
     --input-color: var(--color-secondary);
+}
+
+/* Remove dark backdrop tint from all DaisyUI modals globally */
+.modal.modal-open,
+.modal[open],
+.modal:target,
+.modal-toggle:checked + .modal {
+    background-color: transparent;
 }
 
 /* Browser Fixes */
