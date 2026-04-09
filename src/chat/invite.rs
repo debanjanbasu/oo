@@ -15,8 +15,8 @@ use crate::{
         encryption::unwrap_conversation_key,
         sync::background_errors::report_nonfatal,
         sync::automerge::from_automerge,
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     models::pending_operation::OpType,
     sync::mutate::MutationResult,
     veilid::{store, sync_manager},
@@ -114,7 +114,7 @@ pub async fn handle_conversation_invite(
         .map_or("Unknown", |m| m.username.as_str());
 
     save_invite_local_state(
-        &ctx, manifest_key_str, &owner_username,
+        &ctx, manifest_key_str, owner_username,
         &manifest.owner_identity_key, &manifest.title,
     ).await?;
 

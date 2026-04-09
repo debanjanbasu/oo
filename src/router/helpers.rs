@@ -9,8 +9,8 @@ use crate::{
     helpers::{
         spawn,
         sync::background_errors::report_nonfatal,
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     models::app_state::AppState,
     router::Route,
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,

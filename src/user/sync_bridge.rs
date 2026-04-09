@@ -6,9 +6,9 @@
 use anyhow::Result;
 use veilid_core::SharedSecret;
 
-use super::{session_crypto::get_session_dht_secret, store};
+use super::session_crypto::get_session_dht_secret;
 use crate::{
-    helpers::user_ctx::UserCtx,
+    user::ctx::UserCtx,
     models::pending_operation::OpType,
     sync::pending_ops,
 };
@@ -21,8 +21,8 @@ pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
     if let Some(secret) = get_session_dht_secret(username) {
         return Some(secret);
     }
-    let hash = store::load_password_hash_opt(username).await.ok()??;
-    crate::identity::record::derive_dht_secret(&hash).await.ok()
+    let hash = super::store::load_password_hash_opt(username).await.ok()??;
+    super::record::derive_dht_secret(&hash).await.ok()
 }
 
 /// Enqueues a `CreateIdentity` operation — no `dht_key` guard.

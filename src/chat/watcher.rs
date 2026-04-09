@@ -9,7 +9,8 @@ use std::{collections::HashSet, mem, sync::Arc};
 use veilid_core::ValueSubkeyRangeSet;
 
 use crate::{
-    helpers::{async_utils::now_epoch_millis, session, store_lock::lock_store, user_ctx::UserCtx},
+    helpers::{async_utils::now_epoch_millis, session, store_lock::lock_store},
+    user::ctx::UserCtx,
     chat::{
         conversation::ConversationMetaSnapshot,
         feed::MessagePage,

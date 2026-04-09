@@ -10,8 +10,8 @@ use crate::{
         async_utils::now_epoch_millis,
         capnp::{capnp_enum_convert, pack, unpack},
         sync::store_trait::CrdtModel,
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     identity::models::FeatureId,
     models::{generated::chat_capnp, pending_operation::OpType},
 };

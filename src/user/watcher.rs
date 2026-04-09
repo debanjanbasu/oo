@@ -20,12 +20,12 @@ use crate::{
         sync::{
             background_errors::report_nonfatal,
             merge_under_lock::merge_under_lock,
+            store_trait::pull_and_merge,
             sync_status::refresh_sync_status,
         },
     },
-    identity::{models::{SyncProfile, SyncSecurity}, record as identity_record},
+    identity::models::{SyncProfile, SyncSecurity},
     models::totp::TotpTokenList,
-    helpers::sync::store_trait::pull_and_merge,
     user,
     veilid::core::parse_record_key,
     veilid::dict_sync,
@@ -71,7 +71,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
         return;
     };
 
-    let result = identity_record::sync_from_dht(user_key.clone(), &secret).await;
+    let result = super::record::sync_from_dht(user_key.clone(), &secret).await;
 
     // Discard if session changed during async pull
     if !guard.is_current() {

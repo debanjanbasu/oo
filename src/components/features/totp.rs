@@ -10,10 +10,10 @@ use crate::{
         spawn,
         sync::background_errors::report_nonfatal,
         sync::store_trait::load_local,
-        user_ctx::UserCtx,
         validation::totp::validate_totp_uri_full,
     },
     models::totp::{TotpTokenData, TotpTokenList},
+    user::ctx::UserCtx,
 };
 
 /// Countdown updates every second for smooth UI display.
@@ -108,7 +108,7 @@ pub fn Totp() -> Element {
                 class: if scanned_uri.read().is_empty() || uri_is_valid() { "join w-full" } else { "join w-full validator-error" },
                 input {
                   r#type: "text",
-                  class: "input validator join-item w-full",
+                  class: "input input-sm validator join-item w-full",
                   placeholder: "Paste otpauth:// URI, scan QR, or upload QR image",
                   value: scanned_uri,
                   oninput: move |ev| {
@@ -136,7 +136,7 @@ pub fn Totp() -> Element {
               }
 
               button {
-                class: "btn btn-secondary w-full",
+                class: "btn btn-sm btn-secondary w-full",
                 disabled: !uri_is_valid(),
                 onclick: move |_| {
                   let uri = scanned_uri();
@@ -242,7 +242,7 @@ fn TokenCard(
                         p { class: "opacity-60 truncate", "{token.account_name}" }
                     }
                     button {
-                        class: "btn btn-ghost gap-1 font-mono",
+                        class: "btn btn-sm btn-ghost gap-1 font-mono",
                         "aria-label": "Copy code",
                         onclick: move |_| {
                             let code = code.clone();
@@ -254,7 +254,7 @@ fn TokenCard(
                         span { class: "icon-[heroicons--clipboard-document] opacity-50" }
                     }
                     button {
-                        class: "btn btn-ghost btn-circle opacity-40 hover:opacity-100",
+                        class: "btn btn-sm btn-ghost btn-circle opacity-40 hover:opacity-100",
                         onclick: move |_| on_remove.call(()),
                         span { class: "icon-[heroicons--trash]" }
                     }

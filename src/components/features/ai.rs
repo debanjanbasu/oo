@@ -11,7 +11,7 @@ pub fn Ai() -> Element {
             div { class: "w-full max-w-sm",
                 h1 { class: "text-center mb-6", "AI Assistant" }
 
-                div { class: "prose opacity-70",
+                div { class: "opacity-70",
                     h2 { "Welcome to your Decentralized Assistant" }
                     p {
                         "This AI is running with local-first principles. Your data stays on your devices, "

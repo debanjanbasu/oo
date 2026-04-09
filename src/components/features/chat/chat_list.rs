@@ -43,7 +43,7 @@ pub fn ChatList() -> Element {
     let mut filter = use_signal(ContactFilter::default);
 
     let account_id_memo = use_memo(move || {
-        USER.read().as_ref().map(crate::models::user::User::account_id_arc)
+        USER.read().as_ref().map(crate::user::User::account_id_arc)
     });
 
     let mut reload_trigger = use_signal(|| 0u32);
@@ -93,7 +93,7 @@ pub fn ChatList() -> Element {
                 div { class: "flex items-center justify-between mb-4",
                     h1 { "Chat" }
 button {
-class: "btn btn-secondary",
+class: "btn btn-sm btn-secondary",
                         onclick: move |_| show_add.set(true),
                         span { class: "icon-[line-md--person-add-twotone]" }
                         "Add Contact"
@@ -120,7 +120,7 @@ class: "btn btn-secondary",
                     input {
                         r#type: "radio",
                         name: "contact-filter",
-                        class: "btn filter-reset",
+                        class: "btn btn-sm filter-reset",
                         "aria-label": "All",
                         checked: filter() == ContactFilter::All,
                         onchange: move |_| filter.set(ContactFilter::All),
@@ -128,7 +128,7 @@ class: "btn btn-secondary",
                     input {
                         r#type: "radio",
                         name: "contact-filter",
-                        class: "btn",
+                        class: "btn btn-sm",
                         "aria-label": "Active",
                         checked: filter() == ContactFilter::Active,
                         onchange: move |_| filter.set(ContactFilter::Active),
@@ -136,7 +136,7 @@ class: "btn btn-secondary",
                     input {
                         r#type: "radio",
                         name: "contact-filter",
-                        class: "btn",
+                        class: "btn btn-sm",
                         "aria-label": "Pending",
                         checked: filter() == ContactFilter::Pending,
                         onchange: move |_| filter.set(ContactFilter::Pending),

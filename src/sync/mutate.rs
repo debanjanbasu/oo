@@ -8,8 +8,8 @@ use anyhow::Result;
 use crate::helpers::{
     store_lock::lock_store,
     sync::store_trait::{self as crdt, CrdtModel},
-    user_ctx::UserCtx,
 };
+use crate::user::ctx::UserCtx;
 
 /// Result of a mutation closure.
 pub struct MutationResult<R = ()> {

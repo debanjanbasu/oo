@@ -13,8 +13,8 @@ use crate::{
             background_errors::report_nonfatal,
             snapshots::{self, RetentionPolicy},
         },
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     models::totp::TotpTokenList,
 };
 
@@ -160,7 +160,7 @@ pub fn Snapshots() -> Element {
 
                 // ── Manual snapshot ──
                 button {
-                    class: "btn btn-outline btn-block",
+                    class: "btn btn-sm btn-outline btn-block",
                     onclick: create_snapshot,
                     span { class: "icon-[line-md--download-loop]", "aria-hidden": "true" }
                     "Create Backup Now"

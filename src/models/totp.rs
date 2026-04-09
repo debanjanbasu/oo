@@ -12,8 +12,8 @@ use crate::{
         capnp::{pack, unpack},
         sync::store_trait::CrdtModel,
         totp::TotpToken,
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     identity::models::FeatureId,
     models::{generated::totp_capnp, pending_operation::OpType},
 };

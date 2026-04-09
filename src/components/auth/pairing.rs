@@ -6,20 +6,19 @@
 use crate::{
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::{
-        auth::admit_user,
         async_utils::sleep_ms,
         deep_link,
         hooks::use_countdown,
-        pairing::{
-            decrypt_pairing_payload, extract_pairing_payload, generate_pairing_payload,
-            parse_pairing_url, PAIRING_TTL_SECS,
-        },
         qr::ShareableQrData,
         share::{self, pairing_share_url},
         sync::background_errors::report_nonfatal,
-        validation::pairing::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
     },
-    models::user,
+    user::crypto::{
+        admit_user, decrypt_pairing_payload, extract_pairing_payload,
+        generate_pairing_payload, parse_pairing_url, PAIRING_TTL_SECS,
+    },
+    user::validation::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
+    user,
     veilid::core::parse_record_key,
     USER,
 };
@@ -193,7 +192,7 @@ fn ShareModeSection() -> Element {
             div {
                 input {
                     r#type: "password",
-                    class: "input validator w-full",
+                    class: "input input-sm validator w-full",
                     placeholder: "Account password",
                     autocomplete: "current-password",
                     required: true,
@@ -312,7 +311,7 @@ fn PairModeSection() -> Element {
             class: if !payload_valid() && !payload_input.read().is_empty() { "pair-scan-controls join w-full validator-error" } else { "pair-scan-controls join w-full" },
             input {
                 r#type: "text",
-                class: "input validator join-item w-full",
+                class: "input input-sm validator join-item w-full",
                 placeholder: "Pairing data or oo:// link",
                 required: true,
                 value: payload_input,
@@ -343,7 +342,7 @@ fn PairModeSection() -> Element {
             class: if !pin_valid() && !pin_input.read().is_empty() { "validator-error" } else { "" },
             input {
                 r#type: "text",
-                class: "input validator w-full",
+                class: "input input-sm validator w-full",
                 placeholder: "Dynamic Pairing PIN (6 digits)",
                 required: true,
                 maxlength: 6,
@@ -368,7 +367,7 @@ fn PairModeSection() -> Element {
             class: if !password_valid() && !password_input.read().is_empty() { "validator-error" } else { "" },
             input {
                 r#type: "password",
-                class: "input validator w-full",
+                class: "input input-sm validator w-full",
                 placeholder: "Account password",
                 autocomplete: "current-password",
                 required: true,

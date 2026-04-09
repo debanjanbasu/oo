@@ -1,8 +1,9 @@
 //! Biometric authentication toggle sub-component.
 
 use crate::{
-    helpers::{biometric, sync::background_errors::report_nonfatal},
-    models::user,
+    helpers::sync::background_errors::report_nonfatal,
+    user::crypto::biometric,
+    user,
     USER,
 };
 use dioxus::prelude::*;

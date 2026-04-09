@@ -7,7 +7,8 @@ use anyhow::Result;
 
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
-    identity::{models::{SyncProfile, SyncSecurity}, sync_ops},
+    identity::models::{SyncProfile, SyncSecurity},
+    user::sync_ops,
     models::{
         pending_operation::OpType,
         totp::TotpTokenList,

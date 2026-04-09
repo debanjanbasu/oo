@@ -6,11 +6,11 @@ use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     helpers::{
         async_utils::sleep_ms,
-        auth::admit_user,
-        login_signup::{validate_password, validate_username},
         sync::background_errors::report_nonfatal,
     },
-    models::user::{self, AuthOutcome},
+    user::crypto::admit_user,
+    user::validation::{validate_password, validate_username},
+    user::{self, AuthOutcome},
 };
 use dioxus::prelude::*;
 
@@ -39,7 +39,7 @@ pub fn LoginSignup() -> Element {
     let mut signup_error = use_signal(|| None::<String>);
     let mut auth_generation = use_signal(|| 0u64);
     let mut is_checking = use_signal(|| false);
-    let mut last_auth_attempt = use_signal(|| None::<(String, String, bool)>);
+    let mut last_auth_attempt = use_signal(|| None::<(String, String)>);
 
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
@@ -58,8 +58,7 @@ pub fn LoginSignup() -> Element {
         }
         let u = username();
         let p = password();
-        let remember = remember_me();
-        let attempt = (u.clone(), p.clone(), remember);
+        let attempt = (u.clone(), p.clone());
         if is_checking() || last_auth_attempt.read().as_ref() == Some(&attempt) {
             return;
         }
@@ -74,6 +73,7 @@ pub fn LoginSignup() -> Element {
                 is_checking.set(false);
                 return;
             }
+            let remember = *remember_me.peek();
             match user::check_credentials(&u, &p, remember).await {
                 Ok(AuthOutcome::Authenticated(user)) => {
                     admit_user(*user).await;
@@ -103,7 +103,7 @@ pub fn LoginSignup() -> Element {
                 div {
                     input {
                         r#type: "text",
-                        class: "input validator w-full",
+                        class: "input input-sm validator w-full",
                         value: username,
                         name: "username",
                         autocomplete: "username",
@@ -119,7 +119,7 @@ pub fn LoginSignup() -> Element {
                     div { class: "join-item grow relative",
                         input {
                             r#type: "password",
-                            class: "input validator join-item w-full",
+                            class: "input input-sm validator join-item w-full",
                             value: password,
                             name: "password",
                             autocomplete: "current-password",
@@ -135,8 +135,8 @@ pub fn LoginSignup() -> Element {
                         }
                     }
                     if show_create() {
-button {
-class: "btn btn-secondary btn-square join-item",
+                        button {
+                            class: "btn btn-secondary btn-square btn-sm join-item",
                             "aria-label": "Create local user",
                             disabled: submitting(),
                             onclick: move |_| {
@@ -155,10 +155,13 @@ class: "btn btn-secondary btn-square join-item",
                                                 format!("{u}: {e}"),
                                             );
                                             submitting.set(false);
-                                            signup_error.set(Some(
-                                                "Unable to create account right now. Please try again."
-                                                    .to_string(),
-                                            ));
+                                            signup_error
+                                                .set(
+                                                    Some(
+                                                        "Unable to create account right now. Please try again."
+                                                            .to_string(),
+                                                    ),
+                                                );
                                             return;
                                         }
                                     }
@@ -176,7 +179,7 @@ class: "btn btn-secondary btn-square join-item",
                     label { class: "label cursor-pointer gap-4 justify-center my-4",
                         input {
                             r#type: "checkbox",
-                            class: "checkbox",
+                            class: "checkbox checkbox-xs",
                             checked: remember_me,
                             "aria-label": "Remember on this device",
                             oninput: move |ev| remember_me.set(ev.checked()),
@@ -184,22 +187,22 @@ class: "btn btn-secondary btn-square join-item",
                         "Remember on this device"
                     }
                 }
-            div { class: "text-center", "aria-live": "polite",
-                if is_checking() {
-                    p { class: "text-base-content/60", "Checking credentials..." }
+                div { class: "text-center", "aria-live": "polite",
+                    if is_checking() {
+                        p { class: "text-base-content/60", "Checking credentials..." }
+                    }
+                    match &*status.read() {
+                        None => rsx! {},
+                        Some(AuthStatus::NotFound) => rsx! { "No local user found. You should create one." },
+                        Some(AuthStatus::Incorrect) => rsx! { "Credentials don't match." },
+                        Some(AuthStatus::Error(err)) => rsx! {
+                            span { class: "text-error", "{err}" }
+                        },
+                    }
+                    if let Some(ref err) = *signup_error.read() {
+                        p { class: "text-error mt-1", "{err}" }
+                    }
                 }
-                match &*status.read() {
-                    None => rsx! {},
-                    Some(AuthStatus::NotFound) => rsx! { "No local user found. You should create one." },
-                    Some(AuthStatus::Incorrect) => rsx! { "Credentials don't match." },
-                    Some(AuthStatus::Error(err)) => rsx! {
-                        span { class: "text-error", "{err}" }
-                    },
-                }
-                if let Some(ref err) = *signup_error.read() {
-                    p { class: "text-error mt-1", "{err}" }
-                }
-            }
                 OrDividerLink {
                     href: "/pair",
                     label: "Pair from another device",

@@ -45,20 +45,27 @@ input:-webkit-autofill {
     color: var(--color-error);
 }
 
-/* All inputs: xs sizing + secondary (orange) accent */
-input, select, textarea {
+/* Inputs: secondary (orange) accent only for valid-with-content,
+   red for invalid. Empty/untouched inputs keep DaisyUI's neutral border. */
+input:is(:user-valid, :valid:not(:placeholder-shown)),
+textarea:is(:user-valid, :valid:not(:placeholder-shown)),
+select:user-valid {
     --input-color: var(--color-secondary) !important;
 }
 
-input:invalid,
-select:invalid,
-textarea:invalid,
+input:is(:user-invalid, :invalid:not(:placeholder-shown)),
+select:is(:user-invalid, :invalid:not(:placeholder-shown)),
+textarea:is(:user-invalid, :invalid:not(:placeholder-shown)),
 .validator-error,
-.validator:is(:has(:invalid)) {
+.validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown))) {
     --input-color: var(--color-error) !important;
 }
 
-/* Remove indicator from .dock-active itself */
+/* Dock: thinner top border */
+.dock {
+    border-top-width: 0.5px;
+    border-top-color: color-mix(in oklab, currentColor 3%, transparent);
+}
 .dock-active::after {
     content: none !important;
     display: none !important;

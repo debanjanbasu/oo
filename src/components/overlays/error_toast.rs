@@ -25,7 +25,7 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
                     }
                 }
                 button {
-                    class: "btn btn-ghost btn-circle",
+                    class: "btn btn-sm btn-ghost btn-circle",
                     "aria-label": "Dismiss error",
                     onclick: move |_| error.clear_errors(),
                     span {

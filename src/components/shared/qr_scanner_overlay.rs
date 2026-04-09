@@ -59,7 +59,7 @@ fn render_wasm_error_overlay(
                 p { class: "text-white", "Camera unavailable" }
                 p { class: "text-white/80", "{err}" }
                 button {
-                    class: "btn w-full",
+                    class: "btn btn-sm w-full",
                     onclick: cancel_click,
                     "Close"
                 }

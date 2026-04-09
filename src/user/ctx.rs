@@ -48,7 +48,7 @@ impl UserCtx {
     /// Construct from a `User` reference — for use outside the Dioxus runtime
     /// (e.g., onboarding, password change).
     #[must_use]
-    pub fn from_user(user: &crate::models::user::User) -> Self {
+    pub fn from_user(user: &super::User) -> Self {
         Self {
             username: user.username_arc(),
             account_id: user.account_id_arc(),

@@ -11,14 +11,13 @@ use crate::{
     components::shared::CenteredPage,
     helpers::{
         async_utils::now_epoch_secs,
-        auth::finalize_admission,
-        biometric,
         hooks::use_countdown,
         session,
         sync::background_errors::report_nonfatal,
         spawn,
     },
-    models::user::{self, store},
+    user::crypto::{biometric, finalize_admission},
+    user::{self, store},
     PENDING_USER,
 };
 use dioxus::prelude::*;
@@ -197,7 +196,7 @@ pub fn PinGate() -> Element {
                 p { class: "text-center mb-2", "{username}" }
                 div {
                     label {
-                        class: "input validator w-full",
+                        class: "input input-sm validator w-full",
                         class: if error() { "validator-error" },
                         span {
                             class: "icon-[line-md--hash-small]",
@@ -238,7 +237,7 @@ pub fn PinGate() -> Element {
                     }
                 }
                 button {
-                    class: "btn btn-ghost btn-block",
+                    class: "btn btn-sm btn-ghost btn-block",
                     onclick: move |_| {
                         PENDING_USER.with_mut(|p| *p = None);
                     },

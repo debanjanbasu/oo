@@ -113,7 +113,7 @@ pub fn ActivityModal() -> Element {
                 "aria-label": "Activity status",
 
                 button {
-                    class: "btn btn-circle btn-ghost absolute right-2 top-2",
+                    class: "btn btn-sm btn-circle btn-ghost absolute right-2 top-2",
                     onclick: move |_| hide_activity_modal(),
                     "\u{2715}"
                 }
@@ -208,11 +208,11 @@ fn ActivityStats(
                         "Network"
                     }
                 }
-                div { class: "stat-value", "{connection_text}" }
+                div { class: "stat-value text-sm", "{connection_text}" }
             }
             div { class: "stat px-4 py-2",
                 div { class: "stat-title", "Queue" }
-                div { class: "stat-value", "{pending_count}" }
+                div { class: "stat-value text-sm", "{pending_count}" }
                 if pending_count > 0 && processing {
                     div { class: "stat-desc text-primary", "Syncing…" }
                 } else if pending_count > 0 {
@@ -224,7 +224,7 @@ fn ActivityStats(
             if dead_letter_count > 0 {
                 div { class: "stat px-4 py-2",
                     div { class: "stat-title", "Failed (DLQ)" }
-                    div { class: "stat-value text-error", "{dead_letter_count}" }
+                    div { class: "stat-value text-sm text-error", "{dead_letter_count}" }
                     div { class: "stat-desc text-error", "Needs attention" }
                 }
             }

@@ -2,11 +2,8 @@
 
 use crate::{
     components::settings::modal::use_modal_opener,
-    helpers::{
-        about,
-        auth::{delete_current_account, log_out},
-        biometric,
-    },
+    helpers::about,
+    user::crypto::{biometric, delete_current_account, log_out},
     router::{helpers::persist_nav_order, Route},
     THEME, USER,
 };
@@ -148,28 +145,28 @@ pub fn Account() -> Element {
                     }
                     div { class: "flex flex-wrap gap-2 pt-3",
                         a {
-                            class: "btn btn-ghost",
+                            class: "btn btn-sm btn-ghost",
                             href: about::VEILID_URL,
                             target: "_blank",
                             span { class: "icon-[line-md--external-link-rounded]" }
                             "Veilid"
                         }
                         a {
-                            class: "btn btn-ghost",
+                            class: "btn btn-sm btn-ghost",
                             href: about::AUTOMERGE_URL,
                             target: "_blank",
                             span { class: "icon-[line-md--external-link-rounded]" }
                             "Automerge"
                         }
                         a {
-                            class: "btn btn-ghost",
+                            class: "btn btn-sm btn-ghost",
                             href: about::DIOXUS_URL,
                             target: "_blank",
                             span { class: "icon-[line-md--external-link-rounded]" }
                             "Dioxus"
                         }
                         a {
-                            class: "btn btn-ghost",
+                            class: "btn btn-sm btn-ghost",
                             href: about::ZSTD_URL,
                             target: "_blank",
                             span { class: "icon-[line-md--external-link-rounded]" }
@@ -181,7 +178,7 @@ pub fn Account() -> Element {
 
             // ── Logout ──
             button {
-                class: "btn btn-error btn-block",
+                class: "btn btn-sm btn-error btn-block",
                 disabled: busy,
                 onclick: move |_| async move {
                     logging_out.set(true);
@@ -202,7 +199,7 @@ pub fn Account() -> Element {
                     }
                     // Use a DaisyUI modal for confirmation
                     button {
-                        class: "btn btn-error btn-outline btn-block",
+                        class: "btn btn-sm btn-error btn-outline btn-block",
                         disabled: busy,
                         onclick: open_delete_modal,
                         span {
@@ -225,11 +222,11 @@ pub fn Account() -> Element {
                 }
                 div { class: "modal-action flex gap-2",
                     form { method: "dialog",
-                        button { class: "btn", disabled: deleting(), "Cancel" }
+                        button { class: "btn btn-sm", disabled: deleting(), "Cancel" }
                     }
                     button {
                         r#type: "button",
-                        class: "btn btn-error",
+                        class: "btn btn-sm btn-error",
                         disabled: deleting(),
                         onclick: move |_| async move {
                             deleting.set(true);

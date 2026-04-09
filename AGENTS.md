@@ -125,8 +125,14 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
 | `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–6: meta + blob) |
 | `veilid/change_dispatcher.rs` | Coalescing dispatcher for DHT `ValueChange` events (dedup + concurrency limiting) |
-| `identity/record.rs` | Identity-specific layer with automerge; child record management (`resolve_child_key_for_id`) |
-| `identity/watcher.rs` | DHT ValueChange watcher for identity record updates |
+| `user/record.rs` | Identity-specific layer with automerge; child record management (`resolve_child_key_for_id`) |
+| `user/watcher.rs` | DHT ValueChange watcher for identity record updates |
+| `user/sync_ops.rs` | Identity sync operations (profile, security, children, pointers) |
+| `user/sync_models.rs` | SyncProfile, SyncSecurity automerge CRDT models for DHT sync |
+| `user/sync_bridge.rs` | User sync bridge (local persistence, pending-op enqueue, hydration handoff) |
+| `user/ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
+| `user/validation.rs` | Shared username/password/PIN/DOB validators and pairing validation helpers |
+| `user/crypto.rs` | Session admission (`admit_user`), biometric check/enroll, pairing payload encode/decode |
 | `identity/context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `identity/models.rs` | CRDT types — `Reconcile` + `Hydrate` via autosurgeon |
 | `chat/invite.rs` | Conversation invite/join handlers |
@@ -181,7 +187,6 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `helpers/session.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
-| `helpers/user_ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `helpers/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
 | `helpers/platform/deep_link.rs` | Deep link / universal link handling (platform-specific) |
@@ -198,9 +203,6 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `helpers/sync/sync_status.rs` | `SYNC_STATUS` global signal + queue phase tracking |
 | `helpers/sync/training_status.rs` | `TRAINING_STATUS` global signal for dictionary trainer lifecycle |
 | `helpers/sync/upgrade_status.rs` | `UPGRADE_STATUS` global signal for recompression progress |
-| `helpers/validation/login_signup.rs` | Shared username/password validators across auth/security/pairing |
-| `helpers/validation/pairing.rs` | Pairing code/PIN validation helpers |
-| `helpers/validation/post_register.rs` | Date and PIN helpers for post-registration onboarding |
 | `helpers/validation/totp.rs` | TOTP URI validation (parse, decode, generate) |
 | `models/app_state.rs` | Persisted UI state (nav order, theme) — dual-format `CrdtModel` (Cap'n Proto + automerge) |
 | `helpers/async_utils.rs` | Cross-platform time + sleep helpers (`now_epoch_millis`, `now_epoch_secs`) — WASM-safe |
@@ -230,10 +232,11 @@ Key directories for coding context:
 | `src/router/` | Route enums (`AuthRoute`, `OnboardingRoute`, `Route`), nav layout, route persistence |
 | `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` (includes QR primitives + activity overlays) |
 | `src/chat/` | Chat domain: conversation records, manifest/feed models, hooks, watchers, invite, signaling, contact management, local store, watch lifecycle, conv sync |
-| `src/identity/` | Identity domain: DHT identity record sync, CRDT models, identity watcher, identity sync context |
+| `src/user/` | Unified user domain: model (sub-structs, `Packable` trait), auth, password, pairing, session crypto, identity record CRUD, watcher, sync ops/models/bridge, validation, crypto helpers, user context |
+| `src/identity/` | Identity sync context (`context.rs`) and CRDT types (`models.rs`) |
 | `src/sync/` | Sync pipeline: pending ops, drain loop, network-change orchestrator, handler registry, unified mutation API (trait lives in `helpers/sync/store_trait.rs`) |
-| `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, `validation/`, plus standalone utils (chat helpers moved to `src/chat/`; sync also exposes queue/training/recompression status signals) |
-| `src/models/` | Data models: `user/` (sub-structs: `UserIdentity`, `EncryptedKeypair`, `UserProfile`, `UserSecurity`, `UserRuntime`; `Packable` trait), `totp.rs`, `pending_operation.rs` (chat models merged into `src/chat/`, sync models into `src/identity/`) |
+| `src/helpers/` | Non-UI logic: `crypto/`, `platform/`, `sync/`, plus standalone utils (user-specific helpers moved to `src/user/`; chat helpers moved to `src/chat/`) |
+| `src/models/` | Data models: `totp.rs`, `app_state.rs`, `pending_operation.rs` (user models moved to `src/user/`, chat models to `src/chat/`) |
 | `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression |
 | `src/veilid/` | Veilid DHT layer: API lifecycle (`core/`), DHT store, table store, sync manager, dict sync |
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
@@ -245,15 +248,17 @@ Key directories for coding context:
 ### `helpers/` boundary (prevent catch-all growth)
 
 - `src/helpers/` is reserved for cross-domain infrastructure and reusable primitives (platform bridges, sync plumbing, validation/utilities used by multiple domains).
-- If a helper is primarily used by one domain, keep or move it to that domain (`src/chat/`, `src/identity/`, `src/models/user/`, `src/compression/`).
+- If a helper is primarily used by one domain, keep or move it to that domain (`src/chat/`, `src/user/`, `src/compression/`). User-specific helpers (validation, crypto, context) have been consolidated into `src/user/`.
 - Prefer narrow modules with explicit purpose over broad grab-bag helper files.
 
-### `models/user/` internal service boundaries
+### `user/` internal service boundaries
 
 - Keep internal boundaries explicit to reduce fan-out:
-  - **Crypto ops**: password/keypair/encryption transforms
-  - **Session/auth ops**: login state, pending user, session transitions
-  - **Store/sync ops**: local persistence, pending-op enqueue, hydration handoff
+  - **Crypto ops** (`crypto.rs`): password/keypair/encryption transforms, biometric check/enroll, pairing payload encode/decode
+  - **Session/auth ops** (`auth.rs`): login state, pending user, session transitions
+  - **Store/sync ops** (`store.rs`, `sync_bridge.rs`): local persistence, pending-op enqueue, hydration handoff
+  - **Identity record ops** (`record.rs`, `sync_ops.rs`): DHT identity record CRUD, child record management, identity sync
+  - **Validation** (`validation.rs`): username/password/PIN/DOB validators, pairing validation
 - Cross-submodule calls should flow through these boundaries, not via ad-hoc direct calls between unrelated files.
 - Orchestrator functions are coordination points only; avoid embedding low-level crypto/storage details directly in orchestration layers.
 
@@ -348,7 +353,7 @@ Follow current Dioxus patterns used in docs and repo examples:
 
 Schemas in `src/schemas/*.capnp`, compiled via `recapnc` in `build.rs`. Generated code included via `include!` from `OUT_DIR` in `src/models/mod.rs`.
 
-Models use `pack`/`unpack` from `helpers/capnp.rs`. See `src/models/user/mod.rs` for the canonical pattern. Use packed encoding for storage. Read text with `.get().as_str()?`, set with `.set_str()`.
+Models use `pack`/`unpack` from `helpers/capnp.rs`. See `src/user/mod.rs` for the canonical pattern. Use packed encoding for storage. Read text with `.get().as_str()?`, set with `.set_str()`.
 
 ---
 
@@ -438,7 +443,7 @@ When cloning is appropriate: sending across async boundaries (`spawn`), releasin
 
 # Migration Architecture
 
-All serialized data has a `[schema_version: u32 LE][payload]` header. To add a schema version: add field to `.capnp` schema (next available number, never reuse), bump `CURRENT_VERSION` in model, register migration in `helpers/migration.rs`. CRDT fields (automerge) are backward compatible for additions. See `src/models/user/mod.rs` for the canonical pattern.
+All serialized data has a `[schema_version: u32 LE][payload]` header. To add a schema version: add field to `.capnp` schema (next available number, never reuse), bump `CURRENT_VERSION` in model, register migration in `helpers/migration.rs`. CRDT fields (automerge) are backward compatible for additions. See `src/user/mod.rs` for the canonical pattern.
 
 # Nightly Features
 

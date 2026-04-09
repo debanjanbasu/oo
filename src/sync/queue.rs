@@ -147,7 +147,7 @@ impl SyncQueue {
 
     fn prioritize_ops(ready: &mut [PendingOperation]) {
         // Prioritize active user's ops first, then process other users' ops
-        let active_username = USER.with(|u| u.as_ref().map(crate::models::user::User::username_arc));
+        let active_username = USER.with(|u| u.as_ref().map(crate::user::User::username_arc));
         let is_active = |op: &PendingOperation| {
             active_username.as_deref() == Some(op.username.as_ref())
         };

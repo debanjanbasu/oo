@@ -1,5 +1,4 @@
 #![recursion_limit = "256"]
-#![feature(try_blocks)]
 
 //! Application entry point. Boots the Dioxus runtime, hydrates user state from
 //! Veilid's table store, and selects the appropriate router (auth / onboarding / main).
@@ -12,6 +11,7 @@ mod identity;
 mod models;
 mod router;
 mod sync;
+mod user;
 mod veilid;
 use std::{
     collections::HashMap,
@@ -21,17 +21,14 @@ use std::{
 use crate::{
     components::{ActivityBar, ActivityModal, CenteredPage, ErrorToast, GlitchText, PinGate},
     helpers::{
-        auth::admit_user,
         network::NetworkStatus,
         spawn,
         sync::background_errors::report_nonfatal,
     },
+    user::crypto::admit_user,
     chat::conversation::ConversationMetaSnapshot,
-    models::{
-        app_state::AppState,
-        user,
-        user::User,
-    },
+    models::app_state::AppState,
+    user::User,
     router::{
         helpers::route_update_config,
         nav_item::{NavItemData, NAV_ITEMS},
@@ -40,7 +37,7 @@ use crate::{
     sync::pending_ops,
     veilid::core::{get_veilid_api, veilid_shutdown},
 };
-use dioxus::{core::use_drop, document::eval, logger, logger::tracing::{self, Level}, prelude::*};
+use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -161,7 +158,7 @@ fn App() -> Element {
     // deduplicates by username so field-only writes skip re-hydration.
     // Captures session epoch to discard stale hydrations after logout/login.
     let identity = use_memo(move || {
-        USER.read().as_ref().map(crate::models::user::User::username_arc)
+        USER.read().as_ref().map(crate::user::User::username_arc)
     });
     use_resource(move || async move {
         let username = identity();
@@ -203,6 +200,7 @@ fn App() -> Element {
         document::Stylesheet { href: TAILWIND_CSS }
         FontFace {}
         div {
+            class: "text-xs",
             "data-theme": data_theme,
             ErrorBoundary {
                 handle_error: move |error: ErrorContext| rsx! {

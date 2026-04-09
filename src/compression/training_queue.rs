@@ -16,8 +16,8 @@ use crate::{
             automerge::reconcile_to_automerge,
             background_errors::report_nonfatal,
         },
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     veilid::table_store,
 };
 

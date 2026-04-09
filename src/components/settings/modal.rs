@@ -26,8 +26,6 @@ pub fn use_modal_opener(id: &'static str) -> EventHandler<MouseEvent> {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _id = id;
-        }
+        let _ = id;
     })
 }

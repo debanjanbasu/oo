@@ -15,4 +15,5 @@ struct User {
   termsAccepted @6 :Bool;
   biometricsEnabled @7 :Bool;
   accountId @8 :Text;
+  salt @9 :Data;             # Per-user random Argon2 salt (32 bytes)
 }

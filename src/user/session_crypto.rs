@@ -17,6 +17,17 @@ pub struct SessionCrypto {
     pub dht_secret: SharedSecret,
 }
 
+impl SessionCrypto {
+    /// Creates an owned copy of this session's crypto material.
+    /// Private — callers use [`get_session_crypto`] instead.
+    fn snapshot(&self) -> Self {
+        Self {
+            keypair: self.keypair.clone(),
+            dht_secret: self.dht_secret.clone(),
+        }
+    }
+}
+
 impl Drop for SessionCrypto {
     fn drop(&mut self) {
         let kind = VALID_CRYPTO_KINDS[0];
@@ -47,11 +58,9 @@ pub(super) fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: S
 /// Get an owned snapshot of session crypto for a username.
 pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
     let map = session_crypto_map().read().ok()?;
-    let session = map.get(username)?;
-    let keypair = session.keypair.clone();
-    let dht_secret = session.dht_secret.clone();
+    let snapshot = map.get(username)?.snapshot();
     drop(map);
-    Some(SessionCrypto { keypair, dht_secret })
+    Some(snapshot)
 }
 
 /// Get only the DHT secret for a username, without cloning the keypair.

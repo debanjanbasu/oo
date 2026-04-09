@@ -3,12 +3,10 @@
 
 use crate::{
     components::shared::CenteredPage,
-    helpers::{
-        biometric,
-        post_register::{input_to_yyyymmdd, validate_dob, validate_pin, yyyymmdd_to_input},
-        sync::background_errors::report_nonfatal,
-    },
-    models::user,
+    helpers::sync::background_errors::report_nonfatal,
+    user::crypto::biometric,
+    user::validation::{input_to_yyyymmdd, validate_dob, validate_pin, yyyymmdd_to_input},
+    user,
     router::Route,
     USER,
 };
@@ -90,16 +88,13 @@ pub fn PostRegister() -> Element {
     rsx! {
         CenteredPage {
             div { class: "w-full max-w-sm",
-                div { class: "text-center",
-                    h1 { class: "mb-4", "Finish Setup" }
-                    p { class: "text-base-content/60",
-                        "Welcome, "
-                        strong { class: "text-base-content", "{username}" }
-                    }
+                p { class: "text-base-content/60 text-center mb-4 text-sm",
+                    "Welcome, "
+                    strong { class: "text-base-content", "{username}" }
                 }
 
                 div { class: "join join-vertical rounded-box shadow-md bg-base-200 w-full",
-                    TermsStep { terms, draft, open: terms_open }
+            TermsStep { terms, draft, open: terms_open }
                     DobStep {
                         dob_confirmed,
                         dob_error: dob_error(),
@@ -143,7 +138,6 @@ fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, open: bool) -> Element
         StepCollapse {
             title: "Terms of Service & Privacy Policy",
             open,
-            completed: terms,
             div { class: "space-y-3",
                 p {
                     "By proceeding with registration, you acknowledge and agree to our Terms of Service and Privacy Policy."
@@ -159,7 +153,7 @@ fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, open: bool) -> Element
                 label { class: "label cursor-pointer gap-4 mt-3 validator",
                     input {
                         r#type: "checkbox",
-                        class: "checkbox",
+                        class: "checkbox checkbox-xs",
                         required: true,
                         checked: terms,
                         oninput: move |ev| {
@@ -186,8 +180,7 @@ fn DobStep(
         StepCollapse {
             title: "Date of Birth",
             open,
-            completed: dob_confirmed,
-            label { class: "input validator w-full",
+            label { class: "input input-sm validator w-full",
                 input {
                     r#type: "date",
                     required: true,
@@ -208,7 +201,7 @@ fn DobStep(
                 label { class: "label cursor-pointer gap-4 mt-3 validator",
                     input {
                         r#type: "checkbox",
-                        class: "checkbox",
+                        class: "checkbox checkbox-xs",
                         required: true,
                         checked: dob_confirmed,
                         disabled: dob_confirmation_disabled,
@@ -235,12 +228,11 @@ fn PinStep(
         StepCollapse {
             title: "Security PIN",
             open,
-            completed: is_pin_valid,
             div { class: "space-y-2",
                 p {
                     "Create a PIN (6+ digits) for secure access. This is required even if you use biometrics."
                 }
-                label { class: "input validator w-full",
+                label { class: "input input-sm validator w-full",
                     input {
                         r#type: "password",
                         inputmode: "numeric",
@@ -265,7 +257,6 @@ fn BiometricsStep(biometric_verified: bool, draft: Signal<OnboardingDraft>, open
         StepCollapse {
             title: "Biometric Identity",
             open,
-            completed: biometric_verified,
             div { class: "flex items-center gap-4",
                 div { class: "list-col-grow",
                     p {
@@ -276,7 +267,7 @@ fn BiometricsStep(biometric_verified: bool, draft: Signal<OnboardingDraft>, open
                     }
                 }
                 button {
-                    class: "btn btn-secondary btn-circle",
+                    class: "btn btn-sm btn-secondary btn-circle",
                     disabled: biometric_verified,
                     onclick: move |_| async move {
                         if biometric::authenticate_async("Verify Identity").await {
@@ -301,7 +292,7 @@ fn CompleteSetupButton(
 
     rsx! {
         button {
-            class: "btn btn-secondary w-full mt-6",
+            class: "btn btn-sm btn-secondary w-full mt-6",
             disabled: !can_continue || submitting(),
             onclick: move |_| {
                 async move {
@@ -319,7 +310,8 @@ fn CompleteSetupButton(
                     };
                     let existing_keypair = USER.read().as_ref().and_then(|u| u.runtime.keypair.clone());
 
-                    match user::update_onboarding(&name, dob_val, &pin_val, terms, bio).await {
+                    let pin_opt = if pin_val.is_empty() { None } else { Some(pin_val.as_str()) };
+                    match user::update_onboarding(&name, dob_val, pin_opt, terms, bio).await {
                         Ok(mut updated) => {
                             if updated.runtime.keypair.is_none() {
                                 updated.runtime.keypair = existing_keypair;
@@ -351,19 +343,13 @@ fn CompleteSetupButton(
 }
 
 #[component]
-fn StepCollapse(title: &'static str, open: bool, completed: bool, children: Element) -> Element {
+fn StepCollapse(title: &'static str, open: bool, children: Element) -> Element {
     rsx! {
         details {
             class: "collapse collapse-arrow join-item border-b border-base-content/5",
             "name": "onboarding",
             open,
-            summary { class: "collapse-title",
-                if completed {
-                    "✓ {title}"
-                } else {
-                    "{title}"
-                }
-            }
+            summary { class: "collapse-title text-sm font-medium", "{title}" }
             div { class: "collapse-content space-y-2 pb-2", {children} }
         }
     }

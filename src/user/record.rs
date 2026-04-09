@@ -27,13 +27,13 @@ use crate::{
     models::{
         app_state::AppState,
         totp::TotpTokenList,
-        user::User,
     },
     compression::codec::CompressionDomain,
     veilid::{store, sync_manager, core::get_veilid_api},
     USER,
 };
 
+use super::User;
 use anyhow::{Context, Result};
 use dioxus::prelude::ReadableExt;
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
@@ -271,14 +271,14 @@ pub async fn reencrypt_subkeys(
     sync_manager::with_record(dht_key.clone(), user.runtime.keypair.clone(), |key| async move {
         for subkey in [SyncProfile::SUBKEY, SyncSecurity::SUBKEY, SyncAppState::SUBKEY, SyncPointers::SUBKEY] {
             let Some(raw_bytes) = store::load_opt(
-                &key, subkey, &old_secret, true, CompressionDomain::Structured,
+                &key, subkey, old_secret, true, CompressionDomain::Structured,
             ).await? else {
                 continue;
             };
-            store::store(&key, subkey, &raw_bytes, &new_secret).await?;
+            store::store(&key, subkey, &raw_bytes, new_secret).await?;
         }
 
-        write_keypair_blob(&key, &user).await?;
+        write_keypair_blob(&key, user).await?;
 
         Ok(())
     })

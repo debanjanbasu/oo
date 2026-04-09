@@ -1,6 +1,44 @@
-//! Date and PIN helpers for the post-registration onboarding wizard.
+//! User-domain validation helpers: credentials, onboarding, and device pairing.
 
 use crate::helpers::async_utils::now_epoch_secs;
+use crate::user::crypto::extract_pairing_payload;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+// ── Credentials ──────────────────────────────────────────────────────
+
+/// Returns `true` if `username` is 3-256 characters and contains only
+/// printable non-whitespace ASCII: alphanumerics, underscores, hyphens,
+/// and periods.  Rejects control characters, spaces, and empty-looking
+/// names.
+#[must_use]
+pub fn validate_username(username: &str) -> bool {
+    (3..=256).contains(&username.len())
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
+}
+
+/// Returns `true` if `password` is 8-256 chars and contains at least one
+/// digit, lowercase, uppercase, and special character.
+#[must_use]
+pub fn validate_password(password: &str) -> bool {
+    // Accumulate a bitmask: 1=digit, 2=lower, 4=upper, 8=special.
+    // Short-circuits as soon as all four categories are seen (flags == 0xF).
+    let mut flags = 0u8;
+    (8..=256).contains(&password.len())
+        && !password.bytes().any(|b| b < 0x20) // reject control chars including NUL
+        && password.chars().any(|c| {
+            flags |= match c {
+                c if c.is_numeric() => 1,
+                c if c.is_lowercase() => 2,
+                c if c.is_uppercase() => 4,
+                _ => 8, // Everything else (including non-alphanumeric Unicode) is special
+            };
+            flags == 0xF
+        })
+}
+
+// ── Onboarding ───────────────────────────────────────────────────────
 
 /// Convert a YYYYMMDD integer to an HTML date input string (`YYYY-MM-DD`).
 pub fn yyyymmdd_to_input(value: i32) -> String {
@@ -102,4 +140,45 @@ const fn civil_from_days(days: i64) -> (i32, u8, u8) {
 /// Validate that a PIN is 6 or more ASCII digits.
 pub fn validate_pin(pin: &str) -> bool {
     pin.len() >= 6 && pin.chars().all(|c| c.is_ascii_digit())
+}
+
+// ── Pairing ──────────────────────────────────────────────────────────
+
+/// Minimum length for a valid pairing payload.
+/// Payload contains: base64-encoded encrypted data with nonce.
+const MIN_PAYLOAD_LENGTH: usize = 32;
+
+/// Returns `true` if `payload` appears to be a valid pairing payload format.
+///
+/// Validates:
+/// - Non-empty and meets minimum length
+/// - Can be base64url decoded (no padding)
+/// - Contains expected structure (encrypted data)
+///
+/// Note: This only validates format, not cryptographic validity.
+/// Cryptographic validation happens server-side during actual pairing.
+#[must_use]
+pub fn validate_pairing_payload(payload: &str) -> bool {
+    let Some(payload_only) = extract_pairing_payload(payload) else {
+        return false;
+    };
+    if payload_only.len() < MIN_PAYLOAD_LENGTH {
+        return false;
+    }
+
+    // Must be able to decode as base64url (no padding)
+    URL_SAFE_NO_PAD.decode(payload_only).is_ok()
+}
+
+/// Returns `true` if `pin` is exactly 6 digits.
+#[must_use]
+pub fn validate_pairing_pin(pin: &str) -> bool {
+    pin.len() == 6 && pin.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Returns `true` if `password` meets minimum requirements for pairing.
+/// Same rules as login password: 8-256 chars.
+#[must_use]
+pub fn validate_pairing_password(password: &str) -> bool {
+    (8..=256).contains(&password.len())
 }

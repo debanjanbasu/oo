@@ -2,6 +2,7 @@
 
 pub mod context;
 pub mod models;
-pub mod record;
-pub mod sync_ops;
-pub mod watcher;
+
+// Re-export from user domain (moved in migration)
+pub use crate::user::record;
+pub use crate::user::watcher;

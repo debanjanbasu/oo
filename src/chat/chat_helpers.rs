@@ -13,8 +13,8 @@ use crate::{
         sync::background_errors::report_nonfatal,
         store_lock::lock_store,
         sync::store_trait,
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     models::pending_operation::OpType,
     veilid::core::parse_record_key,
 };

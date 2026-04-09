@@ -4,7 +4,7 @@ mod biometric_toggle;
 mod password_change;
 mod pin_change;
 
-use crate::{helpers::biometric, models::user::User, USER};
+use crate::{user::{crypto::biometric, User}, USER};
 use dioxus::prelude::*;
 
 /// Shared draft state for credential-change forms (password, PIN).

@@ -19,7 +19,7 @@ use crate::helpers::{
         clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
     },
 };
-use crate::models::user::store::{USER_TABLE, USER_TABLE_COLS};
+use crate::user::store::{USER_TABLE, USER_TABLE_COLS};
 use crate::{compression::training_queue, veilid::table_store};
 
 /// Fallback check interval (1 hour).

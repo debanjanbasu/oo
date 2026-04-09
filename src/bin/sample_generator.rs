@@ -17,6 +17,7 @@ mod generated {
 }
 
 #[path = "../helpers/capnp.rs"]
+#[allow(dead_code, unused_macros, unused_imports)]
 mod capnp;
 
 use generated::{chat_capnp, totp_capnp, user_capnp};

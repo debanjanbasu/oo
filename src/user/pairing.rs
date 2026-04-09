@@ -1,22 +1,20 @@
-use std::sync::Arc;
-
-use super::{store, store_user, session_crypto::{get_session_crypto, set_session_crypto}, EncryptedKeypair, User, UserIdentity, UserProfile, UserRuntime, UserSecurity};
+use super::{store, store_user, auth::encrypt_keypair, session_crypto::{get_session_crypto, set_session_crypto}, generate_account_id, User};
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
     helpers::{
-        encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
-        login_signup::validate_password,
+        encryption::derive_dht_secret_from_password,
         sync::background_errors::{report_nonfatal, spawn_report},
         sync::store_trait::pull_and_merge,
     },
+    user::validation::validate_password,
     identity::models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
-    identity::record as identity_record,
+    user::record as identity_record,
     models::{app_state::AppState, totp::TotpTokenList},
     veilid::dict_sync,
 };
 use anyhow::{Result, bail};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 type HydratedIdentity = (
     SyncProfile,
@@ -38,35 +36,21 @@ async fn build_local_user(
     pointers: SyncPointers,
 ) -> Result<User> {
     crypto!(crypto);
-    let nonce = crypto.random_nonce();
-    let mut plaintext_bytes = keypair.to_string().into_bytes();
-    let keypair_encrypted = crypto
-        .encrypt_aead(&plaintext_bytes, &nonce, dht_secret, None)?;
-    plaintext_bytes.zeroize();
-
-    Ok(User {
-        identity: UserIdentity {
-            username: profile.username.into(),
-            dht_key: Arc::from(dht_key.to_string()),
-            account_id: super::generate_account_id(&*crypto).into(),
-        },
-        encrypted_keypair: EncryptedKeypair {
-            ciphertext: keypair_encrypted.into(),
-            nonce: nonce.bytes(),
-        },
-        profile: UserProfile {
-            dob: profile.dob,
-            terms_accepted: profile.terms_accepted,
-        },
-        security: UserSecurity {
-            pin_hash: security.pin_hash,
-            biometrics_enabled: security.biometrics_enabled,
-        },
-        runtime: UserRuntime {
-            keypair: Some(keypair.clone()),
-            sync_pointers: Some(pointers),
-        },
-    })
+    let encrypted_keypair = encrypt_keypair(keypair, dht_secret).await?;
+    let mut user = User::new(
+        profile.username,
+        dht_key.to_string(),
+        generate_account_id(&*crypto),
+        encrypted_keypair,
+        keypair.clone(),
+        Vec::new(),
+    );
+    user.profile.dob = profile.dob;
+    user.profile.terms_accepted = profile.terms_accepted;
+    user.security.pin_hash = security.pin_hash;
+    user.security.biometrics_enabled = security.biometrics_enabled;
+    user.runtime.sync_pointers = Some(pointers);
+    Ok(user)
 }
 
 fn post_pairing_hydration(
@@ -137,13 +121,13 @@ pub async fn new_device_login(
     if !validate_password(password) {
         bail!("Invalid password");
     }
-    let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
     let dht_secret = derive_dht_secret_from_password(password).await?;
     let (profile, security, app_state, pointers) = hydrate_identity_profile(&dht_key, &dht_secret).await?;
     let user = build_local_user(&dht_key, &keypair, &dht_secret, profile, security, pointers).await?;
 
     store_user(&user).await?;
     if remember_me {
+        let password_hash = Zeroizing::new(super::auth::hash_for_user(password, &user).await?);
         store::store_password_hash(&user.identity.username, password_hash.as_bytes()).await?;
     }
     store::store_last_active(&user.identity.username).await?;

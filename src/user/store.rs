@@ -1,6 +1,8 @@
+use crate::helpers::encryption::{decrypt_with_nonce, encrypt_with_nonce};
+use crate::helpers::sync::background_errors::report_nonfatal;
 use crate::veilid::table_store::{self, Table};
 use anyhow::Result;
-use crate::helpers::sync::background_errors::report_nonfatal;
+use veilid_core::{BareSharedSecret, SharedSecret, VALID_CRYPTO_KINDS};
 
 pub const USER_TABLE: &str = "oo_users";
 pub const USER_TABLE_COLS: u32 = 2;
@@ -32,17 +34,28 @@ pub async fn store_user_bytes(username: &str, bytes: &[u8]) -> Result<()> {
     users_table().await?.store(COL_USER, key(username), bytes).await
 }
 
+/// Packs and persists a `User` to local storage.
+pub async fn store_user(user: &super::User) -> Result<()> {
+    store_user_bytes(user.username(), &user.to_packed_capnp()?).await
+}
+
 pub async fn load_password_hash_opt(username: &str) -> Result<Option<Vec<u8>>> {
-    users_table()
+    let Some(stored) = users_table()
         .await?
         .load_opt(COL_PASSWORD_HASH, key(username))
-        .await
+        .await?
+    else {
+        return Ok(None);
+    };
+    // Try to unwrap device-encrypted hash; fall back to raw for legacy (pre-wrap) hashes
+    Ok(Some(unwrap_password_hash(&stored).await.unwrap_or(stored)))
 }
 
 pub async fn store_password_hash(username: &str, password_hash: &[u8]) -> Result<()> {
+    let wrapped = wrap_password_hash(password_hash).await?;
     users_table()
         .await?
-        .store(COL_PASSWORD_HASH, key(username), password_hash)
+        .store(COL_PASSWORD_HASH, key(username), &wrapped)
         .await
 }
 
@@ -230,4 +243,40 @@ pub async fn delete_all_user_data(username: &str, account_id: &str) {
             format!("account_id={account_id} error={e}"),
         );
     }
+}
+
+// ── Device key for remember-me credential wrapping ──────────────────
+
+const DEVICE_TABLE: &str = "oo_device";
+const DEVICE_KEY_KEY: &[u8] = b"device_key";
+
+/// Gets or creates a per-device random 32-byte key for wrapping stored password hashes.
+async fn get_or_create_device_key() -> Result<SharedSecret> {
+    let table = Table::open(DEVICE_TABLE, 1).await?;
+    if let Some(raw) = table.load_opt(0, DEVICE_KEY_KEY).await?
+        && raw.len() == 32
+    {
+        return Ok(SharedSecret::new(
+            VALID_CRYPTO_KINDS[0],
+            BareSharedSecret::new(&raw),
+        ));
+    }
+    let cs = crate::helpers::encryption::get_cached_crypto_system().await?;
+    let secret = cs.random_shared_secret();
+    table.store(0, DEVICE_KEY_KEY, &secret.value().bytes()).await?;
+    Ok(secret)
+}
+
+/// AEAD-encrypts a password hash with the device key before persisting.
+async fn wrap_password_hash(hash: &[u8]) -> Result<Vec<u8>> {
+    let device_key = get_or_create_device_key().await?;
+    let cs = crate::helpers::encryption::get_cached_crypto_system().await?;
+    encrypt_with_nonce(hash, &device_key, &cs)
+}
+
+/// AEAD-decrypts a device-wrapped password hash.
+async fn unwrap_password_hash(wrapped: &[u8]) -> Result<Vec<u8>> {
+    let device_key = get_or_create_device_key().await?;
+    let cs = crate::helpers::encryption::get_cached_crypto_system().await?;
+    decrypt_with_nonce(wrapped, &device_key, &cs)
 }

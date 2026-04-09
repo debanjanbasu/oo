@@ -16,8 +16,8 @@ use crate::{
             background_errors::spawn_report,
             snapshots::{self, DEFAULT_COMPACTION_THRESHOLD, RetentionPolicy},
         },
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     identity::models::FeatureId,
     models::pending_operation::OpType,
     veilid::{store, sync_manager, table_store},
@@ -216,7 +216,7 @@ pub async fn pull_and_merge<T: CrdtModel>(
     secret: &SharedSecret,
     keypair: &KeyPair,
 ) -> Result<bool> {
-    let child_key = crate::identity::record::resolve_child_key_for_id(
+    let child_key = crate::user::record::resolve_child_key_for_id(
         user_key.clone(),
         secret,
         keypair,

@@ -12,7 +12,7 @@ mod watch_lifecycle;
 use dioxus::prelude::*;
 
 use crate::chat::feed::FeedMessage;
-use crate::helpers::user_ctx::UserCtx;
+use crate::user::ctx::UserCtx;
 use message_send_flow::{use_messages_send_flow, MessageSendFlow};
 use typing_flow::{use_typing_state_action, TypingFlow};
 use watch_lifecycle::use_watch_lifecycle;

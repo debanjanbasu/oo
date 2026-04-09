@@ -10,7 +10,7 @@ const NOT_FOUND_IMAGE: Asset = asset!("/assets/orig-content/vector-404-not-found
 pub fn PageNotFound(route: Vec<String>) -> Element {
     rsx! {
         CenteredPage {
-            div { class: "prose text-center w-full max-w-sm",
+            div { class: "text-center w-full max-w-sm",
                 h1 {
                     GlitchText { text: "Oops! 404" }
                 }

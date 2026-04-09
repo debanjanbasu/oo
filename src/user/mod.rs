@@ -1,4 +1,32 @@
-//! User model, credential management, and keypair encryption/decryption.
+//! User domain — authentication, identity, credentials, and DHT sync.
+//!
+//! Consolidates user-related code into a single domain module following
+//! the `chat/` pattern.
+//!
+//! # Dual-Format Architecture
+//!
+//! User data exists in two parallel representations:
+//!
+//! | Layer | Format | Purpose |
+//! |-------|--------|---------|
+//! | **Local storage** | Cap'n Proto (`User` struct) | Fast local reads, keyed by username |
+//! | **DHT sync** | Automerge (`SyncProfile`, `SyncSecurity`) | CRDT merge across devices |
+//!
+//! This is architecturally intentional: autosurgeon requires `String` fields
+//! for `Reconcile`/`Hydrate`, while local storage uses `Arc<str>` for cheap
+//! cloning. The `From<&User>` impls on `SyncProfile`/`SyncSecurity` bridge
+//! the two representations.
+//!
+//! # Relationship to `CrdtModel`
+//!
+//! Unlike `TotpTokenList`, `ContactList`, and `ConversationIndex`, the `User`
+//! model does **not** implement `CrdtModel`. This is because:
+//! - User records are keyed by username (not account ID)
+//! - The keypair blob requires AEAD encryption (not generic compression)
+//! - Multi-device pairing has unique hydration flows
+//!
+//! Instead, [`mutate_user`] provides equivalent concurrency safety (load →
+//! lock → mutate → save) for the bespoke User storage path.
 //!
 //! Passwords are hashed via Veilid's crypto API with an app-level pepper. The
 //! hash is then used to derive a shared secret that encrypts/decrypts the
@@ -11,15 +39,19 @@ use crate::{
         capnp::{pack, unpack},
         migration::{enqueue_stale_rewrite, migrate_and_unpack},
     },
-    models::generated::user_capnp::User as UserCapnp,
     identity::models::SyncPointers,
+    models::generated::user_capnp::User as UserCapnp,
 };
 
 use anyhow::{Context, Result};
-use veilid_core::KeyPair;
+use bytes::Bytes;
+use veilid_core::{KeyPair, SharedSecret};
+
+/// Veilid VLD0 nonce length (XChaCha20-Poly1305).
+const NONCE_LEN: usize = 24;
 
 /// Current schema version for the `User` Cap'n Proto struct.
-const USER_SCHEMA_VERSION: u32 = 2;
+const USER_SCHEMA_VERSION: u32 = 3;
 /// Type name for migration registry lookups.
 const USER_TYPE_NAME: &str = "User";
 
@@ -31,12 +63,19 @@ macro_rules! crypto {
 }
 
 mod auth;
+pub mod crypto;
+pub mod ctx;
 mod onboarding;
 mod pairing;
 pub mod password;
+pub mod record;
 mod session_crypto;
 pub mod store;
-mod sync;
+mod sync_bridge;
+pub mod sync_models;
+pub mod sync_ops;
+pub mod validation;
+pub mod watcher;
 
 // Re-export public API
 pub use auth::{check_credentials, delete_account, hydrate_remembered_user, logout, signup, verify_password, AuthOutcome};
@@ -44,37 +83,44 @@ pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_se
 pub use pairing::new_device_login;
 pub use password::{verify_pin, verify_pin_hash};
 pub use session_crypto::get_session_crypto;
-pub use sync::dht_secret_for_username;
-
-use bytes::Bytes;
+pub use sync_bridge::dht_secret_for_username;
 
 /// Immutable identity fields set at signup.
 #[derive(Clone, Debug, Default)]
 pub struct UserIdentity {
-    pub(super) username: Arc<str>,
-    pub(super) dht_key: Arc<str>,
-    pub(super) account_id: Arc<str>,
+    pub(crate) username: Arc<str>,
+    pub(crate) dht_key: Arc<str>,
+    pub(crate) account_id: Arc<str>,
+    /// Per-user Argon2 salt (24 bytes). Empty for legacy users (uses pepper as salt).
+    pub(crate) salt: Vec<u8>,
 }
 
 /// Encrypted keypair blob (password-AEAD-encrypted).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct EncryptedKeypair {
-    pub(super) ciphertext: Bytes,
-    pub(super) nonce: Bytes,
+    pub(crate) ciphertext: Bytes,
+    /// AEAD nonce — always 24 bytes (XChaCha20-Poly1305).
+    pub(crate) nonce: [u8; NONCE_LEN],
+}
+
+impl Default for EncryptedKeypair {
+    fn default() -> Self {
+        Self { ciphertext: Bytes::new(), nonce: [0u8; NONCE_LEN] }
+    }
 }
 
 /// Profile fields synced to DHT subkey 0.
 #[derive(Clone, Debug, Default)]
 pub struct UserProfile {
-    pub(super) dob: i32,
-    pub(super) terms_accepted: bool,
+    pub(crate) dob: i32,
+    pub(crate) terms_accepted: bool,
 }
 
 /// Security fields synced to DHT subkey 1.
 #[derive(Clone, Debug, Default)]
 pub struct UserSecurity {
-    pub(super) pin_hash: String,
-    pub(super) biometrics_enabled: bool,
+    pub(crate) pin_hash: String,
+    pub(crate) biometrics_enabled: bool,
 }
 
 /// Runtime-only fields (never serialized to Cap'n Proto).
@@ -84,6 +130,9 @@ pub struct UserRuntime {
     pub keypair: Option<KeyPair>,
     /// Cached pointers to child DHT records; `None` until fetched.
     pub sync_pointers: Option<SyncPointers>,
+    /// Transient DHT secret — set during login, consumed by `finalize_admission`.
+    /// Never serialized to Cap'n Proto.
+    pub dht_secret: Option<SharedSecret>,
 }
 
 /// Local user profile, stored as packed Cap'n Proto in Veilid's table store.
@@ -147,7 +196,7 @@ impl User {
         self.security.biometrics_enabled
     }
     #[must_use]
-    pub fn nonce(&self) -> &[u8] {
+    pub const fn nonce(&self) -> &[u8] {
         &self.encrypted_keypair.nonce
     }
     #[must_use]
@@ -172,6 +221,43 @@ impl User {
     pub fn set_sync_pointers(&mut self, pointers: SyncPointers) {
         self.runtime.sync_pointers = Some(pointers);
     }
+
+    /// Enqueue a sync op if the user has a DHT identity. No-op for pre-onboarding users.
+    pub async fn enqueue_if_identity(
+        &self,
+        op_type: crate::models::pending_operation::OpType,
+        payload: impl Into<veilid_core::bytes::Bytes>,
+    ) -> Result<()> {
+        ctx::UserCtx::from_user(self).enqueue_if_identity(op_type, payload).await
+    }
+
+    /// Creates a new user with default profile/security and the given identity + keypair.
+    pub(crate) fn new(
+        username: impl Into<Arc<str>>,
+        dht_key: impl Into<Arc<str>>,
+        account_id: impl Into<Arc<str>>,
+        encrypted_keypair: EncryptedKeypair,
+        keypair: KeyPair,
+        salt: Vec<u8>,
+    ) -> Self {
+        Self {
+            identity: UserIdentity {
+                username: username.into(),
+                dht_key: dht_key.into(),
+                account_id: account_id.into(),
+                salt,
+            },
+            encrypted_keypair,
+            profile: UserProfile::default(),
+            security: UserSecurity::default(),
+            runtime: UserRuntime {
+                keypair: Some(keypair),
+                sync_pointers: None,
+                dht_secret: None,
+            },
+        }
+    }
+
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
@@ -191,6 +277,7 @@ impl User {
             root.terms_accepted().set(self.profile.terms_accepted);
             root.biometrics_enabled().set(self.security.biometrics_enabled);
             root.account_id().set_str(&self.identity.account_id);
+            root.salt().set_slice(&self.identity.salt);
         })
     }
 
@@ -203,10 +290,13 @@ impl User {
                         username: root.username().get().as_str()?.into(),
                         dht_key: Arc::from(root.dht_key().get().as_str()?),
                         account_id: Arc::from(root.account_id().get().as_str().unwrap_or_default()),
+                        salt: root.salt().get().as_slice().to_vec(),
                     },
                     encrypted_keypair: EncryptedKeypair {
                         ciphertext: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
-                        nonce: Bytes::copy_from_slice(key_pair.nonce().get().as_slice()),
+                        nonce: key_pair.nonce().get().as_slice()
+                            .try_into()
+                            .map_err(|_| anyhow::anyhow!("nonce length mismatch"))?,
                     },
                     profile: UserProfile {
                         dob: root.dob(),
@@ -265,7 +355,7 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
 }
 
 /// Generates a new account ID: 16 random bytes from Veilid crypto, hex-encoded (32 chars).
-pub(super) fn generate_account_id(crypto: &(impl veilid_core::CryptoSystem + ?Sized)) -> String {
+pub fn generate_account_id(crypto: &(impl veilid_core::CryptoSystem + ?Sized)) -> String {
     let nonce = crypto.random_nonce();
     let bytes = nonce.bytes();
     let mut hex = String::with_capacity(32);
@@ -276,8 +366,28 @@ pub(super) fn generate_account_id(crypto: &(impl veilid_core::CryptoSystem + ?Si
     hex
 }
 
+/// Delegates to [`store::store_user`].
 async fn store_user(user: &User) -> Result<()> {
-    store::store_user_bytes(user.username(), &user.to_packed_capnp()?).await
+    store::store_user(user).await
+}
+
+/// Load, lock, mutate, and save a user by username.
+///
+/// Mirrors [`sync::mutate::mutate`] but for the bespoke `User` storage
+/// (Cap'n Proto in `oo_users`, keyed by username). Provides the same
+/// concurrency safety via [`lock_store`].
+///
+/// The closure receives `&mut User` and returns an arbitrary value.
+/// If it succeeds, the user is re-persisted to local storage.
+pub async fn mutate_user<R>(
+    username: &str,
+    f: impl FnOnce(&mut User) -> Result<R>,
+) -> Result<R> {
+    let _guard = crate::helpers::store_lock::lock_store(username.as_bytes()).await;
+    let mut user = require_user(username).await?;
+    let result = f(&mut user)?;
+    store_user(&user).await?;
+    Ok(result)
 }
 
 // Re-export change_password at the module level

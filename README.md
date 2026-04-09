@@ -253,7 +253,7 @@ dispatch identity. This pool is expected to remain small and bounded by model
 types in use; a soft guardrail logs once at 256 distinct dynamic IDs and triggers
 `debug_assert!` in debug builds, while release builds preserve current behavior.
 
-Remote updates arrive via DHT ValueChange watches (`identity/watcher.rs`, `chat/watcher.rs`) and are merged using native `doc.merge()` in `pull_and_merge` (models derive `Reconcile` + `Hydrate` via autosurgeon). Auto-compaction archives snapshots when docs exceed 16 KB.
+Remote updates arrive via DHT ValueChange watches (`user/watcher.rs`, `chat/watcher.rs`) and are merged using native `doc.merge()` in `pull_and_merge` (models derive `Reconcile` + `Hydrate` via autosurgeon). Auto-compaction archives snapshots when docs exceed 16 KB.
 
 ---
 
@@ -334,7 +334,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `REGISTRY` (handlers), `REGISTRY` (store locks), `MIGRATION_REGISTRY`, `REWRITE_QUEUE` | `src/sync/handler.rs`, `src/helpers/store_lock.rs`, `src/helpers/migration.rs` | `OnceLock` / `LazyLock` | Runtime registries for sync dispatch, per-key lock ownership, and migration rewrite pipeline |
 | `REGISTRY`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, sample collector queue pressure, and recompression metrics |
 | `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
-| `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/helpers/session.rs`, `src/models/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
+| `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/helpers/session.rs`, `src/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
 | `ID_COUNTER`, `INTERNED_IDS`, `DYNAMIC_MODEL_ID_LIMIT_WARNED` | `src/models/pending_operation.rs` | `AtomicU64`, `OnceLock<Mutex<HashSet<&'static str>>>`, `AtomicBool` | Pending-op IDs and interned model-id pool guardrails |
 
 ---
@@ -360,11 +360,25 @@ src/
 │   ├── record.rs              # SMPL conversation record CRUD + shared conv sync preamble + hydrate_conversation/hydrate_all_conversations
 │   ├── signal.rs              # Direct peer signaling, route management, app_message dispatch
 │   └── watcher.rs             # DHT ValueChange watcher for conversation records
-├── identity/                  # Identity record sync (context, CRUD, watcher, CRDT models)
-│   ├── context.rs             # Identity sync context (profile, security, children, pointers)
-│   ├── models.rs              # CRDT types (SyncProfile, SyncSecurity, SyncPointers)
+├── user/                      # Unified user domain (model, auth, identity record, sync, validation, crypto)
+│   ├── mod.rs                 # User model (sub-structs, Packable trait)
+│   ├── auth.rs                # Login state, pending user, session transitions
+│   ├── onboarding.rs          # Post-registration onboarding flow
+│   ├── pairing.rs             # Device pairing logic
+│   ├── password.rs            # Password hashing and verification
+│   ├── session_crypto.rs      # Per-user remembered session crypto cache
+│   ├── store.rs               # Local user persistence
+│   ├── sync_bridge.rs         # User sync bridge (persistence, enqueue, hydration)
 │   ├── record.rs              # Identity record CRUD, child record management
-│   └── watcher.rs             # DHT ValueChange watcher for identity records
+│   ├── watcher.rs             # DHT ValueChange watcher for identity records
+│   ├── sync_ops.rs            # Identity sync operations (profile, security, children, pointers)
+│   ├── sync_models.rs         # SyncProfile, SyncSecurity automerge CRDT models
+│   ├── ctx.rs                 # UserCtx — lightweight user identity snapshot from USER signal
+│   ├── validation.rs          # Username/password/PIN/DOB validators, pairing validation
+│   └── crypto.rs              # Session admission, biometric check/enroll, pairing payload encode/decode
+├── identity/                  # Identity sync context and CRDT types
+│   ├── context.rs             # Identity sync context (profile, security, children, pointers)
+│   └── models.rs              # CRDT types (SyncProfile, SyncSecurity, SyncPointers)
 ├── sync/                      # Shared sync infrastructure
 │   ├── handler.rs             # Dynamic op + model handler registries for sync dispatch
 │   ├── mutate.rs              # Unified mutation API (mutate/load)
@@ -404,7 +418,7 @@ src/
 │       └── post_register.rs   # Post-registration success overlay + route handoff helpers
 ├── helpers/
 │   ├── about.rs               # Build metadata (version, commit hash) from `shared/about.json`
-│   ├── crypto/                # Encryption, pairing, auth, biometrics
+│   ├── crypto/                # Encryption (user-specific crypto moved to `src/user/crypto.rs`)
 │   ├── platform/              # QR scanner/rendering, native sharing, deep links (platform-specific)
 │   │   ├── deep_link.rs       # Deep link / universal link handling (platform-specific)
 │   │   ├── qr.rs              # `ShareableQrData` and rendering bundle (SVG/PNG + links)
@@ -419,10 +433,7 @@ src/
 │   │   ├── sync_status.rs     # Queue phase + pending/dead-letter counts (`SYNC_STATUS`)
 │   │   ├── training_status.rs # Dictionary training state (`TRAINING_STATUS`)
 │   │   └── upgrade_status.rs  # Recompression progress (`UPGRADE_STATUS`)
-│   ├── validation/            # Shared validation rules
-│   │   ├── login_signup.rs    # Username + password validators reused across auth/security flows
-│   │   ├── pairing.rs         # Pairing code/PIN validation helpers
-│   │   ├── post_register.rs   # Date and PIN helpers for post-registration onboarding
+│   ├── validation/            # Shared validation rules (user-specific validators moved to `src/user/validation.rs`)
 │   │   └── totp.rs            # TOTP URI validation (parse, decode, generate)
 │   ├── async_utils.rs         # Cross-platform time + sleep helpers (WASM-safe)
 │   ├── capnp.rs               # Cap'n Proto pack/unpack helpers
@@ -433,9 +444,7 @@ src/
 │   ├── session.rs             # Session epoch guard, SessionGuard, spawn_session_scoped — stale async task cancellation
 │   ├── store_lock.rs          # Per-key async mutex for serializing local record mutations
 │   ├── totp.rs                # TOTP generation/validation helpers
-│   └── user_ctx.rs            # UserCtx — lightweight user identity snapshot from USER signal
 ├── models/
-│   ├── user/                  # User model (sub-structs + Packable trait), auth, password, pairing, session crypto
 │   ├── totp.rs                # TOTP token model
 │   ├── app_state.rs           # Navigation state
 │   └── pending_operation.rs   # Sync queue operation model
@@ -476,10 +485,12 @@ landing/                       # Astro static site → oo-app.pages.dev
 
 - `src/helpers/` is for cross-domain primitives only (platform bridges, sync infrastructure, shared validation/utilities). If logic is specific to one domain (chat, identity, user auth, compression), keep it in that domain module.
 - Avoid broad utility buckets; prefer small, purpose-specific helper modules with clear owners and call sites.
-- `src/models/user/` should route cross-file behavior through internal service boundaries:
-  - crypto-sensitive transforms in crypto/password-focused modules
-  - session/auth state transitions in auth/session-focused modules
-  - persistence and queue handoff in store/sync-focused modules
+- `src/user/` should route cross-file behavior through internal service boundaries:
+  - crypto-sensitive transforms in `crypto.rs` (admission, biometrics, pairing payload)
+  - session/auth state transitions in `auth.rs`
+  - persistence and queue handoff in `store.rs`, `sync_bridge.rs`
+  - identity record ops in `record.rs`, `sync_ops.rs`
+  - validation in `validation.rs`
 - Keep orchestrators thin: they coordinate these boundaries, but should not become new catch-all implementation files.
 
 ---

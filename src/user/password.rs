@@ -1,33 +1,27 @@
 use super::{
     load_user, require_user, store, store_user,
-    auth::decrypt_keypair,
+    auth::{decrypt_keypair, encrypt_keypair},
     session_crypto::set_session_crypto,
-    sync::dht_secret_for_username,
+    sync_bridge::dht_secret_for_username,
 };
 use crate::{
-    helpers::{
-        encryption::{derive_dht_secret_from_password, hash_password_with_pepper},
-        login_signup::validate_password,
-        sync::background_errors::report_nonfatal,
-        user_ctx::UserCtx,
-    },
+    helpers::sync::background_errors::report_nonfatal,
+    user::validation::validate_password,
     models::pending_operation::OpType,
     sync::queue as sync_queue,
-    identity::record as identity_record,
+    user::record as identity_record,
     veilid::core::parse_record_key,
 };
 use anyhow::{Result, bail};
 use dioxus::prelude::ReadableExt;
-use thiserror::Error;
+use zeroize::Zeroizing;
 
 /// Typed error for password-change failures.
-#[derive(Debug, Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum PasswordChangeError {
     #[error("Incorrect password")]
     IncorrectPassword,
 }
-
-use zeroize::{Zeroize, Zeroizing};
 
 /// Changes the user's password by re-encrypting the keypair.
 ///
@@ -38,36 +32,35 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     if !validate_password(new_password) {
         bail!("Invalid new password");
     }
+
+    // Lock to prevent concurrent mutations from overwriting the re-encrypted keypair
+    let guard = crate::helpers::store_lock::lock_store(username.as_bytes()).await;
+
     crypto!(crypto);
     let mut user = require_user(username).await?;
 
     // Capture the old DHT secret BEFORE updating session crypto
     let old_dht_secret = dht_secret_for_username(username).await;
 
-    // Decrypt keypair with old password
-    let old_hash = Zeroizing::new(hash_password_with_pepper(old_password).await?);
+    // Decrypt keypair with old password (respects per-user salt)
+    let old_hash = Zeroizing::new(super::auth::hash_for_user(old_password, &user).await?);
     let (keypair, old_secret_from_password) = decrypt_keypair(
         old_hash.as_bytes(), &user.encrypted_keypair.ciphertext, &user.encrypted_keypair.nonce,
     ).await.map_err(|_| PasswordChangeError::IncorrectPassword)?;
-    let mut plaintext_bytes = keypair.to_string().into_bytes();
 
-    // Re-encrypt with new password
-    let new_secret = derive_dht_secret_from_password(new_password).await?;
-    let new_nonce = crypto.random_nonce();
-    let keypair_encrypted = crypto
-        .encrypt_aead(&plaintext_bytes, &new_nonce, &new_secret, None)?;
-    plaintext_bytes.zeroize();
-
-    user.encrypted_keypair.ciphertext = keypair_encrypted.into();
-    user.encrypted_keypair.nonce = new_nonce.bytes();
+    // Re-encrypt with new password — DHT secret stays pepper-based for cross-device compat
+    let new_secret = crate::helpers::encryption::derive_dht_secret_from_password(new_password).await?;
+    user.encrypted_keypair = encrypt_keypair(&keypair, &new_secret).await?;
     store_user(&user).await?;
+
+    drop(guard); // Release lock before network operations
 
     // Update stored hash if the user has "remember me" active (non-fatal — user
     // is already re-encrypted, failing to update the hash just means next auto-login
     // will prompt for the password again)
     if let Some(hash) = store::load_password_hash_opt(username).await?
         && !hash.is_empty()
-        && let Ok(new_hash) = hash_password_with_pepper(new_password).await.map(Zeroizing::new)
+        && let Ok(new_hash) = super::auth::hash_for_user(new_password, &user).await.map(Zeroizing::new)
         && let Err(e) = store::store_password_hash(username, new_hash.as_bytes()).await
     {
         report_nonfatal(
@@ -79,7 +72,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
     // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
     if !user.dht_key().is_empty() {
         // Sync the re-encrypted keypair blob to DHT subkey 3
-        UserCtx::from_user(&user).enqueue_if_identity(OpType::Keypair, Vec::<u8>::new()).await?;
+        user.enqueue_if_identity(OpType::Keypair, Vec::<u8>::new()).await?;
 
         // Re-encrypt AEAD subkeys 0-2, 4 with new secret
         if let Ok(dht_key) = parse_record_key(user.dht_key())
@@ -101,7 +94,7 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
                 let mut payload = Vec::with_capacity(nonce.bytes().len() + encrypted_old_secret.len());
                 payload.extend_from_slice(&nonce.bytes());
                 payload.extend(encrypted_old_secret);
-                UserCtx::from_user(&user).enqueue(OpType::ReencryptSubkeys, payload).await?;
+                crate::user::ctx::UserCtx::from_user(&user).enqueue(OpType::ReencryptSubkeys, payload).await?;
             }
         }
 
@@ -142,19 +135,44 @@ pub async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
     .await?
 }
 
-/// Verifies a PIN against the locally stored user hash.
+/// Maximum PIN failures before lockout.
+const MAX_PIN_ATTEMPTS: u32 = 10;
+
+/// Verifies a PIN against the locally stored user hash, with brute-force tracking.
+/// Returns `Ok(true)` on success (clears counter), `Ok(false)` on wrong PIN
+/// (increments counter), or `Err` if locked out or on internal failure.
 pub async fn verify_pin(username: &str, pin: &str) -> Result<bool> {
-    // Fast path: check in-memory signal to avoid TableDB round-trip
-    {
+    let count = store::load_pin_attempts(username).await.unwrap_or(0);
+    if count >= MAX_PIN_ATTEMPTS {
+        bail!("PIN locked: too many failed attempts");
+    }
+
+    let pin_hash = {
+        // Fast path: check in-memory signal
         let guard = crate::USER.read();
         if let Some(user) = guard.as_ref()
             && user.username() == username
         {
-            return verify_pin_hash(pin, user.pin_hash()).await;
+            user.pin_hash().to_string()
+        } else {
+            drop(guard);
+            let Some(user) = load_user(username).await? else {
+                return Ok(false);
+            };
+            user.pin_hash().to_string()
+        }
+    };
+
+    let ok = verify_pin_hash(pin, &pin_hash).await?;
+    if ok {
+        if let Err(e) = store::clear_pin_attempts(username).await {
+            dioxus::logger::tracing::warn!("Failed to clear PIN attempts: {e}");
+        }
+    } else {
+        let new_count = count + 1;
+        if let Err(e) = store::store_pin_attempts(username, new_count).await {
+            dioxus::logger::tracing::warn!("Failed to store PIN attempts: {e}");
         }
     }
-    let Some(user) = load_user(username).await? else {
-        return Ok(false);
-    };
-    verify_pin_hash(pin, user.pin_hash()).await
+    Ok(ok)
 }

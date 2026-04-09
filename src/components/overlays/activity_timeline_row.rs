@@ -74,7 +74,7 @@ fn DeadLetterActions(id: u64) -> Element {
     rsx! {
         div { class: "flex gap-1 ml-2 shrink-0",
             button {
-                class: "btn btn-secondary",
+                class: "btn btn-sm btn-secondary",
                 onclick: move |_| {
                     spawn(async move {
                         if let Err(e) = pending_ops::retry_from_dead_letter(id).await {
@@ -93,7 +93,7 @@ fn DeadLetterActions(id: u64) -> Element {
                 "Retry"
             }
             button {
-                class: "btn btn-ghost",
+                class: "btn btn-sm btn-ghost",
                 onclick: move |_| {
                     spawn(async move {
                         if let Err(e) = pending_ops::dismiss_from_dead_letter(id).await {

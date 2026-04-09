@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@plugin "@tailwindcss/typography";
 @plugin "daisyui" {
     themes:
         bumblebee --default,
@@ -43,6 +42,7 @@
 
 @plugin "@iconify/tailwind4" {
     prefixes: "line-md", "heroicons";
+    scale: 1.2;
 }
 
 @source "./src/**/*.{rs,html,css}";

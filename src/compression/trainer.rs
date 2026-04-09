@@ -14,9 +14,9 @@ use crate::{
         session::spawn_session_scoped,
         spawn, spawn_blocking,
         sync::background_errors::report_nonfatal,
-        sync::{TrainingState, TRAINING_STATUS},
-        user_ctx::UserCtx,
+        sync::training_status::{set_training_idle, set_training_in_progress},
     },
+    user::ctx::UserCtx,
     models::pending_operation::OpType,
     sync::orchestrator,
     NETWORK_STATUS,
@@ -55,7 +55,7 @@ struct TrainingStatusGuard {
 
 impl TrainingStatusGuard {
     fn start() -> Self {
-        *TRAINING_STATUS.write() = TrainingState::InProgress;
+        set_training_in_progress();
         Self { completed: false }
     }
 
@@ -66,9 +66,7 @@ impl TrainingStatusGuard {
 
 impl Drop for TrainingStatusGuard {
     fn drop(&mut self) {
-        *TRAINING_STATUS.write() = TrainingState::Idle {
-            last_trained_epoch_ms: self.completed.then(now_epoch_millis),
-        };
+        set_training_idle(self.completed.then(now_epoch_millis));
     }
 }
 

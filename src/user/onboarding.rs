@@ -1,33 +1,44 @@
 use super::{
     User, auth,
+    mutate_user,
     require_user,
     password::hash_pin,
     session_crypto::get_session_crypto,
     store, store_user,
-    sync::enqueue_create_identity,
+    sync_bridge::enqueue_create_identity,
 };
 use crate::{
     compression::samples::collect_fields,
-    helpers::{post_register::validate_pin, user_ctx::UserCtx},
+    helpers::store_lock::lock_store,
+    user::validation::{validate_dob, validate_pin},
     models::pending_operation::OpType,
 };
 use anyhow::{Result, bail};
 
 /// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
 /// Also creates the DHT identity record if not yet set.
+///
+/// This flow is more complex than a simple `mutate_user` call because it
+/// conditionally creates the DHT identity and may re-login the user.
 pub async fn update_onboarding(
     username: &str,
     dob_yyyymmdd: i32,
-    pin: &str,
+    pin: Option<&str>,
     terms_accepted: bool,
     biometrics_enabled: bool,
 ) -> Result<User> {
-    if !pin.is_empty() && !validate_pin(pin) {
+    if let Some(p) = pin
+        && !validate_pin(p)
+    {
         bail!("Invalid PIN");
     }
+    if let Some(msg) = validate_dob(dob_yyyymmdd) {
+        bail!("{msg}");
+    }
+    let guard = lock_store(username.as_bytes()).await;
     let mut user = require_user(username).await?;
-    if !pin.is_empty() {
-        user.security.pin_hash = hash_pin(pin).await?;
+    if let Some(p) = pin {
+        user.security.pin_hash = hash_pin(p).await?;
     } else if user.security.pin_hash.is_empty() {
         bail!("Invalid PIN");
     }
@@ -36,6 +47,7 @@ pub async fn update_onboarding(
     user.security.biometrics_enabled = biometrics_enabled;
 
     store_user(&user).await?;
+    drop(guard);
     collect_fields(&["username", "dob", "terms_accepted"]);
 
     // Queue identity creation + profile sync for background processing.
@@ -43,17 +55,17 @@ pub async fn update_onboarding(
     if user.dht_key().is_empty() {
         enqueue_create_identity(&user).await?;
     } else {
-        UserCtx::from_user(&user).enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
+        user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
     }
 
     let password_hash = match store::load_password_hash_opt(username).await? {
         Some(h) if !h.is_empty() => h,
-    _ => {
-        if user.runtime.keypair.is_none() {
-            user.runtime.keypair = get_session_crypto(username).map(|s| s.keypair.clone());
+        _ => {
+            if user.runtime.keypair.is_none() {
+                user.runtime.keypair = get_session_crypto(username).map(|s| s.keypair.clone());
+            }
+            return Ok(user);
         }
-        return Ok(user);
-    }
     };
 
     auth::try_login_with_user(user, username, &password_hash, true).await
@@ -61,33 +73,45 @@ pub async fn update_onboarding(
 
 /// Updates the user's PIN and biometrics preference.
 /// Syncs security subkey to DHT in the background.
-pub async fn update_security(username: &str, pin: &str, biometrics_enabled: bool) -> Result<User> {
-    if !pin.is_empty() && !validate_pin(pin) {
+pub async fn update_security(username: &str, pin: Option<&str>, biometrics_enabled: bool) -> Result<User> {
+    if let Some(p) = pin
+        && !validate_pin(p)
+    {
         bail!("Invalid PIN");
     }
-    let mut user = require_user(username).await?;
-    if !pin.is_empty() {
-        user.security.pin_hash = hash_pin(pin).await?;
-    }
-    user.security.biometrics_enabled = biometrics_enabled;
-    store_user(&user).await?;
+    // Pre-hash the PIN outside the lock (CPU-bound Argon2).
+    let pin_hash = match pin {
+        Some(p) => Some(hash_pin(p).await?),
+        None => None,
+    };
+    let user = mutate_user(username, |user| {
+        if let Some(hash) = pin_hash {
+            user.security.pin_hash = hash;
+        }
+        user.security.biometrics_enabled = biometrics_enabled;
+        Ok(user.clone())
+    }).await?;
     collect_fields(&["pin_hash", "biometrics_enabled"]);
-    UserCtx::from_user(&user).enqueue_if_identity(OpType::Security, Vec::<u8>::new()).await?;
+    user.enqueue_if_identity(OpType::Security, Vec::<u8>::new()).await?;
     Ok(user)
 }
 
 /// Updates only the user's biometrics preference without changing PIN hash.
 pub async fn update_biometrics(username: &str, biometrics_enabled: bool) -> Result<User> {
-    update_security(username, "", biometrics_enabled).await
+    update_security(username, None, biometrics_enabled).await
 }
 
 /// Updates the user's date of birth.
 /// Syncs profile subkey to DHT in the background or queues if offline.
 pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
-    let mut user = require_user(username).await?;
-    user.profile.dob = dob_yyyymmdd;
-    store_user(&user).await?;
+    if let Some(msg) = validate_dob(dob_yyyymmdd) {
+        bail!("{msg}");
+    }
+    let user = mutate_user(username, |user| {
+        user.profile.dob = dob_yyyymmdd;
+        Ok(user.clone())
+    }).await?;
     collect_fields(&["username", "dob", "terms_accepted"]);
-    UserCtx::from_user(&user).enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
+    user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
     Ok(())
 }

@@ -65,8 +65,7 @@ fn get_registry() -> &'static RwLock<DictionaryRegistry> {
 
 /// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::redundant_pub_crate)]
-pub(crate) fn read_registry() -> parking_lot::RwLockReadGuard<'static, DictionaryRegistry> {
+pub fn read_registry() -> parking_lot::RwLockReadGuard<'static, DictionaryRegistry> {
     get_registry().read()
 }
 
@@ -78,8 +77,7 @@ fn write_registry() -> parking_lot::RwLockWriteGuard<'static, DictionaryRegistry
 
 /// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
 #[cfg(target_arch = "wasm32")]
-#[allow(clippy::redundant_pub_crate)]
-pub(crate) fn read_registry() -> std::sync::RwLockReadGuard<'static, DictionaryRegistry> {
+pub fn read_registry() -> std::sync::RwLockReadGuard<'static, DictionaryRegistry> {
     get_registry()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -285,14 +283,17 @@ fn decompress_with_version_blocking(
 ) -> Result<Vec<u8>> {
     let registry = read_registry();
 
-    if let Some(dict) = registry.get_dict(CompressionDomain::Structured, version) {
+    let dict = registry.get_dict(CompressionDomain::Structured, version);
+    let current_version = registry.current_version;
+    drop(registry);
+
+    if let Some(dict) = dict {
         return decompress_structured_with_dict(data, &dict)
             .map_err(|e| anyhow::anyhow!("decompression failed: {e}"));
     }
 
     Err(anyhow::anyhow!(
-        "missing dictionary for structured payload version={version} current_version={}",
-        registry.current_version
+        "missing dictionary for structured payload version={version} current_version={current_version}",
     ))
 }
 

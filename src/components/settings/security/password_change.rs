@@ -1,9 +1,9 @@
 //! Password change sub-component for the security settings page.
 
 use crate::{
-    helpers::login_signup::validate_password,
     helpers::sync::background_errors::report_nonfatal,
-    models::user::{self, password::PasswordChangeError},
+    user::validation::validate_password,
+    user::{self, password::PasswordChangeError},
 };
 use dioxus::prelude::*;
 
@@ -38,7 +38,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 rsx! {
                                     div { class: "w-full",
                                         label {
-                                            class: "input validator w-full",
+                                            class: "input input-sm validator w-full",
                                             class: if is_error { "validator-error" },
                                             input {
                                                 r#type: "password",
@@ -63,7 +63,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 }
                             }
                             div { class: "w-full",
-                                label { class: "input validator w-full",
+                                label { class: "input input-sm validator w-full",
                                     input {
                                         r#type: "password",
                                         placeholder: "New Password",
@@ -83,7 +83,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 rsx! {
                                     div { class: "w-full",
                                         label {
-                                            class: "input validator w-full",
+                                            class: "input input-sm validator w-full",
                                             class: if pw_mismatch { "validator-error" },
                                             input {
                                                 r#type: "password",
@@ -106,7 +106,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 }
                             }
     button {
-    class: "btn btn-secondary w-full",
+    class: "btn btn-sm btn-secondary w-full",
                                 disabled: !can_submit(),
                                 onclick: move |_| {
                                     let name = username();

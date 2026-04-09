@@ -56,7 +56,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                     div { class: "flex justify-between items-center mb-4",
                         h2 { "Add Contact" }
                         button {
-                            class: "btn btn-ghost btn-circle",
+                            class: "btn btn-sm btn-ghost btn-circle",
                             onclick: move |_| on_close.call(()),
                             span { class: "icon-[heroicons--x-mark]" }
                         }
@@ -91,7 +91,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                         div { class: "join w-full",
                             input {
                                 r#type: "text",
-                                class: "input join-item w-full",
+                                class: "input input-sm join-item w-full",
                                 placeholder: "username|dht_key or scan QR",
                                 value: contact_input,
                                 oninput: move |ev| {
@@ -118,12 +118,12 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
 
                     div { class: "card-actions justify-end mt-4",
                         button {
-                            class: "btn btn-ghost",
+                            class: "btn btn-sm btn-ghost",
                             onclick: move |_| on_close.call(()),
                             "Cancel"
                         }
                         button {
-                            class: "btn btn-secondary",
+                            class: "btn btn-sm btn-secondary",
                             disabled: contact_input.read().trim().is_empty(),
                             onclick: move |_| {
                                 let input = contact_input.read().trim().to_string();

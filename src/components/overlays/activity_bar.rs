@@ -149,7 +149,7 @@ pub fn ActivityBar() -> Element {
                             class: "btn btn-sm btn-ghost w-full justify-start gap-2",
                             class: if *current_theme == "system" { "btn-active" },
                             onclick: move |_| {
-                                *THEME.write() = "system".to_owned();
+                                "system".clone_into(&mut THEME.write());
                                 persist_nav_order();
                             },
                             span { class: "icon-[line-md--laptop-twotone]" }
@@ -161,7 +161,7 @@ pub fn ActivityBar() -> Element {
                             class: "btn btn-sm btn-ghost w-full justify-start gap-2",
                             class: if *current_theme == "light" { "btn-active" },
                             onclick: move |_| {
-                                *THEME.write() = "light".to_owned();
+                                "light".clone_into(&mut THEME.write());
                                 persist_nav_order();
                             },
                             span { class: "icon-[line-md--sunny-twotone]" }
@@ -173,7 +173,7 @@ pub fn ActivityBar() -> Element {
                             class: "btn btn-sm btn-ghost w-full justify-start gap-2",
                             class: if *current_theme == "dark" { "btn-active" },
                             onclick: move |_| {
-                                *THEME.write() = "dark".to_owned();
+                                "dark".clone_into(&mut THEME.write());
                                 persist_nav_order();
                             },
                             span { class: "icon-[line-md--moon-twotone]" }
@@ -195,7 +195,7 @@ pub fn ActivityBar() -> Element {
                 }
 
                 if summary.pending_count > 0 {
-                    span { class: "badge badge-secondary", "{summary.pending_count}" }
+                    span { class: "badge badge-xs badge-secondary", "{summary.pending_count}" }
                 }
             }
         }

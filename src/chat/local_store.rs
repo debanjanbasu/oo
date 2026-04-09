@@ -23,8 +23,8 @@ use crate::{
             background_errors::report_nonfatal,
             store_trait::{COL_AUTOMERGE, COL_SNAPSHOT, DUAL_FORMAT_TABLE_COLS},
         },
-        user_ctx::UserCtx,
     },
+    user::ctx::UserCtx,
     models::generated::local_conversation_capnp,
     veilid::table_store::Table,
 };

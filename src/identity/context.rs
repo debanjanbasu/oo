@@ -13,7 +13,7 @@ use crate::{
         },
     },
     identity::models::SyncPointers,
-    models::user::{self, User},
+    user::{self, User},
     veilid::core::parse_record_key,
     veilid::{dict_sync, store},
 };
@@ -30,12 +30,9 @@ pub struct IdentityContext {
 }
 
 impl IdentityContext {
-    /// Resolve context from a stored user record.
-    pub async fn for_user(username: &str) -> Result<Self> {
-        let user = user::load_user(username)
-            .await?
-            .ok_or_else(|| anyhow!("User not found: {username}"))?;
-
+    /// Construct from an already-loaded `User` — avoids redundant `load_user` round-trip.
+    /// Requires the user to have a non-empty DHT key and available session crypto.
+    pub fn from_user(user: &User) -> Result<Self> {
         if user.dht_key().is_empty() {
             return Err(anyhow!("User has no DHT key"));
         }
@@ -50,7 +47,7 @@ impl IdentityContext {
             ));
         }
 
-        let session = user::get_session_crypto(username);
+        let session = user::get_session_crypto(user.username());
         let keypair = session
             .as_ref()
             .map(|ctx| ctx.keypair.clone())
@@ -60,10 +57,37 @@ impl IdentityContext {
         let secret = if let Some(ctx) = session {
             ctx.dht_secret.clone()
         } else {
-            user::dht_secret_for_username(username)
-                .await
-                .context("No DHT secret available")?
+            return Err(anyhow!("No DHT secret available without session crypto"));
         };
+
+        Ok(Self { user: user.clone(), key, keypair, secret })
+    }
+
+    /// Resolve context from a stored user record.
+    ///
+    /// Tries [`from_user`] first; falls back to async DHT secret derivation
+    /// from the persisted password hash if no live session crypto is available.
+    pub async fn for_user(username: &str) -> Result<Self> {
+        let user = user::load_user(username)
+            .await?
+            .ok_or_else(|| anyhow!("User not found: {username}"))?;
+
+        // Fast path: session crypto is available (common during active session).
+        if let Ok(ctx) = Self::from_user(&user) {
+            return Ok(ctx);
+        }
+
+        // Slow path: derive DHT secret from persisted password hash.
+        if user.dht_key().is_empty() {
+            return Err(anyhow!("User has no DHT key"));
+        }
+        let key = parse_record_key(user.dht_key())
+            .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
+        let keypair = user.runtime.keypair.clone()
+            .context("No keypair available")?;
+        let secret = user::dht_secret_for_username(username)
+            .await
+            .context("No DHT secret available")?;
 
         Ok(Self { user, key, keypair, secret })
     }
@@ -114,12 +138,12 @@ impl IdentityContext {
             {
                 ptrs.remove_feature_record(&fid);
             }
-            if let Ok(Some(mut persisted_user)) = crate::models::user::load_user(self.user.username()).await {
+            if let Ok(Some(mut persisted_user)) = crate::user::load_user(self.user.username()).await {
                 if let Some(ref mut ptrs) = persisted_user.runtime.sync_pointers {
                     ptrs.remove_feature_record(&fid);
                 }
                 if let Ok(bytes) = persisted_user.to_packed_capnp()
-                    && let Err(persist_err) = crate::models::user::store::store_user_bytes(self.user.username(), &bytes).await
+                    && let Err(persist_err) = crate::user::store::store_user_bytes(self.user.username(), &bytes).await
                 {
                     report_nonfatal(
                         "identity.context",

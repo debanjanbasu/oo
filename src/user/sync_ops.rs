@@ -6,16 +6,15 @@ use anyhow::{anyhow, Result};
 use veilid_core::{bytes::Bytes, BareSharedSecret, Nonce, SharedSecret, VALID_CRYPTO_KINDS};
 
 use crate::{
-    helpers::sync::background_errors::report_nonfatal,
-    helpers::encryption::crypto_system,
-    identity::context::IdentityContext,
-    identity::{models::{SyncProfile, SyncSecurity}, record as identity_record},
-    models::{
-        app_state::AppState,
-        pending_operation::PendingOperation,
-        user::{self, get_session_crypto},
+    helpers::{
+        encryption::crypto_system,
+        sync::background_errors::report_nonfatal,
     },
+    identity::context::IdentityContext,
+    identity::models::{SyncProfile, SyncSecurity},
+    models::{app_state::AppState, pending_operation::PendingOperation},
     sync::pending_ops,
+    user::{self, get_session_crypto},
     veilid::core::parse_record_key,
     USER,
 };
@@ -33,7 +32,7 @@ pub async fn reencrypt_subkeys(op: &PendingOperation, ctx: &IdentityContext) -> 
     if old_secret_bytes.len() != 32 {
         return Err(anyhow!("Decrypted old secret has invalid length"));
     }
-    identity_record::reencrypt_subkeys(
+    super::record::reencrypt_subkeys(
         &ctx.key,
         &SharedSecret::new(VALID_CRYPTO_KINDS[0], BareSharedSecret::new(&old_secret_bytes)),
         &ctx.secret,
@@ -96,7 +95,7 @@ pub async fn create_identity(op: &PendingOperation) -> Result<()> {
         key
     } else {
         created_new_identity = true;
-        let key = identity_record::create_identity_record(&user, &app_state, &secret).await?;
+        let key = super::record::create_identity_record(&user, &app_state, &secret).await?;
         let mut updated_op = op.clone();
         updated_op.payload = Bytes::copy_from_slice(key.to_string().as_bytes());
         if let Err(e) = pending_ops::update_op(updated_op).await {
@@ -128,7 +127,7 @@ pub async fn create_identity(op: &PendingOperation) -> Result<()> {
         }
     });
 
-    if let Err(e) = identity_record::create_directory_entry(&op.username, &dht_key).await {
+    if let Err(e) = super::record::create_directory_entry(&op.username, &dht_key).await {
         if created_new_identity {
             return Err(e);
         }
