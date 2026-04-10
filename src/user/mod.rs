@@ -77,7 +77,10 @@ pub mod validation;
 pub mod watcher;
 
 // Re-export public API
-pub use auth::{check_credentials, delete_account, hydrate_remembered_user, logout, signup, verify_password, AuthOutcome};
+pub use auth::{
+    AuthOutcome, check_credentials, delete_account, hydrate_remembered_user, logout, signup,
+    verify_password,
+};
 pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_security};
 pub use pairing::new_device_login;
 pub use password::{verify_pin, verify_pin_hash};
@@ -112,7 +115,10 @@ pub struct EncryptedKeypair {
 
 impl Default for EncryptedKeypair {
     fn default() -> Self {
-        Self { ciphertext: Bytes::new(), nonce: [0u8; NONCE_LEN] }
+        Self {
+            ciphertext: Bytes::new(),
+            nonce: [0u8; NONCE_LEN],
+        }
     }
 }
 
@@ -235,7 +241,9 @@ impl User {
         op_type: crate::models::pending_operation::OpType,
         payload: impl Into<veilid_core::bytes::Bytes>,
     ) -> Result<()> {
-        ctx::UserCtx::from_user(self).enqueue_if_identity(op_type, payload).await
+        ctx::UserCtx::from_user(self)
+            .enqueue_if_identity(op_type, payload)
+            .await
     }
 
     /// Creates a new user with default profile/security and the given identity + keypair.
@@ -299,9 +307,7 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
         report_nonfatal(
             "user.mod",
             "Dropped incompatible local user snapshot",
-            format!(
-                "{username}: schema_version={preview_version} supported={USER_SCHEMA_VERSION}"
-            ),
+            format!("{username}: schema_version={preview_version} supported={USER_SCHEMA_VERSION}"),
         );
         store::delete_all_user_data(username, preview_user.account_id()).await;
         return Ok(None);
@@ -310,7 +316,7 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
     let (user, version) = migrate_and_unpack(
         USER_TYPE_NAME,
         USER_SCHEMA_VERSION,
-        bytes,
+        &bytes,
         User::from_packed_capnp,
     )?;
     if version < USER_SCHEMA_VERSION {
@@ -351,10 +357,7 @@ async fn store_user(user: &User) -> Result<()> {
 ///
 /// The closure receives `&mut User` and returns an arbitrary value.
 /// If it succeeds, the user is re-persisted to local storage.
-pub async fn mutate_user<R>(
-    username: &str,
-    f: impl FnOnce(&mut User) -> Result<R>,
-) -> Result<R> {
+pub async fn mutate_user<R>(username: &str, f: impl FnOnce(&mut User) -> Result<R>) -> Result<R> {
     let _guard = crate::helpers::store_lock::lock_store(username.as_bytes()).await;
     let mut user = require_user(username).await?;
     let result = f(&mut user)?;

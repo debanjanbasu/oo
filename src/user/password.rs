@@ -1,14 +1,13 @@
 use super::{
-    load_user, require_user, store, store_user,
     auth::{decrypt_keypair, encrypt_keypair},
+    load_user, require_user,
     session_crypto::set_session_crypto,
+    store, store_user,
     sync_bridge::dht_secret_for_username,
 };
 use crate::{
-    helpers::sync::background_errors::report_nonfatal,
-    models::pending_operation::OpType,
-    sync::queue as sync_queue,
-    user::validation::validate_password,
+    helpers::sync::background_errors::report_nonfatal, models::pending_operation::OpType,
+    sync::queue as sync_queue, user::validation::validate_password,
 };
 use anyhow::{Result, bail};
 use dioxus::prelude::ReadableExt;
@@ -51,11 +50,16 @@ pub async fn change_password(
     // Decrypt keypair with old password (respects per-user salt)
     let old_hash = Zeroizing::new(super::auth::hash_for_user(old_password, &user).await?);
     let (keypair, old_secret_from_password) = decrypt_keypair(
-        old_hash.as_bytes(), &user.encrypted_keypair.ciphertext, &user.encrypted_keypair.nonce,
-    ).await.map_err(|_| PasswordChangeError::IncorrectPassword)?;
+        old_hash.as_bytes(),
+        &user.encrypted_keypair.ciphertext,
+        &user.encrypted_keypair.nonce,
+    )
+    .await
+    .map_err(|_| PasswordChangeError::IncorrectPassword)?;
 
     // Re-encrypt with new password — DHT secret stays pepper-based for cross-device compat
-    let new_secret = crate::helpers::encryption::derive_dht_secret_from_password(new_password).await?;
+    let new_secret =
+        crate::helpers::encryption::derive_dht_secret_from_password(new_password).await?;
     user.encrypted_keypair = encrypt_keypair(&keypair, &new_secret).await?;
     store_user(&user).await?;
 
@@ -66,7 +70,9 @@ pub async fn change_password(
     // will prompt for the password again)
     if let Some(hash) = store::load_password_hash_opt(username).await?
         && !hash.is_empty()
-        && let Ok(new_hash) = super::auth::hash_for_user(new_password, &user).await.map(Zeroizing::new)
+        && let Ok(new_hash) = super::auth::hash_for_user(new_password, &user)
+            .await
+            .map(Zeroizing::new)
         && let Err(e) = store::store_password_hash(username, new_hash.as_bytes()).await
     {
         report_nonfatal(
@@ -78,7 +84,8 @@ pub async fn change_password(
     // Enqueue DHT sync: keypair blob + deferred re-encryption of all subkeys
     if !user.dht_key().is_empty() {
         // Sync the re-encrypted keypair blob to DHT subkey 3
-        user.enqueue_if_identity(OpType::Keypair, Vec::<u8>::new()).await?;
+        user.enqueue_if_identity(OpType::Keypair, Vec::<u8>::new())
+            .await?;
         let old_secret = old_dht_secret.unwrap_or_else(|| old_secret_from_password.clone());
         // Keep password change local-first: never perform direct network re-encryption here.
         // Queue encrypted old-secret material for the background sync pipeline.
@@ -108,10 +115,10 @@ pub async fn change_password(
 pub(super) async fn hash_pin(pin: &str) -> Result<String> {
     crypto!(crypto);
     let nonce_bytes = crypto.random_nonce().bytes();
-    let pin = pin.as_bytes().to_vec();
+    let pin = Zeroizing::new(pin.as_bytes().to_vec());
     crate::helpers::async_utils::spawn_blocking(move || {
         let cs = crate::helpers::encryption::crypto_system_sync()?;
-        Ok(cs.hash_password(&pin, &nonce_bytes)?)
+        Ok(cs.hash_password(pin.as_slice(), &nonce_bytes)?)
     })
     .await?
 }
@@ -122,11 +129,11 @@ pub async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
         return Ok(false);
     }
     drop(crate::helpers::encryption::get_cached_crypto_system().await?);
-    let pin = pin.as_bytes().to_vec();
+    let pin = Zeroizing::new(pin.as_bytes().to_vec());
     let hash = pin_hash.to_string();
     crate::helpers::async_utils::spawn_blocking(move || {
         let cs = crate::helpers::encryption::crypto_system_sync()?;
-        Ok(cs.verify_password(&pin, &hash)?)
+        Ok(cs.verify_password(pin.as_slice(), &hash)?)
     })
     .await?
 }

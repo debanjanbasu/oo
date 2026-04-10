@@ -4,7 +4,9 @@
 
 use crate::{
     compression::{
-        codec::{self as compression, CompressionDomain, read_registry, ZSTD_LEVEL, current_version},
+        codec::{
+            self as compression, CompressionDomain, ZSTD_LEVEL, current_version, read_registry,
+        },
         recompression,
     },
     helpers::{
@@ -39,10 +41,7 @@ async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
 /// Compress and encrypt in a single blocking task.
 ///
 /// Pipelines both operations to reduce context switch overhead.
-async fn compress_and_encrypt(
-    data: &[u8],
-    secret: &SharedSecret,
-) -> Result<Vec<u8>> {
+async fn compress_and_encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     let secret = secret.clone();
     let data = data.to_vec();
 
@@ -82,11 +81,11 @@ async fn routing_context() -> Result<Arc<RoutingContext>> {
     }
     let rc = Arc::new(
         get_veilid_api()
-        .await?
-        .routing_context()
-        .context("failed to get routing context")?
-        .with_default_safety()
-        .context("failed to enable safety routing")?,
+            .await?
+            .routing_context()
+            .context("failed to get routing context")?
+            .with_default_safety()
+            .context("failed to enable safety routing")?,
     );
     let cached = ROUTING_CONTEXT
         .lock()
@@ -116,10 +115,7 @@ pub async fn create_record_with_keypair(schema: DHTSchema, keypair: KeyPair) -> 
 }
 
 /// Opens an existing DHT record for reading (or writing if `writer` is provided).
-pub async fn open_record(
-    key: RecordKey,
-    writer: Option<KeyPair>,
-) -> Result<DHTRecordDescriptor> {
+pub async fn open_record(key: RecordKey, writer: Option<KeyPair>) -> Result<DHTRecordDescriptor> {
     let rc = routing_context().await?;
     rc.open_dht_record(key, writer)
         .await
@@ -136,12 +132,7 @@ pub async fn close_record(key: RecordKey) -> Result<()> {
 
 /// Writes `data` to the given subkey after compressing with zstd + dictionary and
 /// encrypting with AEAD. The record must already be open for writing.
-pub async fn store(
-    key: &RecordKey,
-    subkey: u32,
-    data: &[u8],
-    secret: &SharedSecret,
-) -> Result<()> {
+pub async fn store(key: &RecordKey, subkey: u32, data: &[u8], secret: &SharedSecret) -> Result<()> {
     let encrypted = compress_and_encrypt(data, secret).await?;
     let rc = routing_context().await?;
     rc.set_dht_value(key.clone(), subkey, encrypted, None)
@@ -269,14 +260,18 @@ pub async fn reconcile_write_open<T: autosurgeon::Reconcile>(
     secret: &SharedSecret,
     force_refresh: bool,
     value: &T,
-) -> Result<()> {
+) -> std::result::Result<(), ReconcileWriteError> {
     let existing = load_opt(
-        key, subkey, secret, force_refresh, CompressionDomain::Structured,
+        key,
+        subkey,
+        secret,
+        force_refresh,
+        CompressionDomain::Structured,
     )
     .await
     .map_err(ReconcileWriteError::from)?;
-    let bytes = reconcile_to_automerge(existing.as_deref(), value)
-        .map_err(ReconcileWriteError::from)?;
+    let bytes =
+        reconcile_to_automerge(existing.as_deref(), value).map_err(ReconcileWriteError::from)?;
     store(key, subkey, &bytes, secret)
         .await
         .map_err(ReconcileWriteError::from)?;
@@ -293,10 +288,13 @@ pub async fn reconcile_write<T: autosurgeon::Reconcile>(
     secret: &SharedSecret,
     force_refresh: bool,
     value: &T,
-) -> Result<()> {
+) -> std::result::Result<(), ReconcileWriteError> {
     let secret = secret.clone();
     sync_manager::with_record(key, keypair, |k| async move {
-        reconcile_write_open(&k, subkey, &secret, force_refresh, value).await
+        reconcile_write_open(&k, subkey, &secret, force_refresh, value)
+            .await
+            .map_err(anyhow::Error::from)
     })
     .await
+    .map_err(ReconcileWriteError::from)
 }

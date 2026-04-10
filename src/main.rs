@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![feature(try_blocks)]
 
 //! Application entry point. Boots the Dioxus runtime, hydrates user state from
 //! Veilid's table store, and selects the appropriate router (auth / onboarding / main).
@@ -19,25 +20,26 @@ use std::{
 };
 
 use crate::{
-    components::{ActivityBar, ActivityModal, CenteredPage, ErrorToast, GlitchText, PinGate},
-    helpers::{
-        network::NetworkStatus,
-        spawn,
-        sync::background_errors::report_nonfatal,
-    },
-    user::crypto::admit_user,
     chat::conversation::ConversationMetaSnapshot,
+    components::{ActivityBar, ActivityModal, CenteredPage, ErrorToast, GlitchText, PinGate},
+    helpers::{network::NetworkStatus, spawn, sync::background_errors::report_nonfatal},
     models::app_state::AppState,
-    user::User,
     router::{
-        helpers::route_update_config,
-        nav_item::{NavItemData, NAV_ITEMS},
         AuthRoute, OnboardingRoute, Route,
+        helpers::route_update_config,
+        nav_item::{NAV_ITEMS, NavItemData},
     },
     sync::pending_ops,
+    user::User,
+    user::crypto::admit_user,
     veilid::core::{get_veilid_api, veilid_shutdown},
 };
-use dioxus::{core::use_drop, logger, logger::tracing::{self, Level}, prelude::*};
+use dioxus::{
+    core::use_drop,
+    logger,
+    logger::tracing::{self, Level},
+    prelude::*,
+};
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -70,7 +72,7 @@ fn main() {
     if logger::init(Level::INFO).is_err() {
         // Logger may already be initialized by host/runtime.
     }
-    
+
     // Initialize core subsystems
     if let Err(e) = veilid::startup::init() {
         tracing::error!("Failed to initialize Veilid: {:?}", e);
@@ -80,7 +82,7 @@ fn main() {
         tracing::error!("Failed to register sync handlers: {:?}", e);
         return;
     }
-    
+
     launch(App);
 }
 
@@ -145,9 +147,7 @@ fn App() -> Element {
     use_effect(move || {
         let js = data_theme().map_or_else(
             || "document.documentElement.removeAttribute('data-theme')".to_string(),
-            |theme| format!(
-                "document.documentElement.setAttribute('data-theme','{theme}')"
-            ),
+            |theme| format!("document.documentElement.setAttribute('data-theme','{theme}')"),
         );
         document::eval(&js);
     });
@@ -186,19 +186,26 @@ fn App() -> Element {
     let identity = use_memo(move || {
         let user = USER.read();
         let pending = PENDING_USER.read();
-        user.as_ref().or(pending.as_ref()).map(crate::user::User::username_arc)
+        user.as_ref()
+            .or(pending.as_ref())
+            .map(crate::user::User::username_arc)
     });
     use_resource(move || async move {
         let username = identity();
         let epoch = helpers::session::current_epoch();
         if username.is_some() {
-            let account_id = USER
-                .with(|u| u.as_ref().map(|u| u.account_id().to_string()))
-                .or_else(|| PENDING_USER.with(|u| u.as_ref().map(|u| u.account_id().to_string())));
-            let Some(account_id) = account_id else { return Ok(()); };
-            let state = helpers::sync::store_trait::load_local::<AppState>(
-                account_id.as_bytes(),
-            ).await.unwrap_or_default();
+            let account_id: Option<String> = try {
+                USER.with(|u| u.as_ref().map(|u| u.account_id().to_string()))
+                    .or_else(|| {
+                        PENDING_USER.with(|u| u.as_ref().map(|u| u.account_id().to_string()))
+                    })?
+            };
+            let Some(account_id) = account_id else {
+                return Ok(());
+            };
+            let state = helpers::sync::store_trait::load_local::<AppState>(account_id.as_bytes())
+                .await
+                .unwrap_or_default();
             if !helpers::session::is_current(epoch) {
                 return Ok(());
             }

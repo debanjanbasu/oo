@@ -2,9 +2,7 @@
 //!
 //! Persists collected pattern aggregates in `TableDB` using Cap'n Proto schemas.
 
-use std::{
-    collections::{HashMap, HashSet},
-};
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 
@@ -128,10 +126,10 @@ fn sorted_freq_entries(map: &HashMap<String, u64>) -> Vec<(&String, &u64)> {
 
 fn serialize_chat_patterns(patterns: &AggregatedPatterns) -> Result<Vec<u8>> {
     let word_entries = sorted_freq_entries(&patterns.word_freq);
-    let word_len = u32::try_from(word_entries.len())
-        .context("chat word frequency entry count exceeds u32")?;
-    let templates_len = u32::try_from(patterns.templates.len())
-        .context("chat template count exceeds u32")?;
+    let word_len =
+        u32::try_from(word_entries.len()).context("chat word frequency entry count exceeds u32")?;
+    let templates_len =
+        u32::try_from(patterns.templates.len()).context("chat template count exceeds u32")?;
     let emoji_entries = sorted_freq_entries(&patterns.emoji_freq);
     let emoji_len = u32::try_from(emoji_entries.len())
         .context("chat emoji frequency entry count exceeds u32")?;
@@ -197,7 +195,9 @@ fn deserialize_chat_patterns(bytes: &[u8]) -> Result<(AggregatedPatterns, u32)> 
     })
 }
 
-fn split_structured_freq(words: &HashMap<String, u64>) -> (HashMap<String, u64>, HashMap<String, u64>) {
+fn split_structured_freq(
+    words: &HashMap<String, u64>,
+) -> (HashMap<String, u64>, HashMap<String, u64>) {
     let mut template_freq = HashMap::new();
     let mut key_freq = HashMap::new();
 
@@ -224,7 +224,8 @@ fn serialize_structured_patterns(patterns: &AggregatedPatterns) -> Result<Vec<u8
         .context("structured key frequency entry count exceeds u32")?;
 
     pack::<learned_samples_capnp::StructuredPatterns>(|mut root| {
-        root.schema_version().set(STRUCTURED_PATTERNS_SCHEMA_VERSION);
+        root.schema_version()
+            .set(STRUCTURED_PATTERNS_SCHEMA_VERSION);
         root.last_updated().set(patterns.last_updated);
 
         let mut templates = root.template_freq().init(template_len);
@@ -298,7 +299,7 @@ async fn load_chat_patterns(key: &[u8]) -> Result<AggregatedPatterns> {
     let (patterns, version) = migrate_and_unpack(
         CHAT_PATTERNS_TYPE_NAME,
         CHAT_PATTERNS_SCHEMA_VERSION,
-        bytes,
+        &bytes,
         deserialize_chat_patterns,
     )?;
     if version < CHAT_PATTERNS_SCHEMA_VERSION {
@@ -322,7 +323,7 @@ async fn load_structured_patterns(key: &[u8]) -> Result<AggregatedPatterns> {
     let (patterns, version) = migrate_and_unpack(
         STRUCTURED_PATTERNS_TYPE_NAME,
         STRUCTURED_PATTERNS_SCHEMA_VERSION,
-        bytes,
+        &bytes,
         deserialize_structured_patterns,
     )?;
     if version < STRUCTURED_PATTERNS_SCHEMA_VERSION {
@@ -346,7 +347,7 @@ async fn load_training_metadata(key: &[u8]) -> Result<TrainingMetadata> {
     let (metadata, version) = migrate_and_unpack(
         TRAINING_METADATA_TYPE_NAME,
         TRAINING_METADATA_SCHEMA_VERSION,
-        bytes,
+        &bytes,
         deserialize_metadata,
     )?;
     if version < TRAINING_METADATA_SCHEMA_VERSION {
@@ -371,13 +372,13 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
     }
 
     let keys = TrainingKeys::for_current_account()?;
-    let mut aggregated_chat =
-        load_chat_patterns(key_for_column(&keys, COL_CHAT_PATTERNS)).await?;
+    let mut aggregated_chat = load_chat_patterns(key_for_column(&keys, COL_CHAT_PATTERNS)).await?;
     let mut aggregated_structured =
         load_structured_patterns(key_for_column(&keys, COL_STRUCTURED_PATTERNS)).await?;
 
     // Merge new patterns
-    let mut existing_templates: HashSet<String> = aggregated_chat.templates.iter().cloned().collect();
+    let mut existing_templates: HashSet<String> =
+        aggregated_chat.templates.iter().cloned().collect();
     for pattern in chat {
         merge_chat_pattern(&mut aggregated_chat, pattern, &mut existing_templates);
     }
@@ -411,7 +412,9 @@ pub async fn persist_samples(chat: &[ChatPattern], structured: &[StructuredPatte
 /// Get the last training timestamp.
 pub async fn get_last_training() -> Result<u64> {
     let keys = TrainingKeys::for_current_account()?;
-    Ok(load_training_metadata(key_for_column(&keys, COL_METADATA)).await?.last_training)
+    Ok(load_training_metadata(key_for_column(&keys, COL_METADATA))
+        .await?
+        .last_training)
 }
 
 /// Reset after training: update timestamp and clear all patterns in one pass.
@@ -498,7 +501,10 @@ fn capped_repetitions(count: u64, cap: usize) -> usize {
     usize::try_from(count).unwrap_or(usize::MAX).min(cap)
 }
 
-fn estimate_sample_capacity(aggregated: &AggregatedPatterns, weighted_words: &[(&String, &u64)]) -> usize {
+fn estimate_sample_capacity(
+    aggregated: &AggregatedPatterns,
+    weighted_words: &[(&String, &u64)],
+) -> usize {
     let word_slots: usize = weighted_words
         .iter()
         .take(5000)

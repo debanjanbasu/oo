@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use autosurgeon::{Hydrate, Reconcile};
 
 use crate::{
@@ -100,7 +100,10 @@ impl Default for LocalConversation {
 impl LocalConversation {
     /// Creates a `LocalConversation` with the given conversation key.
     pub fn with_conv_key(secret: &veilid_core::SharedSecret) -> Self {
-        Self { conv_key_bytes: Self::secret_to_bytes(secret), ..Self::default() }
+        Self {
+            conv_key_bytes: Self::secret_to_bytes(secret),
+            ..Self::default()
+        }
     }
 
     /// Sets the conversation key from a `SharedSecret`.
@@ -148,7 +151,8 @@ fn pack_manifest(manifest: &ConversationManifest) -> Result<Vec<u8>> {
         root.schema_version().set(MANIFEST_SCHEMA_VERSION);
         root.title().set_str(&manifest.title);
         root.kind().set(manifest.kind.into());
-        root.owner_identity_key().set_str(&manifest.owner_identity_key);
+        root.owner_identity_key()
+            .set_str(&manifest.owner_identity_key);
         root.created_at().set(manifest.created_at);
     })
 }
@@ -172,8 +176,8 @@ fn unpack_manifest(bytes: &[u8]) -> Result<(ConversationManifest, u32)> {
 }
 
 fn pack_roster(roster: &ConversationRoster) -> Result<Vec<u8>> {
-    let member_count = u32::try_from(roster.members.len())
-        .context("roster member count exceeds u32")?;
+    let member_count =
+        u32::try_from(roster.members.len()).context("roster member count exceeds u32")?;
     pack::<group_chat_capnp::ConversationRoster>(|mut root| {
         root.schema_version().set(ROSTER_SCHEMA_VERSION);
         root.last_updated().set(roster.last_updated);
@@ -224,11 +228,12 @@ fn unpack_roster(bytes: &[u8]) -> Result<(ConversationRoster, u32)> {
 }
 
 fn pack_key_ring(key_ring: &ConversationKeyRing) -> Result<Vec<u8>> {
-    let entry_count = u32::try_from(key_ring.entries.len())
-        .context("key ring entry count exceeds u32")?;
+    let entry_count =
+        u32::try_from(key_ring.entries.len()).context("key ring entry count exceeds u32")?;
     pack::<group_chat_capnp::ConversationKeyRing>(|mut root| {
         root.schema_version().set(KEY_RING_SCHEMA_VERSION);
-        root.owner_identity_key().set_str(&key_ring.owner_identity_key);
+        root.owner_identity_key()
+            .set_str(&key_ring.owner_identity_key);
         let mut entries = root.entries().init(entry_count);
         for (index, entry) in (0..entry_count).zip(key_ring.entries.values()) {
             let mut capnp_entry = entries.at(index).get();
@@ -284,8 +289,7 @@ fn unpack_feed_meta(bytes: &[u8]) -> Result<(ParticipantFeedMeta, u32)> {
 }
 
 fn pack_message_page(page: &MessagePage) -> Result<Vec<u8>> {
-    let message_count = u32::try_from(page.messages.len())
-        .context("message count exceeds u32")?;
+    let message_count = u32::try_from(page.messages.len()).context("message count exceeds u32")?;
     pack::<group_chat_capnp::MessagePage>(|mut root| {
         root.schema_version().set(MESSAGE_PAGE_SCHEMA_VERSION);
         root.prev_page_key().set_str(&page.prev_page_key);
@@ -295,7 +299,9 @@ fn pack_message_page(page: &MessagePage) -> Result<Vec<u8>> {
         for (index, message) in (0..message_count).zip(page.messages.iter()) {
             let mut capnp_message = messages.at(index).get();
             capnp_message.seq().set(message.seq);
-            capnp_message.sender_username().set_str(&message.sender_username);
+            capnp_message
+                .sender_username()
+                .set_str(&message.sender_username);
             capnp_message.content().set_str(&message.content);
             capnp_message.timestamp().set(message.timestamp);
             capnp_message.kind().set(message.kind.into());
@@ -366,13 +372,17 @@ fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalConversation, 
     unpack::<local_conversation_capnp::LocalConversation, _>(bytes, |root| {
         let version = root.schema_version();
         let manifest_data = root.manifest().get().as_slice();
-        let (manifest, manifest_version): (ConversationManifest, u32) = if manifest_data.is_empty() {
-            (ConversationManifest::new_direct("", ""), MANIFEST_SCHEMA_VERSION)
+        let (manifest, manifest_version): (ConversationManifest, u32) = if manifest_data.is_empty()
+        {
+            (
+                ConversationManifest::new_direct("", ""),
+                MANIFEST_SCHEMA_VERSION,
+            )
         } else {
             migrate_and_unpack(
                 MANIFEST_TYPE_NAME,
                 MANIFEST_SCHEMA_VERSION,
-                manifest_data.to_vec(),
+                manifest_data,
                 unpack_manifest,
             )?
         };
@@ -384,7 +394,7 @@ fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalConversation, 
             migrate_and_unpack(
                 ROSTER_TYPE_NAME,
                 ROSTER_SCHEMA_VERSION,
-                roster_data.to_vec(),
+                roster_data,
                 unpack_roster,
             )?
         };
@@ -396,7 +406,7 @@ fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalConversation, 
             migrate_and_unpack(
                 KEY_RING_TYPE_NAME,
                 KEY_RING_SCHEMA_VERSION,
-                key_ring_data.to_vec(),
+                key_ring_data,
                 unpack_key_ring,
             )?
         };
@@ -411,7 +421,7 @@ fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalConversation, 
                 migrate_and_unpack(
                     FEED_META_TYPE_NAME,
                     FEED_META_SCHEMA_VERSION,
-                    feed_meta_data.to_vec(),
+                    feed_meta_data,
                     unpack_feed_meta,
                 )?
             };
@@ -424,7 +434,7 @@ fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalConversation, 
                 migrate_and_unpack(
                     MESSAGE_PAGE_TYPE_NAME,
                     MESSAGE_PAGE_SCHEMA_VERSION,
-                    message_page_data.to_vec(),
+                    message_page_data,
                     unpack_message_page,
                 )?
             };
@@ -470,7 +480,7 @@ async fn load_with_key(key: &[u8]) -> Result<LocalConversation> {
         let (decoded, version) = migrate_and_unpack(
             LOCAL_CONV_TYPE_NAME,
             LOCAL_CONV_SCHEMA_VERSION,
-            bytes,
+            &bytes,
             unpack_local_conversation,
         )?;
         if version < LOCAL_CONV_SCHEMA_VERSION || decoded.requires_rewrite {
@@ -493,10 +503,9 @@ async fn save_with_key(key: &[u8], conv: &LocalConversation) -> Result<()> {
 }
 
 async fn save_with_key_owned(key: &[u8], conv: LocalConversation) -> Result<()> {
-    let snapshot = crate::helpers::async_utils::spawn_blocking(move || {
-        pack_local_conversation(&conv)
-    })
-    .await??;
+    let snapshot =
+        crate::helpers::async_utils::spawn_blocking(move || pack_local_conversation(&conv))
+            .await??;
     let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
     table.store(COL_SNAPSHOT, key, &snapshot).await
 }
@@ -529,7 +538,11 @@ pub async fn load_for_account(account_id: &str, manifest_key: &str) -> Result<Lo
 
 /// Save for a specific account — used by sync queue.
 /// Writes Cap'n Proto snapshot (col 0) only.
-pub async fn save_for_account(account_id: &str, manifest_key: &str, conv: &LocalConversation) -> Result<()> {
+pub async fn save_for_account(
+    account_id: &str,
+    manifest_key: &str,
+    conv: &LocalConversation,
+) -> Result<()> {
     save_with_key(&storage_key(account_id, manifest_key), conv).await
 }
 

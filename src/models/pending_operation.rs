@@ -6,12 +6,12 @@
 use std::{
     collections::HashSet,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use dioxus::logger::tracing::warn;
 use veilid_core::bytes::Bytes;
 
@@ -162,7 +162,9 @@ fn intern_model_id(s: &str) -> &'static str {
         "conversations" => "conversations",
         other => {
             let set = INTERNED_IDS.get_or_init(|| Mutex::new(HashSet::new()));
-            let mut guard = set.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = set
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(&existing) = guard.get(other) {
                 return existing;
             }
@@ -265,22 +267,29 @@ impl PendingOperation {
             } else {
                 op_type
             };
-            Ok((Self {
-                id: root.id(),
-                username: root.username().get().as_str()?.into(),
-                op_type,
-                payload: Bytes::copy_from_slice(root.payload().get().as_slice()),
-                created_at: root.created_at(),
-                sequence_number: root.sequence_number(),
-                attempts: root.attempts(),
-                last_error: root.last_error().get().as_str()?.to_string(),
-                scheduled_at: root.scheduled_at(),
-                target_key: {
-                    let tk = root.target_key().get().as_str().unwrap_or_default();
-                    if tk.is_empty() { None } else { Some(tk.to_string()) }
+            Ok((
+                Self {
+                    id: root.id(),
+                    username: root.username().get().as_str()?.into(),
+                    op_type,
+                    payload: Bytes::copy_from_slice(root.payload().get().as_slice()),
+                    created_at: root.created_at(),
+                    sequence_number: root.sequence_number(),
+                    attempts: root.attempts(),
+                    last_error: root.last_error().get().as_str()?.to_string(),
+                    scheduled_at: root.scheduled_at(),
+                    target_key: {
+                        let tk = root.target_key().get().as_str().unwrap_or_default();
+                        if tk.is_empty() {
+                            None
+                        } else {
+                            Some(tk.to_string())
+                        }
+                    },
+                    identity_key: Arc::from(root.identity_key().get().as_str().unwrap_or_default()),
                 },
-                identity_key: Arc::from(root.identity_key().get().as_str().unwrap_or_default()),
-            }, version))
+                version,
+            ))
         })
     }
 
@@ -288,7 +297,7 @@ impl PendingOperation {
         migrate_and_unpack(
             PENDING_OP_TYPE_NAME,
             PENDING_OP_SCHEMA_VERSION,
-            bytes.to_vec(),
+            bytes,
             Self::unpack_with_version,
         )
     }

@@ -2,18 +2,14 @@
 //! the `OO_APP_PEPPER` environment variable.
 
 use anyhow::{Context as _, Result, bail};
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::sync::OnceLock;
 use tokio::sync::OnceCell;
 use veilid_core::{
-    Crypto,
-    CryptoSystemGuard,
-    Nonce,
-    SharedSecret,
-    VALID_CRYPTO_KINDS,
-    VeilidAPI,
+    Crypto, CryptoSystemGuard, Nonce, SharedSecret, VALID_CRYPTO_KINDS, VeilidAPI,
     VeilidComponentGuard,
 };
+use zeroize::Zeroizing;
 
 use crate::veilid::core::{get_veilid_api, parse_record_key};
 
@@ -28,7 +24,9 @@ pub fn app_pepper() -> Result<&'static [u8]> {
     });
     match pepper {
         Some(p) => Ok(p),
-        None => bail!("OO_APP_PEPPER must be set at build time, be a valid base64 string, and not be empty"),
+        None => bail!(
+            "OO_APP_PEPPER must be set at build time, be a valid base64 string, and not be empty"
+        ),
     }
 }
 
@@ -36,12 +34,12 @@ pub fn app_pepper() -> Result<&'static [u8]> {
 pub async fn hash_password_with_pepper(password: &str) -> Result<String> {
     // Ensure crypto cache is warm before entering blocking context
     drop(get_cached_crypto_system().await?);
-    let pepper = app_pepper()?.to_vec();
-    let password = password.as_bytes().to_vec();
+    let pepper = Zeroizing::new(app_pepper()?.to_vec());
+    let password = Zeroizing::new(password.as_bytes().to_vec());
     // Argon2 is intentionally slow — offload to background thread
     crate::helpers::async_utils::spawn_blocking(move || {
         let cs = crypto_system_sync()?;
-        Ok(cs.hash_password(&password, &pepper)?)
+        Ok(cs.hash_password(password.as_slice(), pepper.as_slice())?)
     })
     .await?
 }
@@ -78,8 +76,8 @@ pub async fn get_cached_crypto_system() -> Result<CryptoSystemGuard<'static>> {
 }
 
 /// Returns an async crypto system guard, caching the Crypto component on first call.
-pub async fn get_cached_async_crypto_system(
-) -> Result<veilid_core::AsyncCryptoSystemGuard<'static>> {
+pub async fn get_cached_async_crypto_system() -> Result<veilid_core::AsyncCryptoSystemGuard<'static>>
+{
     Ok(get_cached_crypto_system().await?.as_async())
 }
 
@@ -99,12 +97,12 @@ pub(crate) use crypto_system;
 /// Convenience wrapper combining `hash_password_with_pepper` + `derive_shared_secret`.
 pub async fn derive_dht_secret_from_password(password: &str) -> Result<veilid_core::SharedSecret> {
     drop(get_cached_crypto_system().await?);
-    let pepper = app_pepper()?.to_vec();
-    let password = password.as_bytes().to_vec();
+    let pepper = Zeroizing::new(app_pepper()?.to_vec());
+    let password = Zeroizing::new(password.as_bytes().to_vec());
     crate::helpers::async_utils::spawn_blocking(move || {
         let cs = crypto_system_sync()?;
-        let hash = cs.hash_password(&password, &pepper)?;
-        Ok(cs.derive_shared_secret(hash.as_bytes(), &pepper)?)
+        let hash = cs.hash_password(password.as_slice(), pepper.as_slice())?;
+        Ok(cs.derive_shared_secret(hash.as_bytes(), pepper.as_slice())?)
     })
     .await?
 }

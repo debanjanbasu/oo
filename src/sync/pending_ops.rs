@@ -7,8 +7,8 @@ use std::{
     collections::{BTreeSet, HashMap},
     future::Future,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -20,7 +20,7 @@ use crate::{
     helpers::migration::enqueue_stale_rewrite,
     helpers::sync::sync_status::refresh_sync_status,
     models::pending_operation::{
-        seed_next_id, OpType, PendingOperation, PENDING_OP_SCHEMA_VERSION,
+        OpType, PENDING_OP_SCHEMA_VERSION, PendingOperation, seed_next_id,
     },
     sync::queue as sync_queue,
     veilid::table_store,
@@ -201,7 +201,8 @@ pub async fn init_indexes() -> Result<()> {
 
     for k in table.get_keys(COL_PENDING).await? {
         if let Some(id) = key_to_id(&k)
-            && let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?
+            && let Some(bytes) =
+                table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?
             && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
         {
             queue_stale_pending_rewrite(COL_PENDING, &k, &op, version);
@@ -310,11 +311,23 @@ async fn store_dead_letter(op: &PendingOperation) -> Result<()> {
 }
 
 async fn delete_pending(id: u64) -> Result<()> {
-    table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(id)).await
+    table_store::delete(
+        PENDING_OPS_TABLE,
+        PENDING_OPS_COLS,
+        COL_PENDING,
+        &id_to_key(id),
+    )
+    .await
 }
 
 async fn delete_dead_letter(id: u64) -> Result<()> {
-    table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &id_to_key(id)).await
+    table_store::delete(
+        PENDING_OPS_TABLE,
+        PENDING_OPS_COLS,
+        COL_DEAD_LETTER,
+        &id_to_key(id),
+    )
+    .await
 }
 
 async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<PendingOperation>> {
@@ -367,8 +380,7 @@ pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     // leave a stale pending row behind.
     if let Some(old_id) = existing_id {
         op.id = old_id;
-        if let Some(old_op) = load_pending_opt(old_id).await?
-        {
+        if let Some(old_op) = load_pending_opt(old_id).await? {
             op.sequence_number = old_op.sequence_number;
         }
     }
@@ -398,10 +410,9 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
     // Read old op BEFORE acquiring the write lock (avoid I/O inside lock).
     let old_op = load_pending_opt(op.id).await?;
 
-    run_transition(
-        store_pending(&op),
-        |idx| idx.upsert_pending_with_dedup(&op, old_op.as_ref()),
-    )
+    run_transition(store_pending(&op), |idx| {
+        idx.upsert_pending_with_dedup(&op, old_op.as_ref());
+    })
     .await?;
 
     Ok(())
@@ -410,10 +421,9 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
 pub async fn remove(id: u64) -> Result<()> {
     let old_op = load_pending_opt(id).await?;
 
-    run_transition(
-        delete_pending(id),
-        |idx| idx.remove_pending_and_dedup(id, old_op.as_ref()),
-    )
+    run_transition(delete_pending(id), |idx| {
+        idx.remove_pending_and_dedup(id, old_op.as_ref());
+    })
     .await?;
 
     refresh_sync_status().await;
@@ -478,7 +488,13 @@ pub async fn list_dead_letter() -> Result<Vec<PendingOperation>> {
 }
 
 pub async fn list_pending() -> Result<Vec<PendingOperation>> {
-    let ids: Vec<u64> = indexes().read().await.pending.iter().map(|(_, _, id)| *id).collect();
+    let ids: Vec<u64> = indexes()
+        .read()
+        .await
+        .pending
+        .iter()
+        .map(|(_, _, id)| *id)
+        .collect();
     load_ops_by_ids(&ids, COL_PENDING).await
 }
 

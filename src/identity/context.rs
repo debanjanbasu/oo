@@ -1,16 +1,14 @@
 //! Identity sync context — DHT operations for identity DFLT records.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use dioxus::logger::tracing::warn;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
-    helpers::{
-        sync::{
-            automerge::{AutomergeSyncError, from_automerge},
-            background_errors::report_nonfatal,
-            store_trait::{CrdtModel, DhtSubkey},
-        },
+    helpers::sync::{
+        automerge::{AutomergeSyncError, from_automerge},
+        background_errors::report_nonfatal,
+        store_trait::{CrdtModel, DhtSubkey},
     },
     identity::models::SyncPointers,
     user::{self, User},
@@ -37,8 +35,7 @@ impl IdentityContext {
             return Err(anyhow!("User has no DHT key"));
         }
 
-        let key = parse_record_key(user.dht_key())
-            .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
+        let key = parse_record_key(user.dht_key()).map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
 
         let key_len = key.ref_value().ref_key().len();
         if key_len != 32 {
@@ -60,7 +57,12 @@ impl IdentityContext {
             return Err(anyhow!("No DHT secret available without session crypto"));
         };
 
-        Ok(Self { user: user.clone(), key, keypair, secret })
+        Ok(Self {
+            user: user.clone(),
+            key,
+            keypair,
+            secret,
+        })
     }
 
     /// Resolve context from a stored user record.
@@ -81,15 +83,22 @@ impl IdentityContext {
         if user.dht_key().is_empty() {
             return Err(anyhow!("User has no DHT key"));
         }
-        let key = parse_record_key(user.dht_key())
-            .map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
-        let keypair = user.runtime.keypair.clone()
+        let key = parse_record_key(user.dht_key()).map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
+        let keypair = user
+            .runtime
+            .keypair
+            .clone()
             .context("No keypair available")?;
         let secret = user::dht_secret_for_username(username)
             .await
             .context("No DHT secret available")?;
 
-        Ok(Self { user, key, keypair, secret })
+        Ok(Self {
+            user,
+            key,
+            keypair,
+            secret,
+        })
     }
 
     /// Account ID as bytes — the standard local `TableDB` key for per-user storage.
@@ -100,9 +109,7 @@ impl IdentityContext {
     // ── Identity sync methods ─────────────────────────────────────────
 
     /// Sync a `DhtSubkey` type (Profile, Security, `AppState`) to DHT.
-    pub(crate) async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(
-        &self,
-    ) -> Result<()> {
+    pub(crate) async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(&self) -> Result<()> {
         T::from(&self.user)
             .write_to(self.key.clone(), Some(self.keypair.clone()), &self.secret)
             .await
@@ -120,41 +127,44 @@ impl IdentityContext {
         .await
         .context("resolve_child_key_for_id failed")?;
 
-        let data = crate::helpers::sync::store_trait::load_local::<T>(self.key_bytes())
-            .await?;
+        let data = crate::helpers::sync::store_trait::load_local::<T>(self.key_bytes()).await?;
 
         let result = store::reconcile_write(
-            child_key, Some(self.keypair.clone()), T::SUBKEY, &self.secret, false, &data,
+            child_key,
+            Some(self.keypair.clone()),
+            T::SUBKEY,
+            &self.secret,
+            false,
+            &data,
         )
         .await;
 
-        let schema_validation = result
-            .as_ref()
-            .err()
-            .and_then(|e| e.downcast_ref::<store::ReconcileWriteError>())
-            .is_some_and(|e| {
-                matches!(
-                    e,
-                    store::ReconcileWriteError::Automerge(
-                        AutomergeSyncError::SchemaValidation(_),
-                    )
-                )
-            });
+        let schema_validation = result.as_ref().err().is_some_and(|e| {
+            matches!(
+                e,
+                store::ReconcileWriteError::Automerge(AutomergeSyncError::SchemaValidation(_),)
+            )
+        });
 
         if schema_validation {
-            warn!("Stale child record for {}, clearing pointer and persisting", T::DISPLAY_NAME);
+            warn!(
+                "Stale child record for {}, clearing pointer and persisting",
+                T::DISPLAY_NAME
+            );
             let fid = T::feature_id();
             if let Some(user) = crate::USER.write().as_mut()
                 && let Some(ref mut ptrs) = user.runtime.sync_pointers
             {
                 ptrs.remove_feature_record(&fid);
             }
-            if let Ok(Some(mut persisted_user)) = crate::user::load_user(self.user.username()).await {
+            if let Ok(Some(mut persisted_user)) = crate::user::load_user(self.user.username()).await
+            {
                 if let Some(ref mut ptrs) = persisted_user.runtime.sync_pointers {
                     ptrs.remove_feature_record(&fid);
                 }
                 if let Ok(bytes) = persisted_user.to_packed_capnp()
-                    && let Err(persist_err) = crate::user::store::store_user_bytes(self.user.username(), &bytes).await
+                    && let Err(persist_err) =
+                        crate::user::store::store_user_bytes(self.user.username(), &bytes).await
                 {
                     report_nonfatal(
                         "identity.context",
@@ -165,16 +175,24 @@ impl IdentityContext {
             }
         }
 
-        result.context("sync_to_dht failed")
+        result
+            .map_err(anyhow::Error::from)
+            .context("sync_to_dht failed")
     }
 
     /// Sync `SyncPointers` to DHT subkey 4.
     pub(crate) async fn sync_pointers(&self, payload: &[u8]) -> Result<()> {
         let pointers = from_automerge::<SyncPointers>(payload)?;
         store::reconcile_write(
-            self.key.clone(), Some(self.keypair.clone()), 4, &self.secret, true, &pointers,
+            self.key.clone(),
+            Some(self.keypair.clone()),
+            4,
+            &self.secret,
+            true,
+            &pointers,
         )
         .await
+        .map_err(anyhow::Error::from)
     }
 
     /// Write encrypted keypair blob to DHT subkey 3.

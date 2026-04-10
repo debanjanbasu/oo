@@ -8,17 +8,14 @@
 //! Attempt counts survive app restarts via `oo_session` table store.
 
 use crate::{
+    PENDING_USER,
     components::shared::CenteredPage,
     helpers::{
-        async_utils::now_epoch_secs,
-        hooks::use_countdown,
-        session,
+        async_utils::now_epoch_secs, hooks::use_countdown, session, spawn,
         sync::background_errors::report_nonfatal,
-        spawn,
     },
     user::crypto::{biometric, finalize_admission},
     user::{self, store},
-    PENDING_USER,
 };
 use dioxus::prelude::*;
 
@@ -26,7 +23,9 @@ use dioxus::prelude::*;
 enum PinState {
     #[default]
     Editing,
-    Locked { until: u64 },
+    Locked {
+        until: u64,
+    },
     Wiped,
 }
 
@@ -57,7 +56,9 @@ pub fn PinGate() -> Element {
 
     let username = {
         let guard = PENDING_USER.read();
-        guard.as_ref().map_or_else(String::new, |u| u.username().to_string())
+        guard
+            .as_ref()
+            .map_or_else(String::new, |u| u.username().to_string())
     };
 
     // Load persisted attempt count on mount so brute-force tracking
@@ -79,11 +80,13 @@ pub fn PinGate() -> Element {
                             }
                         }
                     }
-                    Err(e) => report_nonfatal(
-                        "auth.pin_gate",
-                        "Failed to load persisted PIN attempts",
-                        e,
-                    ),
+                    Err(e) => {
+                        report_nonfatal(
+                            "auth.pin_gate",
+                            "Failed to load persisted PIN attempts",
+                            e,
+                        );
+                    }
                 }
             }
         });
@@ -108,8 +111,9 @@ pub fn PinGate() -> Element {
                 Ok(ok) => ok,
                 Err(e) => {
                     report_nonfatal("auth.pin_gate", "PIN verification failed", e);
-                    internal_error
-                        .set(Some("Unable to verify PIN right now. Please try again.".to_string()));
+                    internal_error.set(Some(
+                        "Unable to verify PIN right now. Please try again.".to_string(),
+                    ));
                     return;
                 }
             };

@@ -18,9 +18,9 @@ use crate::{
             snapshots::{self, DEFAULT_COMPACTION_THRESHOLD, RetentionPolicy},
         },
     },
-    user::ctx::UserCtx,
     identity::models::FeatureId,
     models::pending_operation::OpType,
+    user::ctx::UserCtx,
     veilid::{store, sync_manager, table_store},
 };
 
@@ -98,7 +98,7 @@ fn queue_stale_snapshot_rewrite<T: CrdtModel>(table: &str, key: &[u8], value: &T
 fn load_snapshot_with_migration<T: CrdtModel>(
     table: &str,
     key: &[u8],
-    snapshot_bytes: Vec<u8>,
+    snapshot_bytes: &[u8],
 ) -> Result<(T, u32)> {
     let (value, version) = migration::migrate_and_unpack(
         T::DISPLAY_NAME,
@@ -123,7 +123,7 @@ pub async fn load_local<T: CrdtModel>(key: &[u8]) -> Result<T> {
     if let Some(bytes) =
         table_store::load_opt(&name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key).await?
     {
-        let (value, _version) = load_snapshot_with_migration::<T>(&name, key, bytes)?;
+        let (value, _version) = load_snapshot_with_migration::<T>(&name, key, &bytes)?;
         return Ok(value);
     }
 
@@ -153,11 +153,7 @@ pub async fn save_local<T: CrdtModel>(key: &[u8], value: &T) -> Result<()> {
 }
 
 /// Save local + enqueue for background DHT sync.
-pub async fn save_and_enqueue<T: CrdtModel>(
-    key: &[u8],
-    value: &T,
-    ctx: &UserCtx,
-) -> Result<()> {
+pub async fn save_and_enqueue<T: CrdtModel>(key: &[u8], value: &T, ctx: &UserCtx) -> Result<()> {
     run_save_and_enqueue_parallel(
         save_local::<T>(key, value),
         ctx.enqueue(T::OP_TYPE, Vec::<u8>::new()),
@@ -189,18 +185,14 @@ pub async fn load_from_dht<T: CrdtModel>(
 /// Loads the snapshot, reconciles it into the existing automerge doc (or creates
 /// a fresh doc if none exists), saves the updated doc, and returns its bytes.
 /// Returns `None` if no snapshot exists.
-async fn ensure_automerge_current<T: CrdtModel>(
-    name: &str,
-    key: &[u8],
-) -> Result<Option<Vec<u8>>> {
+async fn ensure_automerge_current<T: CrdtModel>(name: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
     let snapshot_bytes =
         table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key).await?;
     let Some(snapshot_bytes) = snapshot_bytes else {
         return Ok(None);
     };
 
-    let (current_value, _version) =
-        load_snapshot_with_migration::<T>(name, key, snapshot_bytes.clone())?;
+    let (current_value, _version) = load_snapshot_with_migration::<T>(name, key, &snapshot_bytes)?;
     let existing_doc =
         table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key).await?;
 
@@ -312,6 +304,8 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
         keypair: Option<KeyPair>,
         secret: &SharedSecret,
     ) -> Result<()> {
-        store::reconcile_write(record_key, keypair, Self::SUBKEY, secret, false, self).await
+        store::reconcile_write(record_key, keypair, Self::SUBKEY, secret, false, self)
+            .await
+            .map_err(anyhow::Error::from)
     }
 }

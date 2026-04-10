@@ -13,11 +13,12 @@
 //!   rewrite to drop deprecated bytes.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{LazyLock, OnceLock},
 };
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -96,20 +97,14 @@ pub fn enqueue_stale_rewrite(
 pub fn migrate_and_unpack<T>(
     type_name: &'static str,
     current_version: u32,
-    bytes: Vec<u8>,
+    bytes: &[u8],
     unpack: impl Fn(&[u8]) -> Result<(T, u32)>,
 ) -> Result<(T, u32)> {
-    let data_bytes = MIGRATION_REGISTRY.maybe_migrate(
-        type_name,
-        current_version,
-        bytes,
-        |b| Ok(unpack(b)?.1),
-    )?;
-    let (value, version) = unpack(&data_bytes)?;
+    let data_bytes = MIGRATION_REGISTRY
+        .maybe_migrate(type_name, current_version, bytes, |b| Ok(unpack(b)?.1))?;
+    let (value, version) = unpack(data_bytes.as_ref())?;
     if version > current_version {
-        return Err(anyhow!(
-            "Unsupported {type_name} schema version: {version}"
-        ));
+        return Err(anyhow!("Unsupported {type_name} schema version: {version}"));
     }
     Ok((value, version))
 }
@@ -141,8 +136,7 @@ impl MigrationRegistry {
         from_version: u32,
         to_version: u32,
     ) -> bool {
-        (from_version..to_version)
-            .any(|v| self.migrations.contains_key(&(type_name, v, v + 1)))
+        (from_version..to_version).any(|v| self.migrations.contains_key(&(type_name, v, v + 1)))
     }
 
     /// Conditionally applies breaking migrations to raw bytes.
@@ -155,27 +149,27 @@ impl MigrationRegistry {
     /// # Errors
     ///
     /// Returns an error if `peek_version` or a registered migration function fails.
-    pub fn maybe_migrate(
+    pub fn maybe_migrate<'a>(
         &self,
         type_name: &str,
         current_version: u32,
-        bytes: Vec<u8>,
+        bytes: &'a [u8],
         peek_version: impl FnOnce(&[u8]) -> Result<u32>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Cow<'a, [u8]>> {
         // Fast path: no breaking migrations registered at all for this type.
         if !self.has_breaking_migrations(type_name, 1, current_version) {
-            return Ok(bytes);
+            return Ok(Cow::Borrowed(bytes));
         }
 
-        let version = peek_version(&bytes)?;
+        let version = peek_version(bytes)?;
         if version < current_version
             && self.has_breaking_migrations(type_name, version, current_version)
         {
             Ok(self
-                .migrate(type_name, version, current_version, &bytes)?
-                .unwrap_or(bytes))
+                .migrate(type_name, version, current_version, bytes)?
+                .map_or(Cow::Borrowed(bytes), Cow::Owned))
         } else {
-            Ok(bytes)
+            Ok(Cow::Borrowed(bytes))
         }
     }
 
