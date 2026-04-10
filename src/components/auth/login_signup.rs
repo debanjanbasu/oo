@@ -24,6 +24,16 @@ enum AuthStatus {
     Error(Cow<'static, str>),
 }
 
+type AuthAttempt = (String, String, bool);
+
+fn should_skip_auth_attempt(
+    is_checking: bool,
+    last_attempt: Option<&AuthAttempt>,
+    current_attempt: &AuthAttempt,
+) -> bool {
+    is_checking || last_attempt == Some(current_attempt)
+}
+
 /// Combined login / signup form.
 ///
 /// As the user types, a `use_effect` reactively calls `check_credentials`.
@@ -38,7 +48,7 @@ pub fn LoginSignup() -> Element {
     let mut signup_error = use_signal(|| None::<String>);
     let mut auth_generation = use_signal(|| 0u64);
     let mut is_checking = use_signal(|| false);
-    let mut last_auth_attempt = use_signal(|| None::<(String, String)>);
+    let mut last_auth_attempt = use_signal(|| None::<AuthAttempt>);
 
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
@@ -57,12 +67,14 @@ pub fn LoginSignup() -> Element {
         }
         let u = username();
         let p = password();
-        let attempt = (u.clone(), p.clone());
-        if is_checking() || last_auth_attempt.read().as_ref() == Some(&attempt) {
+        let remember = remember_me();
+        let attempt: AuthAttempt = (u.clone(), p.clone(), remember);
+        if should_skip_auth_attempt(is_checking(), last_auth_attempt.read().as_ref(), &attempt) {
             return;
         }
         auth_generation.set(auth_generation().wrapping_add(1));
         let generation = auth_generation();
+        let remember = attempt.2;
         last_auth_attempt.set(Some(attempt));
         status.set(None);
         is_checking.set(true);
@@ -72,7 +84,6 @@ pub fn LoginSignup() -> Element {
                 is_checking.set(false);
                 return;
             }
-            let remember = *remember_me.peek();
             match user::check_credentials(&u, &p, remember).await {
                 Ok(AuthOutcome::Authenticated(user)) => {
                     admit_user(*user).await;
@@ -215,5 +226,29 @@ pub fn LoginSignupCatchAll(route: Vec<String>) -> Element {
     drop(route);
     rsx! {
         LoginSignup {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remember_me_flip_makes_attempt_distinct() {
+        let prev: AuthAttempt = ("alice".to_string(), "secret".to_string(), false);
+        let now: AuthAttempt = ("alice".to_string(), "secret".to_string(), true);
+        assert!(!should_skip_auth_attempt(false, Some(&prev), &now));
+    }
+
+    #[test]
+    fn unchanged_attempt_is_skipped_when_not_checking() {
+        let prev: AuthAttempt = ("alice".to_string(), "secret".to_string(), true);
+        assert!(should_skip_auth_attempt(false, Some(&prev), &prev));
+    }
+
+    #[test]
+    fn in_flight_check_always_skips_new_attempt() {
+        let now: AuthAttempt = ("alice".to_string(), "secret".to_string(), true);
+        assert!(should_skip_auth_attempt(true, None, &now));
     }
 }

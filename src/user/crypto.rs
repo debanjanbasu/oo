@@ -68,7 +68,7 @@ mod session_admission {
         USER.with_mut(|state| *state = Some(user));
 
         let should_sync = {
-            let status = NETWORK_STATUS.read();
+            let status = NETWORK_STATUS.peek();
             status.is_attached && status.public_internet_ready
         };
         if should_sync {

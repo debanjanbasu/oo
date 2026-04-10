@@ -59,6 +59,16 @@ fn persist_with_route(last_active_route: String) {
     });
 }
 
+fn should_persist_route(path: &str, last_active_route: &str) -> bool {
+    if path == "/" {
+        return false;
+    }
+    if last_active_route.is_empty() && path == "/ai" {
+        return false;
+    }
+    path != last_active_route
+}
+
 /// Returns a [`RouterConfig`] whose `on_update` callback persists the
 /// active route to `LAST_ACTIVE_ROUTE` and enqueues background storage.
 ///
@@ -73,7 +83,7 @@ pub fn route_update_config() -> Callback<(), RouterConfig<Route>> {
                 RouterConfig::default().on_update(|ctx| {
                     let route: Route = ctx.current();
                     let path = route.to_string();
-                    if path != "/" && *LAST_ACTIVE_ROUTE.peek() != path {
+                    if should_persist_route(&path, LAST_ACTIVE_ROUTE.peek().as_str()) {
                         LAST_ACTIVE_ROUTE.write().clone_from(&path);
                         persist_with_route(path);
                     }
@@ -82,4 +92,29 @@ pub fn route_update_config() -> Callback<(), RouterConfig<Route>> {
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn does_not_persist_root_route() {
+        assert!(!should_persist_route("/", ""));
+    }
+
+    #[test]
+    fn does_not_persist_default_ai_when_saved_route_missing() {
+        assert!(!should_persist_route("/ai", ""));
+    }
+
+    #[test]
+    fn persists_non_default_route_when_saved_route_missing() {
+        assert!(should_persist_route("/chat", ""));
+    }
+
+    #[test]
+    fn does_not_persist_unchanged_route() {
+        assert!(!should_persist_route("/chat", "/chat"));
+    }
 }

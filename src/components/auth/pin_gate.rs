@@ -166,30 +166,6 @@ pub fn PinGate() -> Element {
         });
     });
 
-    // Try biometric again in case it was missed during the initial transition
-    use_resource(move || async move {
-        let Some(user) = PENDING_USER.with(Clone::clone) else {
-            return;
-        };
-        if !user.biometrics_enabled() || !biometric::can_check() {
-            return;
-        }
-        let success = biometric::authenticate_async("Verify your identity").await;
-        if success {
-            if PENDING_USER.read().is_none() {
-                return;
-            }
-            if let Err(e) = store::clear_pin_attempts(user.username()).await {
-                report_nonfatal(
-                    "auth.pin_gate",
-                    "Failed to clear PIN attempts after biometric success",
-                    e,
-                );
-            }
-            finalize_admission(user);
-        }
-    });
-
     let remaining = lock_remaining();
     let is_locked = remaining > 0;
     let current_attempts = attempts();

@@ -75,7 +75,7 @@ impl UserCtx {
         op
     }
 
-    /// Creates and enqueues a `PendingOperation`, then notifies the sync loop.
+    /// Creates and enqueues a `PendingOperation`.
     pub async fn enqueue(
         &self,
         op_type: OpType,
@@ -83,7 +83,6 @@ impl UserCtx {
     ) -> Result<()> {
         let op = self.new_op(op_type, payload);
         pending_ops::enqueue(op).await?;
-        crate::sync::queue::notify_sync();
         Ok(())
     }
 
@@ -105,7 +104,6 @@ impl UserCtx {
         let mut op = self.new_op(op_type, Vec::<u8>::new());
         op.target_key = Some(target_key.to_string());
         pending_ops::enqueue(op).await?;
-        crate::sync::queue::notify_sync();
         Ok(())
     }
 

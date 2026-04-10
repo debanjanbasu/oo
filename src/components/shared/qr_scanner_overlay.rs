@@ -194,21 +194,21 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
 
         use_resource(move || async move {
             let result = qr_scanner::scan_async().await;
-            if !done() {
+            if !*done.peek() {
                 done.set(true);
                 on_result.call(result);
             }
         });
 
         let cancel_click = move |_| {
-            if !done() {
+            if !*done.peek() {
                 done.set(true);
                 on_result.call(String::new());
             }
         };
 
         let cancel_key = move |e: KeyboardEvent| {
-            if e.key() == Key::Escape && !done() {
+            if e.key() == Key::Escape && !*done.peek() {
                 done.set(true);
                 on_result.call(String::new());
             }

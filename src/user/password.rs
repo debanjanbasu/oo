@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     helpers::sync::background_errors::report_nonfatal, models::pending_operation::OpType,
-    sync::queue as sync_queue, user::validation::validate_password,
+    user::validation::validate_password,
 };
 use anyhow::{Result, bail};
 use dioxus::prelude::ReadableExt;
@@ -100,8 +100,6 @@ pub async fn change_password(
         crate::user::ctx::UserCtx::from_user(&user)
             .enqueue(OpType::ReencryptSubkeys, payload)
             .await?;
-
-        sync_queue::notify_sync();
     }
     set_session_crypto(username, keypair, new_secret);
 

@@ -152,16 +152,6 @@ fn App() -> Element {
         document::eval(&js);
     });
 
-    // Persist theme globally so it survives refresh before login/registration.
-    use_effect(move || {
-        let theme = THEME.read().clone();
-        spawn(async move {
-            if let Err(e) = user::store_guest_theme(&theme).await {
-                report_nonfatal("main", "Failed to persist guest theme", e);
-            }
-        });
-    });
-
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
     let hydration = use_resource(|| async {
@@ -177,6 +167,23 @@ fn App() -> Element {
             admit_user(user).await;
         }
         Ok::<(), anyhow::Error>(())
+    });
+
+    let hydration_ready = use_memo(move || hydration.read().is_some());
+
+    // Persist theme globally so it survives refresh before login/registration.
+    // Gate writes until startup hydration has completed to avoid clobbering
+    // persisted theme with the default "system" value during boot.
+    use_effect(move || {
+        if !hydration_ready() {
+            return;
+        }
+        let theme = THEME.read().clone();
+        spawn(async move {
+            if let Err(e) = user::store_guest_theme(&theme).await {
+                report_nonfatal("main", "Failed to persist guest theme", e);
+            }
+        });
     });
 
     // Reactive: hydrate nav signals when user identity changes. Memo
@@ -213,7 +220,7 @@ fn App() -> Element {
             if !state.theme.is_empty() {
                 *THEME.write() = state.theme;
             }
-            if LAST_ACTIVE_ROUTE.peek().is_empty() {
+            if LAST_ACTIVE_ROUTE.peek().is_empty() && !state.last_active_route.is_empty() {
                 *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
             }
         }

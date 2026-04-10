@@ -7,7 +7,7 @@ use crate::{
     helpers::spawn,
     router::{
         Route,
-        helpers::{current_path, persist_nav_order},
+        helpers::persist_nav_order,
         nav_item::{NavItemData, NavItemId},
     },
 };
@@ -273,17 +273,8 @@ fn DockSection() -> Element {
 #[component]
 pub fn NavLayout() -> Element {
     let nav = use_navigator();
-
-    // Seed `LAST_ACTIVE_ROUTE` with the router's initial URL. The Dioxus
-    // router's `on_update` callback only fires on *navigations*, not on the
-    // initial mount, so without this the signal stays empty until hydration
-    // overwrites it with a potentially stale value from the previous session.
-    use_hook(|| {
-        let path = current_path();
-        if !path.is_empty() && path != "/" && LAST_ACTIVE_ROUTE.peek().is_empty() {
-            *LAST_ACTIVE_ROUTE.write() = path;
-        }
-    });
+    let current_route: Route = use_route();
+    let current_path = current_route.to_string();
 
     // One-time route restoration: navigate to the last active route from the
     // previous session after hydration has populated `LAST_ACTIVE_ROUTE`.
@@ -292,12 +283,12 @@ pub fn NavLayout() -> Element {
         if restored() {
             return;
         }
-        let last = LAST_ACTIVE_ROUTE.peek().clone();
+        let last = LAST_ACTIVE_ROUTE.read().clone();
         if last.is_empty() {
             return;
         }
         restored.set(true);
-        if last == "/" || current_path() == last {
+        if last == "/" || current_path == last {
             return;
         }
         if let Some(route) = parse_route_from_path(&last) {
