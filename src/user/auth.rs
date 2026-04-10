@@ -1,13 +1,9 @@
 use super::{
-    load_user, store, store_user,
-    session_crypto::set_session_crypto,
-    User, generate_account_id,
+    User, generate_account_id, load_user, session_crypto::set_session_crypto, store, store_user,
 };
 use crate::{
     helpers::{
-        encryption::{
-            app_pepper, derive_dht_secret_from_password, hash_password_with_pepper,
-        },
+        encryption::{app_pepper, derive_dht_secret_from_password, hash_password_with_pepper},
         sync::background_errors::report_nonfatal,
     },
     user::validation::{validate_password, validate_username},
@@ -46,7 +42,14 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     let keypair = crypto.generate_keypair();
     let dht_secret = derive_dht_secret_from_password(password).await?;
     let encrypted_keypair = encrypt_keypair(&keypair, &dht_secret).await?;
-    let user = User::new(username, "", generate_account_id(&*crypto), encrypted_keypair, keypair.clone(), salt);
+    let user = User::new(
+        username,
+        "",
+        generate_account_id(&*crypto),
+        encrypted_keypair,
+        keypair.clone(),
+        salt,
+    );
     store_user(&user).await?;
     set_session_crypto(username, keypair, dht_secret);
     if remember_me {
@@ -88,7 +91,9 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     let Some(password_hash) = store::load_password_hash_opt(&username).await? else {
         return Ok(None);
     };
-    if let Some(user) = map_login_to_user_opt(try_login_with_hash(&username, &password_hash, Some(true)).await)? {
+    if let Some(user) =
+        map_login_to_user_opt(try_login_with_hash(&username, &password_hash, Some(true)).await)?
+    {
         return Ok(Some(user));
     }
     if let Err(e) = store::delete_password_hash(&username).await {
@@ -183,10 +188,11 @@ pub(super) async fn encrypt_keypair(
     let nonce = crypto.random_nonce();
     let mut plaintext_bytes = keypair.to_string().into_bytes();
     let aad = b"oo:keypair:v1";
-    let ciphertext = crypto
-        .encrypt_aead(&plaintext_bytes, &nonce, secret, Some(aad))?;
+    let ciphertext = crypto.encrypt_aead(&plaintext_bytes, &nonce, secret, Some(aad))?;
     plaintext_bytes.zeroize();
-    let nonce_bytes: [u8; super::NONCE_LEN] = nonce.bytes().as_ref()
+    let nonce_bytes: [u8; super::NONCE_LEN] = nonce
+        .bytes()
+        .as_ref()
         .try_into()
         .map_err(|_| anyhow::anyhow!("nonce length mismatch"))?;
     Ok(super::EncryptedKeypair {
@@ -227,8 +233,7 @@ async fn try_login(
     password: &str,
     remember_me: Option<bool>,
 ) -> std::result::Result<User, LoginResult> {
-    let user = load_user(username).await?
-        .ok_or(LoginResult::NotFound)?;
+    let user = load_user(username).await?.ok_or(LoginResult::NotFound)?;
     let password_hash = Zeroizing::new(hash_for_user(password, &user).await?);
     do_login(user, username, password_hash.as_bytes(), remember_me).await
 }
@@ -239,8 +244,7 @@ async fn try_login_with_hash(
     password_hash: &[u8],
     remember_me: Option<bool>,
 ) -> std::result::Result<User, LoginResult> {
-    let user = load_user(username).await?
-        .ok_or(LoginResult::NotFound)?;
+    let user = load_user(username).await?.ok_or(LoginResult::NotFound)?;
     do_login(user, username, password_hash, remember_me).await
 }
 
@@ -259,8 +263,10 @@ async fn do_login(
     .map_err(|_| LoginResult::Incorrect)?;
 
     crypto!(crypto);
-    if !crypto.validate_keypair(&keypair.key(), &keypair.secret())
-        .map_err(|e| LoginResult::Other(e.into()))? {
+    if !crypto
+        .validate_keypair(&keypair.key(), &keypair.secret())
+        .map_err(|e| LoginResult::Other(e.into()))?
+    {
         return Err(LoginResult::Incorrect);
     }
 
@@ -268,7 +274,11 @@ async fn do_login(
     if let Some(remember_me) = remember_me {
         if remember_me {
             if let Err(e) = store::store_password_hash(username, password_hash).await {
-                report_nonfatal("user.auth", "Failed to store password hash for remember-me", e);
+                report_nonfatal(
+                    "user.auth",
+                    "Failed to store password hash for remember-me",
+                    e,
+                );
             }
         } else if let Err(e) = store::delete_password_hash(username).await {
             report_nonfatal("user.auth", "Failed to delete password hash", e);

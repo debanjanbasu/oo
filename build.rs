@@ -169,9 +169,7 @@ async fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=assets/dict/samples");
     println!("cargo:rerun-if-changed=shared/about.json");
 
-    let out_dir = PathBuf::from(
-        std::env::var("OUT_DIR").context("OUT_DIR not set")?,
-    );
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").context("OUT_DIR not set")?);
 
     // Run independent build phases concurrently.
     let (schema_result, dict_result, about_result) = join!(
@@ -181,8 +179,7 @@ async fn main() -> Result<()> {
         async {
             let samples_dir = PathBuf::from("assets/dict/samples");
             let mut samples = load_samples(&samples_dir.join("structured.txt")).await?;
-            samples
-                .extend(load_binary_samples(&samples_dir.join("structured_capnp.bin")).await?);
+            samples.extend(load_binary_samples(&samples_dir.join("structured_capnp.bin")).await?);
             let dict_dir = PathBuf::from("assets/dict");
             fs::create_dir_all(&dict_dir).await?;
             train_dict("structured", samples, &dict_dir).await

@@ -1,4 +1,10 @@
-use super::{store, store_user, auth::encrypt_keypair, session_crypto::{get_session_crypto, set_session_crypto}, generate_account_id, User};
+use super::{
+    User,
+    auth::encrypt_keypair,
+    generate_account_id,
+    session_crypto::{get_session_crypto, set_session_crypto},
+    store, store_user,
+};
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
     helpers::{
@@ -6,24 +12,22 @@ use crate::{
         sync::background_errors::{report_nonfatal, spawn_report},
         sync::store_trait::pull_and_merge,
     },
-    user::validation::validate_password,
     identity::models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
-    user::record as identity_record,
     models::{app_state::AppState, totp::TotpTokenList},
+    user::record as identity_record,
+    user::validation::validate_password,
     veilid::dict_sync,
 };
 use anyhow::{Result, bail};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 use zeroize::Zeroizing;
 
-type HydratedIdentity = (
-    SyncProfile,
-    SyncSecurity,
-    SyncAppState,
-    SyncPointers,
-);
+type HydratedIdentity = (SyncProfile, SyncSecurity, SyncAppState, SyncPointers);
 
-async fn hydrate_identity_profile(dht_key: &RecordKey, dht_secret: &SharedSecret) -> Result<HydratedIdentity> {
+async fn hydrate_identity_profile(
+    dht_key: &RecordKey,
+    dht_secret: &SharedSecret,
+) -> Result<HydratedIdentity> {
     identity_record::sync_from_dht(dht_key.clone(), dht_secret).await
 }
 
@@ -59,53 +63,87 @@ fn post_pairing_hydration(
     dht_key: RecordKey,
     app_state: SyncAppState,
 ) {
-    spawn_report("user.pairing", "Background pairing hydration failed", async move {
-        let Some(session) = get_session_crypto(&username) else {
-            return Ok(());
-        };
-
-        if !app_state.nav_order.is_empty() {
-            let local_state = AppState {
-                nav_order: app_state.nav_order.clone(),
-                last_active_route: String::new(),
-                theme: app_state.theme.clone(),
+    spawn_report(
+        "user.pairing",
+        "Background pairing hydration failed",
+        async move {
+            let Some(session) = get_session_crypto(&username) else {
+                return Ok(());
             };
-            if let Err(e) = crate::helpers::sync::store_trait::save_local::<AppState>(
-                account_id.as_bytes(), &local_state,
-            ).await {
-                report_nonfatal("user.pairing", "Failed to persist app state after pairing", e);
+
+            if !app_state.nav_order.is_empty() {
+                let local_state = AppState {
+                    nav_order: app_state.nav_order.clone(),
+                    last_active_route: String::new(),
+                    theme: app_state.theme.clone(),
+                };
+                if let Err(e) = crate::helpers::sync::store_trait::save_local::<AppState>(
+                    account_id.as_bytes(),
+                    &local_state,
+                )
+                .await
+                {
+                    report_nonfatal(
+                        "user.pairing",
+                        "Failed to persist app state after pairing",
+                        e,
+                    );
+                }
             }
-        }
 
-        let (totp_res, contacts_res, conv_res) = tokio::join!(
-            pull_and_merge::<TotpTokenList>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
-            pull_and_merge::<ContactList>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
-            pull_and_merge::<ConversationIndex>(&account_id, &dht_key, &session.dht_secret, &session.keypair),
-        );
-        if let Err(e) = totp_res {
-            report_nonfatal("user.pairing", "Failed to pull TOTP list after pairing", e);
-        }
-        if let Err(e) = contacts_res {
-            report_nonfatal("user.pairing", "Failed to pull contact list after pairing", e);
-        }
-        if let Err(e) = conv_res {
-            report_nonfatal("user.pairing", "Failed to pull conversation index after pairing", e);
-        }
+            let (totp_res, contacts_res, conv_res) = tokio::join!(
+                pull_and_merge::<TotpTokenList>(
+                    &account_id,
+                    &dht_key,
+                    &session.dht_secret,
+                    &session.keypair
+                ),
+                pull_and_merge::<ContactList>(
+                    &account_id,
+                    &dht_key,
+                    &session.dht_secret,
+                    &session.keypair
+                ),
+                pull_and_merge::<ConversationIndex>(
+                    &account_id,
+                    &dht_key,
+                    &session.dht_secret,
+                    &session.keypair
+                ),
+            );
+            if let Err(e) = totp_res {
+                report_nonfatal("user.pairing", "Failed to pull TOTP list after pairing", e);
+            }
+            if let Err(e) = contacts_res {
+                report_nonfatal(
+                    "user.pairing",
+                    "Failed to pull contact list after pairing",
+                    e,
+                );
+            }
+            if let Err(e) = conv_res {
+                report_nonfatal(
+                    "user.pairing",
+                    "Failed to pull conversation index after pairing",
+                    e,
+                );
+            }
 
-        // Eagerly hydrate ALL conversations — pull key rings, manifests,
-        // rosters, and message history from DHT before the old device goes offline.
-        chat_record::hydrate_all_conversations(
-            &account_id,
-            &dht_key.to_string(),
-            &session.keypair,
-        )
-        .await;
+            // Eagerly hydrate ALL conversations — pull key rings, manifests,
+            // rosters, and message history from DHT before the old device goes offline.
+            chat_record::hydrate_all_conversations(
+                &account_id,
+                &dht_key.to_string(),
+                &session.keypair,
+            )
+            .await;
 
-        if let Err(e) = dict_sync::check_and_sync(dht_key, &session.dht_secret).await {
-            report_nonfatal("user.pairing", "Dict sync check failed after pairing", e);
-        }
-        Ok(())
-    });
+            if let Err(e) = dict_sync::check_and_sync(dht_key, &session.dht_secret).await {
+                report_nonfatal("user.pairing", "Dict sync check failed after pairing", e);
+            }
+            Ok(())
+        },
+    );
 }
 
 /// Creates a local user from a pairing payload (DHT key + keypair + password).
@@ -122,8 +160,10 @@ pub async fn new_device_login(
         bail!("Invalid password");
     }
     let dht_secret = derive_dht_secret_from_password(password).await?;
-    let (profile, security, app_state, pointers) = hydrate_identity_profile(&dht_key, &dht_secret).await?;
-    let user = build_local_user(&dht_key, &keypair, &dht_secret, profile, security, pointers).await?;
+    let (profile, security, app_state, pointers) =
+        hydrate_identity_profile(&dht_key, &dht_secret).await?;
+    let user =
+        build_local_user(&dht_key, &keypair, &dht_secret, profile, security, pointers).await?;
 
     store_user(&user).await?;
     if remember_me {

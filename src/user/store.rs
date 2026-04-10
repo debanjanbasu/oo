@@ -36,7 +36,10 @@ pub async fn load_user_bytes_opt(username: &str) -> Result<Option<Vec<u8>>> {
 }
 
 pub async fn store_user_bytes(username: &str, bytes: &[u8]) -> Result<()> {
-    users_table().await?.store(COL_USER, key(username), bytes).await
+    users_table()
+        .await?
+        .store(COL_USER, key(username), bytes)
+        .await
 }
 
 /// Packs and persists a `User` to local storage.
@@ -339,15 +342,16 @@ async fn get_or_create_device_key() -> Result<SharedSecret> {
             ),
             _ => VALID_CRYPTO_KINDS[0],
         };
-        return Ok(SharedSecret::new(
-            kind,
-            BareSharedSecret::new(&raw),
-        ));
+        return Ok(SharedSecret::new(kind, BareSharedSecret::new(&raw)));
     }
     let cs = crate::helpers::encryption::get_cached_crypto_system().await?;
     let secret = cs.random_shared_secret();
-    table.store(0, DEVICE_KEY_KEY, &secret.value().bytes()).await?;
-    table.store(0, DEVICE_KEY_KIND_KEY, secret.kind().bytes()).await?;
+    table
+        .store(0, DEVICE_KEY_KEY, &secret.value().bytes())
+        .await?;
+    table
+        .store(0, DEVICE_KEY_KIND_KEY, secret.kind().bytes())
+        .await?;
     Ok(secret)
 }
 

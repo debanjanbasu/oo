@@ -6,14 +6,11 @@ use dioxus::prelude::*;
 use dioxus_router::RouterConfig;
 
 use crate::{
-    helpers::{
-        spawn,
-        sync::background_errors::report_nonfatal,
-    },
-    user::ctx::UserCtx,
+    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,
+    helpers::{spawn, sync::background_errors::report_nonfatal},
     models::app_state::AppState,
     router::Route,
-    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,
+    user::ctx::UserCtx,
 };
 
 /// Returns the current URL pathname without subscribing to any signal.
@@ -43,9 +40,15 @@ pub fn persist_nav_order() {
 /// avoiding a redundant `LAST_ACTIVE_ROUTE` read when the caller already
 /// holds the value.
 fn persist_with_route(last_active_route: String) {
-    let Some(ctx) = UserCtx::try_current() else { return };
+    let Some(ctx) = UserCtx::try_current() else {
+        return;
+    };
     let state = AppState {
-        nav_order: NAV_BAR_ITEMS.peek().iter().map(|i| i.id.as_str().to_string()).collect(),
+        nav_order: NAV_BAR_ITEMS
+            .peek()
+            .iter()
+            .map(|i| i.id.as_str().to_string())
+            .collect(),
         last_active_route,
         theme: THEME.peek().clone(),
     };

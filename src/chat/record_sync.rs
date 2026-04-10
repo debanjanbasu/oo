@@ -4,10 +4,7 @@ use anyhow::{Context, Result, anyhow};
 use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
-    helpers::{
-        encryption::unwrap_conversation_key,
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::{encryption::unwrap_conversation_key, sync::background_errors::report_nonfatal},
     identity::context::IdentityContext,
     models::pending_operation::PendingOperation,
     veilid::core::parse_record_key,
@@ -27,9 +24,12 @@ async fn conversation_secret(
         return Ok(conv.conv_secret());
     }
     if let Some(entry) = conv.key_ring.find_entry(identity_key)
-        && let Ok(conv_key) =
-            unwrap_conversation_key(&entry.wrapped_key, keypair, &conv.manifest.owner_identity_key)
-                .await
+        && let Ok(conv_key) = unwrap_conversation_key(
+            &entry.wrapped_key,
+            keypair,
+            &conv.manifest.owner_identity_key,
+        )
+        .await
     {
         let mut updated = conv;
         updated.set_conv_key(&conv_key);

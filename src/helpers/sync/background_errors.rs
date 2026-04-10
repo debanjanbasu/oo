@@ -18,8 +18,7 @@ pub struct BackgroundError {
     pub epoch_ms: u64,
 }
 
-pub static BACKGROUND_ERRORS: GlobalSignal<Vec<BackgroundError>> =
-    Signal::global(Vec::new);
+pub static BACKGROUND_ERRORS: GlobalSignal<Vec<BackgroundError>> = Signal::global(Vec::new);
 
 const MAX_BACKGROUND_ERRORS: usize = 20;
 

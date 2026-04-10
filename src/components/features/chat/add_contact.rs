@@ -3,6 +3,7 @@
 use dioxus::prelude::*;
 
 use crate::{
+    USER,
     chat::chat_helpers::add_contact_from_input,
     components::shared::{QrAcquireButtons, QrShareCard},
     helpers::{
@@ -11,7 +12,6 @@ use crate::{
         spawn,
         sync::background_errors::report_nonfatal,
     },
-    USER,
 };
 
 /// Dialog for exchanging contacts via QR code or manual entry.
@@ -27,7 +27,9 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
             let user = guard.as_ref()?;
             let dht = user.dht_key_arc();
             let name = user.username().to_owned();
-            if dht.is_empty() { return None; }
+            if dht.is_empty() {
+                return None;
+            }
             (dht, name)
         };
         let payload = format!("{username}|{dht_key}");

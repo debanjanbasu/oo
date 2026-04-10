@@ -16,6 +16,8 @@
 use std::collections::HashMap;
 
 use crate::{
+    USER,
+    compression::codec::CompressionDomain,
     helpers::{
         encryption::{app_pepper, crypto_system},
         sync::{
@@ -23,14 +25,11 @@ use crate::{
             store_trait::{CrdtModel, DhtSubkey},
         },
     },
-    identity::models::{ChildPointer, FeatureId, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
-    models::{
-        app_state::AppState,
-        totp::TotpTokenList,
+    identity::models::{
+        ChildPointer, FeatureId, SyncAppState, SyncPointers, SyncProfile, SyncSecurity,
     },
-    compression::codec::CompressionDomain,
-    veilid::{store, sync_manager, core::get_veilid_api},
-    USER,
+    models::{app_state::AppState, totp::TotpTokenList},
+    veilid::{core::get_veilid_api, store, sync_manager},
 };
 
 use super::User;
@@ -44,7 +43,9 @@ const SUBKEY_KEYPAIR: u32 = 3;
 pub async fn create_directory_entry(username: &str, key: &RecordKey) -> Result<()> {
     let api = get_veilid_api().await?;
     let table = api.table_store()?.open("oo_directory", 1).await?;
-    table.store(0, username.as_bytes(), key.to_string().as_bytes()).await?;
+    table
+        .store(0, username.as_bytes(), key.to_string().as_bytes())
+        .await?;
     Ok(())
 }
 
@@ -54,7 +55,10 @@ pub async fn create_identity_record(
     app_state: &AppState,
     password_secret: &SharedSecret,
 ) -> Result<RecordKey> {
-    let keypair = user.runtime.keypair.as_ref()
+    let keypair = user
+        .runtime
+        .keypair
+        .as_ref()
         .context("No keypair available for identity creation")?;
     let key = store::create_record_with_keypair(DHTSchema::dflt(16)?, keypair.clone()).await?;
 
@@ -68,8 +72,7 @@ pub async fn create_identity_record(
 
     // Pre-create child record for TOTP (index 4 registry)
     let (totp_key, _totp_cp, _totp_mig) =
-        ensure_child_record(None, TotpTokenList::CHILD_SUBKEYS, keypair)
-            .await?;
+        ensure_child_record(None, TotpTokenList::CHILD_SUBKEYS, keypair).await?;
 
     let mut pointers = SyncPointers {
         pointers: HashMap::new(),
@@ -77,7 +80,10 @@ pub async fn create_identity_record(
     };
     pointers.set_pointer_for(
         TotpTokenList::feature_id(),
-        ChildPointer { key: totp_key.to_string(), subkey_count: TotpTokenList::CHILD_SUBKEYS },
+        ChildPointer {
+            key: totp_key.to_string(),
+            subkey_count: TotpTokenList::CHILD_SUBKEYS,
+        },
     );
 
     let write_result = tokio::try_join!(
@@ -89,7 +95,11 @@ pub async fn create_identity_record(
     );
 
     // Always close the record — even on write errors
-    get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
+    get_veilid_api()
+        .await?
+        .routing_context()?
+        .close_dht_record(key.clone())
+        .await?;
     write_result?;
 
     Ok(key)
@@ -124,7 +134,8 @@ pub async fn resolve_child_key_for_id(
         p
     } else {
         let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
-        if is_current_user && let Some(user) = USER.write().as_mut()
+        if is_current_user
+            && let Some(user) = USER.write().as_mut()
             && user.runtime.sync_pointers.is_none()
         {
             user.set_sync_pointers(p.clone());
@@ -138,23 +149,19 @@ pub async fn resolve_child_key_for_id(
         return Ok(key);
     }
 
-    let (key, new_cp, migrated) = ensure_child_record(
-        pointers.pointer_for(&fid),
-        child_subkeys,
-        keypair,
-    )
-    .await?;
+    let (key, new_cp, migrated) =
+        ensure_child_record(pointers.pointer_for(&fid), child_subkeys, keypair).await?;
 
     if migrated {
         let mut updated = pointers;
         let cp_clone = new_cp.clone();
         updated.set_pointer_for(fid.clone(), new_cp);
 
-        updated.write_to(dht_key, Some(keypair.clone()), secret).await?;
+        updated
+            .write_to(dht_key, Some(keypair.clone()), secret)
+            .await?;
 
-        if is_current_user
-            && let Some(user) = USER.write().as_mut()
-        {
+        if is_current_user && let Some(user) = USER.write().as_mut() {
             let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
             current.set_pointer_for(fid, cp_clone);
             user.set_sync_pointers(current);
@@ -174,17 +181,17 @@ pub async fn ensure_child_record(
     owner: &KeyPair,
 ) -> Result<(RecordKey, ChildPointer, bool)> {
     if let Some(cp) = pointer {
-        let key = cp.record_key().context("invalid child record key in pointer")?;
+        let key = cp
+            .record_key()
+            .context("invalid child record key in pointer")?;
         if cp.subkey_count == expected_count {
             return Ok((key, cp.clone(), false));
         }
         // Subkey count changed — create a fresh record with the expected schema
     }
 
-    let key = store::create_record_with_keypair(
-        DHTSchema::dflt(expected_count)?,
-        owner.clone(),
-    ).await?;
+    let key =
+        store::create_record_with_keypair(DHTSchema::dflt(expected_count)?, owner.clone()).await?;
 
     let cp = ChildPointer {
         key: key.to_string(),
@@ -192,7 +199,11 @@ pub async fn ensure_child_record(
     };
 
     // Close the record — create_record_with_keypair leaves it open
-    get_veilid_api().await?.routing_context()?.close_dht_record(key.clone()).await?;
+    get_veilid_api()
+        .await?
+        .routing_context()?
+        .close_dht_record(key.clone())
+        .await?;
 
     Ok((key, cp, true))
 }
@@ -216,26 +227,62 @@ pub async fn sync_from_dht(
     sync_manager::with_record(dht_key, None, |key| async move {
         let (profile_bytes, security_bytes, app_state_bytes, pointers_bytes) = tokio::try_join!(
             async {
-                store::load_opt(&key, SyncProfile::SUBKEY, password_secret, false, CompressionDomain::Structured)
-                    .await.context("subkey 0 (profile): load failed")
+                store::load_opt(
+                    &key,
+                    SyncProfile::SUBKEY,
+                    password_secret,
+                    false,
+                    CompressionDomain::Structured,
+                )
+                .await
+                .context("subkey 0 (profile): load failed")
             },
             async {
-                store::load_opt(&key, SyncSecurity::SUBKEY, password_secret, false, CompressionDomain::Structured)
-                    .await.context("subkey 1 (security): load failed")
+                store::load_opt(
+                    &key,
+                    SyncSecurity::SUBKEY,
+                    password_secret,
+                    false,
+                    CompressionDomain::Structured,
+                )
+                .await
+                .context("subkey 1 (security): load failed")
             },
             async {
-                store::load_opt(&key, SyncAppState::SUBKEY, password_secret, false, CompressionDomain::Structured)
-                    .await.context("subkey 2 (app_state): load failed")
+                store::load_opt(
+                    &key,
+                    SyncAppState::SUBKEY,
+                    password_secret,
+                    false,
+                    CompressionDomain::Structured,
+                )
+                .await
+                .context("subkey 2 (app_state): load failed")
             },
             async {
-                store::load_opt(&key, SyncPointers::SUBKEY, password_secret, false, CompressionDomain::Structured)
-                    .await.context("subkey 4 (pointers): load failed")
+                store::load_opt(
+                    &key,
+                    SyncPointers::SUBKEY,
+                    password_secret,
+                    false,
+                    CompressionDomain::Structured,
+                )
+                .await
+                .context("subkey 4 (pointers): load failed")
             },
         )?;
-        let profile: SyncProfile = profile_bytes.as_deref().map_or_else(|| Ok(SyncProfile::default()), from_automerge)?;
-        let security: SyncSecurity = security_bytes.as_deref().map_or_else(|| Ok(SyncSecurity::default()), from_automerge)?;
-        let app_state: SyncAppState = app_state_bytes.as_deref().map_or_else(|| Ok(SyncAppState::default()), from_automerge)?;
-        let pointers: SyncPointers = pointers_bytes.as_deref().map_or_else(|| Ok(SyncPointers::default()), from_automerge)?;
+        let profile: SyncProfile = profile_bytes
+            .as_deref()
+            .map_or_else(|| Ok(SyncProfile::default()), from_automerge)?;
+        let security: SyncSecurity = security_bytes
+            .as_deref()
+            .map_or_else(|| Ok(SyncSecurity::default()), from_automerge)?;
+        let app_state: SyncAppState = app_state_bytes
+            .as_deref()
+            .map_or_else(|| Ok(SyncAppState::default()), from_automerge)?;
+        let pointers: SyncPointers = pointers_bytes
+            .as_deref()
+            .map_or_else(|| Ok(SyncPointers::default()), from_automerge)?;
         Ok((profile, security, app_state, pointers))
     })
     .await
@@ -268,19 +315,34 @@ pub async fn reencrypt_subkeys(
     new_secret: &SharedSecret,
     user: &User,
 ) -> Result<()> {
-    sync_manager::with_record(dht_key.clone(), user.runtime.keypair.clone(), |key| async move {
-        for subkey in [SyncProfile::SUBKEY, SyncSecurity::SUBKEY, SyncAppState::SUBKEY, SyncPointers::SUBKEY] {
-            let Some(raw_bytes) = store::load_opt(
-                &key, subkey, old_secret, true, CompressionDomain::Structured,
-            ).await? else {
-                continue;
-            };
-            store::store(&key, subkey, &raw_bytes, new_secret).await?;
-        }
+    sync_manager::with_record(
+        dht_key.clone(),
+        user.runtime.keypair.clone(),
+        |key| async move {
+            for subkey in [
+                SyncProfile::SUBKEY,
+                SyncSecurity::SUBKEY,
+                SyncAppState::SUBKEY,
+                SyncPointers::SUBKEY,
+            ] {
+                let Some(raw_bytes) = store::load_opt(
+                    &key,
+                    subkey,
+                    old_secret,
+                    true,
+                    CompressionDomain::Structured,
+                )
+                .await?
+                else {
+                    continue;
+                };
+                store::store(&key, subkey, &raw_bytes, new_secret).await?;
+            }
 
-        write_keypair_blob(&key, user).await?;
+            write_keypair_blob(&key, user).await?;
 
-        Ok(())
-    })
+            Ok(())
+        },
+    )
     .await
 }

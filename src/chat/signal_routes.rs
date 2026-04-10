@@ -9,11 +9,11 @@ use tokio::sync::RwLock;
 use veilid_core::{RecordKey, RouteBlob, RouteId, Target};
 
 use crate::{
+    USER,
     components::report_overlay_error,
     helpers::{async_utils::now_epoch_millis, sync::background_errors::report_nonfatal},
     veilid::core::parse_record_key,
     veilid::{core::get_veilid_api, store, sync_manager},
-    USER,
 };
 
 use super::PeerSignal;
@@ -134,8 +134,8 @@ async fn publish_route_to_dht(
     payload.extend_from_slice(&ts.to_le_bytes());
     payload.extend_from_slice(blob);
 
-    sync_manager::with_record(dht_key, keypair, |key| {
-        async move { store::store_unencrypted(&key, SUBKEY_ROUTE, payload).await }
+    sync_manager::with_record(dht_key, keypair, |key| async move {
+        store::store_unencrypted(&key, SUBKEY_ROUTE, payload).await
     })
     .await
 }

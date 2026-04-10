@@ -6,7 +6,7 @@ use std::io::Cursor;
 use anyhow::Result;
 use bytes::Bytes;
 use png::{BitDepth, ColorType, Encoder};
-use qrcode::{render::svg, Color, QrCode};
+use qrcode::{Color, QrCode, render::svg};
 
 use crate::helpers::spawn_blocking;
 

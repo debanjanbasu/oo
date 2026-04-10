@@ -57,4 +57,3 @@ pub async fn mutate<T: CrdtModel, R>(
 
     Ok(outcome.value)
 }
-

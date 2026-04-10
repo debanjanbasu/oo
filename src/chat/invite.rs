@@ -12,13 +12,12 @@ use crate::{
         record, signal,
     },
     helpers::{
-        encryption::unwrap_conversation_key,
+        encryption::unwrap_conversation_key, sync::automerge::from_automerge,
         sync::background_errors::report_nonfatal,
-        sync::automerge::from_automerge,
     },
-    user::ctx::UserCtx,
     models::pending_operation::OpType,
     sync::mutate::MutationResult,
+    user::ctx::UserCtx,
     veilid::{store, sync_manager},
 };
 
@@ -35,14 +34,19 @@ async fn resolve_invite_secret(
         store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
             .await?
             .context("Key ring not found on manifest")
-    }).await?;
+    })
+    .await?;
     let key_ring: ConversationKeyRing = from_automerge(&key_ring_bytes)?;
-    let entry = key_ring.find_entry(my_dht_key_str).context("No key ring entry for this member")?;
+    let entry = key_ring
+        .find_entry(my_dht_key_str)
+        .context("No key ring entry for this member")?;
     let inviter_key_str = inviter_key.to_string();
     let secret = unwrap_conversation_key(&entry.wrapped_key, kp, &inviter_key_str).await?;
 
     let manifest_key_str = manifest_key.to_string();
-    let mut conv = local_store::load_for_account(account_id, &manifest_key_str).await.unwrap_or_default();
+    let mut conv = local_store::load_for_account(account_id, &manifest_key_str)
+        .await
+        .unwrap_or_default();
     conv.key_ring = key_ring;
     conv.set_conv_key(&secret);
     local_store::save_for_account(account_id, &manifest_key_str, &conv).await?;
@@ -59,9 +63,14 @@ async fn save_invite_local_state(
     title: &str,
 ) -> Result<()> {
     crate::sync::mutate::mutate::<ConversationIndex, ()>(ctx, |index| {
-        index.add_entry(ConversationEntry::new(manifest_key_str, owner_username, title));
+        index.add_entry(ConversationEntry::new(
+            manifest_key_str,
+            owner_username,
+            title,
+        ));
         Ok(MutationResult::modified(()))
-    }).await?;
+    })
+    .await?;
 
     crate::sync::mutate::mutate::<ContactList, ()>(ctx, |list| {
         if list.find_by_username(owner_username).is_none() {
@@ -73,7 +82,8 @@ async fn save_invite_local_state(
         } else {
             Ok(MutationResult::unchanged(()))
         }
-    }).await?;
+    })
+    .await?;
 
     Ok(())
 }
@@ -83,42 +93,67 @@ pub async fn handle_conversation_invite(
     manifest_key_str: &str,
     inviter_key: RecordKey,
 ) -> Result<()> {
-    let Some(ctx) = UserCtx::try_current() else { return Ok(()) };
-    if !ctx.has_identity() { return Ok(()) }
-    let Some(kp) = ctx.keypair.as_ref() else { return Ok(()) };
+    let Some(ctx) = UserCtx::try_current() else {
+        return Ok(());
+    };
+    if !ctx.has_identity() {
+        return Ok(());
+    }
+    let Some(kp) = ctx.keypair.as_ref() else {
+        return Ok(());
+    };
 
     let secret = resolve_invite_secret(
-        &ctx.account_id, &manifest_key, &ctx.dht_key, kp, &inviter_key,
-    ).await?;
+        &ctx.account_id,
+        &manifest_key,
+        &ctx.dht_key,
+        kp,
+        &inviter_key,
+    )
+    .await?;
 
     let manifest = record::load_manifest(manifest_key.clone(), &secret).await?;
     let roster = record::load_roster(manifest_key.clone(), &secret).await?;
 
-    let Some(member_index) = roster.members.iter().position(|m| m.identity_key == *ctx.dht_key) else {
+    let Some(member_index) = roster
+        .members
+        .iter()
+        .position(|m| m.identity_key == *ctx.dht_key)
+    else {
         return Ok(());
     };
 
-    record::write_initial_feed_meta(
-        manifest_key.clone(), kp.clone(), member_index, &secret,
-    ).await?;
+    record::write_initial_feed_meta(manifest_key.clone(), kp.clone(), member_index, &secret)
+        .await?;
 
     {
-        let mut conv = local_store::load_for_account(&ctx.account_id, manifest_key_str).await.unwrap_or_default();
+        let mut conv = local_store::load_for_account(&ctx.account_id, manifest_key_str)
+            .await
+            .unwrap_or_default();
         conv.manifest = manifest.clone();
         conv.roster = roster.clone();
         local_store::save_for_account(&ctx.account_id, manifest_key_str, &conv).await?;
     }
 
-    let owner_username = roster.members.iter()
+    let owner_username = roster
+        .members
+        .iter()
         .find(|m| m.identity_key == manifest.owner_identity_key)
         .map_or("Unknown", |m| m.username.as_str());
 
     save_invite_local_state(
-        &ctx, manifest_key_str, owner_username,
-        &manifest.owner_identity_key, &manifest.title,
-    ).await?;
+        &ctx,
+        manifest_key_str,
+        owner_username,
+        &manifest.owner_identity_key,
+        &manifest.title,
+    )
+    .await?;
 
-    if let Err(e) = ctx.enqueue_for_target(OpType::ConvFeedSync, manifest_key_str).await {
+    if let Err(e) = ctx
+        .enqueue_for_target(OpType::ConvFeedSync, manifest_key_str)
+        .await
+    {
         report_nonfatal(
             "chat.invite",
             "Failed to enqueue ConvFeedSync after invite",
@@ -137,7 +172,8 @@ pub async fn handle_conversation_invite(
                 conv_key: manifest_key.clone(),
                 member_subkey: my_feed_subkey,
             },
-        ).await;
+        )
+        .await;
     }
     Ok(())
 }

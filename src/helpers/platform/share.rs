@@ -60,8 +60,8 @@ pub enum ShareResult {
 
 #[cfg(target_arch = "wasm32")]
 use {
-    anyhow::{Context, Result},
     crate::helpers::sync::background_errors::report_nonfatal,
+    anyhow::{Context, Result},
     dioxus::document::eval,
     js_sys::{Array, Reflect, Uint8Array},
     wasm_bindgen::JsCast,
@@ -105,7 +105,9 @@ async fn share_data_with_files(
 ) -> bool {
     best_effort(Reflect::set(data, &"files".into(), files));
     navigator.can_share_with_data(data)
-        && JsFuture::from(navigator.share_with_data(data)).await.is_ok()
+        && JsFuture::from(navigator.share_with_data(data))
+            .await
+            .is_ok()
 }
 
 /// Attempts `navigator.share()` with a blob file, falling back to object-URL download.
@@ -134,7 +136,11 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
     let file = match svg_file(&blob, filename) {
         Ok(file) => Some(file),
         Err(e) => {
-            report_nonfatal("helpers.platform.share", "Failed to build SVG file for share", e);
+            report_nonfatal(
+                "helpers.platform.share",
+                "Failed to build SVG file for share",
+                e,
+            );
             None
         }
     };
@@ -148,7 +154,11 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
 
     // Fallback: trigger a download via object URL
     if let Err(e) = download_blob(&blob, filename, &window) {
-        report_nonfatal("helpers.platform.share", "Failed to trigger SVG download fallback", e);
+        report_nonfatal(
+            "helpers.platform.share",
+            "Failed to trigger SVG download fallback",
+            e,
+        );
         return false;
     }
     false
@@ -165,7 +175,10 @@ pub async fn copy_to_clipboard(text: &str) {
         best_effort(JsFuture::from(window.navigator().clipboard().write_text(text)).await);
     } else if let Some(doc) = window.document() {
         let ta = doc.create_element("textarea").ok();
-        if let Some(el) = ta.as_ref().and_then(|e| e.dyn_ref::<web_sys::HtmlTextAreaElement>()) {
+        if let Some(el) = ta
+            .as_ref()
+            .and_then(|e| e.dyn_ref::<web_sys::HtmlTextAreaElement>())
+        {
             el.set_value(text);
             if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                 best_effort(html_el.style().set_property("position", "fixed"));
@@ -265,7 +278,11 @@ pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) {
         }
     };
     if let Err(e) = download_blob(&blob, filename, &window) {
-        report_nonfatal("helpers.platform.share", "Failed to trigger byte download", e);
+        report_nonfatal(
+            "helpers.platform.share",
+            "Failed to trigger byte download",
+            e,
+        );
     }
 }
 
@@ -317,7 +334,11 @@ pub async fn share_image_with_text(
     let blob = match svg_blob(svg) {
         Ok(blob) => Some(blob),
         Err(e) => {
-            report_nonfatal("helpers.platform.share", "Failed to create SVG blob for mixed share", e);
+            report_nonfatal(
+                "helpers.platform.share",
+                "Failed to create SVG blob for mixed share",
+                e,
+            );
             None
         }
     };
@@ -325,7 +346,11 @@ pub async fn share_image_with_text(
         let file = match svg_file(&blob, image_filename) {
             Ok(file) => Some(file),
             Err(e) => {
-                report_nonfatal("helpers.platform.share", "Failed to create SVG file for mixed share", e);
+                report_nonfatal(
+                    "helpers.platform.share",
+                    "Failed to create SVG file for mixed share",
+                    e,
+                );
                 None
             }
         };

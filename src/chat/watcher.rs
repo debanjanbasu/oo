@@ -14,8 +14,7 @@ use std::{
 use veilid_core::ValueSubkeyRangeSet;
 
 use crate::{
-    helpers::{async_utils::now_epoch_millis, session, store_lock::lock_store},
-    user::ctx::UserCtx,
+    CONVERSATION_META,
     chat::{
         conversation::ConversationMetaSnapshot,
         feed::MessagePage,
@@ -23,11 +22,12 @@ use crate::{
         manifest::{ConvSubkey, ConversationRoster},
         record,
     },
-    veilid::core::parse_record_key,
     helpers::sync::automerge::from_automerge,
     helpers::sync::{background_errors::report_nonfatal, merge_under_lock::merge_under_lock},
+    helpers::{async_utils::now_epoch_millis, session, store_lock::lock_store},
+    user::ctx::UserCtx,
+    veilid::core::parse_record_key,
     veilid::{store, sync_manager},
-    CONVERSATION_META,
 };
 
 /// Owner subkey count — subkeys 0..2 are owner-only.
@@ -94,22 +94,28 @@ pub async fn handle_conversation_change(
     }
 
     // Open the SMPL record once and read all changed member head pages
-    let Ok(remote_pages) = sync_manager::with_record(
-        manifest_key, None, |key| {
-            let secret = secret.clone();
-            async move {
-                let mut pages = Vec::with_capacity(page_subkeys.len());
-                for &ps in &page_subkeys {
-                    let bytes = store::load_opt(
-                        &key, ps, &secret, true,
-                        crate::compression::codec::CompressionDomain::Structured,
-                    ).await?;
-                    pages.push(bytes);
-                }
-                Ok(pages)
+    let Ok(remote_pages) = sync_manager::with_record(manifest_key, None, |key| {
+        let secret = secret.clone();
+        async move {
+            let mut pages = Vec::with_capacity(page_subkeys.len());
+            for &ps in &page_subkeys {
+                let bytes = store::load_opt(
+                    &key,
+                    ps,
+                    &secret,
+                    true,
+                    crate::compression::codec::CompressionDomain::Structured,
+                )
+                .await?;
+                pages.push(bytes);
             }
-        },
-    ).await else { return };
+            Ok(pages)
+        }
+    })
+    .await
+    else {
+        return;
+    };
 
     // Merge each fetched page into local storage
     for raw in remote_pages.into_iter().flatten() {
@@ -134,12 +140,17 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
         |conv| {
             let mut local_page = conv.as_message_page();
             let mut seen: HashSet<(u64, u64)> = HashSet::with_capacity(
-                local_page.messages.len().saturating_add(remote_page.messages.len()),
+                local_page
+                    .messages
+                    .len()
+                    .saturating_add(remote_page.messages.len()),
             );
-            seen.extend(local_page
-                .messages
-                .iter()
-                .map(|m| (m.seq, sender_fingerprint(&m.sender_username))));
+            seen.extend(
+                local_page
+                    .messages
+                    .iter()
+                    .map(|m| (m.seq, sender_fingerprint(&m.sender_username))),
+            );
             let mut changed = false;
             let mut needs_sort = false;
             for msg in &remote_page.messages {
@@ -183,7 +194,8 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
     };
 
     CONVERSATION_META.with_mut(|map| {
-        let entry = map.entry(Arc::from(manifest_key_str))
+        let entry = map
+            .entry(Arc::from(manifest_key_str))
             .or_insert_with(ConversationMetaSnapshot::default);
         entry.last_feed_update = now_epoch_millis();
     });
@@ -214,13 +226,17 @@ async fn handle_roster_change(account_id: &str, manifest_key_str: &str, epoch: u
     };
 
     // Load updated manifest and roster from DHT before acquiring lock
-    let new_manifest = record::load_manifest(manifest_key.clone(), &secret).await.ok();
+    let new_manifest = record::load_manifest(manifest_key.clone(), &secret)
+        .await
+        .ok();
     let Ok(roster) = record::load_roster(manifest_key, &secret).await else {
         return;
     };
 
     let _guard = lock_store(manifest_key_str.as_bytes()).await;
-    let mut updated = local_store::load_for_account(account_id, manifest_key_str).await.unwrap_or(conv);
+    let mut updated = local_store::load_for_account(account_id, manifest_key_str)
+        .await
+        .unwrap_or(conv);
     if let Some(manifest) = new_manifest {
         updated.manifest = manifest;
     }

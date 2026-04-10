@@ -13,12 +13,11 @@ All DHT operations go through a cached `RoutingContext` with `with_default_safet
 | File | Purpose |
 |------|---------|
 | `veilid/store.rs` | Generic DHT CRUD — compress, encrypt, read, write |
-| `identity/record.rs` | Identity record creation, child record resolution, re-encryption |
+| `user/record.rs` | Identity record creation, child record resolution, re-encryption |
 | `chat/record.rs` | SMPL conversation record CRUD + conv sync functions |
 | `veilid/sync_manager.rs` | Record open/close lifecycle with guaranteed cleanup |
 | `identity/models.rs` | CRDT types (`SyncProfile`, `SyncPointers`, `FeatureId`, etc.) |
 | `helpers/sync/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits, dual-format local storage, and DHT merge helpers |
-| `sync/storage.rs` | Re-exports `load_local` + `pull_and_merge` for `CrdtModel` types |
 | `sync/handler.rs` | Dynamic handler registry — replaces `execute_operation` match arm in `queue.rs` |
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
 | `sync/init.rs` | Handler registration — `register_all_handlers()` called at startup |
@@ -45,7 +44,7 @@ Each user has exactly one identity record with 16 subkeys. The record is created
 | 8 | Route Blob | Unencrypted | None | None | Active route blob for `app_message` delivery: `[timestamp_ms: 8B LE][route_blob]` |
 | 9–15 | Reserved | — | — | — | Future use |
 
-**Subkey constants** are defined in `identity/record.rs`:
+**Subkey constants** are defined in `user/record.rs`:
 
 ```rust
 const SUBKEY_PROFILE:   u32 = 0;
@@ -97,7 +96,7 @@ pub struct FeatureId(pub Arc<str>);
 
 ### Resolution Flow
 
-`resolve_child_key_for_id()` in `identity/record.rs` handles lookup, creation, and migration:
+`resolve_child_key_for_id()` in `user/record.rs` handles lookup, creation, and migration:
 
 1. **Check cache** — reads `USER` global signal for cached `SyncPointers` (avoids DHT round-trip).
 2. **Check registry** — looks up string `feature_id` in `pointers`. If found and key parses, returns it.
@@ -121,7 +120,7 @@ pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
 }
 ```
 
-`CrdtModel` lives in `helpers/sync/store_trait.rs`. Dual-format local storage + DHT helpers (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) also live there; `sync/storage.rs` re-exports `load_local` and `pull_and_merge`.
+`CrdtModel` lives in `helpers/sync/store_trait.rs`. Dual-format local storage + DHT helpers (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) also live there.
 
 ### Currently Registered Children
 

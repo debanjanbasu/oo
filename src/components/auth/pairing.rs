@@ -7,17 +7,14 @@
 mod flow;
 
 use crate::{
+    USER,
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::{
-        async_utils::sleep_ms,
-        deep_link,
-        hooks::use_countdown,
-        share,
+        async_utils::sleep_ms, deep_link, hooks::use_countdown, share,
         sync::background_errors::report_nonfatal,
     },
     user::crypto::PAIRING_TTL_SECS,
     user::validation::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
-    USER,
 };
 use dioxus::prelude::*;
 use std::borrow::Cow;
@@ -95,11 +92,7 @@ fn ShareModeSection() -> Element {
                     generation.with_mut(|g| *g = g.wrapping_add(1));
                 }
                 Err(e) => {
-                    report_nonfatal(
-                        "auth.pairing",
-                        "Failed to generate pairing payload",
-                        &e,
-                    );
+                    report_nonfatal("auth.pairing", "Failed to generate pairing payload", &e);
                     share_gen_error.set(Some(
                         "Unable to generate pairing data right now. Please try again.".to_string(),
                     ));

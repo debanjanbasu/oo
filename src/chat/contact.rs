@@ -11,9 +11,9 @@ use crate::{
         capnp::{capnp_enum_convert, pack, unpack},
         sync::store_trait::CrdtModel,
     },
-    user::ctx::UserCtx,
     identity::models::FeatureId,
     models::{generated::chat_capnp, pending_operation::OpType},
+    user::ctx::UserCtx,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
@@ -98,7 +98,9 @@ fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
             entry.username().set_str(&contact.username);
             entry.dht_key().set_str(&contact.dht_key);
             entry.display_name().set_str(&contact.display_name);
-            entry.conversation_record_key().set_str(&contact.conversation_record_key);
+            entry
+                .conversation_record_key()
+                .set_str(&contact.conversation_record_key);
             entry.status().set(contact.status.into());
             entry.added_at().set(contact.added_at);
             entry.updated_at().set(contact.updated_at);
@@ -125,7 +127,10 @@ fn unpack_contact_list(bytes: &[u8]) -> Result<(ContactList, u32)> {
             contacts.insert(contact.dht_key.clone(), contact);
         }
         Ok((
-            ContactList { contacts, last_updated: root.last_updated() },
+            ContactList {
+                contacts,
+                last_updated: root.last_updated(),
+            },
             root.schema_version(),
         ))
     })
@@ -136,7 +141,13 @@ impl CrdtModel for ContactList {
     const DISPLAY_NAME: &'static str = "ContactList";
     const OP_TYPE: OpType = OpType::ChatContacts;
     const SCHEMA_VERSION: u32 = CONTACT_SCHEMA_VERSION;
-    fn feature_id() -> FeatureId { FeatureId::new("contacts") }
-    fn pack(&self) -> Result<Vec<u8>> { pack_contact_list(self) }
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> { unpack_contact_list(bytes) }
+    fn feature_id() -> FeatureId {
+        FeatureId::new("contacts")
+    }
+    fn pack(&self) -> Result<Vec<u8>> {
+        pack_contact_list(self)
+    }
+    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
+        unpack_contact_list(bytes)
+    }
 }

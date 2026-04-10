@@ -13,9 +13,9 @@ use crate::{
         sync::store_trait::CrdtModel,
         totp::TotpToken,
     },
-    user::ctx::UserCtx,
     identity::models::FeatureId,
     models::{generated::totp_capnp, pending_operation::OpType},
+    user::ctx::UserCtx,
 };
 
 /// Hash algorithm for TOTP token generation.
@@ -182,7 +182,8 @@ impl TotpTokenList {
     pub fn add_from_uri(&mut self, uri: &str) -> Result<TotpTokenData> {
         let token = crate::helpers::totp::parse_totp_uri(uri)?;
         let data = TotpTokenData::from(token);
-        data.calculate_token().map_err(|e| anyhow::anyhow!("Invalid TOTP secret: {e}"))?;
+        data.calculate_token()
+            .map_err(|e| anyhow::anyhow!("Invalid TOTP secret: {e}"))?;
         anyhow::ensure!(
             self.add_token(data.clone()),
             "Token for {}/{} already exists",
@@ -248,7 +249,10 @@ fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
             tokens.insert(data.map_key(), data);
         }
         Ok((
-            TotpTokenList { tokens, last_updated: root.last_updated() },
+            TotpTokenList {
+                tokens,
+                last_updated: root.last_updated(),
+            },
             root.schema_version(),
         ))
     })
@@ -259,9 +263,13 @@ impl CrdtModel for TotpTokenList {
     const DISPLAY_NAME: &'static str = "TotpTokenList";
     const OP_TYPE: OpType = OpType::Totp;
     const SCHEMA_VERSION: u32 = TOTP_SCHEMA_VERSION;
-    fn feature_id() -> FeatureId { FeatureId::new("totp") }
+    fn feature_id() -> FeatureId {
+        FeatureId::new("totp")
+    }
 
-    fn pack(&self) -> Result<Vec<u8>> { pack_totp_list(self) }
+    fn pack(&self) -> Result<Vec<u8>> {
+        pack_totp_list(self)
+    }
 
     fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
         unpack_totp_list(bytes)

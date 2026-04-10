@@ -2,21 +2,18 @@
 
 use std::str;
 
-use anyhow::{anyhow, Result};
-use veilid_core::{bytes::Bytes, BareSharedSecret, Nonce, SharedSecret, VALID_CRYPTO_KINDS};
+use anyhow::{Result, anyhow};
+use veilid_core::{BareSharedSecret, Nonce, SharedSecret, VALID_CRYPTO_KINDS, bytes::Bytes};
 
 use crate::{
-    helpers::{
-        encryption::crypto_system,
-        sync::background_errors::report_nonfatal,
-    },
+    USER,
+    helpers::{encryption::crypto_system, sync::background_errors::report_nonfatal},
     identity::context::IdentityContext,
     identity::models::{SyncProfile, SyncSecurity},
     models::{app_state::AppState, pending_operation::PendingOperation},
     sync::pending_ops,
     user::{self, get_session_crypto},
     veilid::core::parse_record_key,
-    USER,
 };
 
 pub async fn reencrypt_subkeys(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
@@ -34,7 +31,10 @@ pub async fn reencrypt_subkeys(op: &PendingOperation, ctx: &IdentityContext) -> 
     }
     super::record::reencrypt_subkeys(
         &ctx.key,
-        &SharedSecret::new(VALID_CRYPTO_KINDS[0], BareSharedSecret::new(&old_secret_bytes)),
+        &SharedSecret::new(
+            VALID_CRYPTO_KINDS[0],
+            BareSharedSecret::new(&old_secret_bytes),
+        ),
         &ctx.secret,
         &ctx.user,
     )

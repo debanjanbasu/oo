@@ -2,9 +2,9 @@
 
 pub mod change_dispatcher;
 pub mod config;
+pub mod core;
 pub mod dict_sync;
-pub mod store;
 pub mod startup;
+pub mod store;
 pub mod sync_manager;
 pub mod table_store;
-pub mod core;

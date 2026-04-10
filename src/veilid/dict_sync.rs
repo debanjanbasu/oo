@@ -11,11 +11,9 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     compression::codec::{self as compression, CompressionDomain},
-    helpers::{
-        sync::{
-            automerge::{from_automerge, reconcile_to_automerge},
-            upgrade_status::{clear_upgrade_status, set_upgrade_status, UpgradeDomain},
-        },
+    helpers::sync::{
+        automerge::{from_automerge, reconcile_to_automerge},
+        upgrade_status::{UpgradeDomain, clear_upgrade_status, set_upgrade_status},
     },
     identity::models::SyncPointers,
 };
@@ -48,8 +46,13 @@ pub async fn publish_to_dht(
     sync_manager::with_record(identity_key, Some(keypair), |key| async move {
         // Read current metadata, update dict_version, reconcile
         let existing = store::load_opt(
-            &key, SUBKEY_DICT_META, secret, true, CompressionDomain::Structured,
-        ).await?;
+            &key,
+            SUBKEY_DICT_META,
+            secret,
+            true,
+            CompressionDomain::Structured,
+        )
+        .await?;
 
         let mut pointers: SyncPointers = match existing.as_deref() {
             Some(b) => from_automerge(b)?,
@@ -64,7 +67,8 @@ pub async fn publish_to_dht(
         store::store_encrypted_no_dict(&key, SUBKEY_DICT_BLOB, dict, secret).await?;
 
         Ok(())
-    }).await
+    })
+    .await
 }
 
 // ── Receiving ────────────────────────────────────────────────────────────────
@@ -73,14 +77,17 @@ pub async fn publish_to_dht(
 ///
 /// Batches the metadata read and dictionary blob read into a single
 /// `with_record` call. Called by the DHT watcher when the identity record changes.
-pub async fn check_and_sync(
-    identity_key: RecordKey,
-    secret: &SharedSecret,
-) -> anyhow::Result<()> {
+pub async fn check_and_sync(identity_key: RecordKey, secret: &SharedSecret) -> anyhow::Result<()> {
     sync_manager::with_record(identity_key, None, |key| async move {
         let Some(meta_bytes) = store::load_opt(
-            &key, SUBKEY_DICT_META, secret, true, CompressionDomain::Structured,
-        ).await? else {
+            &key,
+            SUBKEY_DICT_META,
+            secret,
+            true,
+            CompressionDomain::Structured,
+        )
+        .await?
+        else {
             return Ok(());
         };
 
@@ -96,9 +103,7 @@ pub async fn check_and_sync(
 
         let result: anyhow::Result<()> = async {
             if !compression::has_version(CompressionDomain::Structured, remote_version) {
-                let dict = store::load_opt_no_dict(
-                    &key, SUBKEY_DICT_BLOB, secret, true,
-                )
+                let dict = store::load_opt_no_dict(&key, SUBKEY_DICT_BLOB, secret, true)
                     .await?
                     .context("Dictionary not found on DHT")?;
                 compression::add_dict_version(remote_version, dict).await?;
@@ -106,10 +111,12 @@ pub async fn check_and_sync(
 
             compression::set_current_version(remote_version).await?;
             Ok(())
-        }.await;
+        }
+        .await;
 
         clear_upgrade_status();
 
         result
-    }).await
+    })
+    .await
 }

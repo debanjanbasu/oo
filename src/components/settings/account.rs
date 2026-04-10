@@ -1,11 +1,11 @@
 //! Account page — profile overview, settings sections, logout, and account deletion.
 
 use crate::{
+    THEME, USER,
     components::settings::modal::use_modal_controller,
     helpers::about,
+    router::{Route, helpers::persist_nav_order},
     user::crypto::{biometric, delete_current_account, log_out},
-    router::{helpers::persist_nav_order, Route},
-    THEME, USER,
 };
 use dioxus::prelude::*;
 

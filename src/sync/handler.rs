@@ -11,7 +11,7 @@ use std::{
     sync::{OnceLock, RwLock},
 };
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 use crate::{
     identity::context::IdentityContext,

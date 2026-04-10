@@ -5,16 +5,13 @@ use dioxus::prelude::*;
 use std::{cmp::Reverse, collections::HashMap, sync::Arc};
 
 use crate::{
+    CONVERSATION_META, USER,
     chat::{
         contact::{ChatContact, ContactList},
         conversation::{ConversationEntry, ConversationIndex},
     },
-    components::{
-        features::chat::add_contact::AddContact,
-        shared::CenteredPage,
-    },
+    components::{features::chat::add_contact::AddContact, shared::CenteredPage},
     helpers::sync::store_trait,
-    CONVERSATION_META, USER,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -42,9 +39,8 @@ pub fn ChatList() -> Element {
     let mut error = use_signal(|| None::<String>);
     let mut filter = use_signal(ContactFilter::default);
 
-    let account_id_memo = use_memo(move || {
-        USER.read().as_ref().map(crate::user::User::account_id_arc)
-    });
+    let account_id_memo =
+        use_memo(move || USER.read().as_ref().map(crate::user::User::account_id_arc));
 
     let mut reload_trigger = use_signal(|| 0u32);
 
@@ -52,9 +48,10 @@ pub fn ChatList() -> Element {
     // DHT watcher merges remote data, triggering a contact list reload
     // without timers or polling.
     let meta_version = use_memo(move || {
-        CONVERSATION_META.read().values().fold(0u64, |acc, snap| {
-            acc.wrapping_add(snap.last_feed_update)
-        })
+        CONVERSATION_META
+            .read()
+            .values()
+            .fold(0u64, |acc, snap| acc.wrapping_add(snap.last_feed_update))
     });
 
     // Load contacts when identity changes, after add-contact dialog closes,
@@ -75,7 +72,8 @@ pub fn ChatList() -> Element {
         }
         match conversations_result {
             Ok(index) => {
-                let mut entries: Vec<ConversationEntry> = index.conversations.into_values().collect();
+                let mut entries: Vec<ConversationEntry> =
+                    index.conversations.into_values().collect();
                 entries.sort_by_key(|c| Reverse(c.last_message_at));
                 conv_entries.set(entries);
             }
@@ -96,7 +94,10 @@ pub fn ChatList() -> Element {
         for entry in conv_entries.read().iter() {
             let preview = (!entry.last_message_preview.is_empty())
                 .then(|| entry.last_message_preview.clone());
-            lookup.insert(entry.conversation_record_key.clone(), (preview, entry.unread_count));
+            lookup.insert(
+                entry.conversation_record_key.clone(),
+                (preview, entry.unread_count),
+            );
         }
         Arc::new(lookup)
     });
@@ -104,104 +105,105 @@ pub fn ChatList() -> Element {
     let conv_meta = conv_meta_lookup();
 
     rsx! {
-        CenteredPage {
-            div { class: "w-full max-w-sm",
-                div { class: "flex items-center justify-between mb-4",
-                    h1 { "Chat" }
-button {
-class: "btn btn-sm btn-secondary",
-                        onclick: move |_| show_add.set(true),
-                        span { class: "icon-[line-md--person-add-twotone]" }
-                        "Add Contact"
+            CenteredPage {
+                div { class: "w-full max-w-sm",
+                    div { class: "flex items-center justify-between mb-4",
+                        h1 { "Chat" }
+    button {
+    class: "btn btn-sm btn-secondary",
+                            onclick: move |_| show_add.set(true),
+                            span { class: "icon-[line-md--person-add-twotone]" }
+                            "Add Contact"
+                        }
                     }
-                }
 
-                if let Some(err) = error() {
-                    div { class: "alert alert-error mb-4",
-                        span { class: "icon-[line-md--alert-circle-twotone-loop]" }
-                        span { "{err}" }
+                    if let Some(err) = error() {
+                        div { class: "alert alert-error mb-4",
+                            span { class: "icon-[line-md--alert-circle-twotone-loop]" }
+                            span { "{err}" }
+                        }
                     }
-                }
 
-                if *show_add.read() {
-                    AddContact {
-                        on_close: move |()| {
-                            show_add.set(false);
-                            reload_trigger += 1;
-                        },
+                    if *show_add.read() {
+                        AddContact {
+                            on_close: move |()| {
+                                show_add.set(false);
+                                reload_trigger += 1;
+                            },
+                        }
                     }
-                }
 
-                div { class: "filter mb-3",
-                    input {
-                        r#type: "radio",
-                        name: "contact-filter",
-                        class: "btn btn-sm filter-reset",
-                        "aria-label": "All",
-                        checked: filter() == ContactFilter::All,
-                        onchange: move |_| filter.set(ContactFilter::All),
+                    div { class: "filter mb-3",
+                        input {
+                            r#type: "radio",
+                            name: "contact-filter",
+                            class: "btn btn-sm filter-reset",
+                            "aria-label": "All",
+                            checked: filter() == ContactFilter::All,
+                            onchange: move |_| filter.set(ContactFilter::All),
+                        }
+                        input {
+                            r#type: "radio",
+                            name: "contact-filter",
+                            class: "btn btn-sm",
+                            "aria-label": "Active",
+                            checked: filter() == ContactFilter::Active,
+                            onchange: move |_| filter.set(ContactFilter::Active),
+                        }
+                        input {
+                            r#type: "radio",
+                            name: "contact-filter",
+                            class: "btn btn-sm",
+                            "aria-label": "Pending",
+                            checked: filter() == ContactFilter::Pending,
+                            onchange: move |_| filter.set(ContactFilter::Pending),
+                        }
                     }
-                    input {
-                        r#type: "radio",
-                        name: "contact-filter",
-                        class: "btn btn-sm",
-                        "aria-label": "Active",
-                        checked: filter() == ContactFilter::Active,
-                        onchange: move |_| filter.set(ContactFilter::Active),
-                    }
-                    input {
-                        r#type: "radio",
-                        name: "contact-filter",
-                        class: "btn btn-sm",
-                        "aria-label": "Pending",
-                        checked: filter() == ContactFilter::Pending,
-                        onchange: move |_| filter.set(ContactFilter::Pending),
-                    }
-                }
 
-                if !has_filtered_contacts() {
-                    div { class: "text-center py-8 text-base-content/50",
-                        p { "No contacts yet." }
-                        p { class: "mt-2", "Share your QR code to connect with someone." }
-                    }
-                } else {
-                    div { class: "space-y-1",
-                        for contact in contacts
-                            .read()
-                            .iter()
-                            .filter(|contact| matches_filter(contact, filter()))
-                        {
+                    if !has_filtered_contacts() {
+                        div { class: "text-center py-8 text-base-content/50",
+                            p { "No contacts yet." }
+                            p { class: "mt-2", "Share your QR code to connect with someone." }
+                        }
+                    } else {
+                        div { class: "space-y-1",
+                            for contact in contacts
+                                .read()
+                                .iter()
+                                .filter(|contact| matches_filter(contact, filter()))
                             {
-                                let conv_key = &contact.conversation_record_key;
-                                let (preview, unread) = conv_meta
-                                    .get(conv_key)
-                                    .cloned()
-                                    .unwrap_or((None, 0));
-                                rsx! {
-                                    a {
-                                        key: "{contact.dht_key}",
-                                        class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
-                                        href: if conv_key.is_empty() { "#" } else { "/chat/{conv_key}" },
-                                        div { class: "avatar placeholder",
-                                            div { class: "bg-primary text-primary-content rounded-full w-10",
-                                                span {
-                                                    "{contact.display_name.chars().next().unwrap_or('?')}"
+                                {
+                                    let conv_key = &contact.conversation_record_key;
+                                    let (preview, unread) = conv_meta
+                                        .get(conv_key)
+                                        .cloned()
+                                        .unwrap_or((None, 0));
+                                    rsx! {
+                                        a {
+                                            key: "{contact.dht_key}",
+                                            class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
+                                            href: if conv_key.is_empty() { "#" } else { "/chat/{conv_key}" },
+                                            div { class: "avatar placeholder",
+                                                div { class: "bg-primary text-primary-content rounded-full w-10",
+                                                    span {
+                                                        "{contact.display_name.chars().next().unwrap_or('?')}"
+                                                    }
                                                 }
                                             }
-                                        }
-                                        div { class: "flex-1 min-w-0",
-                                            p { class: "truncate", "{contact.display_name}" }
-                                            if let Some(ref text) = preview {
-                                                p { class: "text-base-content/50 truncate", "{text}" }
-                                            } else {
-                                                p { class: "text-base-content/50 truncate", "@{contact.username}" }
+                                            div { class: "flex-1 min-w-0",
+                                                p { class: "truncate", "{contact.display_name}" }
+                                                if let Some(ref text) = preview {
+                                                    p { class: "text-base-content/50 truncate", "{text}" }
+                                                } else {
+                                                    p { class: "text-base-content/50 truncate", "@{contact.username}" }
+                                                }
                                             }
-                                        }
-                                        if conv_key.is_empty() {
-                                            span { class: "badge badge-warning", "Pending" }
-                                        }
-                                        if unread > 0 {
-                                            span { class: "badge badge-primary", "{unread}" }
+                                            if conv_key.is_empty() {
+                                                span { class: "badge badge-warning", "Pending" }
+                                            }
+                                            if unread > 0 {
+                                                span { class: "badge badge-primary", "{unread}" }
+                                            }
                                         }
                                     }
                                 }
@@ -211,5 +213,4 @@ class: "btn btn-sm btn-secondary",
                 }
             }
         }
-    }
 }

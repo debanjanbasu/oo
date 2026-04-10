@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use crate::{
+    USER,
     helpers::{
         qr::ShareableQrData,
         share::{self, pairing_share_url},
@@ -11,7 +12,6 @@ use crate::{
         generate_pairing_payload, parse_pairing_url,
     },
     veilid::core::parse_record_key,
-    USER,
 };
 use anyhow::{Context, Result, anyhow};
 use dioxus::prelude::ReadableExt;
@@ -147,9 +147,7 @@ pub(super) fn pair_error_message(error: &PairDeviceError) -> Cow<'static, str> {
     }
 }
 
-pub(super) async fn pair_device(
-    attempt: &PairAttempt,
-) -> std::result::Result<(), PairDeviceError> {
+pub(super) async fn pair_device(attempt: &PairAttempt) -> std::result::Result<(), PairDeviceError> {
     let payload_data = extract_pairing_payload(&attempt.payload).unwrap_or(&attempt.payload);
     let (dht_key, keypair) =
         decrypt_pairing_payload(payload_data, &attempt.pin, &attempt.password).await?;

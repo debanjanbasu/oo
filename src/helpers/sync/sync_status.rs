@@ -2,15 +2,20 @@
 
 use dioxus::prelude::*;
 
-use crate::sync::pending_ops;
 use crate::helpers::sync::signal_mutation::{mutate_signal_state, set_signal_state};
+use crate::sync::pending_ops;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SyncPhase {
     #[default]
     Idle,
-    Processing { pending: u32, dead_letter: u32 },
-    Drained { dead_letter: u32 },
+    Processing {
+        pending: u32,
+        dead_letter: u32,
+    },
+    Drained {
+        dead_letter: u32,
+    },
 }
 
 impl SyncPhase {
@@ -38,11 +43,17 @@ pub static SYNC_STATUS: GlobalSignal<SyncPhase> = Signal::global(SyncPhase::defa
 pub async fn refresh_sync_status() {
     let pending = pending_ops::count_pending().await.unwrap_or(0);
     let dead = pending_ops::count_dead_letter().await.unwrap_or(0);
-    set_signal_state!(SYNC_STATUS, match (pending, dead) {
-        (0, 0) => SyncPhase::Idle,
-        (0, d) => SyncPhase::Drained { dead_letter: d },
-        (p, d) => SyncPhase::Processing { pending: p, dead_letter: d },
-    });
+    set_signal_state!(
+        SYNC_STATUS,
+        match (pending, dead) {
+            (0, 0) => SyncPhase::Idle,
+            (0, d) => SyncPhase::Drained { dead_letter: d },
+            (p, d) => SyncPhase::Processing {
+                pending: p,
+                dead_letter: d
+            },
+        }
+    );
 }
 
 pub fn mark_sync_processing_started() {

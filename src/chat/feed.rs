@@ -1,7 +1,7 @@
 //! Participant feed and message page models for group chat.
 
-use autosurgeon::{Hydrate, Reconcile};
 use crate::helpers::sync::background_errors::report_nonfatal;
+use autosurgeon::{Hydrate, Reconcile};
 
 // ── Enums ──────────────────────────────────────────────────────────────────
 
@@ -24,7 +24,6 @@ pub struct FeedMessage {
     pub timestamp: u64,
     pub kind: MessageKind,
 }
-
 
 /// Metadata for a participant's feed record.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]

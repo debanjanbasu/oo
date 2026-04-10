@@ -1,21 +1,23 @@
 //! Veilid update callback and event processing loop.
 
-use std::{mem, sync::{Mutex, PoisonError}};
+use std::{
+    mem,
+    sync::{Mutex, PoisonError},
+};
 use tokio::sync::mpsc;
 use veilid_core::VeilidUpdate;
 
 use crate::{
+    NETWORK_STATUS,
     chat::{
         manager::reestablish_watches,
         signal::{handle_app_message, publish_local_route},
     },
     helpers::{
-        network::NetworkStatus as AppNetworkStatus,
-        sync::background_errors::report_nonfatal,
+        network::NetworkStatus as AppNetworkStatus, sync::background_errors::report_nonfatal,
     },
     sync::{orchestrator, queue as sync_queue},
     veilid::change_dispatcher,
-    NETWORK_STATUS,
 };
 
 /// Clearable update sender — replaced on each Veilid init cycle.

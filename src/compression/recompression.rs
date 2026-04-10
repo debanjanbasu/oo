@@ -16,7 +16,7 @@ use crate::helpers::{
     session::spawn_session_scoped,
     sync::background_errors::report_nonfatal,
     sync::upgrade_status::{
-        clear_upgrade_status, increment_upgrade_progress, set_upgrade_status, UpgradeDomain,
+        UpgradeDomain, clear_upgrade_status, increment_upgrade_progress, set_upgrade_status,
     },
 };
 use crate::user::store::{USER_TABLE, USER_TABLE_COLS};
@@ -113,7 +113,11 @@ async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
     // Note: pending_ops table is excluded — recompressing in-flight operations
     // could corrupt them (they are read-modify-write cycled by the sync queue).
     let tables_to_migrate: [(&str, u32, CompressionDomain); 2] = [
-        (training_queue::SAMPLES_TABLE, training_queue::SAMPLES_TABLE_COLS, CompressionDomain::Structured),
+        (
+            training_queue::SAMPLES_TABLE,
+            training_queue::SAMPLES_TABLE_COLS,
+            CompressionDomain::Structured,
+        ),
         (USER_TABLE, USER_TABLE_COLS, CompressionDomain::Structured),
     ];
 
@@ -125,11 +129,9 @@ async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
     }
 
     if total_migrated > 0 {
-        let _ = OLD_VERSION_COUNT.fetch_update(
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-            |count| Some(count.saturating_sub(total_migrated)),
-        );
+        let _ = OLD_VERSION_COUNT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            Some(count.saturating_sub(total_migrated))
+        });
     }
 
     Ok(total_migrated)
@@ -142,7 +144,9 @@ async fn migrate_table(
     current_version: u64,
     domain: CompressionDomain,
 ) -> anyhow::Result<u64> {
-    let db = table_store::Table::open(table_name, column_count).await?.raw();
+    let db = table_store::Table::open(table_name, column_count)
+        .await?
+        .raw();
     let mut migrated = 0u64;
 
     for col in 0..column_count {
@@ -162,7 +166,7 @@ async fn migrate_table(
             let version = u64::from_le_bytes(bytes);
 
             if version < current_version
-            && let Some(recompressed) = maybe_recompress_raw(&raw, domain).await?
+                && let Some(recompressed) = maybe_recompress_raw(&raw, domain).await?
             {
                 db.store(col, &key, &recompressed).await?;
                 migrated += 1;
@@ -175,7 +179,10 @@ async fn migrate_table(
 }
 
 /// Recompress a single raw data blob if it uses an old dictionary.
-async fn maybe_recompress_raw(data: &[u8], domain: CompressionDomain) -> anyhow::Result<Option<Vec<u8>>> {
+async fn maybe_recompress_raw(
+    data: &[u8],
+    domain: CompressionDomain,
+) -> anyhow::Result<Option<Vec<u8>>> {
     let version = extract_version(data);
     let current = codec::current_version();
     if version >= current {

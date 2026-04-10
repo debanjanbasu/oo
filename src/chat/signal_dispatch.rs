@@ -3,20 +3,15 @@ use std::sync::Arc;
 use veilid_core::{NodeId, RecordKey, ValueSubkeyRangeSet};
 
 use crate::{
+    CONVERSATION_META,
     chat::{
-        conversation::ConversationMetaSnapshot,
-        invite::handle_conversation_invite,
-        manager::is_watched_conversation,
-        watcher::handle_conversation_change,
+        conversation::ConversationMetaSnapshot, invite::handle_conversation_invite,
+        manager::is_watched_conversation, watcher::handle_conversation_change,
     },
     components::report_overlay_error,
     helpers::{
-        async_utils::now_epoch_millis,
-        session,
-        spawn,
-        sync::background_errors::report_nonfatal,
+        async_utils::now_epoch_millis, session, spawn, sync::background_errors::report_nonfatal,
     },
-    CONVERSATION_META,
 };
 
 use super::PeerSignal;
@@ -56,8 +51,7 @@ fn clear_typing_from_peer(key: &str, peer: &str) {
 }
 
 fn source_typing_peer(source_identity: Option<String>) -> Arc<str> {
-    source_identity
-        .map_or_else(|| Arc::from(ANONYMOUS_TYPER), Arc::from)
+    source_identity.map_or_else(|| Arc::from(ANONYMOUS_TYPER), Arc::from)
 }
 
 fn conv_key_arc(conv_key: &RecordKey) -> Arc<str> {

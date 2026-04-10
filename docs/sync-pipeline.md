@@ -31,12 +31,11 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 | `src/helpers/sync/automerge.rs` | Core automerge ops: `reconcile_doc`, `from_automerge`, `merge_docs`, `merge_and_hydrate` |
 | `src/sync/handler.rs` | Dynamic handler registry — `dispatch()` replaces `execute_operation` match arm |
 | `src/sync/init.rs` | Handler registration — `register_all_handlers()` + free functions (`sync_directory`, `create_identity`, `reencrypt_subkeys`) |
-| `src/sync/storage.rs` | Re-exports `load_local` and `pull_and_merge` from `store_trait` |
 | `src/sync/mutate.rs` | Unified mutation API: `mutate()` and `load()` |
 | `src/components/overlays/activity_bar.rs` | Compact network/sync/training/recompression status indicator |
 | `src/components/overlays/activity_modal.rs` | Queue + dead-letter + background task detail surface |
 | `src/veilid/sync_manager.rs` | `with_record` — opens/closes DHT records with 30s timeout |
-| `src/identity/record.rs` | Identity-specific automerge reconciliation |
+| `src/user/record.rs` | Identity record CRUD, child record resolution, and pointer reconciliation |
 | `src/chat/record.rs` | Conversation sync functions (`sync_conv_feed`, `sync_conv_manifest`, etc.) |
 
 ## Flow in Detail

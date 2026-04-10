@@ -2,14 +2,14 @@
 //! and a hidden-checkbox popup for overflow items.
 
 use crate::{
+    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
     components::ErrorToast,
     helpers::spawn,
     router::{
+        Route,
         helpers::{current_path, persist_nav_order},
         nav_item::{NavItemData, NavItemId},
-        Route,
     },
-    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS
 };
 
 use dioxus::prelude::*;

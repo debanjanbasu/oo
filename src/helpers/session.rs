@@ -8,8 +8,8 @@
 //! that fires when the epoch advances.
 
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     OnceLock,
+    atomic::{AtomicU64, Ordering},
 };
 
 use tokio::sync::watch;
@@ -79,7 +79,6 @@ impl SessionGuard {
             false
         }
     }
-
 }
 
 /// Spawns an async task that is canceled cooperatively when the session changes.

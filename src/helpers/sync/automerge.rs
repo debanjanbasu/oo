@@ -58,7 +58,6 @@ pub fn merge_and_hydrate<T: Hydrate>(
         }
         _ => AutoCommit::load(remote)?,
     };
-    let value: T = autosurgeon::hydrate(&doc)
-        .map_err(AutomergeSyncError::SchemaValidation)?;
+    let value: T = autosurgeon::hydrate(&doc).map_err(AutomergeSyncError::SchemaValidation)?;
     Ok((doc.save(), value))
 }

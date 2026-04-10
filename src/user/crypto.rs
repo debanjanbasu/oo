@@ -6,16 +6,18 @@ mod session_admission {
     use std::sync::Arc;
 
     use crate::{
+        CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, PENDING_USER, USER,
         chat::{manager::cancel_all_watches, signal as peer_signal},
         helpers::{
             session,
-            sync::{sync_status::{SyncPhase, SYNC_STATUS}, upgrade_status::clear_upgrade_status},
+            sync::{
+                sync_status::{SYNC_STATUS, SyncPhase},
+                upgrade_status::clear_upgrade_status,
+            },
         },
-        user::{self, User, session_crypto::set_session_crypto},
         sync::queue::get_sync_queue,
         user::crypto::biometric,
-        CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS,
-        PENDING_USER, USER,
+        user::{self, User, session_crypto::set_session_crypto},
     };
     use dioxus::prelude::*;
 
@@ -81,10 +83,7 @@ mod session_admission {
     fn clear_signals() -> Option<Arc<str>> {
         session::advance_epoch();
 
-        let username = USER
-            .with_mut(Option::take)
-            .as_ref()
-            .map(User::username_arc);
+        let username = USER.with_mut(Option::take).as_ref().map(User::username_arc);
         PENDING_USER.with_mut(|p| *p = None);
         NAV_BAR_ITEMS.write().clear();
         *LAST_ACTIVE_ROUTE.write() = String::new();
@@ -99,10 +98,7 @@ mod session_admission {
         if let Some(u) = USER.read().as_ref() {
             return Some(u.username_arc());
         }
-        PENDING_USER
-            .read()
-            .as_ref()
-            .map(User::username_arc)
+        PENDING_USER.read().as_ref().map(User::username_arc)
     }
 
     /// Extracts both username and account ID from whichever auth signal is populated.
@@ -142,7 +138,7 @@ mod session_admission {
     }
 }
 
-pub use session_admission::{admit_user, finalize_admission, log_out, delete_current_account};
+pub use session_admission::{admit_user, delete_current_account, finalize_admission, log_out};
 
 // ── Biometric ────────────────────────────────────────────────────────
 
@@ -165,14 +161,14 @@ pub mod biometric {
     // FFI function names (canCheck, authenticate) use camelCase per their native language conventions.
     #![allow(non_snake_case)]
 
-    use crate::helpers::spawn_blocking;
-    use crate::helpers::sync::background_errors::report_nonfatal;
-    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-    use crate::helpers::ffi_boundary::parse_ffi_bool_result;
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-    use crate::helpers::ffi_boundary::parse_ffi_bool;
     #[cfg(target_os = "windows")]
     use crate::helpers::async_utils::block_on_winrt;
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+    use crate::helpers::ffi_boundary::parse_ffi_bool;
+    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+    use crate::helpers::ffi_boundary::parse_ffi_bool_result;
+    use crate::helpers::spawn_blocking;
+    use crate::helpers::sync::background_errors::report_nonfatal;
     #[cfg(target_os = "windows")]
     use windows::{
         Security::Credentials::UI::{
@@ -212,12 +208,17 @@ pub mod biometric {
 
         pub struct BiometricPlugin;
         impl BiometricPlugin {
-            pub fn new() -> Result<Self, &'static str> { Ok(Self) }
+            pub fn new() -> Result<Self, &'static str> {
+                Ok(Self)
+            }
         }
 
         pub fn canCheck(_: &BiometricPlugin) -> String {
             let available = block_on_winrt(async {
-                UserConsentVerifier::CheckAvailabilityAsync().ok()?.await.ok()
+                UserConsentVerifier::CheckAvailabilityAsync()
+                    .ok()?
+                    .await
+                    .ok()
             })
             .flatten();
             match available {
@@ -246,23 +247,39 @@ pub mod biometric {
     // ---------------------------------------------------------------------------
     // Fallback (web / Linux desktop)
     // ---------------------------------------------------------------------------
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android", target_os = "windows")))]
+    #[cfg(not(any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )))]
     mod fallback {
         pub struct BiometricPlugin;
         impl BiometricPlugin {
-            pub fn new() -> Result<Self, &'static str> { Ok(Self) }
+            pub fn new() -> Result<Self, &'static str> {
+                Ok(Self)
+            }
         }
-        pub fn canCheck(_: &BiometricPlugin) -> String { "false".to_string() }
-        pub fn authenticate(_: &BiometricPlugin, _: String) -> String { "false".to_string() }
+        pub fn canCheck(_: &BiometricPlugin) -> String {
+            "false".to_string()
+        }
+        pub fn authenticate(_: &BiometricPlugin, _: String) -> String {
+            "false".to_string()
+        }
     }
 
     // ---------------------------------------------------------------------------
     // Unified internal imports
     // ---------------------------------------------------------------------------
+    #[cfg(not(any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android",
+        target_os = "windows"
+    )))]
+    use fallback::*;
     #[cfg(target_os = "windows")]
     use windows_impl::*;
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android", target_os = "windows")))]
-    use fallback::*;
 
     // ---------------------------------------------------------------------------
     // Public API — parses string booleans at the FFI boundary

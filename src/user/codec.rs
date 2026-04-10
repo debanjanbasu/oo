@@ -9,8 +9,8 @@ use crate::{
 };
 
 use super::{
-    EncryptedKeypair, User, UserIdentity, UserProfile, UserRuntime, UserSecurity, NONCE_LEN,
-    USER_SCHEMA_VERSION,
+    EncryptedKeypair, NONCE_LEN, USER_SCHEMA_VERSION, User, UserIdentity, UserProfile, UserRuntime,
+    UserSecurity,
 };
 
 pub(super) fn pack_user(user: &User) -> Result<Vec<u8>> {
@@ -26,7 +26,8 @@ pub(super) fn pack_user(user: &User) -> Result<Vec<u8>> {
         root.dob().set(user.profile.dob);
         root.pin_hash().set_str(&user.security.pin_hash);
         root.terms_accepted().set(user.profile.terms_accepted);
-        root.biometrics_enabled().set(user.security.biometrics_enabled);
+        root.biometrics_enabled()
+            .set(user.security.biometrics_enabled);
         root.account_id().set_str(&user.identity.account_id);
         root.salt().set_slice(&user.identity.salt);
     })

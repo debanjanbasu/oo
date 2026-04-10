@@ -8,20 +8,17 @@ use dioxus::prelude::ReadableExt;
 use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
 
 use crate::{
+    USER,
     chat::{
-        contact::ContactList,
-        conversation::ConversationIndex,
-        manager::is_watched_conversation,
+        contact::ContactList, conversation::ConversationIndex, manager::is_watched_conversation,
         watcher as chat_watcher,
     },
     components::report_overlay_error,
     helpers::{
         session,
         sync::{
-            background_errors::report_nonfatal,
-            merge_under_lock::merge_under_lock,
-            store_trait::pull_and_merge,
-            sync_status::refresh_sync_status,
+            background_errors::report_nonfatal, merge_under_lock::merge_under_lock,
+            store_trait::pull_and_merge, sync_status::refresh_sync_status,
         },
     },
     identity::models::{SyncProfile, SyncSecurity},
@@ -29,7 +26,6 @@ use crate::{
     user,
     veilid::core::parse_record_key,
     veilid::dict_sync,
-    USER,
 };
 
 pub async fn handle_dht_change(change: VeilidValueChange) {
@@ -64,7 +60,12 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
             return;
         }
 
-        (user.username_arc(), user.account_id_arc(), user_key, user.runtime.keypair.clone())
+        (
+            user.username_arc(),
+            user.account_id_arc(),
+            user_key,
+            user.runtime.keypair.clone(),
+        )
     };
 
     let Some(secret) = user::dht_secret_for_username(&username).await else {
@@ -151,7 +152,11 @@ async fn pull_identity_children(
         );
     }
     if let Err(e) = &contacts_res {
-        report_nonfatal("identity.watcher", "Failed to pull contacts child record", e);
+        report_nonfatal(
+            "identity.watcher",
+            "Failed to pull contacts child record",
+            e,
+        );
         report_overlay_error(
             "identity.watcher",
             "Failed to refresh contacts from network.",
@@ -179,9 +184,7 @@ async fn merge_and_notify(
 
     drop(user_guard);
 
-    if changed
-        && let Err(e) = update_local_user(username, profile, security, guard).await
-    {
+    if changed && let Err(e) = update_local_user(username, profile, security, guard).await {
         report_nonfatal(
             "identity.watcher",
             "Failed to update local user after identity sync",

@@ -9,14 +9,11 @@ use crate::{
         record,
     },
     helpers::{
-        async_utils::now_epoch_millis,
-        spawn,
-        sync::background_errors::report_nonfatal,
-        store_lock::lock_store,
-        sync::store_trait,
+        async_utils::now_epoch_millis, spawn, store_lock::lock_store,
+        sync::background_errors::report_nonfatal, sync::store_trait,
     },
-    user::ctx::UserCtx,
     models::pending_operation::OpType,
+    user::ctx::UserCtx,
     veilid::core::parse_record_key,
 };
 
@@ -64,14 +61,11 @@ fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> 
         return Ok((username.trim().to_string(), dht_key.trim().to_string()));
     }
 
-    let payload = if let Some(encoded) = trimmed
-        .strip_prefix("oo://chat?data=")
-    {
+    let payload = if let Some(encoded) = trimmed.strip_prefix("oo://chat?data=") {
         let decoded = URL_SAFE_NO_PAD
             .decode(encoded)
             .map_err(|_| ChatInputError::InvalidFormat)?;
-        String::from_utf8(decoded)
-            .map_err(|_| ChatInputError::InvalidFormat)?
+        String::from_utf8(decoded).map_err(|_| ChatInputError::InvalidFormat)?
     } else {
         trimmed.to_string()
     };
@@ -148,13 +142,9 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         let dht_key_clone = dht_key_str.clone();
         let keypair_clone = kp.clone();
         spawn(async move {
-            if let Err(e) = setup_conversation_dht(
-                &ctx_clone,
-                &username_clone,
-                &dht_key_clone,
-                &keypair_clone,
-            )
-            .await
+            if let Err(e) =
+                setup_conversation_dht(&ctx_clone, &username_clone, &dht_key_clone, &keypair_clone)
+                    .await
             {
                 report_nonfatal("chat.chat_helpers", "Failed to set up conversation DHT", e);
             }
@@ -175,18 +165,22 @@ async fn setup_conversation_dht(
     kp: &veilid_core::KeyPair,
 ) -> Result<(), anyhow::Error> {
     let (manifest_key, conv_key) = record::create_smpl_conversation(
-        ctx.account_id.as_ref(), ctx.username.as_ref(), ctx.dht_key.as_ref(), username, dht_key_str,
-    ).await?;
+        ctx.account_id.as_ref(),
+        ctx.username.as_ref(),
+        ctx.dht_key.as_ref(),
+        username,
+        dht_key_str,
+    )
+    .await?;
     let manifest_key_str = manifest_key.to_string();
 
-    record::write_initial_feed_meta(
-        manifest_key.clone(), kp.clone(), 0, &conv_key,
-    ).await?;
+    record::write_initial_feed_meta(manifest_key.clone(), kp.clone(), 0, &conv_key).await?;
 
-    let manifest = crate::chat::manifest::ConversationManifest::new_direct(
-        ctx.dht_key.as_ref(), username,
-    );
-    let mut conv = crate::chat::local_store::load(&manifest_key_str).await.unwrap_or_default();
+    let manifest =
+        crate::chat::manifest::ConversationManifest::new_direct(ctx.dht_key.as_ref(), username);
+    let mut conv = crate::chat::local_store::load(&manifest_key_str)
+        .await
+        .unwrap_or_default();
     conv.manifest = manifest;
     conv.set_conv_key(&conv_key);
     if let Ok(roster) = record::load_roster(manifest_key.clone(), &conv_key).await {
@@ -194,12 +188,15 @@ async fn setup_conversation_dht(
     }
     crate::chat::local_store::save(&manifest_key_str, &conv).await?;
 
-    let mut conv_index = crate::helpers::sync::store_trait::load_local::<ConversationIndex>(
-        ctx.storage_key(),
-    )
-    .await
-    .unwrap_or_default();
-    conv_index.add_entry(ConversationEntry::new(&manifest_key_str, username, username));
+    let mut conv_index =
+        crate::helpers::sync::store_trait::load_local::<ConversationIndex>(ctx.storage_key())
+            .await
+            .unwrap_or_default();
+    conv_index.add_entry(ConversationEntry::new(
+        &manifest_key_str,
+        username,
+        username,
+    ));
     conv_index.persist_and_sync(ctx).await?;
 
     for op_type in [

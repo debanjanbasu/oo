@@ -5,12 +5,8 @@ use dioxus::prelude::*;
 use crate::{
     components::shared::{CenteredPage, QrAcquireButtons},
     helpers::{
-        async_utils::sleep_ms,
-        share,
-        spawn,
-        sync::background_errors::report_nonfatal,
-        sync::store_trait::load_local,
-        validation::totp::validate_totp_uri_full,
+        async_utils::sleep_ms, share, spawn, sync::background_errors::report_nonfatal,
+        sync::store_trait::load_local, validation::totp::validate_totp_uri_full,
     },
     models::totp::{TotpTokenData, TotpTokenList},
     user::ctx::UserCtx,
@@ -54,10 +50,16 @@ pub fn Totp() -> Element {
     let add_token = move |uri: String| {
         let ctx = user_ctx();
         async move {
-            let Some(ctx) = ctx else { return Err("Not logged in".to_string()) };
-            let mut list = load_local::<TotpTokenList>(ctx.storage_key()).await.unwrap_or_default();
+            let Some(ctx) = ctx else {
+                return Err("Not logged in".to_string());
+            };
+            let mut list = load_local::<TotpTokenList>(ctx.storage_key())
+                .await
+                .unwrap_or_default();
             let data = list.add_from_uri(&uri).map_err(|e| e.to_string())?;
-            list.persist_and_sync(&ctx).await.map_err(|e| e.to_string())?;
+            list.persist_and_sync(&ctx)
+                .await
+                .map_err(|e| e.to_string())?;
 
             token_data.write().push(data);
             Ok::<(), String>(())
@@ -78,7 +80,9 @@ pub fn Totp() -> Element {
             };
             if list.remove_token(&issuer, &account_name) {
                 list.persist_and_sync(&ctx).await?;
-                token_data.write().retain(|token| !(token.issuer == issuer && token.account_name == account_name));
+                token_data.write().retain(|token| {
+                    !(token.issuer == issuer && token.account_name == account_name)
+                });
             }
             Ok::<(), anyhow::Error>(())
         }
@@ -87,14 +91,15 @@ pub fn Totp() -> Element {
     // Real-time full validation — parse, decode secret, generate code
     let validation_error = use_memo(move || {
         let uri = scanned_uri.read();
-        if uri.is_empty() { return None; }
+        if uri.is_empty() {
+            return None;
+        }
         validate_totp_uri_full(&uri)
             .err()
             .map(|err| err.to_string())
     });
-    let uri_is_valid = use_memo(move || {
-        !scanned_uri.read().is_empty() && validation_error.read().is_none()
-    });
+    let uri_is_valid =
+        use_memo(move || !scanned_uri.read().is_empty() && validation_error.read().is_none());
 
     rsx! {
       CenteredPage {
@@ -167,42 +172,42 @@ pub fn Totp() -> Element {
             }
           }
 
-		if token_data.read().is_empty() {
-			div { class: "text-center py-8 text-base-content/50",
-				p { "No TOTP tokens added yet." }
-				p { class: "mt-2", "Scan a QR code to get started." }
-			}
-		} else {
-			{
-				tick();
-				let tokens = token_data.read();
-				// Use first token's period for the shared countdown (almost always 30s)
-				let period = tokens.first().map_or(30, |t| t.period);
-				let remaining = tokens.first().map_or(0, TotpTokenData::seconds_remaining);
-				rsx! {
-					div { class: "space-y-4",
-						div { class: "flex items-center gap-3",
-							h2 { "Your Tokens" }
-							div { class: "flex-1" }
-							div { class: "flex items-center gap-2 opacity-60",
-								div { class: "countdown",
-									span { style: "--value:{remaining};" }
-								}
-								span { "s" }
-							}
-						}
-						progress {
-							class: "progress progress-secondary w-full",
-							value: "{remaining}",
-							max: "{period}",
-						}
-						div { class: "space-y-3",
-							{tokens.iter().enumerate().map(|(idx, token)| {
-								let code = token.calculate_token()?;
-								rsx! {
-									TokenCard {
-										token: token.clone(),
-										code,
+        if token_data.read().is_empty() {
+            div { class: "text-center py-8 text-base-content/50",
+                p { "No TOTP tokens added yet." }
+                p { class: "mt-2", "Scan a QR code to get started." }
+            }
+        } else {
+            {
+                tick();
+                let tokens = token_data.read();
+                // Use first token's period for the shared countdown (almost always 30s)
+                let period = tokens.first().map_or(30, |t| t.period);
+                let remaining = tokens.first().map_or(0, TotpTokenData::seconds_remaining);
+                rsx! {
+                    div { class: "space-y-4",
+                        div { class: "flex items-center gap-3",
+                            h2 { "Your Tokens" }
+                            div { class: "flex-1" }
+                            div { class: "flex items-center gap-2 opacity-60",
+                                div { class: "countdown",
+                                    span { style: "--value:{remaining};" }
+                                }
+                                span { "s" }
+                            }
+                        }
+                        progress {
+                            class: "progress progress-secondary w-full",
+                            value: "{remaining}",
+                            max: "{period}",
+                        }
+                        div { class: "space-y-3",
+                            {tokens.iter().enumerate().map(|(idx, token)| {
+                                let code = token.calculate_token()?;
+                                rsx! {
+                                    TokenCard {
+                                        token: token.clone(),
+                                        code,
                                         on_remove: move |()| {
                                             spawn(async move {
                                                 if let Err(e) = remove_token(idx).await {
@@ -218,25 +223,21 @@ pub fn Totp() -> Element {
                                                 }
                                             });
                                         },
-									}
-								}
-							})}
-						}
-					}
-				}
-			}
-		}
+                                    }
+                                }
+                            })}
+                        }
+                    }
+                }
+            }
+        }
             }
         }
     }
 }
 
 #[component]
-fn TokenCard(
-    token: TotpTokenData,
-    code: String,
-    on_remove: EventHandler<()>,
-) -> Element {
+fn TokenCard(token: TotpTokenData, code: String, on_remove: EventHandler<()>) -> Element {
     rsx! {
         div { class: "card bg-base-200 shadow",
             div { class: "card-body p-3",

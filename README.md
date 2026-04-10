@@ -4,7 +4,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 **Author:** Debanjan Basu
 **Platforms:** Desktop (macOS / Linux / Windows) · Web (WASM) · Mobile (iOS / Android)
-**Rust:** Nightly 1.96.0+ (edition 2024) · **Default feature:** `mobile`
+**Rust:** Latest nightly (edition 2024) · **Default feature:** `mobile`
 
 ---
 
@@ -28,7 +28,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 ### Prerequisites
 
-- [Rust](https://rustup.rs) (nightly 1.96.0+)
+- [Rust](https://rustup.rs) (latest nightly toolchain)
 - [dotenvx](https://dotenvx.com) for secure build-time pepper injection
 - [LLVM](https://llvm.org) (web target only) — Apple clang cannot compile C to `wasm32-unknown-unknown`; Homebrew LLVM provides a clang that can
 

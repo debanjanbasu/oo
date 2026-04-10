@@ -8,12 +8,12 @@ use anyhow::Result;
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
     identity::models::{SyncProfile, SyncSecurity},
-    user::sync_ops,
-    models::{
-        pending_operation::OpType,
-        totp::TotpTokenList,
+    models::{pending_operation::OpType, totp::TotpTokenList},
+    sync::{
+        handler::{CtxRequirement, HandlerEntry, register_handler},
+        system_ops,
     },
-    sync::{handler::{CtxRequirement, HandlerEntry, register_handler}, system_ops},
+    user::sync_ops,
 };
 
 /// Register all core sync handlers.
@@ -113,7 +113,10 @@ fn register_identity_handlers() -> Result<()> {
     register_entries([
         identity_sync_entry!(OpType::Profile, sync_subkey::<SyncProfile>),
         identity_sync_entry!(OpType::Security, sync_subkey::<SyncSecurity>),
-        identity_op_entry!(OpType::ProfileAndSecurity, sync_ops::sync_profile_and_security_op),
+        identity_op_entry!(
+            OpType::ProfileAndSecurity,
+            sync_ops::sync_profile_and_security_op
+        ),
         identity_op_entry!(OpType::Pointers, sync_ops::sync_pointers),
         identity_sync_entry!(OpType::Keypair, write_keypair),
         identity_sync_entry!(OpType::DictPublish, publish_dicts),

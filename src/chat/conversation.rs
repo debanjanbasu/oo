@@ -1,6 +1,9 @@
 //! Conversation and group membership models.
 
-use std::{collections::{hash_map, HashMap, HashSet}, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet, hash_map},
+    sync::Arc,
+};
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
@@ -13,10 +16,10 @@ use crate::{
         sync::background_errors::report_nonfatal,
         sync::store_trait::CrdtModel,
     },
-    user::ctx::UserCtx,
     identity::models::FeatureId,
     models::{generated::chat_capnp, pending_operation::OpType},
     sync::mutate::MutationResult,
+    user::ctx::UserCtx,
 };
 
 /// Lightweight snapshot of conversation metadata for the `CONVERSATION_META`
@@ -98,10 +101,12 @@ fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
             let mut e = entries.at(idx).get();
-            e.conversation_record_key().set_str(&entry.conversation_record_key);
+            e.conversation_record_key()
+                .set_str(&entry.conversation_record_key);
             e.contact_username().set_str(&entry.contact_username);
             e.title().set_str(&entry.title);
-            e.last_message_preview().set_str(&entry.last_message_preview);
+            e.last_message_preview()
+                .set_str(&entry.last_message_preview);
             e.last_message_at().set(entry.last_message_at);
             e.unread_count().set(entry.unread_count);
         }
@@ -125,7 +130,10 @@ fn unpack_conversation_index(bytes: &[u8]) -> Result<(ConversationIndex, u32)> {
             conversations.insert(entry.conversation_record_key.clone(), entry);
         }
         Ok((
-            ConversationIndex { conversations, last_updated: root.last_updated() },
+            ConversationIndex {
+                conversations,
+                last_updated: root.last_updated(),
+            },
             root.schema_version(),
         ))
     })
@@ -136,9 +144,13 @@ impl CrdtModel for ConversationIndex {
     const DISPLAY_NAME: &'static str = "ConversationIndex";
     const OP_TYPE: OpType = OpType::Chat;
     const SCHEMA_VERSION: u32 = SCHEMA_VERSION;
-    fn feature_id() -> FeatureId { FeatureId::new("conversations") }
+    fn feature_id() -> FeatureId {
+        FeatureId::new("conversations")
+    }
 
-    fn pack(&self) -> Result<Vec<u8>> { pack_conversation_index(self) }
+    fn pack(&self) -> Result<Vec<u8>> {
+        pack_conversation_index(self)
+    }
 
     fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
         unpack_conversation_index(bytes)
@@ -164,7 +176,8 @@ where
         }
         index.last_updated = now_epoch_millis();
         Ok(MutationResult::modified(()))
-    }).await;
+    })
+    .await;
     if let Err(e) = result {
         report_nonfatal("chat.conversation", "Failed to mutate ConversationIndex", e);
     }

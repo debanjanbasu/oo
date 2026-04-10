@@ -9,6 +9,7 @@ use tokio::sync::Notify;
 use zstd::bulk::Compressor;
 
 use crate::{
+    NETWORK_STATUS,
     helpers::{
         async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
         session::spawn_session_scoped,
@@ -16,16 +17,14 @@ use crate::{
         sync::background_errors::report_nonfatal,
         sync::training_status::{set_training_idle, set_training_in_progress},
     },
-    user::ctx::UserCtx,
     models::pending_operation::OpType,
     sync::orchestrator,
-    NETWORK_STATUS,
+    user::ctx::UserCtx,
 };
 
 use super::{
     codec::{self, train_dictionary},
-    samples,
-    training_queue,
+    samples, training_queue,
 };
 
 /// Minimum samples before training can occur.
@@ -150,7 +149,8 @@ async fn train_and_swap(
         let improvement = compare_improvement(&dict)?;
 
         Ok::<_, anyhow::Error>((dict, improvement))
-    }).await??;
+    })
+    .await??;
 
     if improvement < MIN_IMPROVEMENT_PERCENT {
         return Ok(());
@@ -199,7 +199,11 @@ fn compare_improvement(new_dict: &[u8]) -> anyhow::Result<f64> {
     };
 
     let (total, count) = measure_improvement(&current, new_dict, &test_data)?;
-    Ok(if count > 0 { total / count as f64 } else { MIN_IMPROVEMENT_PERCENT + 1.0 })
+    Ok(if count > 0 {
+        total / count as f64
+    } else {
+        MIN_IMPROVEMENT_PERCENT + 1.0
+    })
 }
 
 /// Measure compression improvement for a set of test data.
@@ -230,8 +234,12 @@ fn measure_improvement(
 
 /// Enqueue a `DictPublish` operation after successful training.
 fn enqueue_dict_publish() {
-    let Some(ctx) = UserCtx::try_current() else { return };
-    if !ctx.has_identity() { return }
+    let Some(ctx) = UserCtx::try_current() else {
+        return;
+    };
+    if !ctx.has_identity() {
+        return;
+    }
 
     spawn(async move {
         if let Err(e) = ctx.enqueue(OpType::DictPublish, Vec::<u8>::new()).await {

@@ -203,7 +203,7 @@ A background task spawned via `spawn_trainer()` that loops on three wake sources
 - At least 1 hour since last training (`MIN_INTERVAL_SECS`).
 
 **Training (`train_and_swap`):**
-1. Load base samples from embedded text files (`assets/dict/samples/chat.txt`, `assets/dict/samples/structured.txt`).
+1. Load base samples from embedded text file (`assets/dict/samples/structured.txt`) containing the unified structured + chat corpus.
 2. Convert learned `AggregatedPatterns` into training samples.
 3. Merge base + learned samples.
 4. `spawn_blocking`: call `zstd::dict::from_samples()` with `DICT_SIZE = 16,384` bytes for the unified Structured dictionary.

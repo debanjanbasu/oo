@@ -4,12 +4,12 @@
 //! Click to open the activity modal for detailed information.
 
 use crate::{
+    NETWORK_STATUS, THEME,
     helpers::{
         network::AttachmentQuality,
         sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
     },
     router::helpers::persist_nav_order,
-    NETWORK_STATUS, THEME,
 };
 use dioxus::prelude::*;
 
@@ -45,7 +45,11 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
     let attachment_quality = NETWORK_STATUS.read().attachment_quality;
     let (pending_count, dead_letter_count, is_processing) = {
         let sync = SYNC_STATUS.read();
-        (sync.pending_count(), sync.dead_letter_count(), sync.is_processing())
+        (
+            sync.pending_count(),
+            sync.dead_letter_count(),
+            sync.is_processing(),
+        )
     };
     let is_upgrading = UPGRADE_STATUS.read().is_upgrading();
     let is_training = TRAINING_STATUS.read().is_training();
@@ -56,11 +60,9 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
             "Fully connected",
             NetworkIcon::WifiStrong,
         ),
-        AttachmentQuality::Strong | AttachmentQuality::Good => (
-            "Connected",
-            "Connected",
-            NetworkIcon::SignalStrong,
-        ),
+        AttachmentQuality::Strong | AttachmentQuality::Good => {
+            ("Connected", "Connected", NetworkIcon::SignalStrong)
+        }
         AttachmentQuality::Weak => ("Weak connection", "Weak", NetworkIcon::SignalWeak),
         AttachmentQuality::Unknown => ("Offline", "Offline", NetworkIcon::SignalOffline),
     };

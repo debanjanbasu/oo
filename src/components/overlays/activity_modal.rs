@@ -1,26 +1,24 @@
 //! Activity modal: overview, queue, dead-letter queue, and background tasks.
 
 use crate::{
+    NETWORK_STATUS,
     components::overlays::activity_bar::read_activity_summary,
     helpers::{
         async_utils::format_relative_time,
         sync::{
+            BACKGROUND_ERRORS, SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS,
             background_errors::{clear_background_errors, dismiss_background_error},
-            BACKGROUND_ERRORS,
-            SYNC_STATUS,
-            TRAINING_STATUS,
-            UPGRADE_STATUS,
         },
     },
     models::pending_operation::PendingOperation,
     sync::pending_ops,
-    NETWORK_STATUS,
 };
 use dioxus::prelude::*;
 
 use super::{
+    activity_modal_visible,
     activity_timeline_row::{DeadLetterTimelineRow, PendingTimelineRow},
-    activity_modal_visible, hide_activity_modal,
+    hide_activity_modal,
 };
 
 #[component]
@@ -31,10 +29,8 @@ pub fn ActivityModal() -> Element {
             return None;
         }
         let _phase = SYNC_STATUS();
-        let (pending, dead_letter) = tokio::join!(
-            pending_ops::list_pending(),
-            pending_ops::list_dead_letter(),
-        );
+        let (pending, dead_letter) =
+            tokio::join!(pending_ops::list_pending(), pending_ops::list_dead_letter(),);
         match (pending, dead_letter) {
             (Ok(pending_items), Ok(dead_letter_items)) => {
                 queue_load_error.set(None);
@@ -52,7 +48,8 @@ pub fn ActivityModal() -> Element {
                 } else {
                     ""
                 };
-                let message = format!("Failed to load queue data ({pending_msg}{separator}{dead_msg})");
+                let message =
+                    format!("Failed to load queue data ({pending_msg}{separator}{dead_msg})");
                 queue_load_error.set(Some(message));
                 Some((Vec::new(), Vec::new()))
             }

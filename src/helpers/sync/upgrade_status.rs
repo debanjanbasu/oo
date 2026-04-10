@@ -40,11 +40,14 @@ impl UpgradeState {
 pub static UPGRADE_STATUS: GlobalSignal<UpgradeState> = Signal::global(UpgradeState::default);
 
 pub fn set_upgrade_status(domain: UpgradeDomain, total: u64) {
-    set_signal_state!(UPGRADE_STATUS, UpgradeState::InProgress {
-        domain,
-        total,
-        completed: 0,
-    });
+    set_signal_state!(
+        UPGRADE_STATUS,
+        UpgradeState::InProgress {
+            domain,
+            total,
+            completed: 0,
+        }
+    );
 }
 
 pub fn increment_upgrade_progress(count: u64) {

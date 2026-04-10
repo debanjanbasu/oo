@@ -99,14 +99,22 @@ fn generate_structured_samples(out_dir: &Path) -> Result<()> {
     // Chat message samples (merged into unified structured output)
     let chat_usernames = ["alice", "bob", "charlie", "diana", "oo"];
     let messages = [
-        "Hey! How's it going?", "Pretty good! Just finished lunch",
-        "Nice! What did you have?", "Homemade pizza, turned out great!",
-        "Did you see the meeting invite?", "Yeah, 3pm right?",
-        "Yep! Conference room B", "Got it, thanks!",
-        "Also, did you review my PR?", "Not yet, I'll check it after the meeting",
-        "Movie night still on?", "Yes! 7pm at my place",
-        "Should I bring snacks?", "That would be awesome!",
-        "I'll grab some chips and drinks", "Perfect! See you then",
+        "Hey! How's it going?",
+        "Pretty good! Just finished lunch",
+        "Nice! What did you have?",
+        "Homemade pizza, turned out great!",
+        "Did you see the meeting invite?",
+        "Yeah, 3pm right?",
+        "Yep! Conference room B",
+        "Got it, thanks!",
+        "Also, did you review my PR?",
+        "Not yet, I'll check it after the meeting",
+        "Movie night still on?",
+        "Yes! 7pm at my place",
+        "Should I bring snacks?",
+        "That would be awesome!",
+        "I'll grab some chips and drinks",
+        "Perfect! See you then",
     ];
 
     for batch_start in (0..messages.len()).step_by(5) {

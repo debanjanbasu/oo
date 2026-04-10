@@ -2,13 +2,13 @@
 //! Consolidates form state into a single signal for simplicity and performance.
 
 use crate::{
+    USER,
     components::shared::CenteredPage,
     helpers::sync::background_errors::report_nonfatal,
+    router::Route,
+    user,
     user::crypto::biometric,
     user::validation::{input_to_yyyymmdd, validate_dob, validate_pin, yyyymmdd_to_input},
-    user,
-    router::Route,
-    USER,
 };
 use dioxus::prelude::*;
 

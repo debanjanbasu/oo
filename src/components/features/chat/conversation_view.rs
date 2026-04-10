@@ -5,10 +5,10 @@ use std::cell::Cell;
 use dioxus::prelude::*;
 
 use crate::{
+    USER,
     chat::hooks::use_chat_store,
     components::shared::CenteredPage,
     helpers::async_utils::{format_relative_time_at, now_epoch_millis},
-    USER,
 };
 
 /// Conversation view showing messages with `DaisyUI` chat bubbles.
@@ -17,7 +17,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
     let mut input_text = use_signal(String::new);
     let mut send_error = use_signal(|| None::<String>);
     let last_typing_sent = use_hook(|| Cell::new(0u64));
-    
+
     // Initialize chat store
     let chat_store = use_chat_store(conversation_key);
     let messages = chat_store.messages;
@@ -41,8 +41,6 @@ pub fn ConversationView(conversation_key: String) -> Element {
     use_effect(move || {
         send_error.set(send_internal_error());
     });
-
-
 
     rsx! {
         CenteredPage {

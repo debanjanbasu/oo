@@ -1,10 +1,10 @@
 //! Veilid API singleton initialisation, platform-branched config, and shutdown.
 
 use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 use veilid_core::{
-    api_startup, VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
-    VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore,
+    VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
+    VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, api_startup,
 };
 
 use crate::{

@@ -6,23 +6,22 @@
 //! new operations are enqueued or the network comes back online.
 
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
     OnceLock,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use dioxus::prelude::ReadableExt;
 use tokio::sync::Notify;
 
 use crate::{
+    NETWORK_STATUS, USER,
     helpers::{
         async_utils::{now_epoch_millis, sleep_ms},
         spawn,
         sync::{
             background_errors::report_nonfatal,
             sync_status::{
-                mark_sync_processing_finished,
-                mark_sync_processing_started,
-                refresh_sync_status,
+                mark_sync_processing_finished, mark_sync_processing_started, refresh_sync_status,
             },
         },
     },
@@ -31,7 +30,6 @@ use crate::{
         handler, pending_ops,
         queue_policy::{self, RetryDecision},
     },
-    NETWORK_STATUS, USER,
 };
 
 /// Guard that resets `IS_PROCESSING` flag on drop (panic-safe).
@@ -143,8 +141,9 @@ impl SyncQueue {
 
     async fn load_prioritized_ready_ops(&self) -> Vec<PendingOperation> {
         let now = now_epoch_millis();
-        let (mut ready, next_wake_at) =
-            pending_ops::list_ready_pending(now).await.unwrap_or_default();
+        let (mut ready, next_wake_at) = pending_ops::list_ready_pending(now)
+            .await
+            .unwrap_or_default();
         if let Some(next_wake_at) = next_wake_at {
             self.schedule_wake_if_earlier(next_wake_at);
         }

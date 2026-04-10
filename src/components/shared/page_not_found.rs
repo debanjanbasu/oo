@@ -1,6 +1,6 @@
 //! 404 page shown for unrecognised routes, with a glitch-text animation.
 
-use crate::components::shared::{glitch_text::GlitchText, CenteredPage};
+use crate::components::shared::{CenteredPage, glitch_text::GlitchText};
 use dioxus::prelude::*;
 
 const NOT_FOUND_IMAGE: Asset = asset!("/assets/orig-content/vector-404-not-found.svg");

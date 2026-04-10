@@ -108,7 +108,11 @@ fn decode_plaintext(data: &[u8]) -> Result<(RecordKey, KeyPair, u64), PairingErr
         BarePublicKey::new(&payload[44..76]),
         BareSecretKey::new(&payload[76..108]),
     );
-    Ok((RecordKey::new(kind, dht_bare), KeyPair::new(kind, bare_kp), expires_at))
+    Ok((
+        RecordKey::new(kind, dht_bare),
+        KeyPair::new(kind, bare_kp),
+        expires_at,
+    ))
 }
 
 /// Generates an encrypted pairing payload from the user's identity.
@@ -135,7 +139,9 @@ pub async fn generate_pairing_payload(
     let pin_str = format!("{pin:06}");
 
     let pepper = app_pepper().map_err(to_internal)?;
-    let password_hash = hash_password_with_pepper(password).await.map_err(to_internal)?;
+    let password_hash = hash_password_with_pepper(password)
+        .await
+        .map_err(to_internal)?;
     let mut material = pairing_key_material(password_hash.as_bytes(), &pin_str);
     let pin_secret = crypto
         .derive_shared_secret(&material, pepper)
@@ -187,7 +193,9 @@ pub async fn decrypt_pairing_payload(
     let nonce = Nonce::new(&data[..nonce_len]);
 
     let pepper = app_pepper().map_err(to_internal)?;
-    let password_hash = hash_password_with_pepper(password).await.map_err(to_internal)?;
+    let password_hash = hash_password_with_pepper(password)
+        .await
+        .map_err(to_internal)?;
     let mut material = pairing_key_material(password_hash.as_bytes(), pin);
     let pin_secret = crypto
         .derive_shared_secret(&material, pepper)

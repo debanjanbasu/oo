@@ -43,7 +43,10 @@ impl LockRegistry {
             map.retain(|_, v| Arc::strong_count(v) > 1);
         }
 
-        Arc::clone(map.entry(key.to_vec()).or_insert_with(|| Arc::new(Mutex::new(()))))
+        Arc::clone(
+            map.entry(key.to_vec())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        )
     }
 }
 

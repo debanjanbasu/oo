@@ -1,10 +1,8 @@
 use dioxus::prelude::*;
 
 use crate::{
-    chat::signal::PeerSignal,
-    helpers::async_utils::now_epoch_millis,
+    CONVERSATION_META, chat::signal::PeerSignal, helpers::async_utils::now_epoch_millis,
     veilid::core::parse_record_key,
-    CONVERSATION_META,
 };
 
 use super::message_send_flow::signal_all_peers;
@@ -33,10 +31,13 @@ fn do_send_typing(ck: &str, peers: &[String]) {
 
 fn use_typing_state(key_memo: Memo<String>) -> Memo<bool> {
     use_memo(move || {
-        CONVERSATION_META.read().get(key_memo().as_str()).is_some_and(|snap| {
-            snap.typing_at > 0
-                && now_epoch_millis().saturating_sub(snap.typing_at) < TYPING_EXPIRY_MS
-        })
+        CONVERSATION_META
+            .read()
+            .get(key_memo().as_str())
+            .is_some_and(|snap| {
+                snap.typing_at > 0
+                    && now_epoch_millis().saturating_sub(snap.typing_at) < TYPING_EXPIRY_MS
+            })
     })
 }
 

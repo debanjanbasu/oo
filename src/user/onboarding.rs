@@ -1,18 +1,13 @@
 use super::{
-    User, auth,
-    mutate_user,
-    require_user,
-    password::hash_pin,
-    session_crypto::get_session_crypto,
-    store, store_user,
-    sync_bridge::enqueue_create_identity,
+    User, auth, mutate_user, password::hash_pin, require_user, session_crypto::get_session_crypto,
+    store, store_user, sync_bridge::enqueue_create_identity,
 };
 use crate::{
     compression::samples::collect_fields,
-    helpers::sync::background_errors::report_nonfatal,
     helpers::store_lock::lock_store,
-    user::validation::{validate_dob, validate_pin},
+    helpers::sync::background_errors::report_nonfatal,
     models::pending_operation::OpType,
+    user::validation::{validate_dob, validate_pin},
 };
 use anyhow::{Result, bail};
 
@@ -56,7 +51,8 @@ pub async fn update_onboarding(
     if user.dht_key().is_empty() {
         enqueue_create_identity(&user).await?;
     } else {
-        user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
+        user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new())
+            .await?;
     }
 
     let remembered_hash = match store::load_password_hash_opt(username).await? {
@@ -74,7 +70,9 @@ pub async fn update_onboarding(
         }
     };
 
-    if let Some(user) = auth::try_login_with_user_optional(user, username, &remembered_hash, true).await? {
+    if let Some(user) =
+        auth::try_login_with_user_optional(user, username, &remembered_hash, true).await?
+    {
         return Ok(user);
     }
 
@@ -97,7 +95,11 @@ pub async fn update_onboarding(
 
 /// Updates the user's PIN and biometrics preference.
 /// Syncs security subkey to DHT in the background.
-pub async fn update_security(username: &str, pin: Option<&str>, biometrics_enabled: bool) -> Result<User> {
+pub async fn update_security(
+    username: &str,
+    pin: Option<&str>,
+    biometrics_enabled: bool,
+) -> Result<User> {
     if let Some(p) = pin
         && !validate_pin(p)
     {
@@ -114,9 +116,11 @@ pub async fn update_security(username: &str, pin: Option<&str>, biometrics_enabl
         }
         user.security.biometrics_enabled = biometrics_enabled;
         Ok(user.clone())
-    }).await?;
+    })
+    .await?;
     collect_fields(&["pin_hash", "biometrics_enabled"]);
-    user.enqueue_if_identity(OpType::Security, Vec::<u8>::new()).await?;
+    user.enqueue_if_identity(OpType::Security, Vec::<u8>::new())
+        .await?;
     Ok(user)
 }
 
@@ -134,8 +138,10 @@ pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
     let user = mutate_user(username, |user| {
         user.profile.dob = dob_yyyymmdd;
         Ok(user.clone())
-    }).await?;
+    })
+    .await?;
     collect_fields(&["username", "dob", "terms_accepted"]);
-    user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
+    user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new())
+        .await?;
     Ok(())
 }

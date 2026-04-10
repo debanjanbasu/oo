@@ -3,7 +3,6 @@
 //! Accessible from Account → Data & Backups. Users can browse, preview,
 //! and restore items from archived CRDT snapshots.
 
-use dioxus::prelude::*;
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex},
     components::shared::CenteredPage,
@@ -14,9 +13,10 @@ use crate::{
             snapshots::{self, RetentionPolicy},
         },
     },
-    user::ctx::UserCtx,
     models::totp::TotpTokenList,
+    user::ctx::UserCtx,
 };
+use dioxus::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotTab {
@@ -40,27 +40,52 @@ pub fn Snapshots() -> Element {
                 return Vec::new();
             };
             let result = match tab {
-                SnapshotTab::Totp => snapshots::list_snapshots::<TotpTokenList>(ctx.storage_key()).await,
-                SnapshotTab::Contacts => snapshots::list_snapshots::<ContactList>(ctx.storage_key()).await,
-                SnapshotTab::Conversations => snapshots::list_snapshots::<ConversationIndex>(ctx.storage_key()).await,
+                SnapshotTab::Totp => {
+                    snapshots::list_snapshots::<TotpTokenList>(ctx.storage_key()).await
+                }
+                SnapshotTab::Contacts => {
+                    snapshots::list_snapshots::<ContactList>(ctx.storage_key()).await
+                }
+                SnapshotTab::Conversations => {
+                    snapshots::list_snapshots::<ConversationIndex>(ctx.storage_key()).await
+                }
             };
             result.unwrap_or_default()
         }
     });
 
     let create_snapshot = move |_| async move {
-        let Some(ctx) = UserCtx::try_current() else { return };
+        let Some(ctx) = UserCtx::try_current() else {
+            return;
+        };
         if let Err(e) = match active_tab() {
             SnapshotTab::Totp => {
-                let Ok(v) = crate::helpers::sync::store_trait::load_local::<TotpTokenList>(ctx.storage_key()).await else { return };
+                let Ok(v) = crate::helpers::sync::store_trait::load_local::<TotpTokenList>(
+                    ctx.storage_key(),
+                )
+                .await
+                else {
+                    return;
+                };
                 snapshots::create_manual_snapshot::<TotpTokenList>(ctx.storage_key(), &v).await
             }
             SnapshotTab::Contacts => {
-                let Ok(v) = crate::helpers::sync::store_trait::load_local::<ContactList>(ctx.storage_key()).await else { return };
+                let Ok(v) =
+                    crate::helpers::sync::store_trait::load_local::<ContactList>(ctx.storage_key())
+                        .await
+                else {
+                    return;
+                };
                 snapshots::create_manual_snapshot::<ContactList>(ctx.storage_key(), &v).await
             }
             SnapshotTab::Conversations => {
-                let Ok(v) = crate::helpers::sync::store_trait::load_local::<ConversationIndex>(ctx.storage_key()).await else { return };
+                let Ok(v) = crate::helpers::sync::store_trait::load_local::<ConversationIndex>(
+                    ctx.storage_key(),
+                )
+                .await
+                else {
+                    return;
+                };
                 snapshots::create_manual_snapshot::<ConversationIndex>(ctx.storage_key(), &v).await
             }
         } {

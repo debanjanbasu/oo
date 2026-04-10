@@ -13,8 +13,8 @@ use dioxus::prelude::*;
 
 use crate::chat::feed::FeedMessage;
 use crate::user::ctx::UserCtx;
-use message_send_flow::{use_messages_send_flow, MessageSendFlow};
-use typing_flow::{use_typing_state_action, TypingFlow};
+use message_send_flow::{MessageSendFlow, use_messages_send_flow};
+use typing_flow::{TypingFlow, use_typing_state_action};
 use watch_lifecycle::use_watch_lifecycle;
 
 #[derive(Clone, Copy)]

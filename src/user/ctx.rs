@@ -14,9 +14,9 @@ use dioxus::prelude::ReadableExt;
 use veilid_core::KeyPair;
 
 use crate::{
+    USER,
     models::pending_operation::{OpType, PendingOperation},
     sync::pending_ops,
-    USER,
 };
 
 /// Snapshot of the authenticated user's identity, extracted once from `USER`.
@@ -64,7 +64,11 @@ impl UserCtx {
     }
 
     /// Creates a `PendingOperation` with `identity_key` pre-set.
-    pub fn new_op(&self, op_type: OpType, payload: impl Into<veilid_core::bytes::Bytes>) -> PendingOperation {
+    pub fn new_op(
+        &self,
+        op_type: OpType,
+        payload: impl Into<veilid_core::bytes::Bytes>,
+    ) -> PendingOperation {
         let seq = pending_ops::next_sequence_number();
         let mut op = PendingOperation::new(&self.username, op_type, payload, seq);
         op.identity_key = Arc::clone(&self.account_id);
@@ -72,7 +76,11 @@ impl UserCtx {
     }
 
     /// Creates and enqueues a `PendingOperation`, then notifies the sync loop.
-    pub async fn enqueue(&self, op_type: OpType, payload: impl Into<veilid_core::bytes::Bytes>) -> Result<()> {
+    pub async fn enqueue(
+        &self,
+        op_type: OpType,
+        payload: impl Into<veilid_core::bytes::Bytes>,
+    ) -> Result<()> {
         let op = self.new_op(op_type, payload);
         pending_ops::enqueue(op).await?;
         crate::sync::queue::notify_sync();
@@ -81,7 +89,11 @@ impl UserCtx {
 
     /// Enqueue a sync op only if the user has a DHT identity.
     /// No-op (returns `Ok(())`) for pre-onboarding users.
-    pub async fn enqueue_if_identity(&self, op_type: OpType, payload: impl Into<veilid_core::bytes::Bytes>) -> Result<()> {
+    pub async fn enqueue_if_identity(
+        &self,
+        op_type: OpType,
+        payload: impl Into<veilid_core::bytes::Bytes>,
+    ) -> Result<()> {
         if self.dht_key.is_empty() {
             return Ok(());
         }

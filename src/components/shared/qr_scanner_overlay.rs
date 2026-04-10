@@ -156,7 +156,8 @@ fn decode_from_video_frame(
 
     canvas.set_width(vw);
     canvas.set_height(vh);
-    ctx.draw_image_with_html_video_element(&video, 0.0, 0.0).ok()?;
+    ctx.draw_image_with_html_video_element(&video, 0.0, 0.0)
+        .ok()?;
 
     let rgba = ctx
         .get_image_data(0.0, 0.0, f64::from(vw), f64::from(vh))
@@ -216,11 +217,11 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
         return render_native_overlay(cancel_click, cancel_key);
     }
 
-// -----------------------------------------------------------------------
-// WASM: live camera via getUserMedia
-// -----------------------------------------------------------------------
-#[cfg(target_arch = "wasm32")]
-{
+    // -----------------------------------------------------------------------
+    // WASM: live camera via getUserMedia
+    // -----------------------------------------------------------------------
+    #[cfg(target_arch = "wasm32")]
+    {
         // Session state.
         let stream: Signal<Option<MediaStream>> = use_signal(|| None);
         let mut error = use_signal(|| None::<String>);

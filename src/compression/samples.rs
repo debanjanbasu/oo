@@ -6,18 +6,18 @@
 //! via [`dict_trainer::TRAIN_NOTIFY`] to wake reactively.
 
 use std::{
-    collections::{hash_map::DefaultHasher, VecDeque},
+    collections::{VecDeque, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     num::NonZeroUsize,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 
+use crate::helpers::{spawn, sync::background_errors::report_nonfatal};
 use anyhow::Result;
 use std::collections::HashMap;
-use crate::helpers::{spawn, sync::background_errors::report_nonfatal};
 
 use super::patterns::{ChatPattern, StructuredPattern};
 
@@ -248,9 +248,9 @@ pub fn collect_structured(pattern: StructuredPattern) -> Result<()> {
 /// Convenience: extract a structured pattern from field names and collect it.
 /// Logs and swallows errors — this is a non-critical training side-effect.
 pub fn collect_fields(keys: &[&str]) {
-    if let Err(e) = collect_structured(
-        crate::compression::patterns::extract_structured_pattern(keys),
-    ) {
+    if let Err(e) = collect_structured(crate::compression::patterns::extract_structured_pattern(
+        keys,
+    )) {
         report_nonfatal(
             "compression.samples",
             "Structured sample collection failed",

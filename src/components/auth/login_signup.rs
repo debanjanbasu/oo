@@ -1,18 +1,15 @@
 //! Login and signup page. Uses a reactive auto-login pattern: credential
 //! validation triggers automatically whenever the username/password signals change.
 
-use std::borrow::Cow;
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
-    helpers::{
-        async_utils::sleep_ms,
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::{async_utils::sleep_ms, sync::background_errors::report_nonfatal},
     user::crypto::admit_user,
     user::validation::{validate_password, validate_username},
     user::{self, AuthOutcome},
 };
 use dioxus::prelude::*;
+use std::borrow::Cow;
 
 const AUTH_CHECK_DEBOUNCE_MS: u64 = 120;
 

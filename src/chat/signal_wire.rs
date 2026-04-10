@@ -15,9 +15,15 @@ pub enum PeerSignal {
     /// Remote user read messages up to `timestamp`.
     ReadUpTo { conv_key: RecordKey, timestamp: u64 },
     /// New data written to conversation DHT record — pull immediately.
-    NewData { conv_key: RecordKey, member_subkey: u32 },
+    NewData {
+        conv_key: RecordKey,
+        member_subkey: u32,
+    },
     /// Invitation to join a new conversation.
-    ConversationInvite { manifest_key: RecordKey, inviter_key: RecordKey },
+    ConversationInvite {
+        manifest_key: RecordKey,
+        inviter_key: RecordKey,
+    },
 }
 
 const TAG_TYPING: u8 = 0x01;

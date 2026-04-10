@@ -16,12 +16,12 @@ use tokio::task::spawn_blocking;
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 #[path = "qr_scanner_mobile.rs"]
 mod mobile_impl;
-#[cfg(target_os = "windows")]
-#[path = "qr_scanner_windows.rs"]
-mod windows_impl;
 #[cfg(target_arch = "wasm32")]
 #[path = "qr_scanner_wasm.rs"]
 mod wasm_impl;
+#[cfg(target_os = "windows")]
+#[path = "qr_scanner_windows.rs"]
+mod windows_impl;
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use mobile_impl::QRScannerPlugin;

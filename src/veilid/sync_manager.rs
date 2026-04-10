@@ -8,21 +8,13 @@ use std::{future::Future, time::Duration};
 use anyhow::{Context, Result};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
-use crate::{
-    compression::codec::CompressionDomain,
-    helpers::async_utils::timeout,
-    veilid::store,
-};
+use crate::{compression::codec::CompressionDomain, helpers::async_utils::timeout, veilid::store};
 
 /// Default timeout for DHT operations (30 seconds).
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Opens a DHT record, runs `f`, then always closes it — even on error or timeout.
-pub async fn with_record<F, Fut, T>(
-    key: RecordKey,
-    keypair: Option<KeyPair>,
-    f: F,
-) -> Result<T>
+pub async fn with_record<F, Fut, T>(key: RecordKey, keypair: Option<KeyPair>, f: F) -> Result<T>
 where
     F: FnOnce(RecordKey) -> Fut,
     Fut: Future<Output = Result<T>>,

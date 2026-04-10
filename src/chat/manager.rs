@@ -1,7 +1,10 @@
 //! Conversation manager — tracks active (watched) conversations and
 //! DHT watch lifecycle: watch, unwatch, renew, reestablish, cancel.
 
-use std::{collections::HashSet, sync::{Arc, MutexGuard, PoisonError}};
+use std::{
+    collections::HashSet,
+    sync::{Arc, MutexGuard, PoisonError},
+};
 
 use anyhow::Result;
 use veilid_core::{RecordKey, RoutingContext};
@@ -56,7 +59,10 @@ impl ConversationManager {
 
 async fn open_and_watch(ctx: &RoutingContext, record_key: RecordKey) -> Result<()> {
     drop(ctx.open_dht_record(record_key.clone(), None).await?);
-    if let Err(e) = ctx.watch_dht_values(record_key.clone(), None, None, None).await {
+    if let Err(e) = ctx
+        .watch_dht_values(record_key.clone(), None, None, None)
+        .await
+    {
         if let Err(close_err) = ctx.close_dht_record(record_key).await {
             report_nonfatal(
                 "chat.manager",
@@ -148,7 +154,6 @@ pub async fn reestablish_watches() {
             );
         }
     }
-
 }
 
 /// Renews an expired watch for a conversation record.
@@ -159,10 +164,7 @@ pub async fn renew_watch(key: &str) {
     let Ok(record_key) = parse_record_key(key) else {
         return;
     };
-    if let Err(e) = ctx
-        .watch_dht_values(record_key, None, None, None)
-        .await
-    {
+    if let Err(e) = ctx.watch_dht_values(record_key, None, None, None).await {
         report_nonfatal(
             "chat.manager",
             "Failed to renew DHT watch",
@@ -179,13 +181,11 @@ pub async fn cancel_all_watches() {
         return;
     }
 
-    if let Some(ctx) = routing_context_opt().await
-    {
+    if let Some(ctx) = routing_context_opt().await {
         for key_str in &keys {
             if let Ok(record_key) = parse_record_key(key_str) {
                 cancel_and_close(&ctx, record_key).await;
             }
         }
     }
-
 }

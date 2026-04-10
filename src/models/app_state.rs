@@ -6,10 +6,10 @@ use crate::{
         capnp::{pack, unpack},
         sync::store_trait::CrdtModel,
     },
-    user::ctx::UserCtx,
     identity::models::FeatureId,
     models::{generated::app_state_capnp, pending_operation::OpType},
     router::nav_item::{NavItemData, NavItemId},
+    user::ctx::UserCtx,
 };
 
 use anyhow::Result;
@@ -43,7 +43,9 @@ impl AppState {
     #[must_use]
     pub fn reconcile_nav(&self, canonical_items: &[NavItemData]) -> Vec<NavItemData> {
         let mut seen = HashSet::new();
-        let mut reconciled: Vec<NavItemData> = self.nav_order.iter()
+        let mut reconciled: Vec<NavItemData> = self
+            .nav_order
+            .iter()
             .filter_map(|label| NavItemId::from_str(label).ok())
             .filter_map(|id| canonical_items.iter().find(|c| c.id == id).copied())
             .filter(|item| seen.insert(item.id))
@@ -79,13 +81,24 @@ fn unpack_app_state(bytes: &[u8]) -> Result<(AppState, u32)> {
         let nav_order: Vec<String> = (0..labels.len())
             .filter_map(|i| labels.at(i).get().as_str().ok().map(str::to_string))
             .collect();
-        let last_active_route = root.last_active_route().get().as_str()
-            .unwrap_or_default().to_owned();
+        let last_active_route = root
+            .last_active_route()
+            .get()
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let theme = match root.theme().get().as_str() {
             Ok(s) if !s.is_empty() => s.to_owned(),
             _ => "system".to_owned(),
         };
-        Ok((AppState { nav_order, last_active_route, theme }, root.schema_version()))
+        Ok((
+            AppState {
+                nav_order,
+                last_active_route,
+                theme,
+            },
+            root.schema_version(),
+        ))
     })
 }
 

@@ -1,24 +1,24 @@
 //! Platform-agnostic async utilities (sleep, timers, spawning).
 
-use anyhow::Result;
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::Context;
+use anyhow::Result;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     borrow::Cow,
     future::Future,
     io::{Error as IoError, ErrorKind},
     time::Duration,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_arch = "wasm32")]
+use std::{pin::pin, task::Poll};
 #[cfg(target_os = "windows")]
 use tokio::{
     runtime::{Builder, Handle},
     task::block_in_place,
 };
-#[cfg(target_arch = "wasm32")]
-use std::{pin::pin, task::Poll};
 #[cfg(target_arch = "wasm32")]
 use {wasm_bindgen::UnwrapThrowExt, wasm_bindgen_futures::JsFuture};
 

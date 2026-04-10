@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{Semaphore, mpsc};
 use veilid_core::VeilidValueChange;
 
 use crate::{
@@ -110,10 +110,6 @@ pub fn enqueue(change: VeilidValueChange) {
     };
 
     if let Err(e) = sender.try_send(change) {
-        report_nonfatal(
-            "veilid.change_dispatcher",
-            "Dropping DHT change event",
-            e,
-        );
+        report_nonfatal("veilid.change_dispatcher", "Dropping DHT change event", e);
     }
 }

@@ -64,9 +64,7 @@ mod registry_lock {
 }
 
 use registry_lock::{
-    ReadGuard as RegistryReadGuard,
-    RegistryLock,
-    WriteGuard as RegistryWriteGuard,
+    ReadGuard as RegistryReadGuard, RegistryLock, WriteGuard as RegistryWriteGuard,
 };
 
 /// Embedded dictionary bytes — loaded at startup on all platforms.
@@ -181,9 +179,8 @@ pub async fn reload_from_tablestore() -> Result<()> {
 
     // Load dicts outside the lock to avoid holding it across awaits
     #[allow(clippy::cast_possible_truncation)]
-    let mut loaded: Vec<(u64, Vec<u8>)> = Vec::with_capacity(
-        table_version.saturating_sub(start) as usize + 1,
-    );
+    let mut loaded: Vec<(u64, Vec<u8>)> =
+        Vec::with_capacity(table_version.saturating_sub(start) as usize + 1);
     for v in start..=table_version {
         let key = format!("structured.v{v}");
         if let Some(d) = table_store::load_dict_opt(key.as_bytes()).await? {
@@ -255,24 +252,17 @@ pub async fn compress(data: impl Into<Bytes>, domain: CompressionDomain) -> Resu
     Ok(Bytes::from(output))
 }
 
-pub async fn decompress(
-    data: impl Into<Bytes>,
-    domain: CompressionDomain,
-) -> Result<Bytes> {
+pub async fn decompress(data: impl Into<Bytes>, domain: CompressionDomain) -> Result<Bytes> {
     let data = data.into();
     if data.is_empty() {
         return Ok(Bytes::new());
     }
 
-    let decompressed =
-        spawn_blocking(move || decompress_framed_blocking(&data, domain)).await??;
+    let decompressed = spawn_blocking(move || decompress_framed_blocking(&data, domain)).await??;
     Ok(Bytes::from(decompressed))
 }
 
-fn decompress_framed_blocking(
-    data: &[u8],
-    domain: CompressionDomain,
-) -> Result<Vec<u8>> {
+fn decompress_framed_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {
     let (version, payload) = decode_framed_payload(data)?;
     decompress_for_domain_blocking(payload, domain, version)
 }
@@ -301,16 +291,11 @@ fn decompress_for_domain_blocking(
 ) -> Result<Vec<u8>> {
     match domain {
         CompressionDomain::Plain => decompress_plain_blocking(data),
-        CompressionDomain::Structured => {
-            decompress_with_version_blocking(data, version)
-        }
+        CompressionDomain::Structured => decompress_with_version_blocking(data, version),
     }
 }
 
-fn decompress_with_version_blocking(
-    data: &[u8],
-    version: u64,
-) -> Result<Vec<u8>> {
+fn decompress_with_version_blocking(data: &[u8], version: u64) -> Result<Vec<u8>> {
     let registry = read_registry();
     let current_version = registry.current_version;
     if version > current_version {

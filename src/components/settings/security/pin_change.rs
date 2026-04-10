@@ -1,6 +1,9 @@
 //! PIN change sub-component for the security settings page.
 
-use crate::{user::{self, validation::validate_pin}, USER};
+use crate::{
+    USER,
+    user::{self, validation::validate_pin},
+};
 use dioxus::prelude::*;
 
 use super::CredentialDraft;

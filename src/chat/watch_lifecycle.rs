@@ -1,9 +1,9 @@
 use dioxus::prelude::*;
 
 use crate::{
+    CONVERSATION_META,
     chat::manager::{unwatch_conversation, watch_conversation},
     helpers::spawn,
-    CONVERSATION_META,
 };
 
 pub(super) fn use_watch_lifecycle(key_memo: Memo<String>) {

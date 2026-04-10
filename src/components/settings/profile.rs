@@ -2,11 +2,11 @@
 //! Minimal UI focusing on personal information.
 
 use crate::{
+    USER,
     helpers::{spawn, sync::background_errors::report_nonfatal},
-    user::validation::{input_to_yyyymmdd, yyyymmdd_to_input},
     router::Route,
     user,
-    USER,
+    user::validation::{input_to_yyyymmdd, yyyymmdd_to_input},
 };
 use dioxus::prelude::*;
 

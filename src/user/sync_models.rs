@@ -7,9 +7,7 @@
 use autosurgeon::{Hydrate, Reconcile};
 
 use crate::{
-    compression::codec::CompressionDomain,
-    helpers::sync::store_trait::DhtSubkey,
-    user::User,
+    compression::codec::CompressionDomain, helpers::sync::store_trait::DhtSubkey, user::User,
 };
 
 /// Profile data synced across devices (DHT subkey 0).
