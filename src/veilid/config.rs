@@ -1,5 +1,6 @@
 //! Platform-specific Veilid configuration helpers.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::env;
 
 pub fn get_base_dir() -> String {

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use anyhow::{Context, Result};
 use dioxus::{logger::tracing::warn, prelude::*};
@@ -25,6 +25,9 @@ use crate::{
     CONVERSATION_META,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_SIGNAL_FANOUT_CONCURRENCY: usize = 8;
+
 #[derive(Clone, Copy)]
 pub(super) struct MessageSendFlow {
     pub(super) messages: Signal<Vec<FeedMessage>>,
@@ -45,13 +48,54 @@ fn resolve_peer_keys(roster: &crate::chat::manifest::ConversationRoster, my_dht:
 
 /// Sends a signal to every peer concurrently. Fire-and-forget.
 pub(super) fn signal_all_peers(peers: &[String], sig: &PeerSignal) {
-    for peer in peers {
-        let peer = peer.clone();
-        let sig = sig.clone();
-        spawn(async move {
-            signal::send_signal(&peer, &sig).await;
-        });
+    if peers.is_empty() {
+        return;
     }
+    let mut unique = Vec::with_capacity(peers.len());
+    let mut seen = HashSet::with_capacity(peers.len());
+    for peer in peers {
+        if seen.insert(peer.as_str()) {
+            unique.push(peer.clone());
+        }
+    }
+    let sig = Arc::new(sig.clone());
+    spawn(async move {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+        let mut in_flight = tokio::task::JoinSet::new();
+        for peer in unique {
+            let sig = Arc::clone(&sig);
+            in_flight.spawn(async move {
+                signal::send_signal(&peer, sig.as_ref()).await;
+            });
+            if in_flight.len() >= MAX_SIGNAL_FANOUT_CONCURRENCY
+                && let Some(Err(e)) = in_flight.join_next().await
+            {
+                report_nonfatal(
+                    "chat.hooks",
+                    "Signal fanout worker failed",
+                    format!("{e}"),
+                );
+            }
+        }
+        while let Some(joined) = in_flight.join_next().await {
+            if let Err(e) = joined {
+                report_nonfatal(
+                    "chat.hooks",
+                    "Signal fanout worker failed",
+                    format!("{e}"),
+                );
+            }
+        }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            for peer in unique {
+                signal::send_signal(&peer, sig.as_ref()).await;
+            }
+        }
+    });
 }
 
 /// Loads all messages for a conversation from local storage.
@@ -85,6 +129,30 @@ async fn hydrate_conversation_from_dht(
     .await
 }
 
+fn rollback_optimistic_message(
+    messages: &mut Signal<Vec<FeedMessage>>,
+    msg: &FeedMessage,
+    epoch: u64,
+) {
+    if !session::is_current(epoch) {
+        return;
+    }
+    let mut current = messages.write();
+    if current.last().is_some_and(|m| {
+        m.seq == msg.seq
+            && m.timestamp == msg.timestamp
+            && m.sender_username == msg.sender_username
+    }) {
+        current.pop();
+    } else {
+        current.retain(|m| {
+            !(m.seq == msg.seq
+                && m.timestamp == msg.timestamp
+                && m.sender_username == msg.sender_username)
+        });
+    }
+}
+
 /// Clears the unread count for a conversation in the local `ConversationIndex`.
 async fn clear_unread_for_conversation(conv_key: &str) {
     conversation::mutate_entry(conv_key, |entry| {
@@ -109,25 +177,46 @@ async fn load_and_set_messages(
     let identity = identity_memo();
     let epoch = session::current_epoch();
 
+    if let Ok(cached) = load_all_feed_messages(&ck).await
+        && !cached.is_empty()
+        && session::is_current(epoch)
+    {
+        messages.set(cached);
+    }
+
     if let Some(ref ctx) = identity
         && ctx.keypair.is_some()
         && let Ok(manifest_key) = parse_record_key(&ck)
     {
-        let conv = local_store::load(&ck).await.unwrap_or_default();
-        if conv.has_conv_key() {
-            let secret = conv.conv_secret();
-            if let Ok(roster) = record::load_roster(manifest_key, &secret).await {
-                let resolved = resolve_peer_keys(&roster, &ctx.dht_key);
-                if session::is_current(epoch) {
-                    peer_keys.set(resolved);
+        let loaded_conv = local_store::load(&ck).await;
+        let use_hydration = match loaded_conv {
+            Ok(conv) if conv.has_conv_key() => {
+                let secret = conv.conv_secret();
+                if let Ok(roster) = record::load_roster(manifest_key.clone(), &secret).await {
+                    let resolved = resolve_peer_keys(&roster, &ctx.dht_key);
+                    if session::is_current(epoch) {
+                        peer_keys.set(resolved);
+                    }
+                    let mut updated = conv;
+                    updated.roster = roster;
+                    if let Err(e) = local_store::save(&ck, &updated).await {
+                        report_nonfatal("chat.hooks", "Failed to save roster locally", e);
+                    }
                 }
-                let mut updated = conv;
-                updated.roster = roster;
-                if let Err(e) = local_store::save(&ck, &updated).await {
-                    report_nonfatal("chat.hooks", "Failed to save roster locally", e);
-                }
+                false
             }
-        } else {
+            Ok(_) => true,
+            Err(e) => {
+                report_nonfatal(
+                    "chat.hooks",
+                    "Failed to load local conversation before hydration",
+                    format!("{ck}: {e}"),
+                );
+                true
+            }
+        };
+
+        if use_hydration {
             match hydrate_conversation_from_dht(manifest_key, &ck, ctx).await {
                 Ok(conv) => {
                     let resolved = resolve_peer_keys(&conv.roster, &ctx.dht_key);
@@ -143,7 +232,10 @@ async fn load_and_set_messages(
             }
         }
 
-        clear_unread_for_conversation(&ck).await;
+        let ck_for_unread = ck.clone();
+        spawn(async move {
+            clear_unread_for_conversation(&ck_for_unread).await;
+        });
     }
 
     match load_all_feed_messages(&ck).await {
@@ -179,7 +271,7 @@ async fn do_send_message(
     epoch: u64,
     messages: &mut Signal<Vec<FeedMessage>>,
     send_error: &mut Signal<Option<String>>,
-    text: &str,
+    text: Arc<str>,
     peers: Vec<String>,
 ) {
     let Some(UserCtx {
@@ -193,7 +285,20 @@ async fn do_send_message(
 
     let _guard = lock_store(ck.as_bytes()).await;
 
-    let mut conv = local_store::load(ck).await.unwrap_or_default();
+    let mut conv = match local_store::load(ck).await {
+        Ok(conv) => conv,
+        Err(e) => {
+            report_nonfatal(
+                "chat.hooks",
+                "Failed to load conversation before send",
+                format!("{ck}: {e}"),
+            );
+            send_error.set(Some(
+                "Conversation could not be loaded. Please reopen it and try again.".to_string(),
+            ));
+            return;
+        }
+    };
     if !conv.has_conv_key() {
         warn!("Cannot send message: conversation key not initialized for {ck}");
         send_error.set(Some(
@@ -209,14 +314,18 @@ async fn do_send_message(
     let msg = FeedMessage {
         seq: next_seq,
         sender_username: username.to_string(),
-        content: text.to_owned(),
+        content: text.to_string(),
         timestamp,
         kind: MessageKind::Text,
     };
 
-    page.add_message(msg);
+    page.add_message(msg.clone());
     meta.last_seq = next_seq;
     meta.last_message_at = timestamp;
+
+    if session::is_current(epoch) {
+        messages.write().push(msg.clone());
+    }
 
     let Some(my_member_subkey) = conv
         .roster
@@ -236,6 +345,7 @@ async fn do_send_message(
     conv.messages = page.messages;
     conv.my_feed_meta = meta;
     if let Err(e) = local_store::save(ck, &conv).await {
+        rollback_optimistic_message(messages, &msg, epoch);
         report_nonfatal("chat.hooks", "Failed to save conversation locally", e);
         send_error.set(Some(
             "Message could not be saved locally. Please try again.".to_string(),
@@ -250,16 +360,6 @@ async fn do_send_message(
         send_error.set(Some(
             "Message saved locally, but sync is delayed. It will retry automatically.".to_string(),
         ));
-    }
-
-    if session::is_current(epoch) {
-        messages.write().push(FeedMessage {
-            seq: next_seq,
-            sender_username: username.to_string(),
-            content: text.to_owned(),
-            timestamp,
-            kind: MessageKind::Text,
-        });
     }
 
     if let Ok(conv_dht_key) = parse_record_key(ck) {
@@ -278,7 +378,7 @@ async fn do_send_message(
         );
     }
 
-    conversation::update_conversation_preview(ck, text, timestamp, None).await;
+    conversation::update_conversation_preview(ck, text.as_ref(), timestamp, None).await;
 }
 
 fn use_initial_messages_load(
@@ -337,11 +437,11 @@ fn use_send_message_action(
     peer_keys: Signal<Vec<String>>,
 ) -> Callback<String> {
     Callback::new(move |text: String| {
-        let text = text.trim();
-        if text.is_empty() {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
             return;
         }
-        let text = text.to_owned();
+        let text: Arc<str> = Arc::from(trimmed);
 
         let ck = key_memo();
         let identity = identity_memo();
@@ -355,7 +455,7 @@ fn use_send_message_action(
                 epoch,
                 &mut messages,
                 &mut send_error,
-                &text,
+                text,
                 peers,
             )
             .await;

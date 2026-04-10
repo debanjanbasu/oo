@@ -22,6 +22,12 @@ mod capnp;
 
 use generated::{chat_capnp, totp_capnp, user_capnp};
 
+const CHAT_SCHEMA_VERSION: u32 = 1;
+const TOTP_SCHEMA_VERSION: u32 = 1;
+const USER_SCHEMA_VERSION: u32 = 1;
+const USER_NONCE_LEN: usize = 24;
+const USER_SALT_LEN: usize = 32;
+
 fn main() -> Result<()> {
     println!("cargo:rerun-if-changed=src/bin/sample_generator.rs");
 
@@ -125,7 +131,7 @@ fn generate_structured_samples(out_dir: &Path) -> Result<()> {
 
 fn serialize_message_list(messages: &[(&str, &str)]) -> Result<Vec<u8>> {
     capnp::pack::<chat_capnp::ChatMessageList>(|mut root| {
-        root.schema_version().set(1);
+        root.schema_version().set(CHAT_SCHEMA_VERSION);
         root.last_updated().set(0);
         #[allow(clippy::cast_possible_truncation)]
         let len = messages.len() as u32;
@@ -154,7 +160,7 @@ fn serialize_totp_token(
     period: u32,
 ) -> Result<Vec<u8>> {
     capnp::pack::<totp_capnp::TotpTokenList>(|mut root| {
-        root.schema_version().set(1);
+        root.schema_version().set(TOTP_SCHEMA_VERSION);
         root.last_updated().set(0);
         let mut tokens = root.tokens().init(1);
         let mut token = tokens.at(0).get();
@@ -169,19 +175,58 @@ fn serialize_totp_token(
     })
 }
 
+fn sample_account_id(username: &str) -> String {
+    let mut raw = [0u8; 16];
+    for (i, b) in username.as_bytes().iter().enumerate() {
+        let idx = i % raw.len();
+        let step = i.to_le_bytes()[0].wrapping_mul(17);
+        raw[idx] = raw[idx].wrapping_add(*b).wrapping_add(step);
+    }
+    let mut out = String::with_capacity(32);
+    for b in raw {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn sample_user_salt(username: &str) -> [u8; USER_SALT_LEN] {
+    let mut salt = [0u8; USER_SALT_LEN];
+    for (i, b) in username.as_bytes().iter().enumerate() {
+        let idx = i % USER_SALT_LEN;
+        let step = i.to_le_bytes()[0].wrapping_mul(29);
+        salt[idx] = salt[idx].wrapping_add(*b).wrapping_add(step);
+    }
+    salt
+}
+
+fn sample_user_nonce(username: &str) -> [u8; USER_NONCE_LEN] {
+    let mut nonce = [0u8; USER_NONCE_LEN];
+    for (i, b) in username.as_bytes().iter().enumerate() {
+        let idx = i % USER_NONCE_LEN;
+        nonce[idx] = nonce[idx].wrapping_add(*b).wrapping_add(i.to_le_bytes()[0]);
+    }
+    nonce
+}
+
 fn serialize_user_profile(username: &str, dht_key: &str, dob: i32) -> Result<Vec<u8>> {
+    let nonce = sample_user_nonce(username);
+    let salt = sample_user_salt(username);
+    let ciphertext = format!("encrypted-keypair:{username}");
+
     capnp::pack::<user_capnp::User>(|mut root| {
-        root.schema_version().set(2);
+        root.schema_version().set(USER_SCHEMA_VERSION);
         root.username().set_str(username);
         let mut key_pair = root.key_pair().init();
-        key_pair.ciphertext().set_slice(&[]);
-        key_pair.nonce().set_slice(&[]);
+        key_pair.ciphertext().set_slice(ciphertext.as_bytes());
+        key_pair.nonce().set_slice(&nonce);
         root.dht_key().set_str(dht_key);
         root.dob().set(dob);
         root.pin_hash().set_str("");
         root.terms_accepted().set(true);
         root.biometrics_enabled().set(false);
-        root.account_id().set_str(&format!("{username}-account"));
+        root.account_id().set_str(&sample_account_id(username));
+        root.salt().set_slice(&salt);
     })
 }
 

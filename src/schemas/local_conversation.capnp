@@ -4,8 +4,8 @@ struct LocalConversation {
   schemaVersion @0 :UInt32 = 1;
   manifest @1 :Data;
   roster @2 :Data;
-  keyRingAutomerge @3 :Data;
+  keyRing @3 :Data;
   convKeyBytes @4 :Data;
   myFeedMeta @5 :Data;
-  messagesAutomerge @6 :Data;
+  messagePage @6 :Data;
 }

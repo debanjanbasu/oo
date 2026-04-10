@@ -6,11 +6,9 @@ use super::{
 };
 use crate::{
     helpers::sync::background_errors::report_nonfatal,
-    user::validation::validate_password,
     models::pending_operation::OpType,
     sync::queue as sync_queue,
-    user::record as identity_record,
-    veilid::core::parse_record_key,
+    user::validation::validate_password,
 };
 use anyhow::{Result, bail};
 use dioxus::prelude::ReadableExt;
@@ -69,34 +67,23 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
             e,
         );
     }
-    // Enqueue DHT sync: keypair blob + re-encryption of all subkeys
+    // Enqueue DHT sync: keypair blob + deferred re-encryption of all subkeys
     if !user.dht_key().is_empty() {
         // Sync the re-encrypted keypair blob to DHT subkey 3
         user.enqueue_if_identity(OpType::Keypair, Vec::<u8>::new()).await?;
-
-        // Re-encrypt AEAD subkeys 0-2, 4 with new secret
-        if let Ok(dht_key) = parse_record_key(user.dht_key())
-        {
-            let old_secret = old_dht_secret.unwrap_or_else(|| old_secret_from_password.clone());
-            // Try immediate re-encryption; fall back to queue on failure
-            if let Err(e) = identity_record::reencrypt_subkeys(&dht_key, &old_secret, &new_secret, &user).await {
-                report_nonfatal(
-                    "user.password",
-                    "Immediate re-encryption failed; queueing deferred re-encryption",
-                    e,
-                );
-                // Encrypt the old secret with the new secret before persisting
-                // to avoid storing key material in plaintext in the queue.
-                let nonce = crypto.random_nonce();
-                let old_secret_bytes = old_secret.value().bytes();
-                let encrypted_old_secret = crypto
-                    .encrypt_aead(&old_secret_bytes, &nonce, &new_secret, None)?;
-                let mut payload = Vec::with_capacity(nonce.bytes().len() + encrypted_old_secret.len());
-                payload.extend_from_slice(&nonce.bytes());
-                payload.extend(encrypted_old_secret);
-                crate::user::ctx::UserCtx::from_user(&user).enqueue(OpType::ReencryptSubkeys, payload).await?;
-            }
-        }
+        let old_secret = old_dht_secret.unwrap_or_else(|| old_secret_from_password.clone());
+        // Keep password change local-first: never perform direct network re-encryption here.
+        // Queue encrypted old-secret material for the background sync pipeline.
+        let nonce = crypto.random_nonce();
+        let old_secret_bytes = old_secret.value().bytes();
+        let encrypted_old_secret = crypto
+            .encrypt_aead(&old_secret_bytes, &nonce, &new_secret, None)?;
+        let mut payload = Vec::with_capacity(nonce.bytes().len() + encrypted_old_secret.len());
+        payload.extend_from_slice(&nonce.bytes());
+        payload.extend(encrypted_old_secret);
+        crate::user::ctx::UserCtx::from_user(&user)
+            .enqueue(OpType::ReencryptSubkeys, payload)
+            .await?;
 
         sync_queue::notify_sync();
     }

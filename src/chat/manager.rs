@@ -78,6 +78,10 @@ async fn cancel_and_close(ctx: &RoutingContext, record_key: RecordKey) {
     }
 }
 
+async fn routing_context_opt() -> Option<RoutingContext> {
+    get_veilid_api().await.ok()?.routing_context().ok()
+}
+
 // ── Watch lifecycle ─────────────────────────────────────────────────
 
 /// Watch a conversation SMPL record for `ValueChange` notifications.
@@ -90,11 +94,7 @@ pub async fn watch_conversation(key: &str) {
         mgr.open(key);
     }
 
-    let Ok(api) = get_veilid_api().await else {
-        lock_manager().close(key);
-        return;
-    };
-    let Ok(ctx) = api.routing_context() else {
+    let Some(ctx) = routing_context_opt().await else {
         lock_manager().close(key);
         return;
     };
@@ -118,8 +118,7 @@ pub fn is_watched_conversation(key: &str) -> bool {
 pub async fn unwatch_conversation(key: &str) {
     lock_manager().close(key);
 
-    if let Ok(api) = get_veilid_api().await
-        && let Ok(ctx) = api.routing_context()
+    if let Some(ctx) = routing_context_opt().await
         && let Ok(record_key) = parse_record_key(key)
     {
         cancel_and_close(&ctx, record_key).await;
@@ -134,10 +133,7 @@ pub async fn reestablish_watches() {
         return;
     }
 
-    let Ok(api) = get_veilid_api().await else {
-        return;
-    };
-    let Ok(ctx) = api.routing_context() else {
+    let Some(ctx) = routing_context_opt().await else {
         return;
     };
 
@@ -157,10 +153,9 @@ pub async fn reestablish_watches() {
 
 /// Renews an expired watch for a conversation record.
 pub async fn renew_watch(key: &str) {
-    let Ok(api) = get_veilid_api().await else {
+    let Some(ctx) = routing_context_opt().await else {
         return;
     };
-    let Ok(ctx) = api.routing_context() else { return };
     let Ok(record_key) = parse_record_key(key) else {
         return;
     };
@@ -184,8 +179,7 @@ pub async fn cancel_all_watches() {
         return;
     }
 
-    if let Ok(api) = get_veilid_api().await
-        && let Ok(ctx) = api.routing_context()
+    if let Some(ctx) = routing_context_opt().await
     {
         for key_str in &keys {
             if let Ok(record_key) = parse_record_key(key_str) {

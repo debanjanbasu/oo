@@ -135,6 +135,7 @@ impl CrdtModel for ConversationIndex {
     const ID: &'static str = "conversations";
     const DISPLAY_NAME: &'static str = "ConversationIndex";
     const OP_TYPE: OpType = OpType::Chat;
+    const SCHEMA_VERSION: u32 = SCHEMA_VERSION;
     fn feature_id() -> FeatureId { FeatureId::new("conversations") }
 
     fn pack(&self) -> Result<Vec<u8>> { pack_conversation_index(self) }

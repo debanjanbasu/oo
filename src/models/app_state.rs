@@ -17,7 +17,7 @@ use autosurgeon::{Hydrate, Reconcile};
 use std::{collections::HashSet, str::FromStr};
 
 /// Current schema version for the `AppState` Cap'n Proto struct.
-const APP_STATE_SCHEMA_VERSION: u32 = 2;
+const APP_STATE_SCHEMA_VERSION: u32 = 1;
 
 /// Application-level UI state persisted per user.
 ///
@@ -93,6 +93,7 @@ impl CrdtModel for AppState {
     const ID: &'static str = "app_state";
     const DISPLAY_NAME: &'static str = "AppState";
     const OP_TYPE: OpType = OpType::AppState;
+    const SCHEMA_VERSION: u32 = APP_STATE_SCHEMA_VERSION;
 
     fn feature_id() -> FeatureId {
         FeatureId::new("app_state")

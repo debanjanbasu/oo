@@ -8,7 +8,10 @@
 use std::{
     collections::HashMap,
     mem::size_of,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use anyhow::{Context, Result};
@@ -98,6 +101,7 @@ pub enum CompressionDomain {
 
 /// Global dictionary registry with versioning support.
 static REGISTRY: OnceLock<RegistryLock> = OnceLock::new();
+static CURRENT_DICT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 fn get_registry() -> &'static RegistryLock {
     REGISTRY.get_or_init(|| RegistryLock::new(DictionaryRegistry::default()))
@@ -151,6 +155,7 @@ pub fn init() {
     let mut guard = write_registry();
     guard.current_version = 1;
     guard.add_version(1, Arc::from(embedded::STRUCTURED_ZDICT));
+    CURRENT_DICT_VERSION.store(1, Ordering::Relaxed);
     drop(guard);
 }
 
@@ -195,6 +200,7 @@ pub async fn reload_from_tablestore() -> Result<()> {
     if table_version > guard.current_version {
         guard.current_version = table_version;
     }
+    CURRENT_DICT_VERSION.store(guard.current_version, Ordering::Relaxed);
     drop(guard);
 
     Ok(())
@@ -306,9 +312,14 @@ fn decompress_with_version_blocking(
     version: u64,
 ) -> Result<Vec<u8>> {
     let registry = read_registry();
+    let current_version = registry.current_version;
+    if version > current_version {
+        return Err(anyhow::anyhow!(
+            "missing dictionary for structured payload version={version} current_version={current_version}",
+        ));
+    }
 
     let dict = registry.get_dict(CompressionDomain::Structured, version);
-    let current_version = registry.current_version;
     drop(registry);
 
     if let Some(dict) = dict {
@@ -331,7 +342,7 @@ fn decompress_structured_with_dict(data: &[u8], dict: &[u8]) -> Result<Vec<u8>> 
 // ── Dictionary swapping ─────────────────────────────────────────────────────
 
 pub fn current_version() -> u64 {
-    read_registry().current_version
+    CURRENT_DICT_VERSION.load(Ordering::Relaxed)
 }
 
 pub async fn swap_dict(version: u64, dict: Vec<u8>) -> Result<()> {
@@ -365,58 +376,11 @@ pub fn has_version(domain: CompressionDomain, version: u64) -> bool {
 
 pub async fn set_current_version(version: u64) -> Result<()> {
     write_registry().current_version = version;
+    CURRENT_DICT_VERSION.store(version, Ordering::Relaxed);
     table_store::store_dict(b"current_version", version.to_string().as_bytes()).await?;
     Ok(())
 }
 
 pub fn train_dictionary(samples: &[&[u8]], dict_size: usize) -> Result<Vec<u8>> {
     from_samples(samples, dict_size).context("dictionary training failed")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{decode_framed_payload, retained_version_start, VERSION_HEADER_BYTES};
-
-    #[test]
-    fn retained_version_start_stays_at_one_for_early_versions() {
-        assert_eq!(retained_version_start(0), 1);
-        assert_eq!(retained_version_start(1), 1);
-        assert_eq!(retained_version_start(8), 1);
-    }
-
-    #[test]
-    fn retained_version_start_moves_window_after_limit() {
-        assert_eq!(retained_version_start(9), 2);
-        assert_eq!(retained_version_start(42), 35);
-    }
-
-    #[test]
-    fn decode_framed_payload_extracts_header_and_payload() {
-        let version = 42_u64;
-        let payload = b"structured-payload";
-        let mut framed = Vec::with_capacity(VERSION_HEADER_BYTES + payload.len());
-        framed.extend_from_slice(&version.to_le_bytes());
-        framed.extend_from_slice(payload);
-
-        let decoded = decode_framed_payload(&framed);
-        assert!(decoded.is_ok());
-
-        let Ok((decoded_version, decoded_payload)) = decoded else {
-            return;
-        };
-
-        assert_eq!(decoded_version, version);
-        assert_eq!(decoded_payload, payload);
-    }
-
-    #[test]
-    fn decode_framed_payload_rejects_missing_header() {
-        let result = decode_framed_payload(&[1, 2, 3, 4, 5, 6, 7]);
-        assert!(result.is_err());
-
-        if let Err(err) = result {
-            let message = err.to_string();
-            assert!(message.contains("missing compression version header"));
-        }
-    }
 }

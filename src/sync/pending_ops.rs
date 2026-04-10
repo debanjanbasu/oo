@@ -5,6 +5,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
+    future::Future,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, OnceLock,
@@ -16,8 +17,11 @@ use tokio::sync::RwLock;
 use veilid_core::TableDB;
 
 use crate::{
+    helpers::migration::enqueue_stale_rewrite,
     helpers::sync::sync_status::refresh_sync_status,
-    models::pending_operation::{seed_next_id, OpType, PendingOperation},
+    models::pending_operation::{
+        seed_next_id, OpType, PendingOperation, PENDING_OP_SCHEMA_VERSION,
+    },
     sync::queue as sync_queue,
     veilid::table_store,
 };
@@ -30,6 +34,7 @@ pub const COL_DEAD_LETTER: u32 = 1;
 pub const MAX_RETRIES: u8 = 5;
 pub const BACKOFF_BASE_MS: u64 = 1_000;
 pub const MAX_BACKOFF_MS: u64 = 3_600_000;
+const PENDING_OP_TYPE_NAME: &str = "PendingOperation";
 
 // ---------------------------------------------------------------------------
 // Key helpers
@@ -167,6 +172,22 @@ async fn with_indexes_mut<R>(f: impl FnOnce(&mut Indexes) -> R) -> R {
     f(&mut idx)
 }
 
+fn queue_stale_pending_rewrite(column: u32, key: &[u8], op: &PendingOperation, version: u32) {
+    if version >= PENDING_OP_SCHEMA_VERSION {
+        return;
+    }
+    if let Ok(cleaned) = op.to_bytes() {
+        enqueue_stale_rewrite(
+            PENDING_OPS_TABLE,
+            PENDING_OPS_COLS,
+            column,
+            key.to_vec(),
+            cleaned,
+            PENDING_OP_TYPE_NAME,
+        );
+    }
+}
+
 /// Rebuild the in-memory indexes by scanning the table store once.
 pub async fn init_indexes() -> Result<()> {
     let table = open_table().await?;
@@ -181,8 +202,9 @@ pub async fn init_indexes() -> Result<()> {
     for k in table.get_keys(COL_PENDING).await? {
         if let Some(id) = key_to_id(&k)
             && let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?
-            && let Ok(op) = PendingOperation::from_bytes(&bytes)
+            && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
         {
+            queue_stale_pending_rewrite(COL_PENDING, &k, &op, version);
             max_id = max_id.max(id);
             max_seq = max_seq.max(op.sequence_number);
             let entry = (op.scheduled_at, op.sequence_number, id);
@@ -199,6 +221,14 @@ pub async fn init_indexes() -> Result<()> {
         if let Some(id) = key_to_id(&k) {
             max_id = max_id.max(id);
             dead_letter.insert(id);
+            if let Some(bytes) =
+                table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &k)
+                    .await?
+                && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
+            {
+                max_seq = max_seq.max(op.sequence_number);
+                queue_stale_pending_rewrite(COL_DEAD_LETTER, &k, &op, version);
+            }
         }
     }
     drop(table);
@@ -226,13 +256,35 @@ async fn open_table() -> Result<Arc<TableDB>> {
 }
 
 async fn load_pending_opt(id: u64) -> Result<Option<PendingOperation>> {
-    table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &id_to_key(id)).await
-        .map(|opt| opt.and_then(|bytes| PendingOperation::from_bytes(&bytes).ok()))
+    let key = id_to_key(id);
+    let Some(bytes) =
+        table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?
+    else {
+        return Ok(None);
+    };
+    Ok(match PendingOperation::from_bytes_with_version(&bytes) {
+        Ok((op, version)) => {
+            queue_stale_pending_rewrite(COL_PENDING, &key, &op, version);
+            Some(op)
+        }
+        Err(_) => None,
+    })
 }
 
 async fn load_dead_letter_opt(id: u64) -> Result<Option<PendingOperation>> {
-    table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &id_to_key(id)).await
-        .map(|opt| opt.and_then(|bytes| PendingOperation::from_bytes(&bytes).ok()))
+    let key = id_to_key(id);
+    let Some(bytes) =
+        table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key).await?
+    else {
+        return Ok(None);
+    };
+    Ok(match PendingOperation::from_bytes_with_version(&bytes) {
+        Ok((op, version)) => {
+            queue_stale_pending_rewrite(COL_DEAD_LETTER, &key, &op, version);
+            Some(op)
+        }
+        Err(_) => None,
+    })
 }
 
 async fn store_pending(op: &PendingOperation) -> Result<()> {
@@ -270,12 +322,23 @@ async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<PendingOperation>>
     for id in ids {
         let key = id.to_le_bytes();
         if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, col, &key).await?
-            && let Ok(op) = PendingOperation::from_bytes(&bytes)
+            && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
         {
+            queue_stale_pending_rewrite(col, &key, &op, version);
             ops.push(op);
         }
     }
     Ok(ops)
+}
+
+async fn run_transition<F, U>(persist: F, update_indexes: U) -> Result<()>
+where
+    F: Future<Output = Result<()>>,
+    U: FnOnce(&mut Indexes),
+{
+    persist.await?;
+    with_indexes_mut(update_indexes).await;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -334,13 +397,11 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
     // Read old op BEFORE acquiring the write lock (avoid I/O inside lock).
     let old_op = load_pending_opt(op.id).await?;
 
-    // Persist first — only update the index if the store succeeds.
-    store_pending(&op).await?;
-
-    with_indexes_mut(|idx| {
-        idx.upsert_pending_with_dedup(&op, old_op.as_ref());
-    })
-    .await;
+    run_transition(
+        store_pending(&op),
+        |idx| idx.upsert_pending_with_dedup(&op, old_op.as_ref()),
+    )
+    .await?;
 
     Ok(())
 }
@@ -348,25 +409,26 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
 pub async fn remove(id: u64) -> Result<()> {
     let old_op = load_pending_opt(id).await?;
 
-    delete_pending(id).await?;
-
-    with_indexes_mut(|idx| {
-        idx.remove_pending_and_dedup(id, old_op.as_ref());
-    })
-    .await;
+    run_transition(
+        delete_pending(id),
+        |idx| idx.remove_pending_and_dedup(id, old_op.as_ref()),
+    )
+    .await?;
 
     refresh_sync_status().await;
     Ok(())
 }
 
 pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
-    delete_pending(op.id).await?;
-    store_dead_letter(&op).await?;
-
-    with_indexes_mut(|idx| {
-        idx.move_pending_to_dead_letter(&op);
-    })
-    .await;
+    let op_for_index = op.clone();
+    run_transition(
+        async {
+            delete_pending(op.id).await?;
+            store_dead_letter(&op).await
+        },
+        move |idx| idx.move_pending_to_dead_letter(&op_for_index),
+    )
+    .await?;
 
     refresh_sync_status().await;
     Ok(())
@@ -376,14 +438,16 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
     if let Some(mut op) = load_dead_letter_opt(id).await? {
         op.attempts = 0;
         op.last_error = String::new();
+        let op_for_index = op.clone();
 
-        store_pending(&op).await?;
-        delete_dead_letter(id).await?;
-
-        with_indexes_mut(|idx| {
-            idx.retry_from_dead_letter(&op);
-        })
-        .await;
+        run_transition(
+            async {
+                store_pending(&op).await?;
+                delete_dead_letter(id).await
+            },
+            move |idx| idx.retry_from_dead_letter(&op_for_index),
+        )
+        .await?;
     }
 
     refresh_sync_status().await;
@@ -392,11 +456,7 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
 }
 
 pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
-    delete_dead_letter(id).await?;
-    with_indexes_mut(|idx| {
-        idx.dismiss_dead_letter(id);
-    })
-    .await;
+    run_transition(delete_dead_letter(id), |idx| idx.dismiss_dead_letter(id)).await?;
     refresh_sync_status().await;
     Ok(())
 }
@@ -419,6 +479,26 @@ pub async fn list_dead_letter() -> Result<Vec<PendingOperation>> {
 pub async fn list_pending() -> Result<Vec<PendingOperation>> {
     let ids: Vec<u64> = indexes().read().await.pending.iter().map(|(_, _, id)| *id).collect();
     load_ops_by_ids(&ids, COL_PENDING).await
+}
+
+/// Returns currently ready pending ops (`scheduled_at <= now`) plus the next
+/// wake timestamp for the earliest future-scheduled op, if any.
+pub async fn list_ready_pending(now: u64) -> Result<(Vec<PendingOperation>, Option<u64>)> {
+    let (ids, next_wake_at) = {
+        let idx = indexes().read().await;
+        let mut ids = Vec::new();
+        let mut next_wake_at = None;
+        for (scheduled_at, _, id) in &idx.pending {
+            if *scheduled_at > now {
+                next_wake_at = Some(*scheduled_at);
+                break;
+            }
+            ids.push(*id);
+        }
+        drop(idx);
+        (ids, next_wake_at)
+    };
+    Ok((load_ops_by_ids(&ids, COL_PENDING).await?, next_wake_at))
 }
 
 /// Returns `true` if this op ID is still the current one for its dedup key.

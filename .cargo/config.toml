@@ -46,7 +46,7 @@ rustflags = []
 # Install with: brew install llvm
 [target.wasm32-unknown-unknown]
 rustflags = [
-    "-C", "target-feature=+bulk-memory,+bulk-memory-opt,+crt-static,+exception-handling,+extended-const,+fp16,+multimemory,+multivalue,+mutable-globals,+nontrapping-fptoint,+reference-types,+relaxed-simd,+sign-ext,+simd128,+tail-call",
+    "-C", "target-feature=+bulk-memory,+crt-static,+multivalue,+mutable-globals,+nontrapping-fptoint,+reference-types,+sign-ext,+simd128",
     "-C", "panic=abort",
 ]
 

@@ -60,6 +60,8 @@ pub enum ShareResult {
 
 #[cfg(target_arch = "wasm32")]
 use {
+    anyhow::{Context, Result},
+    crate::helpers::sync::background_errors::report_nonfatal,
     dioxus::document::eval,
     js_sys::{Array, Reflect, Uint8Array},
     wasm_bindgen::JsCast,
@@ -74,22 +76,25 @@ fn best_effort<T, E>(_result: Result<T, E>) {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn svg_blob(svg: &str) -> Option<Blob> {
+fn svg_blob(svg: &str) -> Result<Blob> {
     let bytes = svg.as_bytes();
-    let array = Uint8Array::new_with_length(bytes.len().try_into().unwrap_or(0));
+    let len = u32::try_from(bytes.len()).context("SVG payload exceeds u32 length limit")?;
+    let array = Uint8Array::new_with_length(len);
     array.copy_from(bytes);
     let parts = Array::of1(&array.buffer());
     let opts = BlobPropertyBag::new();
     opts.set_type("image/svg+xml");
-    Blob::new_with_buffer_source_sequence_and_options(&parts, &opts).ok()
+    Blob::new_with_buffer_source_sequence_and_options(&parts, &opts)
+        .map_err(|_| anyhow::anyhow!("failed to create SVG blob"))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn svg_file(blob: &Blob, filename: &str) -> Option<web_sys::File> {
+fn svg_file(blob: &Blob, filename: &str) -> Result<web_sys::File> {
     let file_bits = Array::of1(blob);
     let file_opts = FilePropertyBag::new();
     file_opts.set_type("image/svg+xml");
-    web_sys::File::new_with_blob_sequence_and_options(&file_bits, filename, &file_opts).ok()
+    web_sys::File::new_with_blob_sequence_and_options(&file_bits, filename, &file_opts)
+        .map_err(|_| anyhow::anyhow!("failed to create SVG share file"))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -108,16 +113,32 @@ async fn share_data_with_files(
 #[cfg(target_arch = "wasm32")]
 pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
     let Some(window) = web_sys::window() else {
+        report_nonfatal(
+            "helpers.platform.share",
+            "Web window unavailable for share_image_svg",
+            "window is None",
+        );
         return false;
     };
 
-    let Some(blob) = svg_blob(svg) else {
-        return false;
+    let blob = match svg_blob(svg) {
+        Ok(blob) => blob,
+        Err(e) => {
+            report_nonfatal("helpers.platform.share", "Failed to build SVG blob", e);
+            return false;
+        }
     };
 
     // Try native share with a File
     let navigator = window.navigator();
-    if let Some(file) = svg_file(&blob, filename) {
+    let file = match svg_file(&blob, filename) {
+        Ok(file) => Some(file),
+        Err(e) => {
+            report_nonfatal("helpers.platform.share", "Failed to build SVG file for share", e);
+            None
+        }
+    };
+    if let Some(file) = file {
         let files = Array::of1(&file);
         let data = ShareData::new();
         if share_data_with_files(&navigator, &data, &files).await {
@@ -126,7 +147,10 @@ pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
     }
 
     // Fallback: trigger a download via object URL
-    download_blob(&blob, filename, &window);
+    if let Err(e) = download_blob(&blob, filename, &window) {
+        report_nonfatal("helpers.platform.share", "Failed to trigger SVG download fallback", e);
+        return false;
+    }
     false
 }
 
@@ -166,49 +190,83 @@ pub async fn copy_to_clipboard(_text: &str) {}
 
 /// Downloads a blob as a file by creating a temporary object URL and clicking a link.
 #[cfg(target_arch = "wasm32")]
-fn download_blob(blob: &Blob, filename: &str, window: &web_sys::Window) {
-    let Ok(url) = Url::create_object_url_with_blob(blob) else {
-        return;
-    };
-    let Some(document) = window.document() else {
-        best_effort(Url::revoke_object_url(&url));
-        return;
-    };
-    if let Ok(el) = document.create_element("a") {
-        let anchor = el.unchecked_ref::<web_sys::HtmlElement>();
-        best_effort(anchor.set_attribute("href", &url));
-        best_effort(anchor.set_attribute("download", filename));
-        anchor.click();
-        let closure = wasm_bindgen::closure::Closure::once(move || {
+fn download_blob(blob: &Blob, filename: &str, window: &web_sys::Window) -> Result<()> {
+    let url = Url::create_object_url_with_blob(blob)
+        .map_err(|_| anyhow::anyhow!("failed to create object URL for blob"))?;
+    let document = match window.document() {
+        Some(document) => document,
+        None => {
             best_effort(Url::revoke_object_url(&url));
-        });
-        if let Some(w) = web_sys::window() {
-            best_effort(w.set_timeout_with_callback_and_timeout_and_arguments_0(
-                closure.as_ref().unchecked_ref(),
-                100,
-            ));
+            return Err(anyhow::anyhow!("window.document is unavailable"));
         }
-        closure.forget();
-    } else {
+    };
+    let el = document
+        .create_element("a")
+        .map_err(|_| anyhow::anyhow!("failed to create anchor element"))?;
+    let anchor = el
+        .dyn_into::<web_sys::HtmlElement>()
+        .map_err(|_| anyhow::anyhow!("anchor element is not HtmlElement"))?;
+    anchor
+        .set_attribute("href", &url)
+        .map_err(|_| anyhow::anyhow!("failed to set download href"))?;
+    anchor
+        .set_attribute("download", filename)
+        .map_err(|_| anyhow::anyhow!("failed to set download filename"))?;
+    anchor.click();
+    let closure = wasm_bindgen::closure::Closure::once(move || {
         best_effort(Url::revoke_object_url(&url));
+    });
+    if let Some(w) = web_sys::window() {
+        best_effort(w.set_timeout_with_callback_and_timeout_and_arguments_0(
+            closure.as_ref().unchecked_ref(),
+            100,
+        ));
     }
+    closure.forget();
+    Ok(())
 }
 
 /// Downloads raw bytes as a file directly (no share dialog).
 #[cfg(target_arch = "wasm32")]
 pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) {
     let Some(window) = web_sys::window() else {
+        report_nonfatal(
+            "helpers.platform.share",
+            "Web window unavailable for download_bytes",
+            "window is None",
+        );
         return;
     };
-    let array = Uint8Array::new_with_length(bytes.len().try_into().unwrap_or(0));
+    let len = match u32::try_from(bytes.len()) {
+        Ok(len) => len,
+        Err(e) => {
+            report_nonfatal(
+                "helpers.platform.share",
+                "Byte payload length exceeds u32 for download",
+                format!("{e}"),
+            );
+            return;
+        }
+    };
+    let array = Uint8Array::new_with_length(len);
     array.copy_from(bytes);
     let parts = Array::of1(&array.buffer());
     let opts = BlobPropertyBag::new();
     opts.set_type(mime);
-    let Ok(blob) = Blob::new_with_buffer_source_sequence_and_options(&parts, &opts) else {
-        return;
+    let blob = match Blob::new_with_buffer_source_sequence_and_options(&parts, &opts) {
+        Ok(blob) => blob,
+        Err(_) => {
+            report_nonfatal(
+                "helpers.platform.share",
+                "Failed to create blob for byte download",
+                format!("mime={mime}"),
+            );
+            return;
+        }
     };
-    download_blob(&blob, filename, &window);
+    if let Err(e) = download_blob(&blob, filename, &window) {
+        report_nonfatal("helpers.platform.share", "Failed to trigger byte download", e);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -248,11 +306,30 @@ pub async fn share_image_with_text(
     title: &str,
 ) -> ShareResult {
     let Some(window) = web_sys::window() else {
+        report_nonfatal(
+            "helpers.platform.share",
+            "Web window unavailable for share_image_with_text",
+            "window is None",
+        );
         return ShareResult::Failed;
     };
 
-    if let Some(blob) = svg_blob(svg) {
-        if let Some(file) = svg_file(&blob, image_filename) {
+    let blob = match svg_blob(svg) {
+        Ok(blob) => Some(blob),
+        Err(e) => {
+            report_nonfatal("helpers.platform.share", "Failed to create SVG blob for mixed share", e);
+            None
+        }
+    };
+    if let Some(blob) = blob {
+        let file = match svg_file(&blob, image_filename) {
+            Ok(file) => Some(file),
+            Err(e) => {
+                report_nonfatal("helpers.platform.share", "Failed to create SVG file for mixed share", e);
+                None
+            }
+        };
+        if let Some(file) = file {
             let files = Array::of1(&file);
             let data = ShareData::new();
             data.set_text(text);

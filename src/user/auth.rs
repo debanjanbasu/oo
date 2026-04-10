@@ -6,7 +6,7 @@ use super::{
 use crate::{
     helpers::{
         encryption::{
-            app_pepper, derive_dht_secret_from_password, hash_password_with_salt,
+            app_pepper, derive_dht_secret_from_password, hash_password_with_pepper,
         },
         sync::background_errors::report_nonfatal,
     },
@@ -42,7 +42,7 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     }
     crypto!(crypto);
     let salt: Vec<u8> = crypto.random_nonce().bytes().as_ref().to_vec();
-    let password_hash = Zeroizing::new(hash_password_with_salt(password, &salt).await?);
+    let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
     let keypair = crypto.generate_keypair();
     let dht_secret = derive_dht_secret_from_password(password).await?;
     let encrypted_keypair = encrypt_keypair(&keypair, &dht_secret).await?;
@@ -125,28 +125,22 @@ pub async fn delete_account(username: &str, account_id: &str) {
     store::delete_all_user_data(username, account_id).await;
 }
 
-/// Login with an already-loaded user — skips the `TableDB` round-trip.
-///
-/// Installs session crypto immediately because the caller is already
-/// authenticated (e.g. onboarding flow) and does not go through second-factor.
-pub(super) async fn try_login_with_user(
+pub(super) async fn try_login_with_user_optional(
     user: User,
     username: &str,
     password_hash: &[u8],
     remember_me: bool,
-) -> Result<User> {
-    let user = do_login(user, username, password_hash, Some(remember_me))
-        .await
-        .map_err(|err| match err {
-            LoginResult::Incorrect | LoginResult::NotFound => {
-                anyhow::anyhow!("invalid credentials")
+) -> Result<Option<User>> {
+    match do_login(user, username, password_hash, Some(remember_me)).await {
+        Ok(user) => {
+            if let (Some(kp), Some(secret)) = (&user.runtime.keypair, &user.runtime.dht_secret) {
+                set_session_crypto(username, kp.clone(), secret.clone());
             }
-            LoginResult::Other(err) => err,
-        })?;
-    if let (Some(kp), Some(secret)) = (&user.runtime.keypair, &user.runtime.dht_secret) {
-        set_session_crypto(username, kp.clone(), secret.clone());
+            Ok(Some(user))
+        }
+        Err(LoginResult::Incorrect | LoginResult::NotFound) => Ok(None),
+        Err(LoginResult::Other(err)) => Err(err),
     }
-    Ok(user)
 }
 
 /// Internal error type for login attempts.
@@ -201,12 +195,10 @@ pub(super) async fn encrypt_keypair(
     })
 }
 
-/// Hash password using the user's per-account salt.
+/// Hash password using app-level pepper (matches DHT secret derivation material).
 pub(super) async fn hash_for_user(password: &str, user: &User) -> Result<String> {
-    if user.identity.salt.is_empty() {
-        bail!("missing user salt");
-    }
-    hash_password_with_salt(password, &user.identity.salt).await
+    let _ = user;
+    hash_password_with_pepper(password).await
 }
 
 /// Decrypts a keypair from encrypted AEAD data using a password hash.
@@ -287,19 +279,4 @@ async fn do_login(
     }
     user.runtime.keypair = Some(keypair);
     Ok(user)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn hash_for_user_rejects_empty_salt() {
-        let user = User::default();
-        let result = hash_for_user("correct horse battery staple", &user).await;
-        assert!(result.is_err());
-        if let Err(err) = result {
-            assert!(err.to_string().contains("missing user salt"));
-        }
-    }
 }

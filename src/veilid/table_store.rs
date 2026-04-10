@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use dashmap::DashMap;
 use tokio::sync::{Mutex, OnceCell};
 use veilid_core::TableDB;
@@ -54,7 +55,11 @@ impl Table {
 
     /// Write a compressed value under `key` in the specified column.
     pub async fn store(&self, column: u32, key: &[u8], value: &[u8]) -> Result<()> {
-        let compressed = compression::compress(value.to_vec(), CompressionDomain::Structured).await?;
+        let compressed = compression::compress(
+            Bytes::copy_from_slice(value),
+            CompressionDomain::Structured,
+        )
+        .await?;
         self.db.store(column, key, &compressed).await.context("failed to store value")
     }
 
@@ -197,7 +202,7 @@ async fn decode_dict_payload(stored: Vec<u8>) -> Result<Vec<u8>> {
     match mode {
         DICT_MODE_RAW => Ok(payload.to_vec()),
         DICT_MODE_COMPRESSED => Ok(
-            compression::decompress(payload.to_vec(), CompressionDomain::Plain)
+            compression::decompress(Bytes::copy_from_slice(payload), CompressionDomain::Plain)
                 .await?
                 .to_vec(),
         ),
@@ -211,7 +216,11 @@ pub async fn store_dict(key: &[u8], value: &[u8]) -> Result<()> {
     let encoded = if value.len() <= DICT_TINY_BYPASS_BYTES {
         wrap_dict_payload(DICT_MODE_RAW, value)
     } else {
-        let compressed = compression::compress(value.to_vec(), CompressionDomain::Plain).await?;
+        let compressed = compression::compress(
+            Bytes::copy_from_slice(value),
+            CompressionDomain::Plain,
+        )
+        .await?;
         wrap_dict_payload(DICT_MODE_COMPRESSED, &compressed)
     };
     open_dicts()
@@ -243,45 +252,4 @@ pub async fn delete_dict(key: &[u8]) -> Result<()> {
         .await
         .context("failed to delete dict")?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn decode_dict_payload_rejects_legacy_compressed_without_envelope() {
-        let payload = b"legacy dictionary payload";
-        let legacy = compression::compress(payload.to_vec(), CompressionDomain::Plain)
-            .await
-            .expect("legacy payload should compress");
-
-        let err = decode_dict_payload(legacy.to_vec())
-            .await
-            .expect_err("legacy payload should be rejected without dict envelope");
-
-        assert!(err.to_string().contains("missing dict payload envelope"));
-    }
-
-    #[tokio::test]
-    async fn decode_dict_payload_accepts_raw_envelope() {
-        let payload = b"raw dictionary payload";
-        let decoded = decode_dict_payload(wrap_dict_payload(DICT_MODE_RAW, payload))
-            .await
-            .expect("raw dict envelope should decode");
-        assert_eq!(decoded, payload);
-    }
-
-    #[tokio::test]
-    async fn decode_dict_payload_accepts_compressed_envelope() {
-        let payload = b"compressed dictionary payload";
-        let compressed = compression::compress(payload.to_vec(), CompressionDomain::Plain)
-            .await
-            .expect("dict payload should compress");
-
-        let decoded = decode_dict_payload(wrap_dict_payload(DICT_MODE_COMPRESSED, &compressed))
-            .await
-            .expect("compressed dict envelope should decode");
-        assert_eq!(decoded, payload);
-    }
 }

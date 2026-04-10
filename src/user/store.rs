@@ -1,7 +1,7 @@
 use crate::helpers::encryption::{decrypt_with_nonce, encrypt_with_nonce};
 use crate::helpers::sync::background_errors::report_nonfatal;
 use crate::veilid::table_store::{self, Table};
-use anyhow::Result;
+use anyhow::{Result, bail};
 use veilid_core::{BareSharedSecret, SharedSecret, VALID_CRYPTO_KINDS};
 
 pub const USER_TABLE: &str = "oo_users";
@@ -12,7 +12,12 @@ const COL_PASSWORD_HASH: u32 = 1;
 const SESSION_TABLE: &str = "oo_session";
 const SESSION_COL: u32 = 0;
 const LAST_ACTIVE_KEY: &[u8] = b"last_active";
+const GUEST_THEME_KEY: &[u8] = b"guest_theme";
 const PIN_ATTEMPTS_PREFIX: &[u8] = b"pin_attempts:";
+
+fn is_supported_theme(theme: &str) -> bool {
+    matches!(theme, "system" | "light" | "dark")
+}
 
 async fn users_table() -> Result<Table> {
     Table::open(USER_TABLE, 2).await
@@ -90,6 +95,31 @@ pub async fn clear_last_active() -> Result<()> {
         .await
 }
 
+pub async fn load_guest_theme_opt() -> Result<Option<String>> {
+    let Some(bytes) = session_table()
+        .await?
+        .load_opt(SESSION_COL, GUEST_THEME_KEY)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let theme = String::from_utf8(bytes)?;
+    if !is_supported_theme(&theme) {
+        bail!("unsupported persisted theme value: {theme}");
+    }
+    Ok(Some(theme))
+}
+
+pub async fn store_guest_theme(theme: &str) -> Result<()> {
+    if !is_supported_theme(theme) {
+        bail!("unsupported theme value: {theme}");
+    }
+    session_table()
+        .await?
+        .store(SESSION_COL, GUEST_THEME_KEY, theme.as_bytes())
+        .await
+}
+
 fn pin_key(username: &str) -> Vec<u8> {
     [PIN_ATTEMPTS_PREFIX, username.as_bytes()].concat()
 }
@@ -130,6 +160,146 @@ const CRDT_MODEL_IDS: &[&str] = &["app_state", "totp", "contacts", "conversation
 /// Number of columns per `CrdtModel` table (snapshot + automerge).
 const CRDT_TABLE_COLS: u32 = 2;
 
+const STORE_CTX: &str = "models.user.store";
+
+fn report_cleanup_error(message: &'static str, details: String) {
+    report_nonfatal(STORE_CTX, message, details);
+}
+
+async fn delete_table_row_nonfatal(
+    table: &Table,
+    col: u32,
+    key: &[u8],
+    message: &'static str,
+    details: impl FnOnce() -> String,
+) {
+    if let Err(e) = table.delete(col, key).await {
+        report_cleanup_error(message, format!("{} error={e}", details()));
+    }
+}
+
+async fn delete_table_store_row_nonfatal(
+    table: &str,
+    cols: u32,
+    col: u32,
+    key: &[u8],
+    message: &'static str,
+    details: impl FnOnce() -> String,
+) {
+    if let Err(e) = table_store::delete(table, cols, col, key).await {
+        report_cleanup_error(message, format!("{} error={e}", details()));
+    }
+}
+
+async fn cleanup_username_tables(username: &str, ukey: &[u8]) {
+    match users_table().await {
+        Ok(table) => {
+            delete_table_row_nonfatal(
+                &table,
+                COL_USER,
+                ukey,
+                "Failed to delete user row during account cleanup",
+                || format!("username={username}"),
+            )
+            .await;
+            delete_table_row_nonfatal(
+                &table,
+                COL_PASSWORD_HASH,
+                ukey,
+                "Failed to delete password-hash row during account cleanup",
+                || format!("username={username}"),
+            )
+            .await;
+        }
+        Err(e) => report_cleanup_error(
+            "Failed to open users table during account cleanup",
+            format!("username={username} error={e}"),
+        ),
+    }
+
+    match session_table().await {
+        Ok(table) => {
+            match table.load_opt(SESSION_COL, LAST_ACTIVE_KEY).await {
+                Ok(Some(active_user)) if active_user == ukey => {
+                    delete_table_row_nonfatal(
+                        &table,
+                        SESSION_COL,
+                        LAST_ACTIVE_KEY,
+                        "Failed to delete last-active row during account cleanup",
+                        || format!("username={username}"),
+                    )
+                    .await;
+                }
+                Ok(_) => {}
+                Err(e) => report_cleanup_error(
+                    "Failed to read last-active row during account cleanup",
+                    format!("username={username} error={e}"),
+                ),
+            }
+            let pin_attempt_key = pin_key(username);
+            delete_table_row_nonfatal(
+                &table,
+                SESSION_COL,
+                &pin_attempt_key,
+                "Failed to delete pin-attempt row during account cleanup",
+                || format!("username={username}"),
+            )
+            .await;
+        }
+        Err(e) => report_cleanup_error(
+            "Failed to open session table during account cleanup",
+            format!("username={username} error={e}"),
+        ),
+    }
+}
+
+async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
+    for id in CRDT_MODEL_IDS {
+        let table = format!("oo_{id}");
+        delete_table_store_row_nonfatal(
+            &table,
+            CRDT_TABLE_COLS,
+            0,
+            akey,
+            "Failed to delete CRDT snapshot column during account cleanup",
+            || format!("table={table} account_id={account_id}"),
+        )
+        .await;
+        delete_table_store_row_nonfatal(
+            &table,
+            CRDT_TABLE_COLS,
+            1,
+            akey,
+            "Failed to delete CRDT automerge column during account cleanup",
+            || format!("table={table} account_id={account_id}"),
+        )
+        .await;
+    }
+
+    delete_table_store_row_nonfatal(
+        "oo_directory",
+        1,
+        0,
+        akey,
+        "Failed to delete directory row during account cleanup",
+        || format!("account_id={account_id}"),
+    )
+    .await;
+
+    if let Err(e) = crate::chat::local_store::delete_all_for_account(account_id).await {
+        report_cleanup_error(
+            "Failed to delete local conversations during account cleanup",
+            format!("account_id={account_id} error={e}"),
+        );
+    }
+    if let Err(e) = crate::compression::training_queue::delete_all_for_account(account_id).await {
+        report_cleanup_error(
+            "Failed to delete training samples during account cleanup",
+            format!("account_id={account_id} error={e}"),
+        );
+    }
+}
+
 /// Deletes ALL local data for a user across every table store table.
 ///
 /// Tables cleared:
@@ -145,109 +315,15 @@ const CRDT_TABLE_COLS: u32 = 2;
 pub async fn delete_all_user_data(username: &str, account_id: &str) {
     let ukey = username.as_bytes();
     let akey = account_id.as_bytes();
-
-    // Username-keyed tables
-    match users_table().await {
-        Ok(t) => {
-            if let Err(e) = t.delete(COL_USER, ukey).await {
-                report_nonfatal(
-                    "models.user.store",
-                    "Failed to delete user row during account cleanup",
-                    format!("username={username} error={e}"),
-                );
-            }
-            if let Err(e) = t.delete(COL_PASSWORD_HASH, ukey).await {
-                report_nonfatal(
-                    "models.user.store",
-                    "Failed to delete password-hash row during account cleanup",
-                    format!("username={username} error={e}"),
-                );
-            }
-        }
-        Err(e) => {
-            report_nonfatal(
-                "models.user.store",
-                "Failed to open users table during account cleanup",
-                format!("username={username} error={e}"),
-            );
-        }
-    }
-    match session_table().await {
-        Ok(t) => {
-            if let Err(e) = t.delete(SESSION_COL, LAST_ACTIVE_KEY).await {
-                report_nonfatal(
-                    "models.user.store",
-                    "Failed to delete last-active row during account cleanup",
-                    format!("username={username} error={e}"),
-                );
-            }
-            let pk = pin_key(username);
-            if let Err(e) = t.delete(SESSION_COL, &pk).await {
-                report_nonfatal(
-                    "models.user.store",
-                    "Failed to delete pin-attempt row during account cleanup",
-                    format!("username={username} error={e}"),
-                );
-            }
-        }
-        Err(e) => {
-            report_nonfatal(
-                "models.user.store",
-                "Failed to open session table during account cleanup",
-                format!("username={username} error={e}"),
-            );
-        }
-    }
-
-    // CrdtModel tables (dual-column: snapshot + automerge)
-    for id in CRDT_MODEL_IDS {
-        let table = format!("oo_{id}");
-        if let Err(e) = table_store::delete(&table, CRDT_TABLE_COLS, 0, akey).await {
-            report_nonfatal(
-                "models.user.store",
-                "Failed to delete CRDT snapshot column during account cleanup",
-                format!("table={table} account_id={account_id} error={e}"),
-            );
-        }
-        if let Err(e) = table_store::delete(&table, CRDT_TABLE_COLS, 1, akey).await {
-            report_nonfatal(
-                "models.user.store",
-                "Failed to delete CRDT automerge column during account cleanup",
-                format!("table={table} account_id={account_id} error={e}"),
-            );
-        }
-    }
-
-    // directory uses 1 column and is not a CrdtModel
-    if let Err(e) = table_store::delete("oo_directory", 1, 0, akey).await {
-        report_nonfatal(
-            "models.user.store",
-            "Failed to delete directory row during account cleanup",
-            format!("account_id={account_id} error={e}"),
-        );
-    }
-
-    // Conversation + training data use prefix-scoped keys — delegate to domain-specific cleaners
-    if let Err(e) = crate::chat::local_store::delete_all_for_account(account_id).await {
-        report_nonfatal(
-            "models.user.store",
-            "Failed to delete local conversations during account cleanup",
-            format!("account_id={account_id} error={e}"),
-        );
-    }
-    if let Err(e) = crate::compression::training_queue::delete_all_for_account(account_id).await {
-        report_nonfatal(
-            "models.user.store",
-            "Failed to delete training samples during account cleanup",
-            format!("account_id={account_id} error={e}"),
-        );
-    }
+    cleanup_username_tables(username, ukey).await;
+    cleanup_account_tables(account_id, akey).await;
 }
 
 // ── Device key for remember-me credential wrapping ──────────────────
 
 const DEVICE_TABLE: &str = "oo_device";
 const DEVICE_KEY_KEY: &[u8] = b"device_key";
+const DEVICE_KEY_KIND_KEY: &[u8] = b"device_key_kind";
 
 /// Gets or creates a per-device random 32-byte key for wrapping stored password hashes.
 async fn get_or_create_device_key() -> Result<SharedSecret> {
@@ -255,14 +331,23 @@ async fn get_or_create_device_key() -> Result<SharedSecret> {
     if let Some(raw) = table.load_opt(0, DEVICE_KEY_KEY).await?
         && raw.len() == 32
     {
+        let kind = match table.load_opt(0, DEVICE_KEY_KIND_KEY).await? {
+            Some(kind) if kind.len() == 4 => veilid_core::CryptoKind::new(
+                kind.as_slice()
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("invalid stored device-key kind"))?,
+            ),
+            _ => VALID_CRYPTO_KINDS[0],
+        };
         return Ok(SharedSecret::new(
-            VALID_CRYPTO_KINDS[0],
+            kind,
             BareSharedSecret::new(&raw),
         ));
     }
     let cs = crate::helpers::encryption::get_cached_crypto_system().await?;
     let secret = cs.random_shared_secret();
     table.store(0, DEVICE_KEY_KEY, &secret.value().bytes()).await?;
+    table.store(0, DEVICE_KEY_KIND_KEY, secret.kind().bytes()).await?;
     Ok(secret)
 }
 

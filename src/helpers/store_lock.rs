@@ -4,12 +4,15 @@
 //! `ContactList`, and other locally stored models. Each unique key (typically
 //! username or conversation key bytes) gets its own lock.
 //!
-//! Stale entries (where the `Arc` has no other holders) are pruned on every
-//! `get` call to prevent unbounded growth.
+//! Stale entries (where the `Arc` has no other holders) are pruned periodically
+//! during `get` calls to prevent unbounded growth without O(n) scans each time.
 
 use std::{
     collections::HashMap,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -17,20 +20,28 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 /// Global registry of per-key async mutexes.
 struct LockRegistry {
     inner: Mutex<HashMap<Vec<u8>, Arc<Mutex<()>>>>,
+    accesses: AtomicUsize,
 }
 
 impl LockRegistry {
     fn new() -> Self {
         Self {
             inner: Mutex::new(HashMap::new()),
+            accesses: AtomicUsize::new(0),
         }
     }
 
     async fn get(&self, key: &[u8]) -> Arc<Mutex<()>> {
         let mut map = self.inner.lock().await;
 
-        // Prune entries where we hold the only reference (no active lock holders)
-        map.retain(|_, v| Arc::strong_count(v) > 1);
+        // Prune periodically to avoid O(n) scans on every lock acquisition.
+        if self
+            .accesses
+            .fetch_add(1, Ordering::Relaxed)
+            .is_multiple_of(64)
+        {
+            map.retain(|_, v| Arc::strong_count(v) > 1);
+        }
 
         Arc::clone(map.entry(key.to_vec()).or_insert_with(|| Arc::new(Mutex::new(()))))
     }

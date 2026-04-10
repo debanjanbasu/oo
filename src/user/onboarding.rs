@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     compression::samples::collect_fields,
+    helpers::sync::background_errors::report_nonfatal,
     helpers::store_lock::lock_store,
     user::validation::{validate_dob, validate_pin},
     models::pending_operation::OpType,
@@ -58,17 +59,40 @@ pub async fn update_onboarding(
         user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new()).await?;
     }
 
-    let password_hash = match store::load_password_hash_opt(username).await? {
+    let remembered_hash = match store::load_password_hash_opt(username).await? {
         Some(h) if !h.is_empty() => h,
         _ => {
-            if user.runtime.keypair.is_none() {
-                user.runtime.keypair = get_session_crypto(username).map(|s| s.keypair.clone());
+            if let Some(session) = get_session_crypto(username) {
+                if user.runtime.keypair.is_none() {
+                    user.runtime.keypair = Some(session.keypair.clone());
+                }
+                if user.runtime.dht_secret.is_none() {
+                    user.runtime.dht_secret = Some(session.dht_secret.clone());
+                }
             }
             return Ok(user);
         }
     };
 
-    auth::try_login_with_user(user, username, &password_hash, true).await
+    if let Some(user) = auth::try_login_with_user_optional(user, username, &remembered_hash, true).await? {
+        return Ok(user);
+    }
+
+    if let Err(e) = store::delete_password_hash(username).await {
+        report_nonfatal(
+            "user.onboarding",
+            "Failed to clear invalid remembered password hash",
+            e,
+        );
+    }
+    if let Some(session) = get_session_crypto(username) {
+        let mut user = require_user(username).await?;
+        user.runtime.keypair = Some(session.keypair.clone());
+        user.runtime.dht_secret = Some(session.dht_secret.clone());
+        return Ok(user);
+    }
+
+    bail!("invalid credentials")
 }
 
 /// Updates the user's PIN and biometrics preference.

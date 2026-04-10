@@ -1,20 +1,23 @@
-//! Schema versioning and automatic migration infrastructure.
+//! Schema versioning and migration infrastructure.
 //!
 //! Cap'n Proto handles non-breaking changes (add/remove fields) natively via
 //! default values and ignored unknown ordinals. The migration registry exists
 //! for breaking changes (type changes, ordinal reuse) where data transformation
 //! is required.
 //!
-//! Each schema embeds a `schemaVersion` field (default 1). On read, the version
-//! is checked; if stale, `load_local` may trigger background cleanup. Breaking
-//! migrations are registered here and applied during deserialization.
+//! Each schema embeds a `schemaVersion` field (default 1). On read, bytes flow
+//! through [`migrate_and_unpack`], which:
+//! - applies any registered breaking migration chain, and
+//! - validates that stored version is not newer than current code.
+//!   When an older non-breaking version is loaded, callers may queue a stale
+//!   rewrite to drop deprecated bytes.
 
 use std::{
     collections::HashMap,
     sync::{LazyLock, OnceLock},
 };
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -36,7 +39,7 @@ pub static MIGRATION_REGISTRY: LazyLock<MigrationRegistry> = LazyLock::new(|| {
 });
 
 struct RewriteJob {
-    table: &'static str,
+    table: String,
     cols: u32,
     col: u32,
     key: Vec<u8>,
@@ -52,7 +55,7 @@ fn rewrite_queue() -> &'static mpsc::UnboundedSender<RewriteJob> {
         spawn(async move {
             while let Some(job) = rx.recv().await {
                 if let Err(e) =
-                    table_store::store(job.table, job.cols, job.col, &job.key, &job.bytes).await
+                    table_store::store(&job.table, job.cols, job.col, &job.key, &job.bytes).await
                 {
                     report_nonfatal(
                         "helpers.migration",
@@ -67,7 +70,7 @@ fn rewrite_queue() -> &'static mpsc::UnboundedSender<RewriteJob> {
 }
 
 pub fn enqueue_stale_rewrite(
-    table: &'static str,
+    table: impl Into<String>,
     cols: u32,
     col: u32,
     key: Vec<u8>,
@@ -75,7 +78,7 @@ pub fn enqueue_stale_rewrite(
     type_name: &'static str,
 ) {
     if let Err(e) = rewrite_queue().send(RewriteJob {
-        table,
+        table: table.into(),
         cols,
         col,
         key,
@@ -102,7 +105,13 @@ pub fn migrate_and_unpack<T>(
         bytes,
         |b| Ok(unpack(b)?.1),
     )?;
-    unpack(&data_bytes)
+    let (value, version) = unpack(&data_bytes)?;
+    if version > current_version {
+        return Err(anyhow!(
+            "Unsupported {type_name} schema version: {version}"
+        ));
+    }
+    Ok((value, version))
 }
 
 /// Central registry for breaking schema migrations.
@@ -143,8 +152,6 @@ impl MigrationRegistry {
     /// 3. Runs the migration chain if the data version is stale.
     /// 4. Returns the (possibly migrated) bytes, ready for deserialization.
     ///
-    /// This eliminates the duplicated check-then-apply pattern across load sites.
-    ///
     /// # Errors
     ///
     /// Returns an error if `peek_version` or a registered migration function fails.
@@ -175,8 +182,7 @@ impl MigrationRegistry {
     /// Run breaking migration chain from `from_version` to `to_version`.
     ///
     /// Only applies registered breaking migration steps. Steps without a
-    /// registered migration are assumed non-breaking (Cap'n Proto handles them
-    /// natively) and pass the data through unchanged.
+    /// registered migration are assumed non-breaking and pass through unchanged.
     ///
     /// Returns `Some(migrated_bytes)` if any breaking migration was applied,
     /// `None` if no breaking migrations exist in the range.
@@ -226,16 +232,10 @@ impl Default for MigrationRegistry {
 /// ordering and type compatibility) are handled by Cap'n Proto natively.
 ///
 /// NOTE: recapn requires contiguous ordinals in schema definitions (no holes).
-/// When removing a field in greenfield mode, re-pack ordinals and keep
-/// corresponding model pack/unpack code aligned in the same change.
+/// When removing a field, re-pack ordinals and keep model pack/unpack code
+/// aligned in the same change.
 const fn register_migrations(_registry: &mut MigrationRegistry) {
     // No breaking migrations yet. Example of a future breaking migration:
     //
-    // registry.register("ChatMessageList", 2, 3, |data| {
-    //     let old = unpack::<v2_schema::ChatMessageList, _>(data, |root| { ... })?;
-    //     pack::<v3_schema::ChatMessageList>(|mut root| {
-    //         root.schema_version().set(3);
-    //         // transform old -> new (dropping deprecated fields, changing types)
-    //     })
-    // });
+    // _registry.register("User", 1, 2, |data| { ... });
 }

@@ -36,11 +36,10 @@ use std::sync::Arc;
 
 use crate::{
     helpers::{
-        capnp::{pack, unpack},
         migration::{enqueue_stale_rewrite, migrate_and_unpack},
+        sync::background_errors::report_nonfatal,
     },
     identity::models::SyncPointers,
-    models::generated::user_capnp::User as UserCapnp,
 };
 
 use anyhow::{Context, Result};
@@ -51,8 +50,7 @@ use veilid_core::{KeyPair, SharedSecret};
 const NONCE_LEN: usize = 24;
 
 /// Current schema version for the `User` Cap'n Proto struct.
-const USER_SCHEMA_VERSION: u32 = 3;
-/// Type name for migration registry lookups.
+const USER_SCHEMA_VERSION: u32 = 1;
 const USER_TYPE_NAME: &str = "User";
 
 /// Obtains the cached sync crypto system guard.
@@ -63,6 +61,7 @@ macro_rules! crypto {
 }
 
 mod auth;
+mod codec;
 pub mod crypto;
 pub mod ctx;
 mod onboarding;
@@ -85,13 +84,21 @@ pub use password::{verify_pin, verify_pin_hash};
 pub use session_crypto::get_session_crypto;
 pub use sync_bridge::dht_secret_for_username;
 
+pub async fn load_guest_theme_opt() -> Result<Option<String>> {
+    store::load_guest_theme_opt().await
+}
+
+pub async fn store_guest_theme(theme: &str) -> Result<()> {
+    store::store_guest_theme(theme).await
+}
+
 /// Immutable identity fields set at signup.
 #[derive(Clone, Debug, Default)]
 pub struct UserIdentity {
     pub(crate) username: Arc<str>,
     pub(crate) dht_key: Arc<str>,
     pub(crate) account_id: Arc<str>,
-    /// Per-user Argon2 salt (24 bytes). Empty for legacy users (uses pepper as salt).
+    /// Per-user Argon2 salt (24 bytes).
     pub(crate) salt: Vec<u8>,
 }
 
@@ -265,52 +272,11 @@ impl User {
     }
 
     pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {
-        pack::<UserCapnp>(|mut root| {
-            root.schema_version().set(USER_SCHEMA_VERSION);
-            root.username().set_str(&self.identity.username);
-            let mut key_pair = root.key_pair().init();
-            key_pair.ciphertext().set_slice(&self.encrypted_keypair.ciphertext);
-            key_pair.nonce().set_slice(&self.encrypted_keypair.nonce);
-            root.dht_key().set_str(&self.identity.dht_key);
-            root.dob().set(self.profile.dob);
-            root.pin_hash().set_str(&self.security.pin_hash);
-            root.terms_accepted().set(self.profile.terms_accepted);
-            root.biometrics_enabled().set(self.security.biometrics_enabled);
-            root.account_id().set_str(&self.identity.account_id);
-            root.salt().set_slice(&self.identity.salt);
-        })
+        codec::pack_user(self)
     }
 
     fn from_packed_capnp(bytes: &[u8]) -> Result<(Self, u32)> {
-        unpack::<UserCapnp, _>(bytes, |root| {
-            let key_pair = root.key_pair().get();
-            Ok((
-                Self {
-                    identity: UserIdentity {
-                        username: root.username().get().as_str()?.into(),
-                        dht_key: Arc::from(root.dht_key().get().as_str()?),
-                        account_id: Arc::from(root.account_id().get().as_str().unwrap_or_default()),
-                        salt: root.salt().get().as_slice().to_vec(),
-                    },
-                    encrypted_keypair: EncryptedKeypair {
-                        ciphertext: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),
-                        nonce: key_pair.nonce().get().as_slice()
-                            .try_into()
-                            .map_err(|_| anyhow::anyhow!("nonce length mismatch"))?,
-                    },
-                    profile: UserProfile {
-                        dob: root.dob(),
-                        terms_accepted: root.terms_accepted(),
-                    },
-                    security: UserSecurity {
-                        pin_hash: root.pin_hash().get().as_str()?.to_string(),
-                        biometrics_enabled: root.biometrics_enabled(),
-                    },
-                    runtime: UserRuntime::default(),
-                },
-                root.schema_version(),
-            ))
-        })
+        codec::unpack_user(bytes)
     }
 }
 
@@ -323,13 +289,23 @@ pub async fn require_user(username: &str) -> Result<User> {
         .context(format!("User not found: {username}"))
 }
 
-/// On stale data (`version < USER_SCHEMA_VERSION`):
-/// - Breaking migrations run synchronously before returning.
-/// - Non-breaking staleness spawns a background re-write to clean deprecated bytes.
 pub async fn load_user(username: &str) -> Result<Option<User>> {
     let Some(bytes) = store::load_user_bytes_opt(username).await? else {
         return Ok(None);
     };
+
+    let (preview_user, preview_version) = User::from_packed_capnp(&bytes)?;
+    if preview_version > USER_SCHEMA_VERSION {
+        report_nonfatal(
+            "user.mod",
+            "Dropped incompatible local user snapshot",
+            format!(
+                "{username}: schema_version={preview_version} supported={USER_SCHEMA_VERSION}"
+            ),
+        );
+        store::delete_all_user_data(username, preview_user.account_id()).await;
+        return Ok(None);
+    }
 
     let (user, version) = migrate_and_unpack(
         USER_TYPE_NAME,
@@ -337,20 +313,16 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
         bytes,
         User::from_packed_capnp,
     )?;
-
-    // Stale but non-breaking: re-pack in background to drop deprecated field bytes.
     if version < USER_SCHEMA_VERSION {
-        let cleaned = user.to_packed_capnp()?;
         enqueue_stale_rewrite(
             store::USER_TABLE,
             store::USER_TABLE_COLS,
             0,
             username.as_bytes().to_vec(),
-            cleaned,
+            user.to_packed_capnp()?,
             USER_TYPE_NAME,
         );
     }
-
     Ok(Some(user))
 }
 

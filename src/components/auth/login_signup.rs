@@ -14,6 +14,8 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+const AUTH_CHECK_DEBOUNCE_MS: u64 = 120;
+
 /// Result of a credential check against the local Veilid store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AuthStatus {
@@ -68,7 +70,7 @@ pub fn LoginSignup() -> Element {
         status.set(None);
         is_checking.set(true);
         spawn(async move {
-            sleep_ms(250).await;
+            sleep_ms(AUTH_CHECK_DEBOUNCE_MS).await;
             if auth_generation() != generation {
                 is_checking.set(false);
                 return;
@@ -188,9 +190,6 @@ pub fn LoginSignup() -> Element {
                     }
                 }
                 div { class: "text-center", "aria-live": "polite",
-                    if is_checking() {
-                        p { class: "text-base-content/60", "Checking credentials..." }
-                    }
                     match &*status.read() {
                         None => rsx! {},
                         Some(AuthStatus::NotFound) => rsx! { "No local user found. You should create one." },

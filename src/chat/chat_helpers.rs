@@ -10,6 +10,7 @@ use crate::{
     },
     helpers::{
         async_utils::now_epoch_millis,
+        spawn,
         sync::background_errors::report_nonfatal,
         store_lock::lock_store,
         sync::store_trait,
@@ -120,7 +121,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     }
 
     // Use store lock to prevent concurrent contact list mutations (bug #4)
-    let _guard = lock_store(ctx.username.as_bytes()).await;
+    let _guard = lock_store(ctx.storage_key()).await;
 
     let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key())
         .await
@@ -139,14 +140,25 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         .await
         .map_err(ChatInputError::SaveFailed)?;
 
-    // Create conversation records on DHT if we have a keypair
-    if let Some(ref kp) = ctx.keypair
-        && let Err(e) = setup_conversation_dht(
-            &ctx, &username, &dht_key_str, kp, &mut contact_list,
-        )
-        .await
-    {
-        report_nonfatal("chat.chat_helpers", "Failed to set up conversation DHT", e);
+    // Create conversation records on DHT in the background so add-contact UX
+    // can complete immediately after local pending-contact persistence.
+    if let Some(ref kp) = ctx.keypair {
+        let ctx_clone = ctx.clone();
+        let username_clone = username.clone();
+        let dht_key_clone = dht_key_str.clone();
+        let keypair_clone = kp.clone();
+        spawn(async move {
+            if let Err(e) = setup_conversation_dht(
+                &ctx_clone,
+                &username_clone,
+                &dht_key_clone,
+                &keypair_clone,
+            )
+            .await
+            {
+                report_nonfatal("chat.chat_helpers", "Failed to set up conversation DHT", e);
+            }
+        });
     }
 
     Ok(())
@@ -161,7 +173,6 @@ async fn setup_conversation_dht(
     username: &str,
     dht_key_str: &str,
     kp: &veilid_core::KeyPair,
-    contact_list: &mut ContactList,
 ) -> Result<(), anyhow::Error> {
     let (manifest_key, conv_key) = record::create_smpl_conversation(
         ctx.account_id.as_ref(), ctx.username.as_ref(), ctx.dht_key.as_ref(), username, dht_key_str,
@@ -206,12 +217,18 @@ async fn setup_conversation_dht(
         }
     }
 
-    if let Some(c) = contact_list.contacts.values_mut().find(|c| c.username == username) {
+    let _guard = lock_store(ctx.storage_key()).await;
+    let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
+    if let Some(c) = contact_list
+        .contacts
+        .values_mut()
+        .find(|c| c.username == username)
+    {
         c.conversation_record_key.clone_from(&manifest_key_str);
         c.status = ContactStatus::Active;
         c.updated_at = now_epoch_millis();
+        contact_list.persist_and_sync(ctx).await?;
     }
-    contact_list.persist_and_sync(ctx).await?;
 
     if let Ok(my_identity_key) = parse_record_key(ctx.dht_key.as_ref()) {
         crate::chat::signal::send_signal(

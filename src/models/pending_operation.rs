@@ -19,13 +19,15 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
+        migration::migrate_and_unpack,
     },
     models::generated::pending_operation_capnp,
 };
 
 /// Current schema version for the `PendingOperation` Cap'n Proto struct.
 /// Stamped on serialization and validated on read.
-const PENDING_OP_SCHEMA_VERSION: u32 = 1;
+pub const PENDING_OP_SCHEMA_VERSION: u32 = 1;
+const PENDING_OP_TYPE_NAME: &str = "PendingOperation";
 
 /// Monotonic counter to guarantee unique IDs even when multiple operations
 /// are created within the same millisecond.
@@ -247,7 +249,7 @@ impl PendingOperation {
         })
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+    fn unpack_with_version(bytes: &[u8]) -> Result<(Self, u32)> {
         unpack::<pending_operation_capnp::PendingOperation, _>(bytes, |root| {
             let version = root.schema_version();
             if version > PENDING_OP_SCHEMA_VERSION {
@@ -263,7 +265,7 @@ impl PendingOperation {
             } else {
                 op_type
             };
-            Ok(Self {
+            Ok((Self {
                 id: root.id(),
                 username: root.username().get().as_str()?.into(),
                 op_type,
@@ -278,7 +280,16 @@ impl PendingOperation {
                     if tk.is_empty() { None } else { Some(tk.to_string()) }
                 },
                 identity_key: Arc::from(root.identity_key().get().as_str().unwrap_or_default()),
-            })
+            }, version))
         })
+    }
+
+    pub fn from_bytes_with_version(bytes: &[u8]) -> Result<(Self, u32)> {
+        migrate_and_unpack(
+            PENDING_OP_TYPE_NAME,
+            PENDING_OP_SCHEMA_VERSION,
+            bytes.to_vec(),
+            Self::unpack_with_version,
+        )
     }
 }

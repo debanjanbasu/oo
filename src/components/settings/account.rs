@@ -1,7 +1,7 @@
 //! Account page — profile overview, settings sections, logout, and account deletion.
 
 use crate::{
-    components::settings::modal::use_modal_opener,
+    components::settings::modal::use_modal_controller,
     helpers::about,
     user::crypto::{biometric, delete_current_account, log_out},
     router::{helpers::persist_nav_order, Route},
@@ -22,12 +22,12 @@ pub fn Account() -> Element {
     let mut logging_out = use_signal(|| false);
     let mut deleting = use_signal(|| false);
     let busy = logging_out() || deleting();
-    let open_delete_modal = use_modal_opener("delete-confirm-modal");
+    let delete_modal = use_modal_controller("delete-confirm-modal");
 
     rsx! {
         div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
             // ── Profile header ──
-            ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
+            ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
                 li { class: "list-row items-center",
                     div { class: "avatar avatar-placeholder",
                         div { class: "bg-neutral text-neutral-content w-10 rounded-full",
@@ -42,7 +42,7 @@ pub fn Account() -> Element {
             }
 
             // ── Settings sections ──
-            ul { class: "list bg-base-200 rounded-box shadow-md text-xs [font-size:0.75rem]",
+            ul { class: "list bg-base-200 rounded-box shadow-md text-xs text-[0.75rem]",
                 Link { to: Route::Profile, class: "list-row",
                     span {
                         class: "icon-[line-md--person-twotone]",
@@ -201,7 +201,7 @@ pub fn Account() -> Element {
                     button {
                         class: "btn btn-sm btn-error btn-outline btn-block",
                         disabled: busy,
-                        onclick: open_delete_modal,
+                        onclick: delete_modal.open_click,
                         span {
                             class: "icon-[line-md--close-circle-twotone]",
                             "aria-hidden": "true",
@@ -230,6 +230,7 @@ pub fn Account() -> Element {
                         disabled: deleting(),
                         onclick: move |_| async move {
                             deleting.set(true);
+                            delete_modal.close_now.call(());
                             delete_current_account().await;
                         },
                         "Delete permanently"

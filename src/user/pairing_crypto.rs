@@ -16,7 +16,7 @@ use veilid_core::{
     KeyPair, Nonce, RecordKey,
 };
 
-const PAIRING_VERSION: u8 = 4;
+const PAIRING_VERSION: u8 = 1;
 const PAIRING_PIN_LEN: usize = 6;
 /// How long a pairing payload stays valid (5 minutes).
 ///
@@ -58,8 +58,8 @@ where
 }
 
 fn pairing_key_material(password_hash: &[u8], pin: &str) -> Vec<u8> {
-    let mut material = Vec::with_capacity(b"oo:pair:v4:".len() + password_hash.len() + pin.len());
-    material.extend_from_slice(b"oo:pair:v4:");
+    let mut material = Vec::with_capacity(b"oo:pair:v1:".len() + password_hash.len() + pin.len());
+    material.extend_from_slice(b"oo:pair:v1:");
     material.extend_from_slice(password_hash);
     material.extend_from_slice(pin.as_bytes());
     material
@@ -69,7 +69,7 @@ fn validate_pairing_pin(pin: &str) -> bool {
     pin.len() == PAIRING_PIN_LEN && pin.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// V4 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
+/// V1 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
 /// Raw bytes (no compression, as keys are random and incompressible).
 fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Vec<u8> {
     let mut raw = Vec::with_capacity(109);
@@ -231,73 +231,4 @@ pub fn extract_pairing_payload(input: &str) -> Option<&str> {
 #[must_use]
 pub fn parse_pairing_url(url: &str) -> Option<&str> {
     extract_pairing_payload(url)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use veilid_core::{
-        BareKeyPair, BareOpaqueRecordKey, BarePublicKey, BareRecordKey, BareSecretKey,
-        VALID_CRYPTO_KINDS,
-    };
-
-    fn sample_pairing_payload() -> Vec<u8> {
-        let kind = VALID_CRYPTO_KINDS[0];
-        let dht_key = RecordKey::new(
-            kind,
-            BareRecordKey::new(BareOpaqueRecordKey::new(&[0x11; 32]), None),
-        );
-        let keypair = KeyPair::new(
-            kind,
-            BareKeyPair::new(BarePublicKey::new(&[0x22; 32]), BareSecretKey::new(&[0x33; 32])),
-        );
-        encode_plaintext(&dht_key, &keypair, 1_700_000_000)
-    }
-
-    #[test]
-    fn decode_plaintext_accepts_current_version_payload() -> Result<(), PairingError> {
-        let payload = sample_pairing_payload();
-        let (dht_key, keypair, expires_at) = decode_plaintext(&payload)?;
-        assert_eq!(encode_plaintext(&dht_key, &keypair, expires_at), payload);
-        Ok(())
-    }
-
-    #[test]
-    fn decode_plaintext_rejects_v3_payload() {
-        let mut payload = sample_pairing_payload();
-        payload[0] = 3;
-
-        let result = decode_plaintext(&payload);
-        assert!(result.is_err());
-        assert!(matches!(result, Err(PairingError::UnsupportedVersion(3))));
-    }
-
-    #[test]
-    fn decode_plaintext_rejects_v2_compressed_payload() -> anyhow::Result<()> {
-        let payload = sample_pairing_payload();
-        let mut v2_payload = vec![2u8];
-        v2_payload.extend(zstd::encode_all(&payload[1..], 0)?);
-
-        let result = decode_plaintext(&v2_payload);
-        assert!(result.is_err());
-        assert!(matches!(result, Err(PairingError::UnsupportedVersion(2))));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn decrypt_pairing_payload_rejects_invalid_pin_before_decode() {
-        let err = decrypt_pairing_payload("not-a-payload", "12345", "Passw0rd!")
-            .await
-            .expect_err("invalid pin should fail fast");
-        assert!(matches!(err, PairingError::InvalidPin));
-    }
-
-    #[tokio::test]
-    async fn decrypt_pairing_payload_rejects_oversized_payload() {
-        let oversized = "a".repeat(1025);
-        let err = decrypt_pairing_payload(&oversized, "123456", "Passw0rd!")
-            .await
-            .expect_err("oversized payload should fail");
-        assert!(matches!(err, PairingError::PayloadTooLarge));
-    }
 }

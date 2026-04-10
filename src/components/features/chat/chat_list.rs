@@ -65,11 +65,15 @@ pub fn ChatList() -> Element {
         let Some(account_id) = account_id_memo() else {
             return;
         };
-        match store_trait::load_local::<ContactList>(account_id.as_bytes()).await {
+        let (contacts_result, conversations_result) = tokio::join!(
+            store_trait::load_local::<ContactList>(account_id.as_bytes()),
+            store_trait::load_local::<ConversationIndex>(account_id.as_bytes()),
+        );
+        match contacts_result {
             Ok(list) => contacts.set(list.contacts.into_values().collect()),
             Err(e) => error.set(Some(format!("Failed to load contacts: {e}"))),
         }
-        match store_trait::load_local::<ConversationIndex>(account_id.as_bytes()).await {
+        match conversations_result {
             Ok(index) => {
                 let mut entries: Vec<ConversationEntry> = index.conversations.into_values().collect();
                 entries.sort_by_key(|c| Reverse(c.last_message_at));

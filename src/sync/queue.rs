@@ -101,13 +101,44 @@ impl SyncQueue {
         }
     }
 
-    pub async fn process_queue(&self) {
+    async fn check_network_gate(&self) -> bool {
         let (is_attached, public_internet_ready) = {
             let status = NETWORK_STATUS.read();
             (status.is_attached, status.public_internet_ready)
         };
-        if !should_process_queue(is_attached, public_internet_ready) {
-            refresh_sync_status().await;
+        if should_process_queue(is_attached, public_internet_ready) {
+            return true;
+        }
+        refresh_sync_status().await;
+        false
+    }
+
+    async fn load_prioritized_ready_ops(&self) -> Vec<PendingOperation> {
+        let now = now_epoch_millis();
+        let (mut ready, next_wake_at) =
+            pending_ops::list_ready_pending(now).await.unwrap_or_default();
+        if let Some(next_wake_at) = next_wake_at {
+            self.schedule_wake_if_earlier(next_wake_at);
+        }
+
+        let active_username = USER.with(|u| u.as_ref().map(crate::user::User::username_arc));
+        queue_policy::prioritize_ready_ops(&mut ready, active_username.as_deref());
+        ready
+    }
+
+    async fn process_ready_ops(&self, ready: Vec<PendingOperation>) {
+        for op in ready {
+            if let Err(e) = self.execute_operation(&op).await {
+                self.handle_failure(op, e).await;
+                continue;
+            }
+
+            self.handle_success(op.id).await;
+        }
+    }
+
+    pub async fn process_queue(&self) {
+        if !self.check_network_gate().await {
             return;
         }
 
@@ -119,25 +150,8 @@ impl SyncQueue {
         mark_sync_processing_started();
         refresh_sync_status().await;
 
-        let mut ready = pending_ops::list_pending().await.unwrap_or_default();
-        let now = now_epoch_millis();
-        let window = queue_policy::queue_window(&ready, now);
-        if let Some(next_wake_at) = window.next_wake_at {
-            self.schedule_wake_if_earlier(next_wake_at);
-        }
-        ready.truncate(window.ready_len);
-
-        let active_username = USER.with(|u| u.as_ref().map(crate::user::User::username_arc));
-        queue_policy::prioritize_ready_ops(&mut ready, active_username.as_deref());
-
-        for op in ready {
-            if let Err(e) = self.execute_operation(&op).await {
-                self.handle_failure(op, e).await;
-                continue;
-            }
-
-            self.handle_success(op.id).await;
-        }
+        let ready = self.load_prioritized_ready_ops().await;
+        self.process_ready_ops(ready).await;
         // Guard drops here, auto-resets is_processing
     }
 

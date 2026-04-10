@@ -46,6 +46,17 @@ struct ConversationRoster {
   lastUpdated @2 :UInt64;
 }
 
+struct KeyRingEntry {
+  identityKey @0 :Text;
+  wrappedKey @1 :Data;
+}
+
+struct ConversationKeyRing {
+  schemaVersion @0 :UInt32 = 1;
+  ownerIdentityKey @1 :Text;
+  entries @2 :List(KeyRingEntry);
+}
+
 struct ParticipantFeedMeta {
   schemaVersion @0 :UInt32 = 1;
   lastSeq @1 :UInt64;

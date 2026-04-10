@@ -143,13 +143,23 @@ fn App() -> Element {
     // Sync data-theme onto <html> so fixed-position elements (modals, dialogs)
     // that escape the root div still inherit the correct DaisyUI theme.
     use_effect(move || {
-        let js = match data_theme() {
-            Some(theme) => format!(
+        let js = data_theme().map_or_else(
+            || "document.documentElement.removeAttribute('data-theme')".to_string(),
+            |theme| format!(
                 "document.documentElement.setAttribute('data-theme','{theme}')"
             ),
-            None => "document.documentElement.removeAttribute('data-theme')".to_string(),
-        };
+        );
         document::eval(&js);
+    });
+
+    // Persist theme globally so it survives refresh before login/registration.
+    use_effect(move || {
+        let theme = THEME.read().clone();
+        spawn(async move {
+            if let Err(e) = user::store_guest_theme(&theme).await {
+                report_nonfatal("main", "Failed to persist guest theme", e);
+            }
+        });
     });
 
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
@@ -160,6 +170,9 @@ fn App() -> Element {
         // (sequential to avoid tokio::try_join! which panics on WASM)
         compression::codec::reload_from_tablestore().await?;
         pending_ops::init_indexes().await?;
+        if let Some(theme) = user::load_guest_theme_opt().await? {
+            *THEME.write() = theme;
+        }
         if let Some(user) = user::hydrate_remembered_user().await? {
             admit_user(user).await;
         }

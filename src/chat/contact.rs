@@ -81,9 +81,11 @@ impl ContactList {
     }
 }
 
+const CONTACT_SCHEMA_VERSION: u32 = 1;
+
 fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
     pack::<chat_capnp::ChatContactList>(|mut root| {
-        root.schema_version().set(1);
+        root.schema_version().set(CONTACT_SCHEMA_VERSION);
         root.last_updated().set(list.last_updated);
         #[allow(clippy::cast_possible_truncation)]
         let len = list.contacts.len() as u32;
@@ -133,6 +135,7 @@ impl CrdtModel for ContactList {
     const ID: &'static str = "contacts";
     const DISPLAY_NAME: &'static str = "ContactList";
     const OP_TYPE: OpType = OpType::ChatContacts;
+    const SCHEMA_VERSION: u32 = CONTACT_SCHEMA_VERSION;
     fn feature_id() -> FeatureId { FeatureId::new("contacts") }
     fn pack(&self) -> Result<Vec<u8>> { pack_contact_list(self) }
     fn unpack(bytes: &[u8]) -> Result<(Self, u32)> { unpack_contact_list(bytes) }

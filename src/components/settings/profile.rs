@@ -2,9 +2,10 @@
 //! Minimal UI focusing on personal information.
 
 use crate::{
+    helpers::{spawn, sync::background_errors::report_nonfatal},
     user::validation::{input_to_yyyymmdd, yyyymmdd_to_input},
-    user,
     router::Route,
+    user,
     USER,
 };
 use dioxus::prelude::*;
@@ -75,21 +76,31 @@ pub fn Profile() -> Element {
                                     oninput: move |ev| {
                                         let checked = ev.checked();
                                         confirmed.set(checked);
-                                        let uname = username.clone();
-                                        async move {
-                                            if checked {
-                                                let dob_value =
-                                                    input_to_yyyymmdd(&dob.read()).unwrap_or_default();
-                                                user::update_dob(&uname, dob_value).await?;
-                                                USER.with_mut(|u| {
-                                                    if let Some(u) = u.as_mut() {
-                                                        u.set_dob(dob_value);
-                                                    }
-                                                });
-                                                nav.replace(Route::Account);
-                                            }
-                                            Ok(())
+                                        if !checked {
+                                            return;
                                         }
+                                        let Some(dob_value) = input_to_yyyymmdd(&dob.read()) else {
+                                            confirmed.set(false);
+                                            return;
+                                        };
+
+                                        USER.with_mut(|u| {
+                                            if let Some(u) = u.as_mut() {
+                                                u.set_dob(dob_value);
+                                            }
+                                        });
+                                        nav.replace(Route::Account);
+
+                                        let uname = username.clone();
+                                        spawn(async move {
+                                            if let Err(e) = user::update_dob(&uname, dob_value).await {
+                                                report_nonfatal(
+                                                    "settings.profile",
+                                                    "Failed to persist DOB update",
+                                                    format!("{uname}: {e}"),
+                                                );
+                                            }
+                                        });
                                     },
                                 }
                                 "I confirm this is my true date of birth"

@@ -258,6 +258,7 @@ impl CrdtModel for TotpTokenList {
     const ID: &'static str = "totp";
     const DISPLAY_NAME: &'static str = "TotpTokenList";
     const OP_TYPE: OpType = OpType::Totp;
+    const SCHEMA_VERSION: u32 = TOTP_SCHEMA_VERSION;
     fn feature_id() -> FeatureId { FeatureId::new("totp") }
 
     fn pack(&self) -> Result<Vec<u8>> { pack_totp_list(self) }

@@ -94,18 +94,6 @@ macro_rules! crypto_system {
 
 pub(crate) use crypto_system;
 
-/// Hashes a password with a per-user salt. Used for new accounts.
-pub async fn hash_password_with_salt(password: &str, salt: &[u8]) -> Result<String> {
-    drop(get_cached_crypto_system().await?);
-    let salt = salt.to_vec();
-    let password = password.as_bytes().to_vec();
-    crate::helpers::async_utils::spawn_blocking(move || {
-        let cs = crypto_system_sync()?;
-        Ok(cs.hash_password(&password, &salt)?)
-    })
-    .await?
-}
-
 /// Derives a `SharedSecret` directly from a plaintext password.
 ///
 /// Convenience wrapper combining `hash_password_with_pepper` + `derive_shared_secret`.

@@ -8,6 +8,12 @@ The sync pipeline implements **offline-first synchronization**: all mutations sa
 local save → enqueue (TableDB) → notify → drain loop → IdentityContext / chat_record dispatch → DHT write
 ```
 
+## Local-first boundary
+
+- **Durable state** (user/profile/security/app state, contacts, conversations, TOTP, dictionaries) must follow the queue pipeline above.
+- **Ephemeral control-plane signals** (typing/read/new-data nudges) may use direct peer signaling and are explicitly non-durable accelerators.
+- If a flow needs durable remote convergence, it must enqueue an operation even when a fast-path network call exists.
+
 ## Key Files
 
 | File | Purpose |
@@ -179,9 +185,9 @@ Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT
 | Col 0 | Cap'n Proto packed bytes | **Fast reads** — zero-copy deserialization for UI rendering |
 | Col 1 | Automerge document bytes | **CRDT merge** — full change history for conflict-free sync |
 
-**Read path**: `load_local::<T>()` reads Col 0 (Cap'n Proto) first. If Col 0 is missing while Col 1 exists, it fails with an explicit unsupported legacy-state error (no silent fallback). Returns `Default` only when both columns are absent.
+**Read path**: `load_local::<T>()` reads Col 0 (Cap'n Proto) first. Snapshot bytes pass through `helpers::migration::migrate_and_unpack(...)`; if stale (`version < current`), a background stale-rewrite is queued. If Col 0 is missing, it returns `Default`.
 
-**Write path**: `save_local::<T>()` writes both columns atomically — Cap'n Proto snapshot to Col 0, reconciled automerge doc to Col 1.
+**Write path**: `save_local::<T>()` writes Cap'n Proto snapshot to Col 0. Col 1 (automerge doc) is reconciled on-demand before merge/sync operations.
 
 **Merge path**: `pull_and_merge::<T>()` loads the remote automerge doc from DHT, merges with the local automerge doc via `doc.merge()` (true CRDT semantics — no manual `Mergeable` trait), then saves both columns if the merged state differs from local.
 

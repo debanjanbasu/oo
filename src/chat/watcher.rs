@@ -4,7 +4,12 @@
 //! (0–2) trigger manifest/roster/key-ring updates. Member subkeys
 //! trigger feed meta + head page merges.
 
-use std::{collections::HashSet, mem, sync::Arc};
+use std::{
+    collections::HashSet,
+    hash::{Hash, Hasher},
+    mem,
+    sync::Arc,
+};
 
 use veilid_core::ValueSubkeyRangeSet;
 
@@ -27,6 +32,12 @@ use crate::{
 
 /// Owner subkey count — subkeys 0..2 are owner-only.
 const OWNER_SUBKEYS: u32 = 3;
+
+fn sender_fingerprint(sender: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    sender.hash(&mut hasher);
+    hasher.finish()
+}
 
 /// Handle `ValueChange` for a conversation SMPL record.
 ///
@@ -122,14 +133,24 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
         },
         |conv| {
             let mut local_page = conv.as_message_page();
-            let mut seen: HashSet<(u64, String)> = local_page
+            let mut seen: HashSet<(u64, u64)> = HashSet::with_capacity(
+                local_page.messages.len().saturating_add(remote_page.messages.len()),
+            );
+            seen.extend(local_page
                 .messages
                 .iter()
-                .map(|m| (m.seq, m.sender_username.clone()))
-                .collect();
+                .map(|m| (m.seq, sender_fingerprint(&m.sender_username))));
             let mut changed = false;
+            let mut needs_sort = false;
             for msg in &remote_page.messages {
-                if seen.insert((msg.seq, msg.sender_username.clone())) {
+                if seen.insert((msg.seq, sender_fingerprint(&msg.sender_username))) {
+                    if local_page
+                        .messages
+                        .last()
+                        .is_some_and(|last| msg.timestamp < last.timestamp)
+                    {
+                        needs_sort = true;
+                    }
                     local_page.messages.push(msg.clone());
                     local_page.page_seq_end = local_page.page_seq_end.max(msg.seq);
                     changed = true;
@@ -137,14 +158,16 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
             }
 
             if changed {
-                local_page.messages.sort_by_key(|m| m.timestamp);
+                if needs_sort {
+                    local_page.messages.sort_by_key(|m| m.timestamp);
+                }
                 conv.messages = mem::take(&mut local_page.messages);
             }
 
             changed
         },
         |conv| async move {
-            local_store::save_for_account(account_id, manifest_key_str, &conv).await
+            local_store::save_for_account_owned(account_id, manifest_key_str, conv).await
         },
     )
     .await;
