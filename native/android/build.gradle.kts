@@ -16,7 +16,7 @@ android {
     }
 
     buildTypes {
-        getByName("release") { isMinifyEnabled = false }
+        getByName("release") { isMinifyEnabled = true }
         getByName("debug") { isMinifyEnabled = false }
     }
 

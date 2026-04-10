@@ -91,8 +91,7 @@ pub fn ActivityModal() -> Element {
     let dead_letter_count = u32::try_from(dl_items.len()).unwrap_or(u32::MAX);
     let has_background_activity = is_upgrading || is_training;
     let has_items = !pending_items.is_empty() || !dl_items.is_empty();
-    let background_errors = BACKGROUND_ERRORS.read().clone();
-    let has_background_errors = !background_errors.is_empty();
+    let has_background_errors = !BACKGROUND_ERRORS.read().is_empty();
 
     rsx! {
         div {
@@ -177,7 +176,7 @@ pub fn ActivityModal() -> Element {
                 }
 
                 if has_background_errors {
-                    BackgroundErrorsPanel { errors: background_errors }
+                    BackgroundErrorsPanel {}
                 }
 
                 if loaded && !has_items && !has_background_activity && !has_background_errors {
@@ -282,7 +281,8 @@ fn EmptyActivityState() -> Element {
 }
 
 #[component]
-fn BackgroundErrorsPanel(errors: Vec<crate::helpers::sync::background_errors::BackgroundError>) -> Element {
+fn BackgroundErrorsPanel() -> Element {
+    let errors = BACKGROUND_ERRORS.read();
     rsx! {
         div { class: "mb-4",
             div { class: "mb-2 flex items-center justify-between",

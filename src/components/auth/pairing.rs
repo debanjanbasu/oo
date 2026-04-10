@@ -256,10 +256,7 @@ fn PairModeSection() -> Element {
             }
             if let Err(e) = flow::pair_device(&attempt).await {
                 report_nonfatal("auth.pairing", "Pairing failed", &e);
-                pair_error.set(Some(
-                    "Unable to pair with that data right now. Please verify the details and try again."
-                        .into(),
-                ));
+                pair_error.set(Some(flow::pair_error_message(&e)));
             }
             is_pairing.set(false);
         });

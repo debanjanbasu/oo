@@ -306,6 +306,18 @@ Use this matrix to keep user feedback consistent and avoid logs-only failures.
 | Detached/background non-fatal failures | Queue retry issues, watcher merge/store failures, trainer/recompression non-fatal failures | Activity surfaces (`BACKGROUND_ERRORS` via Activity modal/bar) | Route through `helpers::sync::background_errors::{report_nonfatal, spawn_report}` |
 | Logging-only fire-and-forget | Best-effort cleanup/shutdown/delete cascades where no user action is possible | No dedicated UI surface required | `warn!` if useful; allow `let _ =` only for true cleanup or platform best-effort calls |
 
+### Error Type Policy (E2)
+
+Use typed domain errors where behavior branches, and `anyhow` where errors only need propagation/context.
+
+| Situation | Preferred type | Why |
+|---|---|---|
+| Domain/feature errors with caller branching (validation, auth outcomes, pairing failures, schema mismatch fallbacks) | `thiserror` enum | Stable variants prevent brittle string matching and make UX mapping explicit |
+| Orchestration boundaries (component actions, sync pipelines, app/service entrypoints) | `anyhow::Result<T>` | Fast propagation with context for unexpected failures |
+| Crossing from typed domain to orchestration layer | `?` conversion into `anyhow` | Keep local branching typed while preserving ergonomic top-level flow |
+
+Rule of thumb: if a caller must distinguish failure kinds, model it with `thiserror`; if it only needs to fail with context, use `anyhow`.
+
 ### Global State Governance
 
 - App-level UI/session globals (`USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) live in `src/main.rs`.

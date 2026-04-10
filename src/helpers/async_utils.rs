@@ -152,10 +152,17 @@ where
 ///
 /// Returns an empty string for timestamp 0, or "Just now" for sub-minute elapsed.
 pub fn format_relative_time(millis: u64) -> Cow<'static, str> {
+    format_relative_time_at(now_epoch_millis(), millis)
+}
+
+/// Formats a millisecond timestamp as a relative time string using a caller-provided `now`.
+///
+/// Useful when formatting many timestamps in one render pass, avoiding repeated clock reads.
+pub fn format_relative_time_at(now_millis: u64, millis: u64) -> Cow<'static, str> {
     if millis == 0 {
         return Cow::Borrowed("");
     }
-    let elapsed = now_epoch_millis().saturating_sub(millis);
+    let elapsed = now_millis.saturating_sub(millis);
     let mins = elapsed / 60_000;
     let hours = mins / 60;
     let days = hours / 24;

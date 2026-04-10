@@ -10,11 +10,12 @@ use crate::{
     helpers::{
         encryption::{crypto_system, decrypt_with_nonce, encrypt_with_nonce},
         spawn_blocking,
-        sync::automerge::reconcile_to_automerge,
+        sync::automerge::{AutomergeSyncError, reconcile_to_automerge},
     },
     veilid::{core::get_veilid_api, sync_manager},
 };
 use anyhow::{Context, Result};
+use std::sync::Arc;
 use tokio::sync::Mutex;
 use veilid_core::{
     DHTRecordDescriptor, DHTSchema, KeyPair, RecordKey, RoutingContext, SharedSecret,
@@ -23,7 +24,7 @@ use veilid_core::{
 use zstd::bulk::Compressor;
 
 /// Cached routing context — clearable on shutdown so Veilid restarts work.
-static ROUTING_CONTEXT: Mutex<Option<RoutingContext>> = Mutex::const_new(None);
+static ROUTING_CONTEXT: Mutex<Option<Arc<RoutingContext>>> = Mutex::const_new(None);
 
 async fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     crypto_system!(crypto);
@@ -72,20 +73,26 @@ async fn compress_and_encrypt(
 // ── Routing context helper ───────────────────────────────────────────
 
 /// Get cached routing context, lazily initializing on first call.
-async fn routing_context() -> Result<RoutingContext> {
+async fn routing_context() -> Result<Arc<RoutingContext>> {
     {
         let guard = ROUTING_CONTEXT.lock().await;
         if let Some(rc) = guard.as_ref() {
-            return Ok(rc.clone());
+            return Ok(Arc::clone(rc));
         }
     }
-    let rc = get_veilid_api()
+    let rc = Arc::new(
+        get_veilid_api()
         .await?
         .routing_context()
         .context("failed to get routing context")?
         .with_default_safety()
-        .context("failed to enable safety routing")?;
-    let cached = ROUTING_CONTEXT.lock().await.get_or_insert(rc).clone();
+        .context("failed to enable safety routing")?,
+    );
+    let cached = ROUTING_CONTEXT
+        .lock()
+        .await
+        .get_or_insert_with(|| Arc::clone(&rc))
+        .clone();
     Ok(cached)
 }
 
@@ -242,6 +249,15 @@ pub async fn load_opt_no_dict(
 
 // ── Automerge reconcile-write helpers ────────────────────────────────
 
+/// Errors from CRDT reconcile-write operations.
+#[derive(Debug, thiserror::Error)]
+pub enum ReconcileWriteError {
+    #[error(transparent)]
+    Automerge(#[from] AutomergeSyncError),
+    #[error(transparent)]
+    Storage(#[from] anyhow::Error),
+}
+
 /// Reconcile-write an Automerge value to an already-open DHT record.
 ///
 /// Loads the existing subkey, merges via CRDT reconciliation, then stores.
@@ -257,9 +273,14 @@ pub async fn reconcile_write_open<T: autosurgeon::Reconcile>(
     let existing = load_opt(
         key, subkey, secret, force_refresh, CompressionDomain::Structured,
     )
-    .await?;
-    let bytes = reconcile_to_automerge(existing.as_deref(), value)?;
-    store(key, subkey, &bytes, secret).await
+    .await
+    .map_err(ReconcileWriteError::from)?;
+    let bytes = reconcile_to_automerge(existing.as_deref(), value)
+        .map_err(ReconcileWriteError::from)?;
+    store(key, subkey, &bytes, secret)
+        .await
+        .map_err(ReconcileWriteError::from)?;
+    Ok(())
 }
 
 /// Reconcile-write with automatic record lifecycle (open → write → close).

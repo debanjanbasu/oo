@@ -318,10 +318,11 @@ async fn delete_dead_letter(id: u64) -> Result<()> {
 }
 
 async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<PendingOperation>> {
+    let table = table_store::Table::open(PENDING_OPS_TABLE, PENDING_OPS_COLS).await?;
     let mut ops = Vec::with_capacity(ids.len());
     for id in ids {
         let key = id.to_le_bytes();
-        if let Some(bytes) = table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, col, &key).await?
+        if let Some(bytes) = table.load_opt(col, &key).await?
             && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
         {
             queue_stale_pending_rewrite(col, &key, &op, version);

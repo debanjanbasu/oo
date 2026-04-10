@@ -50,6 +50,8 @@ impl Drop for ProcessingGuard {
 pub struct SyncQueue {
     recheck: AtomicBool,
     notify: OnceLock<Notify>,
+    wake_notify: OnceLock<Notify>,
+    wake_worker_started: AtomicBool,
     next_wake_ms: AtomicU64,
 }
 
@@ -58,12 +60,51 @@ impl SyncQueue {
         Self {
             recheck: AtomicBool::new(false),
             notify: OnceLock::new(),
+            wake_notify: OnceLock::new(),
+            wake_worker_started: AtomicBool::new(false),
             next_wake_ms: AtomicU64::new(0),
         }
     }
 
     fn notify(&self) -> &Notify {
         self.notify.get_or_init(Notify::new)
+    }
+
+    fn wake_notify(&self) -> &Notify {
+        self.wake_notify.get_or_init(Notify::new)
+    }
+
+    fn ensure_wake_worker(&self) {
+        if self.wake_worker_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        spawn(async move {
+            loop {
+                let Some(queue) = SYNC_QUEUE.get() else {
+                    return;
+                };
+
+                let scheduled_at = queue.next_wake_ms.load(Ordering::SeqCst);
+                if scheduled_at == 0 {
+                    queue.wake_notify().notified().await;
+                    continue;
+                }
+
+                let delay = scheduled_at.saturating_sub(now_epoch_millis());
+                tokio::select! {
+                    () = sleep_ms(delay) => {
+                        if queue
+                            .next_wake_ms
+                            .compare_exchange(scheduled_at, 0, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                        {
+                            queue.notify().notify_one();
+                        }
+                    }
+                    () = queue.wake_notify().notified() => {}
+                }
+            }
+        });
     }
 
     fn schedule_wake_if_earlier(&self, scheduled_at: u64) {
@@ -79,21 +120,8 @@ impl SyncQueue {
                 Ordering::SeqCst,
             ) {
                 Ok(_) => {
-                    let delay = scheduled_at.saturating_sub(now_epoch_millis());
-                    spawn(async move {
-                        sleep_ms(delay).await;
-                        if let Some(queue) = SYNC_QUEUE.get() {
-                            let loaded = queue.next_wake_ms.load(Ordering::SeqCst);
-                            if loaded == scheduled_at
-                                && queue
-                                    .next_wake_ms
-                                    .compare_exchange(loaded, 0, Ordering::SeqCst, Ordering::SeqCst)
-                                    .is_ok()
-                            {
-                                queue.notify().notify_one();
-                            }
-                        }
-                    });
+                    self.ensure_wake_worker();
+                    self.wake_notify().notify_one();
                     return;
                 }
                 Err(observed) => current = observed,
@@ -215,6 +243,7 @@ pub fn start_background_processor() {
     }
     spawn(async move {
         let queue = get_sync_queue();
+        queue.ensure_wake_worker();
         loop {
             queue.notify().notified().await;
             // Drain loop: keep processing while new work arrived during the last run.

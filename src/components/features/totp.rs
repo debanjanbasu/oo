@@ -88,9 +88,13 @@ pub fn Totp() -> Element {
     let validation_error = use_memo(move || {
         let uri = scanned_uri.read();
         if uri.is_empty() { return None; }
-        validate_totp_uri_full(&uri).err()
+        validate_totp_uri_full(&uri)
+            .err()
+            .map(|err| err.to_string())
     });
-    let uri_is_valid = use_memo(move || !scanned_uri.read().is_empty() && validation_error().is_none());
+    let uri_is_valid = use_memo(move || {
+        !scanned_uri.read().is_empty() && validation_error.read().is_none()
+    });
 
     rsx! {
       CenteredPage {
@@ -125,7 +129,7 @@ pub fn Totp() -> Element {
                   upload_aria_label: "Upload TOTP QR image",
                 }
               }
-              if let Some(ref err) = validation_error() {
+              if let Some(ref err) = *validation_error.read() {
                 p { class: "validator-hint text-error", "{err}" }
               } else if let Some(ref err) = *action_error.read() {
                 p { class: "validator-hint text-error", "{err}" }

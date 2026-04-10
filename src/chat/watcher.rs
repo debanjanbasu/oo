@@ -162,9 +162,10 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
                     local_page.messages.sort_by_key(|m| m.timestamp);
                 }
                 conv.messages = mem::take(&mut local_page.messages);
+                return conv.messages.last().cloned();
             }
 
-            changed
+            None
         },
         |conv| async move {
             local_store::save_for_account_owned(account_id, manifest_key_str, conv).await
@@ -173,16 +174,12 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
     .await;
 
     let last_msg = match merged {
-        Ok(Some(conv)) => conv.messages.last().cloned(),
+        Ok(Some(last_msg)) => last_msg,
         Ok(None) => return,
         Err(e) => {
             report_nonfatal("chat.watcher", "Failed to save merged page", e);
             return;
         }
-    };
-
-    let Some(last_msg) = last_msg else {
-        return;
     };
 
     CONVERSATION_META.with_mut(|map| {

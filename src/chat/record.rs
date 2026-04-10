@@ -4,7 +4,7 @@
 //! gets subkeys 0–2 (manifest, roster, key ring). Each member gets 2
 //! subkeys (feed meta, head message page) at offset `3 + member_index * 2`.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 use anyhow::{Context, Result};
 use dioxus::prelude::ReadableExt;
@@ -130,7 +130,7 @@ pub async fn create_smpl_conversation(
     let other_username = other_username.to_owned();
 
     let key_ring = ConversationKeyRing {
-        entries: HashMap::from([
+        entries: BTreeMap::from([
             (
                 my_identity_key.clone(),
                 KeyRingEntry {
@@ -201,7 +201,7 @@ pub async fn load_manifest(
         manifest_key, ConversationManifest::SUBKEY, secret, CompressionDomain::Structured,
     )
     .await?;
-    crate::helpers::sync::automerge::from_automerge(&bytes)
+    Ok(crate::helpers::sync::automerge::from_automerge(&bytes)?)
 }
 
 /// Loads the roster from a conversation DHT record.
@@ -213,7 +213,7 @@ pub async fn load_roster(
         manifest_key, ConversationRoster::SUBKEY, secret, CompressionDomain::Structured,
     )
     .await?;
-    crate::helpers::sync::automerge::from_automerge(&bytes)
+    Ok(crate::helpers::sync::automerge::from_automerge(&bytes)?)
 }
 
 // ── Conversation sync functions ─────────────────────────────────────────

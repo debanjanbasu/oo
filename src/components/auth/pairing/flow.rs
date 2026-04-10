@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::{
     helpers::{
         qr::ShareableQrData,
@@ -5,8 +7,8 @@ use crate::{
     },
     user,
     user::crypto::{
-        admit_user, decrypt_pairing_payload, extract_pairing_payload, generate_pairing_payload,
-        parse_pairing_url,
+        PairingError, admit_user, decrypt_pairing_payload, extract_pairing_payload,
+        generate_pairing_payload, parse_pairing_url,
     },
     veilid::core::parse_record_key,
     USER,
@@ -44,6 +46,14 @@ impl PairAttempt {
 pub(super) enum ShareGenerationResult {
     WrongPassword,
     Ready(PairingShare),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum PairDeviceError {
+    #[error(transparent)]
+    Pairing(#[from] PairingError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
 }
 
 pub(super) fn should_auto_generate_share(
@@ -110,7 +120,36 @@ pub(super) async fn generate_share(password: &str) -> Result<ShareGenerationResu
     }))
 }
 
-pub(super) async fn pair_device(attempt: &PairAttempt) -> Result<()> {
+pub(super) fn pair_error_message(error: &PairDeviceError) -> Cow<'static, str> {
+    match error {
+        PairDeviceError::Pairing(PairingError::Expired) => {
+            "This pairing code has expired. Generate a new one and try again.".into()
+        }
+        PairDeviceError::Pairing(PairingError::InvalidCredentials) => {
+            "Incorrect pairing PIN or account password.".into()
+        }
+        PairDeviceError::Pairing(
+            PairingError::InvalidBase64Payload(_)
+            | PairingError::PayloadTooShort
+            | PairingError::EmptyPayload
+            | PairingError::UnsupportedVersion(_)
+            | PairingError::MalformedPayload(_)
+            | PairingError::InvalidPayloadBytes
+            | PairingError::PayloadTooLarge,
+        ) => "Invalid pairing data. Re-scan or paste a fresh pairing code.".into(),
+        PairDeviceError::Pairing(PairingError::InvalidPin) => {
+            "PIN must be exactly 6 digits.".into()
+        }
+        PairDeviceError::Pairing(PairingError::Internal(_)) | PairDeviceError::Internal(_) => {
+            "Unable to pair with that data right now. Please verify the details and try again."
+                .into()
+        }
+    }
+}
+
+pub(super) async fn pair_device(
+    attempt: &PairAttempt,
+) -> std::result::Result<(), PairDeviceError> {
     let payload_data = extract_pairing_payload(&attempt.payload).unwrap_or(&attempt.payload);
     let (dht_key, keypair) =
         decrypt_pairing_payload(payload_data, &attempt.pin, &attempt.password).await?;

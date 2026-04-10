@@ -177,12 +177,22 @@ async fn load_and_set_messages(
     let identity = identity_memo();
     let epoch = session::current_epoch();
 
-    if let Ok(cached) = load_all_feed_messages(&ck).await
+    let mut loaded_messages = match load_all_feed_messages(&ck).await {
+        Ok(cached) => Some(cached),
+        Err(e) => {
+            report_nonfatal("chat.hooks", "Failed to load initial feed messages", e);
+            None
+        }
+    };
+
+    if let Some(cached) = loaded_messages.as_ref()
         && !cached.is_empty()
         && session::is_current(epoch)
     {
-        messages.set(cached);
+        messages.set(cached.clone());
     }
+
+    let mut should_reload_messages = loaded_messages.is_none();
 
     if let Some(ref ctx) = identity
         && ctx.keypair.is_some()
@@ -217,6 +227,7 @@ async fn load_and_set_messages(
         };
 
         if use_hydration {
+            should_reload_messages = true;
             match hydrate_conversation_from_dht(manifest_key, &ck, ctx).await {
                 Ok(conv) => {
                     let resolved = resolve_peer_keys(&conv.roster, &ctx.dht_key);
@@ -238,25 +249,32 @@ async fn load_and_set_messages(
         });
     }
 
-    match load_all_feed_messages(&ck).await {
-        Ok(msgs) => {
-            if session::is_current(epoch) {
-                let last_ts = msgs.last().map_or(0, |m| m.timestamp);
-                messages.set(msgs);
-                if last_ts > 0
-                    && let Ok(conv_dht_key) = parse_record_key(&ck)
-                    && identity.is_some()
-                {
-                    let peers = peer_keys.peek();
-                    let sig = PeerSignal::ReadUpTo {
-                        conv_key: conv_dht_key,
-                        timestamp: last_ts,
-                    };
-                    signal_all_peers(peers.as_slice(), &sig);
-                }
+    if should_reload_messages {
+        match load_all_feed_messages(&ck).await {
+            Ok(msgs) => loaded_messages = Some(msgs),
+            Err(e) => {
+                report_nonfatal("chat.hooks", "Failed to load feed messages", e);
+                loaded_messages = None;
             }
         }
-        Err(e) => report_nonfatal("chat.hooks", "Failed to load feed messages", e),
+    }
+
+    if let Some(msgs) = loaded_messages
+        && session::is_current(epoch)
+    {
+        let last_ts = msgs.last().map_or(0, |m| m.timestamp);
+        messages.set(msgs);
+        if last_ts > 0
+            && let Ok(conv_dht_key) = parse_record_key(&ck)
+            && identity.is_some()
+        {
+            let peers = peer_keys.peek();
+            let sig = PeerSignal::ReadUpTo {
+                conv_key: conv_dht_key,
+                timestamp: last_ts,
+            };
+            signal_all_peers(peers.as_slice(), &sig);
+        }
     }
 
     if session::is_current(epoch) {

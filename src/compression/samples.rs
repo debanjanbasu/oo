@@ -101,12 +101,20 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
     }
 
     fn move_existing_to_mru(&mut self, key: &K) -> bool {
-        // Intentional O(n) scan in a bounded queue. Keep this simple until
-        // profiling shows this path as a bottleneck for the current capacity.
-        if let Some(pos) = self.order.iter().rposition(|k2| k2 == key) {
+        // Fast miss path: avoid scanning `order` unless the key exists.
+        if !self.entries.contains_key(key) {
+            return false;
+        }
+
+        // Existing-key refresh is bounded by LRU capacity.
+        if let Some(pos) = self.order.iter().position(|k2| k2 == key) {
             self.order.remove(pos);
             return true;
         }
+        debug_assert!(
+            false,
+            "LRU order/index out of sync: key existed in entries but not in order"
+        );
         false
     }
 
@@ -119,13 +127,14 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
         }
     }
 
-    fn iter(&self) -> impl Iterator<Item = &V> {
-        self.entries.values()
-    }
-
     fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
+    }
+
+    fn drain_values(&mut self) -> Vec<V> {
+        self.order.clear();
+        self.entries.drain().map(|(_, v)| v).collect()
     }
 }
 
@@ -152,17 +161,13 @@ impl PatternCaches {
             .upsert(PatternHash::from_structured(&pattern), pattern);
     }
 
-    fn snapshot_chat(&self) -> Vec<ChatPattern> {
-        self.chat.iter().cloned().collect()
-    }
-
-    fn snapshot_structured(&self) -> Vec<StructuredPattern> {
-        self.structured.iter().cloned().collect()
-    }
-
     fn clear(&mut self) {
         self.chat.clear();
         self.structured.clear();
+    }
+
+    fn drain(&mut self) -> (Vec<ChatPattern>, Vec<StructuredPattern>) {
+        (self.chat.drain_values(), self.structured.drain_values())
     }
 }
 
@@ -183,17 +188,15 @@ impl SampleCollector {
         PENDING_COUNT.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn snapshot_chat(&self) -> Vec<ChatPattern> {
-        self.caches.snapshot_chat()
-    }
-
-    fn snapshot_structured(&self) -> Vec<StructuredPattern> {
-        self.caches.snapshot_structured()
-    }
-
     fn clear(&mut self) {
         self.caches.clear();
         PENDING_COUNT.store(0, Ordering::Relaxed);
+    }
+
+    fn drain_samples(&mut self) -> (Vec<ChatPattern>, Vec<StructuredPattern>) {
+        let drained = self.caches.drain();
+        PENDING_COUNT.store(0, Ordering::Relaxed);
+        drained
     }
 }
 
@@ -261,10 +264,7 @@ pub async fn flush() -> Result<()> {
     let (chat, structured) = {
         let mut guard = lock_collector()?;
         if let Some(collector) = guard.as_mut() {
-            let chat = collector.snapshot_chat();
-            let structured = collector.snapshot_structured();
-            collector.clear();
-            (chat, structured)
+            collector.drain_samples()
         } else {
             return Ok(());
         }

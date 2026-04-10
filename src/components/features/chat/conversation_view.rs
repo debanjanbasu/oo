@@ -7,7 +7,7 @@ use dioxus::prelude::*;
 use crate::{
     chat::hooks::use_chat_store,
     components::shared::CenteredPage,
-    helpers::async_utils::{format_relative_time, now_epoch_millis},
+    helpers::async_utils::{format_relative_time_at, now_epoch_millis},
     USER,
 };
 
@@ -70,6 +70,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                 }
                             }
                         } else {
+                            let now = now_epoch_millis();
                             rsx! {
                                 for msg in message_list.iter().rev() {
                                     {
@@ -81,7 +82,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                         } else {
                                             ("chat chat-start", "chat-bubble")
                                         };
-                                        let time_str = format_relative_time(msg.timestamp);
+                                        let time_str = format_relative_time_at(now, msg.timestamp);
                                         rsx! {
                                             div { key: "{msg.sender_username}:{msg.seq}", class: "{bubble_class}",
                                                 if !is_mine {

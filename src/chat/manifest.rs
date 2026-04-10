@@ -1,6 +1,6 @@
 //! Conversation manifest and roster models for group/direct chat records.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use crate::helpers::async_utils::now_epoch_millis;
 use autosurgeon::{Hydrate, Reconcile};
@@ -97,7 +97,7 @@ pub struct KeyRingEntry {
 /// to each member via per-member DH wrapping.
 #[derive(Debug, Clone, Default, Reconcile, Hydrate)]
 pub struct ConversationKeyRing {
-    pub entries: HashMap<String, KeyRingEntry>,
+    pub entries: BTreeMap<String, KeyRingEntry>,
     pub owner_identity_key: String,
 }
 
@@ -131,4 +131,3 @@ impl ConvSubkey for ConversationRoster {
 impl ConvSubkey for ConversationKeyRing {
     const SUBKEY: u32 = SUBKEY_KEY_RING;
 }
-

@@ -7,7 +7,7 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 use crate::{
     helpers::{
         sync::{
-            automerge::from_automerge,
+            automerge::{AutomergeSyncError, from_automerge},
             background_errors::report_nonfatal,
             store_trait::{CrdtModel, DhtSubkey},
         },
@@ -128,9 +128,20 @@ impl IdentityContext {
         )
         .await;
 
-        if let Err(ref e) = result
-            && e.to_string().contains("schema validation")
-        {
+        let schema_validation = result
+            .as_ref()
+            .err()
+            .and_then(|e| e.downcast_ref::<store::ReconcileWriteError>())
+            .is_some_and(|e| {
+                matches!(
+                    e,
+                    store::ReconcileWriteError::Automerge(
+                        AutomergeSyncError::SchemaValidation(_),
+                    )
+                )
+            });
+
+        if schema_validation {
             warn!("Stale child record for {}, clearing pointer and persisting", T::DISPLAY_NAME);
             let fid = T::feature_id();
             if let Some(user) = crate::USER.write().as_mut()

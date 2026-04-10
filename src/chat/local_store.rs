@@ -10,7 +10,7 @@
 //!   - Embedded `Data` payloads are `group_chat.capnp` structs
 //!   - Column 1 remains reserved/cleaned for historical dual-format layout
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use anyhow::{anyhow, Context, Result};
 use autosurgeon::{Hydrate, Reconcile};
@@ -224,15 +224,13 @@ fn unpack_roster(bytes: &[u8]) -> Result<(ConversationRoster, u32)> {
 }
 
 fn pack_key_ring(key_ring: &ConversationKeyRing) -> Result<Vec<u8>> {
-    let mut sorted_entries: Vec<_> = key_ring.entries.values().collect();
-    sorted_entries.sort_unstable_by(|a, b| a.identity_key.cmp(&b.identity_key));
-    let entry_count = u32::try_from(sorted_entries.len())
+    let entry_count = u32::try_from(key_ring.entries.len())
         .context("key ring entry count exceeds u32")?;
     pack::<group_chat_capnp::ConversationKeyRing>(|mut root| {
         root.schema_version().set(KEY_RING_SCHEMA_VERSION);
         root.owner_identity_key().set_str(&key_ring.owner_identity_key);
         let mut entries = root.entries().init(entry_count);
-        for (index, entry) in (0..entry_count).zip(sorted_entries.iter()) {
+        for (index, entry) in (0..entry_count).zip(key_ring.entries.values()) {
             let mut capnp_entry = entries.at(index).get();
             capnp_entry.identity_key().set_str(&entry.identity_key);
             capnp_entry.wrapped_key().set_slice(&entry.wrapped_key);
@@ -243,7 +241,7 @@ fn pack_key_ring(key_ring: &ConversationKeyRing) -> Result<Vec<u8>> {
 fn unpack_key_ring(bytes: &[u8]) -> Result<(ConversationKeyRing, u32)> {
     unpack::<group_chat_capnp::ConversationKeyRing, _>(bytes, |root| {
         let entries_capnp = root.entries().get();
-        let mut entries = HashMap::with_capacity(entries_capnp.len() as usize);
+        let mut entries = BTreeMap::new();
         for i in 0..entries_capnp.len() {
             let entry = entries_capnp.at(i);
             let identity_key = entry.identity_key().get().as_str()?.to_string();

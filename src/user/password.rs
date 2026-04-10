@@ -19,6 +19,10 @@ use zeroize::Zeroizing;
 pub enum PasswordChangeError {
     #[error("Incorrect password")]
     IncorrectPassword,
+    #[error("Invalid new password")]
+    InvalidNewPassword,
+    #[error("Password update failed")]
+    Internal(#[from] anyhow::Error),
 }
 
 /// Changes the user's password by re-encrypting the keypair.
@@ -26,9 +30,13 @@ pub enum PasswordChangeError {
 /// After local update, enqueues:
 /// 1. `Keypair` — sync re-encrypted blob to DHT subkey 3
 /// 2. `ReencryptSubkeys` — re-encrypt subkeys 0–2, 4 from old→new secret
-pub async fn change_password(username: &str, old_password: &str, new_password: &str) -> Result<()> {
+pub async fn change_password(
+    username: &str,
+    old_password: &str,
+    new_password: &str,
+) -> std::result::Result<(), PasswordChangeError> {
     if !validate_password(new_password) {
-        bail!("Invalid new password");
+        return Err(PasswordChangeError::InvalidNewPassword);
     }
 
     // Lock to prevent concurrent mutations from overwriting the re-encrypted keypair
@@ -77,7 +85,8 @@ pub async fn change_password(username: &str, old_password: &str, new_password: &
         let nonce = crypto.random_nonce();
         let old_secret_bytes = old_secret.value().bytes();
         let encrypted_old_secret = crypto
-            .encrypt_aead(&old_secret_bytes, &nonce, &new_secret, None)?;
+            .encrypt_aead(&old_secret_bytes, &nonce, &new_secret, None)
+            .map_err(anyhow::Error::from)?;
         let mut payload = Vec::with_capacity(nonce.bytes().len() + encrypted_old_secret.len());
         payload.extend_from_slice(&nonce.bytes());
         payload.extend(encrypted_old_secret);

@@ -149,16 +149,16 @@ panic = "abort"
 incremental = true
 
 [profile.dev.package."*"]
-opt-level = 2
+opt-level = 3
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
 incremental = false
-overflow-checks = true
+overflow-checks = false
 
 # Pin fastrand to 2.3.0 — version 2.4.0 calls getrandom::getrandom() which was
 # renamed to getrandom::fill() in getrandom 0.3, breaking WASM builds.

@@ -335,6 +335,6 @@ pub mod biometric {
 mod pairing_crypto;
 
 pub use pairing_crypto::{
-    PAIRING_TTL_SECS, decrypt_pairing_payload, extract_pairing_payload, generate_pairing_payload,
-    parse_pairing_url,
+    PAIRING_TTL_SECS, PairingError, decrypt_pairing_payload, extract_pairing_payload,
+    generate_pairing_payload, parse_pairing_url,
 };

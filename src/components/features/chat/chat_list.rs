@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashMap, sync::Arc};
 
 use crate::{
     chat::{
@@ -91,6 +91,18 @@ pub fn ChatList() -> Element {
             .any(|contact| matches_filter(contact, active_filter))
     });
 
+    let conv_meta_lookup = use_memo(move || {
+        let mut lookup = HashMap::new();
+        for entry in conv_entries.read().iter() {
+            let preview = (!entry.last_message_preview.is_empty())
+                .then(|| entry.last_message_preview.clone());
+            lookup.insert(entry.conversation_record_key.clone(), (preview, entry.unread_count));
+        }
+        Arc::new(lookup)
+    });
+
+    let conv_meta = conv_meta_lookup();
+
     rsx! {
         CenteredPage {
             div { class: "w-full max-w-sm",
@@ -161,16 +173,10 @@ class: "btn btn-sm btn-secondary",
                         {
                             {
                                 let conv_key = &contact.conversation_record_key;
-                                let (preview, unread) = {
-                                    let entries = conv_entries.read();
-                                    let matched = entries.iter()
-                                        .find(|c| c.conversation_record_key == *conv_key);
-                                    let preview = matched
-                                        .filter(|c| !c.last_message_preview.is_empty())
-                                        .map(|c| c.last_message_preview.clone());
-                                    let unread = matched.map_or(0, |c| c.unread_count);
-                                    (preview, unread)
-                                };
+                                let (preview, unread) = conv_meta
+                                    .get(conv_key)
+                                    .cloned()
+                                    .unwrap_or((None, 0));
                                 rsx! {
                                     a {
                                         key: "{contact.dht_key}",

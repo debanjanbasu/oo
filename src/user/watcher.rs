@@ -202,7 +202,7 @@ async fn update_local_user(
     security: SyncSecurity,
     guard: &session::SessionGuard,
 ) -> anyhow::Result<()> {
-    let Some(user) = merge_under_lock(
+    let Some(()) = merge_under_lock(
         username.as_bytes(),
         || async {
             user::load_user(username)
@@ -214,7 +214,7 @@ async fn update_local_user(
             local.set_terms_accepted(profile.terms_accepted);
             local.set_pin_hash(&security.pin_hash);
             local.set_biometrics_enabled(security.biometrics_enabled);
-            true
+            Some(())
         },
         |updated| async move {
             let bytes = updated.to_packed_capnp()?;
@@ -226,8 +226,21 @@ async fn update_local_user(
         return Ok(());
     };
 
-    let _committed = guard.commit(|| {
-        USER.write().replace(user);
+    let username = username.to_string();
+    let dob = profile.dob;
+    let terms_accepted = profile.terms_accepted;
+    let pin_hash = security.pin_hash;
+    let biometrics_enabled = security.biometrics_enabled;
+
+    let _committed = guard.commit(move || {
+        if let Some(user) = USER.write().as_mut()
+            && user.username() == username.as_str()
+        {
+            user.set_dob(dob);
+            user.set_terms_accepted(terms_accepted);
+            user.set_pin_hash(pin_hash);
+            user.set_biometrics_enabled(biometrics_enabled);
+        }
     });
 
     Ok(())

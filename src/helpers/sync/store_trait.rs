@@ -302,7 +302,7 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
     async fn read_from(record_key: RecordKey, secret: &SharedSecret) -> Result<Self> {
         let bytes =
             sync_manager::read_subkey(record_key, Self::SUBKEY, secret, Self::DOMAIN).await?;
-        from_automerge(&bytes)
+        Ok(from_automerge(&bytes)?)
     }
 
     /// Write this type to a DHT subkey with CRDT reconciliation.
