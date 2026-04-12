@@ -7,6 +7,7 @@ use std::{cmp::Reverse, collections::HashMap, sync::Arc};
 use crate::{
     CONVERSATION_META, USER,
     chat::{
+        chat_helpers::retry_pending_contact,
         contact::{ChatContact, ContactList},
         conversation::{ConversationEntry, ConversationIndex},
     },
@@ -178,31 +179,59 @@ pub fn ChatList() -> Element {
                                         .get(conv_key)
                                         .cloned()
                                         .unwrap_or((None, 0));
-                                    rsx! {
-                                        a {
-                                            key: "{contact.dht_key}",
-                                            class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
-                                            href: if conv_key.is_empty() { "#" } else { "/chat/{conv_key}" },
-                                            div { class: "avatar placeholder",
-                                                div { class: "bg-primary text-primary-content rounded-full w-10",
-                                                    span {
-                                                        "{contact.display_name.chars().next().unwrap_or('?')}"
+                                    if conv_key.is_empty() {
+                                        {
+                                            let contact_clone = contact.clone();
+                                            rsx! {
+                                                div {
+                                                    key: "{contact.dht_key}",
+                                                    class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
+                                                    onclick: move |_| {
+                                                        retry_pending_contact(&contact_clone);
+                                                        reload_trigger += 1;
+                                                    },
+                                                    div { class: "avatar placeholder",
+                                                        div { class: "bg-primary text-primary-content rounded-full w-10",
+                                                            span {
+                                                                "{contact.display_name.chars().next().unwrap_or('?')}"
+                                                            }
+                                                        }
+                                                    }
+                                                    div { class: "flex-1 min-w-0",
+                                                        p { class: "truncate", "{contact.display_name}" }
+                                                        p { class: "text-base-content/50 truncate", "@{contact.username}" }
+                                                    }
+                                                    span { class: "badge badge-warning gap-1",
+                                                        span { class: "icon-[line-md--rotate-270]" }
+                                                        "Retry"
                                                     }
                                                 }
                                             }
-                                            div { class: "flex-1 min-w-0",
-                                                p { class: "truncate", "{contact.display_name}" }
-                                                if let Some(ref text) = preview {
-                                                    p { class: "text-base-content/50 truncate", "{text}" }
-                                                } else {
-                                                    p { class: "text-base-content/50 truncate", "@{contact.username}" }
+                                        }
+                                    } else {
+                                        rsx! {
+                                            a {
+                                                key: "{contact.dht_key}",
+                                                class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
+                                                href: "/chat/{conv_key}",
+                                                div { class: "avatar placeholder",
+                                                    div { class: "bg-primary text-primary-content rounded-full w-10",
+                                                        span {
+                                                            "{contact.display_name.chars().next().unwrap_or('?')}"
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                            if conv_key.is_empty() {
-                                                span { class: "badge badge-warning", "Pending" }
-                                            }
-                                            if unread > 0 {
-                                                span { class: "badge badge-primary", "{unread}" }
+                                                div { class: "flex-1 min-w-0",
+                                                    p { class: "truncate", "{contact.display_name}" }
+                                                    if let Some(ref text) = preview {
+                                                        p { class: "text-base-content/50 truncate", "{text}" }
+                                                    } else {
+                                                        p { class: "text-base-content/50 truncate", "@{contact.username}" }
+                                                    }
+                                                }
+                                                if unread > 0 {
+                                                    span { class: "badge badge-primary", "{unread}" }
+                                                }
                                             }
                                         }
                                     }

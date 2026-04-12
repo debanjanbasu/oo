@@ -152,11 +152,11 @@ impl IdentityContext {
                 T::DISPLAY_NAME
             );
             let fid = T::feature_id();
-            if let Some(user) = crate::USER.write().as_mut()
-                && let Some(ref mut ptrs) = user.runtime.sync_pointers
-            {
-                ptrs.remove_feature_record(&fid);
-            }
+            crate::helpers::session_phase::mutate_authenticated_user(|user| {
+                if let Some(ref mut ptrs) = user.runtime.sync_pointers {
+                    ptrs.remove_feature_record(&fid);
+                }
+            });
             if let Ok(Some(mut persisted_user)) = crate::user::load_user(self.user.username()).await
             {
                 if let Some(ref mut ptrs) = persisted_user.runtime.sync_pointers {

@@ -6,6 +6,38 @@
 /// Base URL for sharable landing page links.
 pub const SHARE_BASE_URL: &str = "https://oo-app.pages.dev";
 
+/// Escapes a string value for embedding inside a JSON string (RFC 8259).
+///
+/// Handles backslash, double-quote, control characters (U+0000–U+001F),
+/// and produces valid JSON when wrapped in `"…"`.
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            c if c.is_control() => {
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    use std::fmt::Write;
+                    let _ = write!(out, "\\u{unit:04x}");
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Wraps a value in JSON double-quotes with proper escaping.
+fn json_string(s: &str) -> String {
+    format!("\"{}\"", json_escape(s))
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ShareBundle {
     pub title: Option<String>,
@@ -54,6 +86,7 @@ impl ShareBundle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareResult {
+    Shared,
     #[cfg(target_arch = "wasm32")]
     TextOnly,
     ClipboardFallback,
@@ -103,8 +136,11 @@ fn native_share_text_and_image(text: &str, image_bytes: &[u8]) -> bool {
         return false;
     };
     let b64 = STANDARD.encode(image_bytes);
-    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
-    let payload = format!("{{\"text\":\"{escaped}\",\"image\":\"{b64}\"}}");
+    let payload = format!(
+        "{{\"text\":{},\"image\":\"{}\"}}",
+        json_string(text),
+        b64
+    );
     parse_ffi_bool_result(shareText(&plugin, payload))
 }
 
@@ -171,8 +207,8 @@ pub async fn copy_to_clipboard(text: &str) {
     not(any(target_os = "ios", target_os = "macos", target_os = "android"))
 ))]
 pub async fn copy_to_clipboard(text: &str) {
-    let escaped = text.replace('\\', "\\\\").replace('\'', "\\'").replace('\n', "\\n");
-    dioxus::document::eval(&format!("navigator.clipboard.writeText('{escaped}')"));
+    let escaped = json_string(text);
+    dioxus::document::eval(&format!("navigator.clipboard.writeText({escaped})"));
 }
 
 /// Downloads a blob as a file by creating a temporary object URL and clicking a link.
@@ -290,7 +326,7 @@ pub async fn share_with_title(text: &str, title: &str) -> bool {
 #[allow(clippy::unused_async)]
 pub async fn share_text_and_image(text: &str, image_bytes: &[u8]) -> ShareResult {
     if native_share_text_and_image(text, image_bytes) {
-        return ShareResult::ClipboardFallback;
+        return ShareResult::Shared;
     }
     copy_to_clipboard(text).await;
     ShareResult::ClipboardFallback

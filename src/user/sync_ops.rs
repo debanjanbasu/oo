@@ -6,7 +6,6 @@ use anyhow::{Result, anyhow};
 use veilid_core::{BareSharedSecret, Nonce, SharedSecret, VALID_CRYPTO_KINDS, bytes::Bytes};
 
 use crate::{
-    USER,
     helpers::{encryption::crypto_system, sync::background_errors::report_nonfatal},
     identity::context::IdentityContext,
     identity::models::{SyncProfile, SyncSecurity},
@@ -119,11 +118,9 @@ pub async fn create_identity(op: &PendingOperation) -> Result<()> {
         return Err(e);
     }
 
-    USER.with_mut(|u| {
-        if let Some(current) = u
-            && current.username() == op.username.as_ref()
-        {
-            current.set_dht_key(&dht_key.to_string());
+    crate::helpers::session_phase::mutate_authenticated_user(|user| {
+        if user.username() == op.username.as_ref() {
+            user.set_dht_key(&dht_key.to_string());
         }
     });
 

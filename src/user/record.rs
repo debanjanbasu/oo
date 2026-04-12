@@ -134,11 +134,12 @@ pub async fn resolve_child_key_for_id(
         p
     } else {
         let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
-        if is_current_user
-            && let Some(user) = USER.write().as_mut()
-            && user.runtime.sync_pointers.is_none()
-        {
-            user.set_sync_pointers(p.clone());
+        if is_current_user {
+            crate::helpers::session_phase::mutate_authenticated_user(|user| {
+                if user.runtime.sync_pointers.is_none() {
+                    user.set_sync_pointers(p.clone());
+                }
+            });
         }
         p
     };
@@ -161,10 +162,12 @@ pub async fn resolve_child_key_for_id(
             .write_to(dht_key, Some(keypair.clone()), secret)
             .await?;
 
-        if is_current_user && let Some(user) = USER.write().as_mut() {
-            let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
-            current.set_pointer_for(fid, cp_clone);
-            user.set_sync_pointers(current);
+        if is_current_user {
+            crate::helpers::session_phase::mutate_authenticated_user(|user| {
+                let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
+                current.set_pointer_for(fid, cp_clone);
+                user.set_sync_pointers(current);
+            });
         }
     }
 

@@ -83,7 +83,7 @@ pub use auth::{
 };
 pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_security};
 pub use pairing::new_device_login;
-pub use password::{verify_pin, verify_pin_hash};
+pub use password::verify_pin;
 pub use session_crypto::get_session_crypto;
 pub use sync_bridge::dht_secret_for_username;
 

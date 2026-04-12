@@ -1,7 +1,7 @@
 //! Biometric authentication toggle sub-component.
 
 use crate::{
-    USER, helpers::sync::background_errors::report_nonfatal, user, user::crypto::biometric,
+    helpers::sync::background_errors::report_nonfatal, user, user::crypto::biometric,
 };
 use dioxus::prelude::*;
 
@@ -40,11 +40,9 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bo
                                 }
                                 match user::update_biometrics(&name, checked).await {
                                     Ok(updated) => {
-                                        USER.with_mut(|u| {
-                                            if let Some(u) = u.as_mut() {
-                                                u.set_pin_hash(updated.pin_hash());
-                                                u.set_biometrics_enabled(updated.biometrics_enabled());
-                                            }
+                                        crate::helpers::session_phase::mutate_authenticated_user(|u| {
+                                            u.set_pin_hash(updated.pin_hash());
+                                            u.set_biometrics_enabled(updated.biometrics_enabled());
                                         });
                                     }
                                     Err(e) => {

@@ -140,10 +140,10 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `chat/record.rs` | SMPL conversation record CRUD + conv sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`); shared preamble helpers (`conv_target_and_local`, `ConvSyncCtx`); `hydrate_conversation` / `hydrate_all_conversations` for new-device pairing |
 | `chat/watcher.rs` | DHT ValueChange watcher for SMPL conversation record changes |
 | `chat/hooks.rs` | `use_chat_store` composition hook: shared chat state + orchestration across send/typing/watch flow modules |
-| `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, peer-key usage, delivery/persist pipeline, inline send error updates) |
+| `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, peer-key usage, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
 | `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, conversation-scoped typing state updates) |
 | `chat/watch_lifecycle.rs` | Chat DHT watch lifecycle flow used by hooks/manager (start, renew, reestablish, cancel) |
-| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow |
+| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, `retry_pending_contact` |
 | `chat/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
 | `chat/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) |
@@ -187,11 +187,11 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `helpers/session.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
-| `helpers/session_phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes |
+| `helpers/session_phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes; `mutate_authenticated_user` for atomic USER+SESSION updates |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `helpers/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
-| `helpers/platform/deep_link.rs` | Deep link / universal link handling (platform-specific) |
+| `helpers/platform/deep_link.rs` | Deep link / universal link handling (platform-specific); type-specific take functions (`take_pair_action`, `take_add_contact_action`, `has_pair_action`) |
 | `helpers/platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
 | `helpers/platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |
 | `helpers/platform/qr_scanner_linux.rs` | Linux V4L2 camera capture + rqrr QR decode |

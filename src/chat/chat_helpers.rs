@@ -154,6 +154,29 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     Ok(())
 }
 
+/// Retries DHT conversation setup for a contact still in `Pending` state.
+///
+/// Spawns the DHT creation flow in the background, identical to the initial
+/// add-contact path. Safe to call multiple times — if the contact is already
+/// `Active` it returns immediately.
+pub fn retry_pending_contact(contact: &ChatContact) {
+    if contact.status != ContactStatus::Pending {
+        return;
+    }
+    let Some(ctx) = UserCtx::try_current() else {
+        return;
+    };
+    let Some(ref kp) = ctx.keypair else { return };
+    let username = contact.username.clone();
+    let dht_key = contact.dht_key.clone();
+    let keypair = kp.clone();
+    spawn(async move {
+        if let Err(e) = setup_conversation_dht(&ctx, &username, &dht_key, &keypair).await {
+            report_nonfatal("chat.chat_helpers", "Retry: failed to set up conversation DHT", e);
+        }
+    });
+}
+
 /// Creates a SMPL conversation record on DHT and updates local state.
 ///
 /// Steps: create SMPL record → write initial feed meta → save locally →

@@ -44,9 +44,7 @@ async fn resolve_invite_secret(
     let secret = unwrap_conversation_key(&entry.wrapped_key, kp, &inviter_key_str).await?;
 
     let manifest_key_str = manifest_key.to_string();
-    let mut conv = local_store::load_for_account(account_id, &manifest_key_str)
-        .await
-        .unwrap_or_default();
+    let mut conv = local_store::load_for_account(account_id, &manifest_key_str).await?;
     conv.key_ring = key_ring;
     conv.set_conv_key(&secret);
     local_store::save_for_account(account_id, &manifest_key_str, &conv).await?;
@@ -127,9 +125,7 @@ pub async fn handle_conversation_invite(
         .await?;
 
     {
-        let mut conv = local_store::load_for_account(&ctx.account_id, manifest_key_str)
-            .await
-            .unwrap_or_default();
+        let mut conv = local_store::load_for_account(&ctx.account_id, manifest_key_str).await?;
         conv.manifest = manifest.clone();
         conv.roster = roster.clone();
         local_store::save_for_account(&ctx.account_id, manifest_key_str, &conv).await?;

@@ -84,10 +84,8 @@ pub fn Profile() -> Element {
                                             return;
                                         };
 
-                                        USER.with_mut(|u| {
-                                            if let Some(u) = u.as_mut() {
-                                                u.set_dob(dob_value);
-                                            }
+                                        crate::helpers::session_phase::mutate_authenticated_user(|u| {
+                                            u.set_dob(dob_value);
                                         });
                                         nav.replace(Route::Account);
 

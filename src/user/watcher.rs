@@ -82,10 +82,8 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     match result {
         Ok((profile, security, _app_state, pointers)) => {
             // Cache remote pointers so child record resolution uses fresh data
-            USER.with_mut(|opt| {
-                if let Some(user) = opt.as_mut() {
-                    user.set_sync_pointers(pointers);
-                }
+            crate::helpers::session_phase::mutate_authenticated_user(|user| {
+                user.set_sync_pointers(pointers);
             });
 
             let user_changed = merge_and_notify(&username, profile, security, &guard).await;
@@ -236,14 +234,14 @@ async fn update_local_user(
     let biometrics_enabled = security.biometrics_enabled;
 
     let _committed = guard.commit(move || {
-        if let Some(user) = USER.write().as_mut()
-            && user.username() == username.as_str()
-        {
-            user.set_dob(dob);
-            user.set_terms_accepted(terms_accepted);
-            user.set_pin_hash(pin_hash);
-            user.set_biometrics_enabled(biometrics_enabled);
-        }
+        crate::helpers::session_phase::mutate_authenticated_user(|user| {
+            if user.username() == username.as_str() {
+                user.set_dob(dob);
+                user.set_terms_accepted(terms_accepted);
+                user.set_pin_hash(pin_hash);
+                user.set_biometrics_enabled(biometrics_enabled);
+            }
+        });
     });
 
     Ok(())

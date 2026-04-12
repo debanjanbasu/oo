@@ -17,12 +17,16 @@ use crate::{
 use super::PeerSignal;
 
 const ANONYMOUS_TYPER: &str = "<anonymous>";
+const TYPING_STALE_MS: u64 = 10_000;
 
 fn apply_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
     CONVERSATION_META.with_mut(|map| {
         let entry = map
             .entry(key)
             .or_insert_with(ConversationMetaSnapshot::default);
+        if entry.typing_at > 0 && now.saturating_sub(entry.typing_at) > TYPING_STALE_MS {
+            entry.typing_peers.clear();
+        }
         entry.typing_peers.insert(peer);
         entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
         entry.typing_at = now;

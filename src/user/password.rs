@@ -122,7 +122,7 @@ pub(super) async fn hash_pin(pin: &str) -> Result<String> {
 }
 
 /// Verifies a plaintext PIN against a stored Argon2 PHC hash.
-pub async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
+async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
     if pin_hash.is_empty() {
         return Ok(false);
     }

@@ -292,6 +292,48 @@ async fn load_and_set_messages(
     }
 }
 
+/// Enqueue feed sync and signal peers if successful.
+async fn enqueue_and_signal(
+    ck: &str,
+    my_member_subkey: u32,
+    peers: &[String],
+    send_error: &mut Signal<Option<String>>,
+) {
+    let enqueue_ok = if let Some(ctx) = UserCtx::try_current() {
+        match ctx.enqueue_for_target(OpType::ConvFeedSync, ck).await {
+            Ok(()) => true,
+            Err(e) => {
+                report_nonfatal("chat.hooks", "Failed to enqueue conv feed sync", e);
+                send_error.set(Some(
+                    "Message saved locally, but sync is delayed. It will retry automatically."
+                        .to_string(),
+                ));
+                false
+            }
+        }
+    } else {
+        false
+    };
+
+    if enqueue_ok
+        && let Ok(conv_dht_key) = parse_record_key(ck)
+    {
+        signal_all_peers(
+            peers,
+            &PeerSignal::StopTyping {
+                conv_key: conv_dht_key.clone(),
+            },
+        );
+        signal_all_peers(
+            peers,
+            &PeerSignal::NewData {
+                conv_key: conv_dht_key,
+                member_subkey: my_member_subkey,
+            },
+        );
+    }
+}
+
 /// Send a message: append to local page keyed by manifest key, enqueue for DHT sync.
 async fn do_send_message(
     ck: &str,
@@ -381,30 +423,7 @@ async fn do_send_message(
         return;
     }
 
-    if let Some(ctx) = UserCtx::try_current()
-        && let Err(e) = ctx.enqueue_for_target(OpType::ConvFeedSync, ck).await
-    {
-        report_nonfatal("chat.hooks", "Failed to enqueue conv feed sync", e);
-        send_error.set(Some(
-            "Message saved locally, but sync is delayed. It will retry automatically.".to_string(),
-        ));
-    }
-
-    if let Ok(conv_dht_key) = parse_record_key(ck) {
-        signal_all_peers(
-            &peers,
-            &PeerSignal::StopTyping {
-                conv_key: conv_dht_key.clone(),
-            },
-        );
-        signal_all_peers(
-            &peers,
-            &PeerSignal::NewData {
-                conv_key: conv_dht_key,
-                member_subkey: my_member_subkey,
-            },
-        );
-    }
+    enqueue_and_signal(ck, my_member_subkey, &peers, send_error).await;
 
     conversation::update_conversation_preview(ck, text.as_ref(), timestamp, None).await;
 }

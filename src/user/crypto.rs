@@ -81,6 +81,8 @@ mod session_admission {
     pub async fn delete_current_account() {
         let (username, account_id) = active_identity();
         cancel_all_watches().await;
+        peer_signal::release_local_route().await;
+        peer_signal::clear_route_cache().await;
         if let (Some(ref name), Some(ref aid)) = (username, account_id) {
             user::delete_account(name, aid).await;
         }

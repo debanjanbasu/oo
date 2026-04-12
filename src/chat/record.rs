@@ -235,6 +235,7 @@ pub async fn load_roster(
 /// Sync feed meta + head page to the conversation SMPL record.
 pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
     let my_identity_key = ctx.user.dht_key();
+    let my_username = ctx.user.username();
     with_conv_sync_ctx(
         op,
         "ConvFeedSync op missing target_key",
@@ -262,7 +263,7 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
                     member_page_subkey(member_index),
                     &c.secret,
                     false,
-                    &c.conv.as_message_page(),
+                    &c.conv.my_message_page(my_username),
                 )
                 .await?;
                 Ok(())
@@ -358,48 +359,71 @@ pub async fn hydrate_conversation(
     let secret =
         unwrap_conversation_key(&entry.wrapped_key, keypair, &key_ring.owner_identity_key).await?;
 
-    // 2. Load manifest + roster + all member pages in one record open
-    let (manifest_bytes, roster, pages): (Vec<u8>, ConversationRoster, Vec<Option<Vec<u8>>>) =
-        sync_manager::with_record(manifest_key, None, |key| {
-            let secret = secret.clone();
-            async move {
-                let manifest_bytes = store::load_opt(
-                    &key,
-                    ConversationManifest::SUBKEY,
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                )
-                .await?
-                .context("Manifest subkey empty")?;
-                let roster_bytes = store::load_opt(
-                    &key,
-                    ConversationRoster::SUBKEY,
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                )
-                .await?
-                .context("Roster subkey empty")?;
-                let roster: ConversationRoster = from_automerge(&roster_bytes)?;
-                let member_count = roster.members.len();
-                let mut pages = Vec::with_capacity(member_count);
-                for i in 0..member_count {
-                    pages.push(
-                        store::load_opt(
-                            &key,
-                            member_page_subkey(i),
-                            &secret,
-                            true,
-                            CompressionDomain::Structured,
-                        )
-                        .await?,
-                    );
-                }
-                Ok((manifest_bytes, roster, pages))
+    // 2. Load manifest + roster + all member pages + own feed meta in one record open
+    #[allow(clippy::type_complexity)]
+    let (manifest_bytes, roster, pages, my_feed_meta): (
+        Vec<u8>,
+        ConversationRoster,
+        Vec<Option<Vec<u8>>>,
+        Option<ParticipantFeedMeta>,
+    ) = sync_manager::with_record(manifest_key, None, |key| {
+        let secret = secret.clone();
+        async move {
+            let manifest_bytes = store::load_opt(
+                &key,
+                ConversationManifest::SUBKEY,
+                &secret,
+                true,
+                CompressionDomain::Structured,
+            )
+            .await?
+            .context("Manifest subkey empty")?;
+            let roster_bytes = store::load_opt(
+                &key,
+                ConversationRoster::SUBKEY,
+                &secret,
+                true,
+                CompressionDomain::Structured,
+            )
+            .await?
+            .context("Roster subkey empty")?;
+            let roster: ConversationRoster = from_automerge(&roster_bytes)?;
+            let member_count = roster.members.len();
+            let mut pages = Vec::with_capacity(member_count);
+            for i in 0..member_count {
+                pages.push(
+                    store::load_opt(
+                        &key,
+                        member_page_subkey(i),
+                        &secret,
+                        true,
+                        CompressionDomain::Structured,
+                    )
+                    .await?,
+                );
             }
-        })
-        .await?;
+            // Load this user's feed meta so `my_feed_meta.last_seq` is correct
+            let my_feed_meta = if let Some(idx) = roster
+                .members
+                .iter()
+                .position(|m| m.identity_key == my_identity_key)
+            {
+                store::load_opt(
+                    &key,
+                    member_feed_subkey(idx),
+                    &secret,
+                    true,
+                    CompressionDomain::Structured,
+                )
+                .await?
+                .and_then(|b| from_automerge::<ParticipantFeedMeta>(&b).ok())
+            } else {
+                None
+            };
+            Ok((manifest_bytes, roster, pages, my_feed_meta))
+        }
+    })
+    .await?;
     let manifest: ConversationManifest = from_automerge(&manifest_bytes)?;
 
     // 4. Merge pages into messages
@@ -411,6 +435,9 @@ pub async fn hydrate_conversation(
     conv.roster = roster;
     conv.key_ring = key_ring;
     conv.messages = messages;
+    if let Some(meta) = my_feed_meta {
+        conv.my_feed_meta = meta;
+    }
     super::local_store::save_for_account(account_id, manifest_key_str, &conv).await?;
 
     Ok(conv)
@@ -443,42 +470,53 @@ pub async fn hydrate_all_conversations(
     };
 
     let semaphore = Arc::new(Semaphore::new(MAX_HYDRATE_CONCURRENCY));
+    let mut tasks = tokio::task::JoinSet::new();
 
     for entry in index.conversations.values() {
-        let conversation_record_key = &entry.conversation_record_key;
-        let Ok(manifest_key) = parse_record_key(conversation_record_key) else {
+        let conversation_record_key = entry.conversation_record_key.clone();
+        let contact_username = entry.contact_username.clone();
+        let Ok(manifest_key) = parse_record_key(&conversation_record_key) else {
             report_nonfatal(
                 "chat.record",
                 "Invalid conversation key during hydration",
-                conversation_record_key,
+                &conversation_record_key,
             );
             continue;
         };
-        let Ok(_permit) = Arc::clone(&semaphore).acquire_owned().await else {
-            report_nonfatal(
-                "chat.record",
-                "Failed to acquire hydration permit",
-                conversation_record_key,
-            );
-            continue;
-        };
-        if let Err(e) = hydrate_conversation(
-            manifest_key,
-            conversation_record_key,
-            account_id,
-            my_identity_key,
-            keypair,
-        )
-        .await
-        {
-            report_nonfatal(
-                "chat.record",
-                "Failed to hydrate conversation after pairing",
-                format!(
-                    "{} ({}): {e}",
-                    entry.contact_username, conversation_record_key
-                ),
-            );
+        let sem = Arc::clone(&semaphore);
+        let account_id = account_id.to_owned();
+        let my_identity_key = my_identity_key.to_owned();
+        let keypair = keypair.clone();
+        tasks.spawn(async move {
+            let Ok(_permit) = sem.acquire_owned().await else {
+                report_nonfatal(
+                    "chat.record",
+                    "Failed to acquire hydration permit",
+                    &conversation_record_key,
+                );
+                return;
+            };
+            if let Err(e) = hydrate_conversation(
+                manifest_key,
+                &conversation_record_key,
+                &account_id,
+                &my_identity_key,
+                &keypair,
+            )
+            .await
+            {
+                report_nonfatal(
+                    "chat.record",
+                    "Failed to hydrate conversation after pairing",
+                    format!("{contact_username} ({conversation_record_key}): {e}"),
+                );
+            }
+        });
+    }
+
+    while let Some(result) = tasks.join_next().await {
+        if let Err(e) = result {
+            report_nonfatal("chat.record", "Hydration task panicked", format!("{e}"));
         }
     }
 }

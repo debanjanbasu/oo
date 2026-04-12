@@ -137,17 +137,6 @@ impl Indexes {
         self.remove_dedup(id);
     }
 
-    fn move_pending_to_dead_letter(&mut self, op: &PendingOperation) {
-        self.remove_pending(op.id, Some(op));
-        self.dead_letter.insert(op.id);
-        self.remove_dedup(op.id);
-    }
-
-    fn retry_from_dead_letter(&mut self, op: &PendingOperation) {
-        self.dead_letter.remove(&op.id);
-        self.upsert_pending_with_dedup(op, None);
-    }
-
     fn dismiss_dead_letter(&mut self, id: u64) {
         self.dead_letter.remove(&id);
         self.remove_dedup(id);
@@ -431,13 +420,22 @@ pub async fn remove(id: u64) -> Result<()> {
 }
 
 pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
-    let op_for_index = op.clone();
+    let id = op.id;
+    let entry = pending_entry(&op);
     run_transition(
         async {
             delete_pending(op.id).await?;
             store_dead_letter(&op).await
         },
-        move |idx| idx.move_pending_to_dead_letter(&op_for_index),
+        move |idx| {
+            if let Some(stored) = idx.pending_by_id.remove(&id) {
+                idx.pending.remove(&stored);
+            } else {
+                idx.pending.remove(&entry);
+            }
+            idx.dead_letter.insert(id);
+            idx.remove_dedup(id);
+        },
     )
     .await?;
 
@@ -449,14 +447,30 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
     if let Some(mut op) = load_dead_letter_opt(id).await? {
         op.attempts = 0;
         op.last_error = String::new();
-        let op_for_index = op.clone();
+        let entry = pending_entry(&op);
+        let op_type = op.op_type;
+        let username = op.username.clone();
+        let target_key = op.target_key.as_deref().map(Arc::from);
 
         run_transition(
             async {
                 store_pending(&op).await?;
                 delete_dead_letter(id).await
             },
-            move |idx| idx.retry_from_dead_letter(&op_for_index),
+            move |idx| {
+                idx.dead_letter.remove(&id);
+                idx.pending.insert(entry);
+                idx.pending_by_id.insert(id, entry);
+                if should_squash(op_type) {
+                    let dk = (username, op_type, target_key);
+                    if let Some(old_id) = idx.dedup.insert(dk.clone(), id)
+                        && old_id != id
+                    {
+                        idx.dedup_by_id.remove(&old_id);
+                    }
+                    idx.dedup_by_id.insert(id, dk);
+                }
+            },
         )
         .await?;
     }

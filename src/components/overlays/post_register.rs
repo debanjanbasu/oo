@@ -317,7 +317,9 @@ fn CompleteSetupButton(
                                 updated.runtime.keypair = existing_keypair;
                             }
                             let needs = updated.needs_onboarding();
-                            USER.with_mut(|state| *state = Some(updated));
+                            crate::helpers::session_phase::mutate_authenticated_user(|u| {
+                                *u = updated;
+                            });
                             if !needs {
                                 nav.replace(Route::default());
                             }

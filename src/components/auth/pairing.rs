@@ -11,7 +11,7 @@ use crate::{
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::{
         async_utils::sleep_ms,
-        deep_link::{self, DeepLinkAction},
+        deep_link,
         hooks::use_countdown,
         share,
         sync::background_errors::report_nonfatal,
@@ -199,7 +199,7 @@ fn PairModeSection() -> Element {
     let mut last_pair_attempt = use_signal(|| None::<flow::PairAttempt>);
 
     use_resource(move || async move {
-        if let Some(DeepLinkAction::Pair(payload)) = deep_link::take_pending_action() {
+        if let Some(payload) = deep_link::take_pair_action() {
             payload_input.set(flow::normalize_pairing_input(&payload));
         }
     });

@@ -142,6 +142,25 @@ impl LocalConversation {
             page_seq_end,
         }
     }
+
+    /// Wraps a `MessagePage` containing only the given user's messages.
+    /// Used when syncing to DHT so we only publish the sender's own messages
+    /// to their feed subkey — not remote messages merged from other members.
+    pub fn my_message_page(&self, my_username: &str) -> super::feed::MessagePage {
+        let my_messages: Vec<_> = self
+            .messages
+            .iter()
+            .filter(|m| m.sender_username == my_username)
+            .cloned()
+            .collect();
+        let page_seq_end = my_messages.last().map_or(0, |m| m.seq);
+        super::feed::MessagePage {
+            messages: my_messages,
+            prev_page_key: String::new(),
+            page_seq_start: 0,
+            page_seq_end,
+        }
+    }
 }
 
 // ── Cap'n Proto serialization ─────────────────────────────────────────────

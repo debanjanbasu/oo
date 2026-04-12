@@ -11,6 +11,8 @@ use std::{
     sync::Arc,
 };
 
+use dioxus::logger::tracing::warn;
+
 use veilid_core::ValueSubkeyRangeSet;
 
 use crate::{
@@ -133,9 +135,7 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
     let merged = merge_under_lock(
         manifest_key_str.as_bytes(),
         || async {
-            local_store::load_for_account(account_id, manifest_key_str)
-                .await
-                .or(Ok(local_store::LocalConversation::default()))
+            local_store::load_for_account(account_id, manifest_key_str).await
         },
         |conv| {
             let mut local_page = conv.as_message_page();
@@ -226,9 +226,13 @@ async fn handle_roster_change(account_id: &str, manifest_key_str: &str, epoch: u
     };
 
     // Load updated manifest and roster from DHT before acquiring lock
-    let new_manifest = record::load_manifest(manifest_key.clone(), &secret)
-        .await
-        .ok();
+    let new_manifest = match record::load_manifest(manifest_key.clone(), &secret).await {
+        Ok(m) => Some(m),
+        Err(e) => {
+            warn!("Failed to load manifest from DHT: {e}");
+            None
+        }
+    };
     let Ok(roster) = record::load_roster(manifest_key, &secret).await else {
         return;
     };

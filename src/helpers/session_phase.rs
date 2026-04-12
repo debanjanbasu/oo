@@ -10,8 +10,9 @@ use dioxus::prelude::*;
 
 use crate::{
     CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, USER,
+    chat::signal::publish_local_route,
     helpers::{
-        session,
+        session, spawn,
         sync::{
             sync_status::{SYNC_STATUS, SyncPhase},
             upgrade_status::clear_upgrade_status,
@@ -62,7 +63,8 @@ pub fn enter_second_factor(user: User) {
 }
 
 /// Complete admission: install crypto, promote to `Authenticated`,
-/// sync `USER` convenience signal, and wake the sync queue.
+/// sync `USER` convenience signal, wake the sync queue, and publish
+/// the peer signal route.
 pub fn complete_admission(user: User) {
     session::advance_epoch();
 
@@ -81,6 +83,27 @@ pub fn complete_admission(user: User) {
     if should_sync {
         get_sync_queue().notify_enqueue();
     }
+
+    // Publish private route so peers can send signals to this device.
+    spawn(async { publish_local_route().await });
+}
+
+/// Atomically mutate the authenticated user in both `SESSION` and `USER`.
+///
+/// Prevents split-brain where `USER` is updated but `SESSION` still holds
+/// a stale `User` (or vice versa), which can desync routing decisions in
+/// `ActiveRouter`.
+pub fn mutate_authenticated_user(f: impl FnOnce(&mut User)) {
+    SESSION.with_mut(|s| {
+        if let SessionPhase::Authenticated(u) = s {
+            f(u);
+            USER.with_mut(|opt| {
+                if let Some(current) = opt.as_mut() {
+                    *current = u.clone();
+                }
+            });
+        }
+    });
 }
 
 /// Clear the session back to `Anonymous`, wiping all UI signals.

@@ -1,9 +1,6 @@
 //! PIN change sub-component for the security settings page.
 
-use crate::{
-    USER,
-    user::{self, validation::validate_pin},
-};
+use crate::user::{self, validation::validate_pin};
 use dioxus::prelude::*;
 
 use super::CredentialDraft;
@@ -128,11 +125,9 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                         }
                                         match user::update_security(&name, Some(&next), bio).await {
                                             Ok(updated) => {
-                                                USER.with_mut(|u| {
-                                                    if let Some(current) = u.as_mut() {
-                                                        current.set_pin_hash(updated.pin_hash());
-                                                        current.set_biometrics_enabled(updated.biometrics_enabled());
-                                                    }
+                                                crate::helpers::session_phase::mutate_authenticated_user(|u| {
+                                                    u.set_pin_hash(updated.pin_hash());
+                                                    u.set_biometrics_enabled(updated.biometrics_enabled());
                                                 });
                                                 let mut d = draft.write();
                                                 d.cur.clear();

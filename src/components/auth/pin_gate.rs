@@ -1,20 +1,20 @@
 //! PIN verification gate. Shown after successful credential check when
 //! biometric authentication is unavailable or not enabled.
 //!
-//! Includes brute-force protection with **persisted** attempt counts:
-//! - After 5 failures: 30-second cooldown
-//! - After 10 failures: session wiped, must re-enter password
-//!
-//! Attempt counts survive app restarts via `oo_session` table store.
+//! Brute-force tracking is delegated to [`user::verify_pin`] which persists
+//! attempt counts and locks out after 10 failures. This component only
+//! maintains a local attempt counter for UI feedback (cooldown timer,
+//! remaining-attempts warning, session wipe on lockout).
 
 use crate::{
     components::shared::CenteredPage,
     helpers::{
-        async_utils::now_epoch_secs, hooks::use_countdown, session, session_phase::{SESSION, abandon_second_factor}, spawn,
+        async_utils::now_epoch_secs, hooks::use_countdown, session,
+        session_phase::{abandon_second_factor, SESSION},
+        spawn,
         sync::background_errors::report_nonfatal,
     },
-    user::crypto::finalize_admission,
-    user::{self, store},
+    user::{self, crypto::finalize_admission, store},
 };
 use dioxus::prelude::*;
 
@@ -28,10 +28,10 @@ enum PinState {
     Wiped,
 }
 
-/// Maximum failures before a cooldown is applied.
+/// Local UI cooldown after this many failures.
 const LOCKOUT_THRESHOLD: u32 = 5;
 
-/// Maximum failures before the session is wiped entirely.
+/// After this many local failures, wipe session (matches `verify_pin`'s limit).
 const WIPE_THRESHOLD: u32 = 10;
 
 /// Cooldown duration in seconds after hitting the lockout threshold.
@@ -46,114 +46,73 @@ pub fn PinGate() -> Element {
     let mut attempts = use_signal(|| 0u32);
     let mut state = use_signal(PinState::default);
     let mut lock_remaining = use_countdown(0);
-    let mut attempts_loaded = use_signal(|| false);
 
-    let username = SESSION.peek().pending_user().map_or_else(String::new, |u| u.username().to_string());
-
-    // Load persisted attempt count on mount so brute-force tracking
-    // survives app restarts.
-    {
-        let name = username.clone();
-        use_resource(move || {
-            let name = name.clone();
-            async move {
-                match store::load_pin_attempts(&name).await {
-                    Ok(count) => {
-                        if count > 0 {
-                            attempts.set(count);
-                            if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
-                                let until = now_epoch_secs() + COOLDOWN_SECS;
-                                state.set(PinState::Locked { until });
-                                lock_remaining.set(COOLDOWN_SECS);
-                            }
-                        }
-                        attempts_loaded.set(true);
-                    }
-                    Err(e) => {
-                        attempts_loaded.set(true);
-                        report_nonfatal(
-                            "auth.pin_gate",
-                            "Failed to load persisted PIN attempts",
-                            e,
-                        );
-                    }
-                }
-            }
-        });
-    }
+    let username = SESSION
+        .peek()
+        .pending_user()
+        .map_or_else(String::new, |u| u.username().to_string());
 
     use_effect(move || {
         let attempt = pin();
-        if attempt.len() < 6 || lock_remaining() > 0 || !attempts_loaded() {
+        if attempt.len() < 6 || lock_remaining() > 0 {
             error.set(false);
             return;
         }
         let Some(pending) = SESSION.peek().pending_user().cloned() else {
             return;
         };
-        let pin_hash = pending.pin_hash().to_string();
         let name = pending.username().to_string();
         let epoch = session::current_epoch();
         error.set(false);
         internal_error.set(None);
         spawn(async move {
-            let ok = match user::verify_pin_hash(&attempt, &pin_hash).await {
-                Ok(ok) => ok,
-                Err(e) => {
-                    report_nonfatal("auth.pin_gate", "PIN verification failed", e);
-                    internal_error.set(Some(
-                        "Unable to verify PIN right now. Please try again.".to_string(),
-                    ));
-                    return;
-                }
-            };
+            let result = user::verify_pin(&name, &attempt).await;
             if !session::is_current(epoch)
                 || pin.peek().as_str() != attempt
                 || SESSION.peek().pending_user().is_none()
             {
                 return;
             }
-            if ok {
-                if let Err(e) = store::clear_pin_attempts(&name).await {
-                    report_nonfatal(
-                        "auth.pin_gate",
-                        "Failed to clear PIN attempts after success",
-                        e,
-                    );
+            match result {
+                Ok(true) => {
+                    finalize_admission(pending);
                 }
-                finalize_admission(pending);
-            } else {
-                attempts.with_mut(|a| *a += 1);
-                let count = attempts();
-                if let Err(e) = store::store_pin_attempts(&name, count).await {
-                    report_nonfatal("auth.pin_gate", "Failed to persist PIN attempts", e);
-                }
-                error.set(true);
+                Ok(false) => {
+                    attempts.with_mut(|a| *a += 1);
+                    let count = attempts();
+                    error.set(true);
 
-                if count >= WIPE_THRESHOLD {
-                    if let Err(e) = store::clear_pin_attempts(&name).await {
-                        report_nonfatal(
-                            "auth.pin_gate",
-                            "Failed to clear PIN attempts during wipe",
-                            e,
-                        );
+                    if count >= WIPE_THRESHOLD {
+                        if let Err(e) = store::clear_last_active().await {
+                            report_nonfatal(
+                                "auth.pin_gate",
+                                "Failed to clear last-active during PIN wipe",
+                                e,
+                            );
+                        }
+                        session::advance_epoch();
+                        state.set(PinState::Wiped);
+                        abandon_second_factor();
+                    } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
+                        let until = now_epoch_secs() + COOLDOWN_SECS;
+                        state.set(PinState::Locked { until });
+                        lock_remaining.set(COOLDOWN_SECS);
+                        pin.set(String::new());
                     }
+                }
+                Err(e) => {
+                    // verify_pin returns Err when locked out (too many attempts)
                     if let Err(e) = store::clear_last_active().await {
                         report_nonfatal(
                             "auth.pin_gate",
-                            "Failed to clear last-active during PIN wipe",
+                            "Failed to clear last-active during PIN lockout wipe",
                             e,
                         );
                     }
+                    dioxus::logger::tracing::warn!("PIN locked out: {e}");
                     session::advance_epoch();
-                    // Wipe session — force full password re-entry
                     state.set(PinState::Wiped);
                     abandon_second_factor();
-                } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
-                    let until = now_epoch_secs() + COOLDOWN_SECS;
-                    state.set(PinState::Locked { until });
-                    lock_remaining.set(COOLDOWN_SECS);
-                    pin.set(String::new());
                 }
             }
         });

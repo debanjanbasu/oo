@@ -155,12 +155,13 @@ fn FontFace() -> Element {
 
 #[component]
 fn App() -> Element {
-    // Spawn persistent background tasks inside the Dioxus runtime context.
-    // use_hook runs during init (not after first paint), which is appropriate
-    // for fire-and-forget tasks that don't depend on rendered state.
-    use_hook(|| {
-        compression::trainer::spawn_trainer();
-        compression::recompression::spawn_recompressor();
+    // Respawn compression workers whenever the user authenticates (including
+    // re-login after logout). `use_effect` re-runs when SESSION changes.
+    use_effect(move || {
+        if SESSION.read().user().is_some() {
+            compression::trainer::spawn_trainer();
+            compression::recompression::spawn_recompressor();
+        }
     });
 
     // Derive the DaisyUI data-theme value from the THEME signal.

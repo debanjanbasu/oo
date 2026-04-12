@@ -85,9 +85,9 @@ fn pending_url() -> String {
 
 // ── Deep link action dispatch ───────────────────────────────────────────
 
-/// Parsed deep link action.
+/// Parsed deep link action (internal to this module).
 #[derive(Clone, Debug)]
-pub enum DeepLinkAction {
+enum DeepLinkAction {
     /// `oo://chat?data=...` or `#c/username/dht_key` — add as contact.
     AddContact(String),
     /// `oo://pair?data=...` or `#p/payload` — open pairing flow.
@@ -109,10 +109,38 @@ pub fn consume_pending_action() {
     }
 }
 
-/// Takes the stored action, leaving `None` behind.
-/// Only the first caller gets the action — subsequent calls return `None`.
-pub fn take_pending_action() -> Option<DeepLinkAction> {
-    PENDING_ACTION.lock().ok()?.take()
+/// Takes a [`DeepLinkAction::Pair`] if one is pending, leaving other types.
+pub fn take_pair_action() -> Option<String> {
+    let mut slot = PENDING_ACTION.lock().ok()?;
+    if matches!(slot.as_ref(), Some(DeepLinkAction::Pair(_))) {
+        match slot.take() {
+            Some(DeepLinkAction::Pair(data)) => Some(data),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Takes a [`DeepLinkAction::AddContact`] if one is pending, leaving other types.
+pub fn take_add_contact_action() -> Option<String> {
+    let mut slot = PENDING_ACTION.lock().ok()?;
+    if matches!(slot.as_ref(), Some(DeepLinkAction::AddContact(_))) {
+        match slot.take() {
+            Some(DeepLinkAction::AddContact(data)) => Some(data),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Returns `true` if a [`DeepLinkAction::Pair`] action is pending.
+pub fn has_pair_action() -> bool {
+    PENDING_ACTION
+        .lock()
+        .ok()
+        .is_some_and(|slot| matches!(slot.as_ref(), Some(DeepLinkAction::Pair(_))))
 }
 
 fn parse_action(url: &str) -> Option<DeepLinkAction> {

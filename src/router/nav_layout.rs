@@ -6,7 +6,7 @@ use crate::{
     chat::chat_helpers::add_contact_from_input,
     components::ErrorToast,
     helpers::{
-        deep_link::{self, DeepLinkAction},
+        deep_link,
         spawn,
         sync::background_errors::report_nonfatal,
     },
@@ -301,23 +301,18 @@ pub fn NavLayout() -> Element {
         }
     });
 
-    // Deep link dispatch: handle oo://chat and oo://pair links that
-    // opened the app. Runs once after auth, consuming the stored action.
+    // Deep link dispatch: handle oo://chat links (AddContact) and redirect
+    // oo://pair links to the pairing screen. Type-specific takes prevent
+    // one consumer from stealing an action meant for another.
     use_resource(move || async move {
-        let Some(action) = deep_link::take_pending_action() else {
-            return;
-        };
-        match action {
-            DeepLinkAction::AddContact(input) => {
-                if let Err(e) = add_contact_from_input(&input).await {
-                    report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", e);
-                } else {
-                    nav.replace(Route::Chat);
-                }
+        if let Some(input) = deep_link::take_add_contact_action() {
+            if let Err(e) = add_contact_from_input(&input).await {
+                report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", e);
+            } else {
+                nav.replace(Route::Chat);
             }
-            DeepLinkAction::Pair(_) => {
-                nav.replace(Route::Pairing);
-            }
+        } else if deep_link::has_pair_action() {
+            nav.replace(Route::Pairing);
         }
     });
 

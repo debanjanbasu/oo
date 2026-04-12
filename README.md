@@ -347,7 +347,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `REGISTRY`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, sample collector queue pressure, and recompression metrics |
 | `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
 | `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/helpers/session.rs`, `src/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
-| `SESSION` | `src/helpers/session_phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor` |
+| `SESSION` | `src/helpers/session_phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor`, `mutate_authenticated_user` |
 | `ID_COUNTER`, `INTERNED_IDS`, `DYNAMIC_MODEL_ID_LIMIT_WARNED` | `src/models/pending_operation.rs` | `AtomicU64`, `OnceLock<Mutex<HashSet<&'static str>>>`, `AtomicBool` | Pending-op IDs and interned model-id pool guardrails |
 
 ---
@@ -358,12 +358,12 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 src/
 ├── main.rs                    # App entry, global signals, router selection
 ├── chat/                      # ALL conversation logic (models, records, watchers, hooks, signals)
-│   ├── chat_helpers.rs        # Contact input parsing, add-contact flow
+│   ├── chat_helpers.rs        # Contact input parsing, add-contact flow, retry_pending_contact
 │   ├── contact.rs             # Contact model
 │   ├── conversation.rs        # Conversation model + ConversationIndex mutation helper
 │   ├── feed.rs                # Participant feed + message page models
 │   ├── hooks.rs               # use_chat_store composition layer (wires send/typing/watch flows + shared chat state)
-│   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, delivery/persist flow, inline send errors)
+│   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, delivery/persist flow, inline send errors, enqueue_and_signal)
 │   ├── typing_flow.rs         # Typing indicators (throttle/debounce + peer signal fanout)
 │   ├── watch_lifecycle.rs     # Conversation watch lifecycle orchestration (start/renew/reestablish/stop)
 │   ├── invite.rs              # Conversation invite/join handlers
@@ -434,7 +434,7 @@ src/
 │   ├── about.rs               # Build metadata (version, commit hash) from `shared/about.json`
 │   ├── crypto/                # Encryption (user-specific crypto moved to `src/user/crypto.rs`)
 │   ├── platform/              # QR scanner/rendering, native sharing, deep links (platform-specific)
-│   │   ├── deep_link.rs       # Deep link / universal link handling (platform-specific)
+│   │   ├── deep_link.rs       # Deep link / universal link handling; type-specific take functions (take_pair_action, take_add_contact_action)
 │   │   ├── qr.rs              # `ShareableQrData` and rendering bundle (SVG/WebP + links)
 │   │   ├── qr_scanner.rs      # Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode)
 │   │   ├── qr_scanner_linux.rs # Linux V4L2 camera capture + rqrr QR decode
@@ -460,6 +460,7 @@ src/
 │   ├── migration.rs           # Versioned schema migration registry
 │   ├── network.rs             # Network status monitoring (NetworkStatus type)
 │   ├── session.rs             # Session epoch guard, SessionGuard, spawn_session_scoped — stale async task cancellation
+│   ├── session_phase.rs       # SessionPhase state machine + `mutate_authenticated_user` for atomic USER+SESSION updates
 │   ├── store_lock.rs          # Per-key async mutex for serializing local record mutations
 │   ├── totp.rs                # TOTP generation/validation helpers
 ├── models/
