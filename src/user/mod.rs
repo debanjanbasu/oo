@@ -34,13 +34,12 @@
 
 use std::sync::Arc;
 
-use crate::{
-    helpers::{
-        migration::{enqueue_stale_rewrite, migrate_and_unpack},
-        sync::background_errors::report_nonfatal,
-    },
-    identity::models::SyncPointers,
+use crate::helpers::{
+    migration::{enqueue_stale_rewrite, migrate_and_unpack},
+    sync::background_errors::report_nonfatal,
 };
+
+use sync_models::SyncPointers;
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
@@ -64,6 +63,7 @@ mod auth;
 mod codec;
 pub mod crypto;
 pub mod ctx;
+pub mod identity_context;
 mod onboarding;
 mod pairing;
 pub mod password;

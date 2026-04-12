@@ -10,8 +10,7 @@ use crate::{
         background_errors::report_nonfatal,
         store_trait::{CrdtModel, DhtSubkey},
     },
-    identity::models::SyncPointers,
-    user::{self, User},
+    user::{self, User, sync_models::SyncPointers},
     veilid::core::parse_record_key,
     veilid::{dict_sync, store},
 };
