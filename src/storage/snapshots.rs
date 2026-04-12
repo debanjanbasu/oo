@@ -268,6 +268,36 @@ pub async fn create_manual_snapshot<T: CrdtModel>(account_key: &[u8], value: &T)
     Ok(now)
 }
 
+/// Immediately applies a retention policy to a model's snapshots.
+///
+/// Called when the user changes the retention setting so old snapshots
+/// are pruned right away — not deferred until the next compaction event.
+pub async fn apply_retention<T: CrdtModel>(account_key: &[u8], policy: RetentionPolicy) {
+    let ik = index_key(T::ID, account_key);
+    let mut entries = load_index(&ik).await;
+    if entries.is_empty() {
+        return;
+    }
+    let before = entries.len();
+    prune_entries::<T>(account_key, &mut entries, policy).await;
+    if entries.len() < before
+        && let Err(e) = table_store::store(
+            SNAPSHOTS_TABLE,
+            SNAPSHOTS_COLS,
+            COL_INDEX,
+            &ik,
+            &serialize_index(&entries),
+        )
+        .await
+    {
+        report_nonfatal(
+            "sync.snapshots",
+            "Failed to save index after retention prune",
+            format!("model={} error={e}", T::DISPLAY_NAME),
+        );
+    }
+}
+
 // ── Internal helpers ────────────────────────────────────────────────────
 
 async fn load_index(ik: &[u8]) -> Vec<SnapshotEntry> {

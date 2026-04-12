@@ -128,7 +128,7 @@ pub fn Snapshots() -> Element {
                 li { class: "list-row items-center",
                     div { class: "flex-1",
                         div { "Snapshot Retention" }
-                        div { "How long to keep backups" }
+                        div { "Automatic backups are created when data compacts. Shorter retention frees storage but limits how far back you can restore." }
                     }
                     select {
                         class: "select select-sm w-32",
@@ -159,6 +159,13 @@ pub fn Snapshots() -> Element {
                                         e,
                                     );
                                 }
+                                // Prune all model snapshots immediately
+                                let key = ctx.storage_key();
+                                snapshots::apply_retention::<TotpTokenList>(key, policy).await;
+                                snapshots::apply_retention::<ContactList>(key, policy).await;
+                                snapshots::apply_retention::<ConversationIndex>(key, policy).await;
+                                snapshots::apply_retention::<AppState>(key, policy).await;
+                                reload.with_mut(|r| *r = r.wrapping_add(1));
                             });
                         },
                         option { value: "30", "30 days" }
