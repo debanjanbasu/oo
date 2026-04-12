@@ -19,6 +19,20 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+/// Returns a numeric rank for retention strictness (lower = stricter).
+const fn retention_rank(p: RetentionPolicy) -> u8 {
+    match p {
+        RetentionPolicy::Days30 => 0,
+        RetentionPolicy::Days90 => 1,
+        RetentionPolicy::Forever => 2,
+    }
+}
+
+/// True when the new policy is stricter (shorter) than the current one.
+const fn is_downgrade(from: RetentionPolicy, to: RetentionPolicy) -> bool {
+    retention_rank(to) < retention_rank(from)
+}
+
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsValue;
 
@@ -29,12 +43,40 @@ enum SnapshotTab {
     Conversations,
 }
 
+/// Persists the new policy, prunes snapshots, and refreshes the list.
+fn apply_retention_policy(
+    policy: RetentionPolicy,
+    retention: &mut Signal<RetentionPolicy>,
+    mut reload: Signal<u32>,
+) {
+    retention.set(policy);
+    spawn(async move {
+        let Some(ctx) = UserCtx::try_current() else {
+            return;
+        };
+        let mut state = load_local::<AppState>(ctx.storage_key())
+            .await
+            .unwrap_or_default();
+        state.retention_policy = policy;
+        if let Err(e) = state.persist_and_sync(&ctx).await {
+            report_nonfatal("settings.snapshots", "Failed to persist retention policy", e);
+        }
+        let key = ctx.storage_key();
+        snapshots::apply_retention::<TotpTokenList>(key, policy).await;
+        snapshots::apply_retention::<ContactList>(key, policy).await;
+        snapshots::apply_retention::<ConversationIndex>(key, policy).await;
+        snapshots::apply_retention::<AppState>(key, policy).await;
+        reload.with_mut(|r| *r = r.wrapping_add(1));
+    });
+}
+
 /// Snapshot browser and retention settings page.
 #[component]
 pub fn Snapshots() -> Element {
     let mut active_tab = use_signal(|| SnapshotTab::Totp);
     let mut retention = use_signal(RetentionPolicy::default);
     let mut reload = use_signal(|| 0u32);
+    let mut pending_policy = use_signal(|| None::<RetentionPolicy>);
 
     use_resource(move || async move {
         let Some(ctx) = UserCtx::try_current() else {
@@ -143,30 +185,11 @@ pub fn Snapshots() -> Element {
                                 "forever" => RetentionPolicy::Forever,
                                 _ => RetentionPolicy::Days30,
                             };
-                            retention.set(policy);
-                            spawn(async move {
-                                let Some(ctx) = UserCtx::try_current() else {
-                                    return;
-                                };
-                                let mut state = load_local::<AppState>(ctx.storage_key())
-                                    .await
-                                    .unwrap_or_default();
-                                state.retention_policy = policy;
-                                if let Err(e) = state.persist_and_sync(&ctx).await {
-                                    report_nonfatal(
-                                        "settings.snapshots",
-                                        "Failed to persist retention policy",
-                                        e,
-                                    );
-                                }
-                                // Prune all model snapshots immediately
-                                let key = ctx.storage_key();
-                                snapshots::apply_retention::<TotpTokenList>(key, policy).await;
-                                snapshots::apply_retention::<ContactList>(key, policy).await;
-                                snapshots::apply_retention::<ConversationIndex>(key, policy).await;
-                                snapshots::apply_retention::<AppState>(key, policy).await;
-                                reload.with_mut(|r| *r = r.wrapping_add(1));
-                            });
+                            if is_downgrade(retention(), policy) {
+                                pending_policy.set(Some(policy));
+                            } else {
+                                apply_retention_policy(policy, &mut retention, reload);
+                            }
                         },
                         option { value: "30", "30 days" }
                         option { value: "90", "90 days" }
@@ -226,6 +249,38 @@ pub fn Snapshots() -> Element {
                 onclick: create_snapshot,
                 span { class: "icon-[line-md--download-loop]", "aria-hidden": "true" }
                 "Create Backup Now"
+            }
+        }
+
+        // ── Retention downgrade confirmation ──
+        if pending_policy().is_some() {
+            dialog { open: true, class: "modal modal-open",
+                div { class: "modal-box",
+                    h3 { class: "text-warning", "Reduce backup retention?" }
+                    p { class: "py-4",
+                        "Snapshots older than the new limit will be permanently deleted. You won't be able to restore data from those backups."
+                    }
+                    div { class: "modal-action flex gap-2",
+                        button {
+                            class: "btn btn-sm",
+                            onclick: move |_| pending_policy.set(None),
+                            "Cancel"
+                        }
+                        button {
+                            class: "btn btn-sm btn-warning",
+                            onclick: move |_| {
+                                if let Some(policy) = pending_policy.take() {
+                                    apply_retention_policy(policy, &mut retention, reload);
+                                }
+                            },
+                            "Delete old backups"
+                        }
+                    }
+                }
+                div {
+                    class: "modal-backdrop",
+                    onclick: move |_| pending_policy.set(None),
+                }
             }
         }
     }
