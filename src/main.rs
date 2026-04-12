@@ -12,6 +12,7 @@ mod helpers;
 mod identity;
 mod models;
 mod router;
+mod session;
 mod sync;
 mod user;
 mod veilid;

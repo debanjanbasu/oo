@@ -8,8 +8,7 @@ pub mod ffi_boundary;
 pub mod hooks;
 pub mod migration;
 pub mod network;
-pub mod session;
-pub mod session_phase;
+pub use crate::session::{epoch as session, phase as session_phase};
 pub mod store_lock;
 pub mod totp;
 // Grouped modules
