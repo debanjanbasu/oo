@@ -132,12 +132,25 @@ fn post_pairing_hydration(
 
             // Eagerly hydrate ALL conversations — pull key rings, manifests,
             // rosters, and message history from DHT before the old device goes offline.
-            chat_record::hydrate_all_conversations(
+            let failed = chat_record::hydrate_all_conversations(
                 &account_id,
                 &dht_key.to_string(),
                 &session.keypair,
             )
             .await;
+            if !failed.is_empty()
+                && let Err(e) = crate::chat::record::store_failed_hydrations(
+                    &account_id,
+                    &failed,
+                )
+                .await
+            {
+                report_nonfatal(
+                    "user.pairing",
+                    "Failed to persist incomplete hydration list",
+                    e,
+                );
+            }
 
             if let Err(e) = dict_sync::check_and_sync(dht_key, &session.dht_secret).await {
                 report_nonfatal("user.pairing", "Dict sync check failed after pairing", e);

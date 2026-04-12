@@ -136,16 +136,16 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `chat/invite.rs` | Conversation invite/join handlers |
 | `chat/signal/` | `PeerSignal` enum + wire format, route lifecycle, `send_signal()`, `publish_local_route()`, `handle_app_message()` dispatch |
-| `chat/record.rs` | SMPL conversation record CRUD + conv sync functions (`sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`); shared preamble helpers (`conv_target_and_local`, `ConvSyncCtx`); `hydrate_conversation` / `hydrate_all_conversations` for new-device pairing |
+| `chat/record.rs` | SMPL conversation record CRUD: `build_local_conversation` (local-only), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`); conv sync functions (`sync_conv_feed` with archive rotation on page overflow, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`); `hydrate_conversation` / `hydrate_all_conversations` with archive chain traversal (`load_archive_chain`); `write_archive_page` for DFLT archive creation/chaining; `split_for_rotation` for head page splitting |
 | `chat/watcher.rs` | DHT ValueChange watcher for SMPL conversation record changes |
 | `chat/hooks.rs` | `use_chat_store` composition hook: shared chat state + orchestration across send/typing/watch flow modules |
 | `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, peer-key usage, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
 | `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, conversation-scoped typing state updates) |
 | `chat/watch_lifecycle.rs` | Chat DHT watch lifecycle flow used by hooks/manager (start, renew, reestablish, cancel) |
-| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, `retry_pending_contact` |
+| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, `retry_pending_contact`, `finalize_conversation_bootstrap` |
 | `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
-| `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) |
+| `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) + archive pagination models (ArchiveIndex, SeqRange) |
 | `chat/storage/` | Local conversation storage and caching (dual-format: Cap'n Proto + automerge) |
 | `chat/manager.rs` | Conversation manager (`HashSet<Arc<str>>`) + DHT watch lifecycle (watch/unwatch/renew/reestablish/cancel) |
 | `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper |
@@ -209,6 +209,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `helpers/validation/totp.rs` | TOTP URI validation (parse, decode, generate) |
 | `models/app_state.rs` | Persisted UI state (nav order, theme) — dual-format `CrdtModel` (Cap'n Proto + automerge) |
 | `helpers/async_utils.rs` | Cross-platform time + sleep helpers (`now_epoch_millis`, `now_epoch_secs`) — WASM-safe |
+| `helpers/time.rs` | Chrono-backed calendar/date helpers (DOB parsing/age math, local timestamp formatting) |
 | `components/settings/snapshots.rs` | Data & Backups UI (snapshot browser, retention settings) |
 | `components/settings/modal.rs` | Shared settings dialog open helper (`use_modal_opener`) |
 
@@ -390,7 +391,7 @@ Keep these operational invariants in mind:
 * `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
 * Pairing flow: existing device generates QR/PIN, new device enters PIN+password, then hydrates identity + conversations from DHT.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
-* Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring.
+* Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring. When a member's head page overflows, `sync_conv_feed` triggers archive rotation into per-member DFLT(16) child records that chain when full; `ConvArchiveSync` is the queue `OpType` for archive writes. Hydration follows archive chains to reconstruct full history.
 
 For details, read:
 

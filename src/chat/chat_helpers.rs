@@ -134,19 +134,20 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         .await
         .map_err(ChatInputError::SaveFailed)?;
 
-    // Create conversation records on DHT in the background so add-contact UX
-    // can complete immediately after local pending-contact persistence.
-    if let Some(ref kp) = ctx.keypair {
+    // Build conversation locally and enqueue DHT bootstrap in background.
+    if ctx.keypair.is_some() {
         let ctx_clone = ctx.clone();
         let username_clone = username.clone();
         let dht_key_clone = dht_key_str.clone();
-        let keypair_clone = kp.clone();
         spawn(async move {
             if let Err(e) =
-                setup_conversation_dht(&ctx_clone, &username_clone, &dht_key_clone, &keypair_clone)
-                    .await
+                setup_conversation_local(&ctx_clone, &username_clone, &dht_key_clone).await
             {
-                report_nonfatal("chat.chat_helpers", "Failed to set up conversation DHT", e);
+                report_nonfatal(
+                    "chat.chat_helpers",
+                    "Failed to set up local conversation",
+                    e,
+                );
             }
         });
     }
@@ -156,9 +157,10 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
 
 /// Retries DHT conversation setup for a contact still in `Pending` state.
 ///
-/// Spawns the DHT creation flow in the background, identical to the initial
-/// add-contact path. Safe to call multiple times — if the contact is already
-/// `Active` it returns immediately.
+/// Re-enqueues a `ConvRecordCreate` op. If the provisional local conversation
+/// still exists, the queue handler will bootstrap the DHT record. If a prior
+/// attempt already completed, the handler will detect the record key in the
+/// payload and skip re-creation (idempotent).
 pub fn retry_pending_contact(contact: &ChatContact) {
     if contact.status != ContactStatus::Pending {
         return;
@@ -166,93 +168,97 @@ pub fn retry_pending_contact(contact: &ChatContact) {
     let Some(ctx) = UserCtx::try_current() else {
         return;
     };
-    let Some(ref kp) = ctx.keypair else { return };
+    if ctx.keypair.is_none() {
+        return;
+    }
     let username = contact.username.clone();
     let dht_key = contact.dht_key.clone();
-    let keypair = kp.clone();
     spawn(async move {
-        if let Err(e) = setup_conversation_dht(&ctx, &username, &dht_key, &keypair).await {
-            report_nonfatal("chat.chat_helpers", "Retry: failed to set up conversation DHT", e);
+        if let Err(e) = setup_conversation_local(&ctx, &username, &dht_key).await {
+            report_nonfatal(
+                "chat.chat_helpers",
+                "Retry: failed to set up local conversation",
+                e,
+            );
         }
     });
 }
 
-/// Creates a SMPL conversation record on DHT and updates local state.
+/// Builds conversation state locally and enqueues a `ConvRecordCreate` op
+/// for background DHT bootstrap. No DHT calls happen here.
 ///
-/// Steps: create SMPL record → write initial feed meta → save locally →
-/// add to `ConversationIndex` → upgrade contact to Active.
-async fn setup_conversation_dht(
+/// Steps: build local conv → save under provisional key → enqueue bootstrap op.
+async fn setup_conversation_local(
     ctx: &UserCtx,
     username: &str,
     dht_key_str: &str,
-    kp: &veilid_core::KeyPair,
 ) -> Result<(), anyhow::Error> {
-    let (manifest_key, conv_key) = record::create_smpl_conversation(
-        ctx.account_id.as_ref(),
+    let conv = record::build_local_conversation(
         ctx.username.as_ref(),
         ctx.dht_key.as_ref(),
         username,
         dht_key_str,
     )
     .await?;
-    let manifest_key_str = manifest_key.to_string();
 
-    record::write_initial_feed_meta(manifest_key.clone(), kp.clone(), 0, &conv_key).await?;
+    let provisional_key = format!(
+        "provisional:{}:{}:{}",
+        ctx.username,
+        username,
+        now_epoch_millis()
+    );
 
-    let manifest =
-        crate::chat::manifest::ConversationManifest::new_direct(ctx.dht_key.as_ref(), username);
-    let mut conv = crate::chat::local_store::load(&manifest_key_str)
-        .await
-        .unwrap_or_default();
-    conv.manifest = manifest;
-    conv.set_conv_key(&conv_key);
-    if let Ok(roster) = record::load_roster(manifest_key.clone(), &conv_key).await {
-        conv.roster = roster;
-    }
-    crate::chat::local_store::save(&manifest_key_str, &conv).await?;
+    crate::chat::local_store::save_for_account(
+        ctx.account_id.as_ref(),
+        &provisional_key,
+        &conv,
+    )
+    .await?;
 
+    ctx.enqueue_for_target(OpType::ConvRecordCreate, &provisional_key)
+        .await?;
+
+    Ok(())
+}
+
+/// Called by the queue handler after [`record::bootstrap_conversation_dht`]
+/// succeeds. Updates `ConversationIndex`, marks contact `Active`, and sends
+/// the invite signal.
+pub async fn finalize_conversation_bootstrap(
+    ctx: &UserCtx,
+    manifest_key_str: &str,
+    other_username: &str,
+    other_dht_key: &str,
+) -> Result<(), anyhow::Error> {
     let mut conv_index =
-        crate::helpers::sync::store_trait::load_local::<ConversationIndex>(ctx.storage_key())
+        store_trait::load_local::<ConversationIndex>(ctx.storage_key())
             .await
             .unwrap_or_default();
     conv_index.add_entry(ConversationEntry::new(
-        &manifest_key_str,
-        username,
-        username,
+        manifest_key_str,
+        other_username,
+        other_username,
     ));
     conv_index.persist_and_sync(ctx).await?;
-
-    for op_type in [
-        OpType::ConvManifestSync,
-        OpType::ConvRosterSync,
-        OpType::ConvKeyRingSync,
-        OpType::ConvFeedSync,
-    ] {
-        if let Err(e) = ctx.enqueue_for_target(op_type, &manifest_key_str).await {
-            report_nonfatal(
-                "chat.chat_helpers",
-                "Failed to enqueue operation for new conversation",
-                format!("{op_type:?}: {e}"),
-            );
-        }
-    }
 
     let _guard = lock_store(ctx.storage_key()).await;
     let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
     if let Some(c) = contact_list
         .contacts
         .values_mut()
-        .find(|c| c.username == username)
+        .find(|c| c.username == other_username)
     {
-        c.conversation_record_key.clone_from(&manifest_key_str);
+        c.conversation_record_key = manifest_key_str.to_string();
         c.status = ContactStatus::Active;
         c.updated_at = now_epoch_millis();
         contact_list.persist_and_sync(ctx).await?;
     }
 
-    if let Ok(my_identity_key) = parse_record_key(ctx.dht_key.as_ref()) {
+    if let Ok(manifest_key) = parse_record_key(manifest_key_str)
+        && let Ok(my_identity_key) = parse_record_key(ctx.dht_key.as_ref())
+    {
         crate::chat::signal::send_signal(
-            dht_key_str,
+            other_dht_key,
             &crate::chat::signal::PeerSignal::ConversationInvite {
                 manifest_key,
                 inviter_key: my_identity_key,

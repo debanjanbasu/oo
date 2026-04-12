@@ -30,15 +30,32 @@ pub struct FeedMessage {
 pub struct ParticipantFeedMeta {
     pub last_seq: u64,
     pub last_message_at: u64,
+    pub archive_key: String,
+    pub archive_page_count: u32,
+    pub head_page_start_seq: u64,
 }
 
-/// A page of messages stored in its own DHT record, linked backwards.
+/// A page of messages stored in a DHT subkey.
 #[derive(Debug, Clone, Default, Reconcile, Hydrate)]
 pub struct MessagePage {
     pub messages: Vec<FeedMessage>,
-    pub prev_page_key: String,
     pub page_seq_start: u64,
     pub page_seq_end: u64,
+}
+
+/// Index stored in archive DFLT subkey 0 — tracks page count and chain pointer.
+#[derive(Debug, Clone, Default, Reconcile, Hydrate)]
+pub struct ArchiveIndex {
+    pub page_count: u32,
+    pub next_archive_key: String,
+    pub seq_ranges: Vec<SeqRange>,
+}
+
+/// Sequence range for a single archive page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
+pub struct SeqRange {
+    pub start: u64,
+    pub end: u64,
 }
 
 impl MessagePage {

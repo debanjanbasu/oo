@@ -251,6 +251,21 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
     Ok(())
 }
 
+/// Moves ALL dead-lettered ops back to the pending queue for retry.
+/// Called on network reconnect so stale failures get a fresh chance.
+pub async fn retry_all_dead_letters() -> Result<u32> {
+    let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
+    let mut retried = 0u32;
+    for id in ids {
+        if let Err(e) = retry_from_dead_letter(id).await {
+            dioxus::logger::tracing::warn!("Failed to retry dead-lettered op {id}: {e}");
+        } else {
+            retried += 1;
+        }
+    }
+    Ok(retried)
+}
+
 pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
     run_transition(delete_dead_letter(id), |idx| idx.dismiss_dead_letter(id)).await?;
     refresh_sync_status().await;

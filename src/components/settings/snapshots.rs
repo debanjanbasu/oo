@@ -13,6 +13,7 @@ use crate::{
             snapshots::{self, RetentionPolicy},
             store_trait::load_local,
         },
+        time::format_local_ymdhm_from_millis,
     },
     models::{app_state::AppState, totp::TotpTokenList},
     user::ctx::UserCtx,
@@ -32,9 +33,6 @@ const fn retention_rank(p: RetentionPolicy) -> u8 {
 const fn is_downgrade(from: RetentionPolicy, to: RetentionPolicy) -> bool {
     retention_rank(to) < retention_rank(from)
 }
-
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::JsValue;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotTab {
@@ -286,47 +284,8 @@ pub fn Snapshots() -> Element {
     }
 }
 
-/// Formats an epoch-millis timestamp as `YYYY-MM-DD HH:MM` in local time.
-///
-/// On WASM, delegates to `js_sys::Date` for correct timezone/DST handling.
-/// On native, converts to UTC (local-time offset not available without a
-/// time library, but UTC is deterministic and correct).
-#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
 fn format_timestamp(ms: u64) -> String {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let d = js_sys::Date::new(&JsValue::from_f64(ms as f64));
-        let year = d.get_full_year();
-        let month = d.get_month() + 1; // 0-indexed
-        let day = d.get_date();
-        let hours = d.get_hours();
-        let mins = d.get_minutes();
-        format!("{year}-{month:02}-{day:02} {hours:02}:{mins:02}")
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        // Civil date from days since epoch (Howard Hinnant's algorithm).
-        let secs = ms / 1000;
-        #[allow(clippy::cast_possible_wrap)]
-        let z = (secs / 86400) as i64 + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z.rem_euclid(146_097) as u64; // day of era [0, 146096]
-        let yoe =
-            (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365; // year of era [0, 399]
-        #[allow(clippy::cast_possible_wrap)]
-        let y = (yoe as i64) + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // day of year [0, 365]
-        let mp = (5 * doy + 2) / 153; // month index [0, 11]
-        let day = doy - (153 * mp + 2) / 5 + 1; // day [1, 31]
-        let month = if mp < 10 { mp + 3 } else { mp - 9 }; // month [1, 12]
-        let year = if month <= 2 { y + 1 } else { y };
-
-        let time_of_day = secs % 86400;
-        let hours = time_of_day / 3600;
-        let mins = (time_of_day % 3600) / 60;
-        format!("{year}-{month:02}-{day:02} {hours:02}:{mins:02}")
-    }
+    format_local_ymdhm_from_millis(ms)
 }
 
 fn format_bytes(size: u32) -> String {

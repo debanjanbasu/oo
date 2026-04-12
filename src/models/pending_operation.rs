@@ -68,6 +68,8 @@ pub enum OpType {
     ConvManifestSync,
     ConvRosterSync,
     ConvKeyRingSync,
+    ConvRecordCreate,
+    ConvArchiveSync,
     /// Unified child-record sync for [`CrdtModel`] types.
     /// The string is `CrdtModel::ID` (e.g. `"totp"`, `"contacts"`).
     Model(&'static str),
@@ -94,6 +96,8 @@ impl OpType {
             Self::ConvManifestSync => "Manifest sync",
             Self::ConvRosterSync => "Roster sync",
             Self::ConvKeyRingSync => "Key ring sync",
+            Self::ConvRecordCreate => "Conv bootstrap",
+            Self::ConvArchiveSync => "Archive sync",
             Self::Model(_) => "Model sync",
         }
     }
@@ -119,6 +123,8 @@ impl From<pending_operation_capnp::OpType> for OpType {
             pending_operation_capnp::OpType::ConvManifestSync => Self::ConvManifestSync,
             pending_operation_capnp::OpType::ConvRosterSync => Self::ConvRosterSync,
             pending_operation_capnp::OpType::ConvKeyRingSync => Self::ConvKeyRingSync,
+            pending_operation_capnp::OpType::ConvRecordCreate => Self::ConvRecordCreate,
+            pending_operation_capnp::OpType::ConvArchiveSync => Self::ConvArchiveSync,
             pending_operation_capnp::OpType::Model => Self::Model(""),
         }
     }
@@ -144,6 +150,8 @@ impl From<OpType> for pending_operation_capnp::OpType {
             OpType::ConvManifestSync => Self::ConvManifestSync,
             OpType::ConvRosterSync => Self::ConvRosterSync,
             OpType::ConvKeyRingSync => Self::ConvKeyRingSync,
+            OpType::ConvRecordCreate => Self::ConvRecordCreate,
+            OpType::ConvArchiveSync => Self::ConvArchiveSync,
             OpType::Model(_) => Self::Model,
         }
     }

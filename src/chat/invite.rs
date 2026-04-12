@@ -121,13 +121,13 @@ pub async fn handle_conversation_invite(
         return Ok(());
     };
 
-    record::write_initial_feed_meta(manifest_key.clone(), kp.clone(), member_index, &secret)
-        .await?;
-
+    // Save manifest, roster, and default feed meta locally FIRST.
+    // The ConvFeedSync enqueue below handles DHT write via the queue.
     {
         let mut conv = local_store::load_for_account(&ctx.account_id, manifest_key_str).await?;
         conv.manifest = manifest.clone();
         conv.roster = roster.clone();
+        conv.my_feed_meta = crate::chat::feed::ParticipantFeedMeta::default();
         local_store::save_for_account(&ctx.account_id, manifest_key_str, &conv).await?;
     }
 

@@ -61,6 +61,9 @@ struct ParticipantFeedMeta {
   schemaVersion @0 :UInt32 = 1;
   lastSeq @1 :UInt64;
   lastMessageAt @2 :UInt64;
+  archiveKey @3 :Text;
+  archivePageCount @4 :UInt32;
+  headPageStartSeq @5 :UInt64;
 }
 
 struct FeedMessage {
@@ -74,7 +77,18 @@ struct FeedMessage {
 struct MessagePage {
   schemaVersion @0 :UInt32 = 1;
   messages @1 :List(FeedMessage);
-  prevPageKey @2 :Text;
-  pageSeqStart @3 :UInt64;
-  pageSeqEnd @4 :UInt64;
+  pageSeqStart @2 :UInt64;
+  pageSeqEnd @3 :UInt64;
+}
+
+struct SeqRange {
+  start @0 :UInt64;
+  end @1 :UInt64;
+}
+
+struct ArchiveIndex {
+  schemaVersion @0 :UInt32 = 1;
+  pageCount @1 :UInt32;
+  nextArchiveKey @2 :Text;
+  seqRanges @3 :List(SeqRange);
 }

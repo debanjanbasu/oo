@@ -209,8 +209,12 @@ Conversations use a single `DHTSchema::smpl(3, members)` record per conversation
 | Subkey range | Writer | Contents |
 |--------------|--------|----------|
 | **0–2** (owner) | Creator's identity keypair | 0 = `ConversationManifest` (title, kind, owner_identity_key, created_at) · 1 = `ConversationRoster` (members list with role, status per member) · 2 = `ConversationKeyRing` (per-member DH-wrapped conversation key) |
-| **3 + (i×2)** | Member _i_'s identity keypair | Feed meta (`ParticipantFeedMeta`: last_seq, last_message_at) |
-| **3 + (i×2) + 1** | Member _i_'s identity keypair | Head page (`MessagePage`: messages Vec, page_seq_start/end). Target ~24 KB. |
+| **3 + (i×2)** | Member _i_'s identity keypair | Feed meta (`ParticipantFeedMeta`: last_seq, last_message_at, archive_key, archive_page_count, head_page_start_seq) |
+| **3 + (i×2) + 1** | Member _i_'s identity keypair | Head page (`MessagePage`: messages Vec, page_seq_start/end). Target ~24 KB. Overflows trigger archive rotation. |
+
+#### Archive Records (per-member DFLT chains)
+
+When a member's head page exceeds the size threshold, `sync_conv_feed` triggers archive rotation: the head page is split (`split_for_rotation`), frozen pages are written to a per-member **DFLT(16)** archive record via `write_archive_page`, and a fresh head page continues accumulating. Archive records chain when full (15 data pages per DFLT, subkey 0 = `ArchiveIndex` with `SeqRange` entries and optional pointer to the next DFLT). Hydration (`hydrate_conversation`) follows the full archive chain per member via `load_archive_chain`, merging all pages into the local timeline.
 
 ---
 
@@ -361,7 +365,7 @@ src/
 │   ├── models/                # Chat data models
 │   │   ├── contact.rs         # Contact model
 │   │   ├── conversation.rs    # Conversation model + ConversationIndex mutation helper
-│   │   ├── feed.rs            # Participant feed + message page models
+│   │   ├── feed.rs            # Participant feed + message page models + ArchiveIndex/SeqRange for pagination
 │   │   └── manifest.rs        # Manifest, roster, key ring models
 │   ├── signal/                # Peer signaling subsystem
 │   │   ├── mod.rs             # PeerSignal enum + send_signal, publish_local_route
@@ -377,7 +381,7 @@ src/
 │   ├── watch_lifecycle.rs     # Conversation watch lifecycle orchestration (start/renew/reestablish/stop)
 │   ├── invite.rs              # Conversation invite/join handlers
 │   ├── manager.rs             # Conversation manager + DHT watch lifecycle
-│   ├── record.rs              # SMPL conversation record CRUD + shared conv sync preamble + hydrate_conversation/hydrate_all_conversations
+│   ├── record.rs              # SMPL conversation record CRUD + conv sync (feed archive rotation, manifest, roster, key ring) + hydrate with archive chain + load_archive_chain/write_archive_page
 │   └── watcher.rs             # DHT ValueChange watcher for conversation records
 ├── user/                      # Unified user domain (model, auth, identity record, sync, validation, crypto)
 │   ├── model.rs               # User struct + sub-structs, Packable trait
@@ -466,6 +470,7 @@ src/
 │   ├── validation/            # Shared validation rules (user-specific validators moved to `src/user/validation.rs`)
 │   │   └── totp.rs            # TOTP URI validation (parse, decode, generate)
 │   ├── async_utils.rs         # Cross-platform time + sleep helpers (WASM-safe)
+│   ├── time.rs                # Chrono-backed calendar/date helpers (DOB + local timestamp formatting)
 │   ├── capnp.rs               # Cap'n Proto pack/unpack helpers
 │   ├── hooks.rs               # Reusable Dioxus hooks (countdown timer)
 │   ├── network.rs             # Network status monitoring (NetworkStatus type)

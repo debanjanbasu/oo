@@ -6,14 +6,17 @@
 use anyhow::Result;
 
 use crate::{
-    chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
+    chat::{
+        chat_helpers, contact::ContactList, conversation::ConversationIndex,
+        record as chat_record,
+    },
     identity::models::{SyncProfile, SyncSecurity},
     models::{pending_operation::OpType, totp::TotpTokenList},
     sync::{
         handler::{CtxRequirement, HandlerEntry, register_handler},
         system_ops,
     },
-    user::sync_ops,
+    user::{ctx::UserCtx, sync_ops},
 };
 
 /// Register all core sync handlers.
@@ -138,7 +141,53 @@ fn register_conv_handlers() -> Result<()> {
         conv_sync_entry!(OpType::ConvManifestSync, chat_record::sync_conv_manifest),
         conv_sync_entry!(OpType::ConvRosterSync, chat_record::sync_conv_roster),
         conv_sync_entry!(OpType::ConvKeyRingSync, chat_record::sync_conv_key_ring),
-    ])
+        // Archive sync re-runs the feed sync which handles rotation idempotently.
+        conv_sync_entry!(OpType::ConvArchiveSync, chat_record::sync_conv_feed),
+    ])?;
+    register_handler(
+        OpType::ConvRecordCreate,
+        HandlerEntry {
+            ctx: CtxRequirement::Identity,
+            run: |op, ctx| {
+                Box::pin(async move {
+                    let id = ctx.identity()?;
+                    let manifest_key_str =
+                        chat_record::bootstrap_conversation_dht(op, id).await?;
+
+                    let conv = crate::chat::local_store::load_for_account(
+                        id.user.account_id(),
+                        &manifest_key_str,
+                    )
+                    .await?;
+
+                    let my_dht_key = id.user.dht_key();
+                    let other = conv
+                        .roster
+                        .members
+                        .iter()
+                        .find(|m| m.identity_key != my_dht_key);
+                    if let Some(member) = other {
+                        let user_ctx = UserCtx::from_user(&id.user);
+                        if let Err(e) = chat_helpers::finalize_conversation_bootstrap(
+                            &user_ctx,
+                            &manifest_key_str,
+                            &member.username,
+                            &member.identity_key,
+                        )
+                        .await
+                        {
+                            crate::helpers::sync::background_errors::report_nonfatal(
+                                "sync.init",
+                                "Failed to finalize conversation bootstrap",
+                                e,
+                            );
+                        }
+                    }
+                    Ok(())
+                })
+            },
+        },
+    )
 }
 
 fn register_system_handlers() -> Result<()> {

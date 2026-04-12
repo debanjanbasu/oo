@@ -10,6 +10,7 @@ pub use crate::storage::migration;
 pub mod network;
 pub use crate::session::{epoch as session, phase as session_phase};
 pub mod store_lock;
+pub mod time;
 pub mod totp;
 // Grouped modules
 mod crypto;

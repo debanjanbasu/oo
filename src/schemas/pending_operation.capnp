@@ -19,6 +19,8 @@ enum OpType {
   convRosterSync @15;
   convKeyRingSync @16;
   model @17;
+  convRecordCreate @18;
+  convArchiveSync @19;
 }
 
 struct PendingOperation {

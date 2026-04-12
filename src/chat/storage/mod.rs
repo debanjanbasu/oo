@@ -137,26 +137,6 @@ impl LocalConversation {
         let page_seq_end = self.messages.last().map_or(0, |m| m.seq);
         super::models::feed::MessagePage {
             messages: self.messages.clone(),
-            prev_page_key: String::new(),
-            page_seq_start: 0,
-            page_seq_end,
-        }
-    }
-
-    /// Wraps a `MessagePage` containing only the given user's messages.
-    /// Used when syncing to DHT so we only publish the sender's own messages
-    /// to their feed subkey — not remote messages merged from other members.
-    pub fn my_message_page(&self, my_username: &str) -> super::models::feed::MessagePage {
-        let my_messages: Vec<_> = self
-            .messages
-            .iter()
-            .filter(|m| m.sender_username == my_username)
-            .cloned()
-            .collect();
-        let page_seq_end = my_messages.last().map_or(0, |m| m.seq);
-        super::models::feed::MessagePage {
-            messages: my_messages,
-            prev_page_key: String::new(),
             page_seq_start: 0,
             page_seq_end,
         }
@@ -292,6 +272,9 @@ fn pack_feed_meta(meta: &ParticipantFeedMeta) -> Result<Vec<u8>> {
         root.schema_version().set(FEED_META_SCHEMA_VERSION);
         root.last_seq().set(meta.last_seq);
         root.last_message_at().set(meta.last_message_at);
+        root.archive_key().set_str(&meta.archive_key);
+        root.archive_page_count().set(meta.archive_page_count);
+        root.head_page_start_seq().set(meta.head_page_start_seq);
     })
 }
 
@@ -301,6 +284,9 @@ fn unpack_feed_meta(bytes: &[u8]) -> Result<(ParticipantFeedMeta, u32)> {
             ParticipantFeedMeta {
                 last_seq: root.last_seq(),
                 last_message_at: root.last_message_at(),
+                archive_key: root.archive_key().get().as_str().unwrap_or_default().to_string(),
+                archive_page_count: root.archive_page_count(),
+                head_page_start_seq: root.head_page_start_seq(),
             },
             root.schema_version(),
         ))
@@ -311,7 +297,6 @@ fn pack_message_page(page: &MessagePage) -> Result<Vec<u8>> {
     let message_count = u32::try_from(page.messages.len()).context("message count exceeds u32")?;
     pack::<group_chat_capnp::MessagePage>(|mut root| {
         root.schema_version().set(MESSAGE_PAGE_SCHEMA_VERSION);
-        root.prev_page_key().set_str(&page.prev_page_key);
         root.page_seq_start().set(page.page_seq_start);
         root.page_seq_end().set(page.page_seq_end);
         let mut messages = root.messages().init(message_count);
@@ -349,7 +334,6 @@ fn unpack_message_page(bytes: &[u8]) -> Result<(MessagePage, u32)> {
         Ok((
             MessagePage {
                 messages,
-                prev_page_key: root.prev_page_key().get().as_str()?.to_string(),
                 page_seq_start: root.page_seq_start(),
                 page_seq_end: root.page_seq_end(),
             },
@@ -573,6 +557,22 @@ pub async fn save_for_account_owned(
     conv: LocalConversation,
 ) -> Result<()> {
     save_with_key_owned(&storage_key(account_id, manifest_key), conv).await
+}
+
+/// Delete a single conversation for a specific account.
+pub async fn delete_for_account(account_id: &str, manifest_key: &str) -> Result<()> {
+    let key = storage_key(account_id, manifest_key);
+    let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
+    table.delete(COL_SNAPSHOT, &key).await?;
+    // Best-effort clean automerge column as well.
+    if let Err(e) = table.delete(COL_AUTOMERGE, &key).await {
+        report_nonfatal(
+            "chat.local_store",
+            "Failed to delete automerge column for conversation",
+            e,
+        );
+    }
+    Ok(())
 }
 
 /// Delete all conversations for a given account. Scans all keys in the table
