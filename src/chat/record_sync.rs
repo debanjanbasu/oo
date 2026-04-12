@@ -10,7 +10,7 @@ use crate::{
     veilid::core::parse_record_key,
 };
 
-use super::local_store::LocalConversation;
+use super::storage::LocalConversation;
 
 /// Resolves the conversation key from local storage, with key ring recovery.
 async fn conversation_secret(
@@ -19,7 +19,7 @@ async fn conversation_secret(
     identity_key: &str,
     keypair: &veilid_core::KeyPair,
 ) -> Result<SharedSecret> {
-    let conv = super::local_store::load_for_account(account_id, target).await?;
+    let conv = super::storage::load_for_account(account_id, target).await?;
     if conv.has_conv_key() {
         return Ok(conv.conv_secret());
     }
@@ -33,7 +33,7 @@ async fn conversation_secret(
     {
         let mut updated = conv;
         updated.set_conv_key(&conv_key);
-        if let Err(e) = super::local_store::save_for_account(account_id, target, &updated).await {
+        if let Err(e) = super::storage::save_for_account(account_id, target, &updated).await {
             report_nonfatal("chat.record", "Failed to re-cache conversation key", e);
         }
         return Ok(conv_key);
@@ -81,7 +81,7 @@ pub(super) async fn conv_target_and_local(
 ) -> Result<(RecordKey, LocalConversation)> {
     let target = op.target_key.as_deref().context(label)?;
     let record_key = parse_record_key(target).map_err(|e| anyhow!("Invalid {label}: {e}"))?;
-    let conv = super::local_store::load_for_account(ctx.user.account_id(), target).await?;
+    let conv = super::storage::load_for_account(ctx.user.account_id(), target).await?;
     Ok((record_key, conv))
 }
 

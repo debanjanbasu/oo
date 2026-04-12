@@ -193,9 +193,9 @@ pub async fn create_smpl_conversation(
     result?;
     close_result?;
 
-    let mut conv = super::local_store::LocalConversation::with_conv_key(&conv_key);
+    let mut conv = super::storage::LocalConversation::with_conv_key(&conv_key);
     conv.key_ring = key_ring;
-    super::local_store::save_for_account(account_id, &key.to_string(), &conv).await?;
+    super::storage::save_for_account(account_id, &key.to_string(), &conv).await?;
 
     Ok((key, conv_key))
 }
@@ -279,7 +279,7 @@ async fn sync_conv_owner_subkey<T: ConvSubkey>(
     op: &PendingOperation,
     ctx: &IdentityContext,
     label: &'static str,
-    extract: fn(&super::local_store::LocalConversation) -> &T,
+    extract: fn(&super::storage::LocalConversation) -> &T,
 ) -> Result<()> {
     with_conv_sync_ctx(op, label, ctx, |c, keypair| async move {
         sync_manager::with_record(c.record_key, Some(keypair), |key| async move {
@@ -344,7 +344,7 @@ pub async fn hydrate_conversation(
     account_id: &str,
     my_identity_key: &str,
     keypair: &veilid_core::KeyPair,
-) -> Result<super::local_store::LocalConversation> {
+) -> Result<super::storage::LocalConversation> {
     // 1. Load key ring (unencrypted) and unwrap conversation key
     let key_ring_bytes = sync_manager::with_record(manifest_key.clone(), None, |key| async move {
         store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
@@ -430,7 +430,7 @@ pub async fn hydrate_conversation(
     let messages = collect_sorted_messages(pages);
 
     // 5. Build and save LocalConversation
-    let mut conv = super::local_store::LocalConversation::with_conv_key(&secret);
+    let mut conv = super::storage::LocalConversation::with_conv_key(&secret);
     conv.manifest = manifest;
     conv.roster = roster;
     conv.key_ring = key_ring;
@@ -438,7 +438,7 @@ pub async fn hydrate_conversation(
     if let Some(meta) = my_feed_meta {
         conv.my_feed_meta = meta;
     }
-    super::local_store::save_for_account(account_id, manifest_key_str, &conv).await?;
+    super::storage::save_for_account(account_id, manifest_key_str, &conv).await?;
 
     Ok(conv)
 }
@@ -457,7 +457,7 @@ pub async fn hydrate_all_conversations(
     const MAX_HYDRATE_CONCURRENCY: usize = 4;
 
     let Ok(index) = crate::helpers::sync::store_trait::load_local::<
-        super::conversation::ConversationIndex,
+        super::models::conversation::ConversationIndex,
     >(account_id.as_bytes())
     .await
     else {

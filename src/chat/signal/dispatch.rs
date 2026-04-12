@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-use super::PeerSignal;
+use super::wire::PeerSignal;
 
 const ANONYMOUS_TYPER: &str = "<anonymous>";
 const TYPING_STALE_MS: u64 = 10_000;

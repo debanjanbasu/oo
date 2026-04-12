@@ -16,7 +16,7 @@ use crate::{
     veilid::{core::get_veilid_api, store, sync_manager},
 };
 
-use super::PeerSignal;
+use super::wire::PeerSignal;
 
 /// Our own private route for receiving direct signals.
 struct LocalRoute {

@@ -200,7 +200,7 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
         entry.last_feed_update = now_epoch_millis();
     });
 
-    super::conversation::update_conversation_preview(
+    super::models::conversation::update_conversation_preview(
         manifest_key_str,
         &last_msg.content,
         last_msg.timestamp,

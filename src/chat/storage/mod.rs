@@ -133,9 +133,9 @@ impl LocalConversation {
     }
 
     /// Wraps a `MessagePage` view over the stored messages.
-    pub fn as_message_page(&self) -> super::feed::MessagePage {
+    pub fn as_message_page(&self) -> super::models::feed::MessagePage {
         let page_seq_end = self.messages.last().map_or(0, |m| m.seq);
-        super::feed::MessagePage {
+        super::models::feed::MessagePage {
             messages: self.messages.clone(),
             prev_page_key: String::new(),
             page_seq_start: 0,
@@ -146,7 +146,7 @@ impl LocalConversation {
     /// Wraps a `MessagePage` containing only the given user's messages.
     /// Used when syncing to DHT so we only publish the sender's own messages
     /// to their feed subkey — not remote messages merged from other members.
-    pub fn my_message_page(&self, my_username: &str) -> super::feed::MessagePage {
+    pub fn my_message_page(&self, my_username: &str) -> super::models::feed::MessagePage {
         let my_messages: Vec<_> = self
             .messages
             .iter()
@@ -154,7 +154,7 @@ impl LocalConversation {
             .cloned()
             .collect();
         let page_seq_end = my_messages.last().map_or(0, |m| m.seq);
-        super::feed::MessagePage {
+        super::models::feed::MessagePage {
             messages: my_messages,
             prev_page_key: String::new(),
             page_seq_start: 0,
