@@ -8,10 +8,11 @@ use crate::{
         conversation::{ConversationEntry, ConversationIndex},
         record,
     },
+    config,
     helpers::{async_utils::now_epoch_millis, spawn, store_lock::lock_store},
     storage::{background_errors::report_nonfatal, store_trait},
     models::pending_operation::OpType,
-    user::ctx::UserCtx,
+    user::{ctx::UserCtx, validation::validate_username},
     veilid::core::parse_record_key,
 };
 
@@ -20,6 +21,10 @@ use crate::{
 pub enum ChatInputError {
     #[error("Invalid format. expected: username|dht_key")]
     InvalidFormat,
+    #[error("Input too long")]
+    InputTooLong,
+    #[error("Invalid username")]
+    InvalidUsername,
     #[error("Not logged in")]
     NotLoggedIn,
     #[error("Contact already exists")]
@@ -34,15 +39,47 @@ pub enum ChatInputError {
     SaveFailed(#[from] anyhow::Error),
 }
 
-fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> {
+/// Finds the first occurrence of a URL/token starting with `prefix` in a
+/// multi-line text block (e.g. a pasted share message). Returns the token
+/// up to the next whitespace boundary.
+fn extract_token_from_text<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.contains(prefix))
+        .find_map(|line| line.split_whitespace().find(|word| word.contains(prefix)))
+}
+
+pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> {
     let trimmed = input.trim();
+
+    if trimmed.len() > config::chat::MAX_CONTACT_INPUT_LEN {
+        return Err(ChatInputError::InputTooLong);
+    }
+
+    // Multi-line paste: extract a known URL/token from a share message block
+    if trimmed.contains('\n') {
+        for prefix in [
+            "oo://chat?data=",
+            "oo:///chat?data=",
+            "https://oo-app.pages.dev/#c/",
+            "oo:",
+        ] {
+            if let Some(token) = extract_token_from_text(trimmed, prefix) {
+                return parse_contact_input(token);
+            }
+        }
+    }
 
     // Compact identity: oo:username#dht_key
     if let Some(rest) = trimmed.strip_prefix("oo:") {
         let Some((username, dht_key)) = rest.split_once('#') else {
             return Err(ChatInputError::InvalidFormat);
         };
-        return Ok((username.trim().to_string(), dht_key.trim().to_string()));
+        let username = username.trim().to_string();
+        if !validate_username(&username) {
+            return Err(ChatInputError::InvalidUsername);
+        }
+        return Ok((username, dht_key.trim().to_string()));
     }
 
     // Landing page URL: https://oo-app.pages.dev/#c/{username}/{dht_key}
@@ -56,7 +93,11 @@ fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> 
         let Some(dht_key) = parts.next() else {
             return Err(ChatInputError::InvalidFormat);
         };
-        return Ok((username.trim().to_string(), dht_key.trim().to_string()));
+        let username = username.trim().to_string();
+        if !validate_username(&username) {
+            return Err(ChatInputError::InvalidUsername);
+        }
+        return Ok((username, dht_key.trim().to_string()));
     }
 
     let payload = if let Some(encoded) = trimmed.strip_prefix("oo://chat?data=") {
@@ -80,7 +121,14 @@ fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> 
         return Err(ChatInputError::InvalidFormat);
     }
 
-    Ok((username.trim().to_string(), dht_key.trim().to_string()))
+    let username = username.trim().to_string();
+    let dht_key = dht_key.trim().to_string();
+
+    if !validate_username(&username) {
+        return Err(ChatInputError::InvalidUsername);
+    }
+
+    Ok((username, dht_key))
 }
 
 /// Adds a contact from a `"username|dht_key"` input string.
@@ -102,8 +150,8 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     // Get current user context
     let ctx = UserCtx::try_current().ok_or(ChatInputError::NotLoggedIn)?;
 
-    // Bug #27: prevent adding yourself as a contact
-    if username == ctx.username.as_ref() {
+    // Bug #27: prevent adding yourself as a contact (by username or DHT key)
+    if username == ctx.username.as_ref() || dht_key_str == ctx.dht_key.as_ref() {
         return Err(ChatInputError::SelfContact);
     }
 
@@ -119,8 +167,10 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         .await
         .map_err(ChatInputError::SaveFailed)?;
 
-    // Check if contact already exists
-    if contact_list.find_by_username(&username).is_some() {
+    // Check if contact already exists by username or DHT key
+    if contact_list.find_by_username(&username).is_some()
+        || contact_list.find_by_dht_key(&dht_key_str).is_some()
+    {
         return Err(ChatInputError::ContactExists);
     }
 
@@ -150,6 +200,22 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         });
     }
 
+    Ok(())
+}
+
+/// Undoes a recently added contact by removing it from the local contact list.
+pub async fn undo_add_contact(input: &str) -> anyhow::Result<()> {
+    let (_, dht_key_str) = parse_contact_input(input)
+        .map_err(|e| anyhow::anyhow!("parse failed: {e}"))?;
+
+    let ctx = UserCtx::try_current()
+        .ok_or_else(|| anyhow::anyhow!("not logged in"))?;
+    let _guard = lock_store(ctx.storage_key()).await;
+
+    let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
+    if contact_list.remove_by_dht_key(&dht_key_str) {
+        contact_list.persist_and_sync(&ctx).await?;
+    }
     Ok(())
 }
 
@@ -255,14 +321,32 @@ pub async fn finalize_conversation_bootstrap(
     if let Ok(manifest_key) = parse_record_key(manifest_key_str)
         && let Ok(my_identity_key) = parse_record_key(ctx.dht_key.as_ref())
     {
-        crate::chat::signal::send_signal(
-            other_dht_key,
-            &crate::chat::signal::PeerSignal::ConversationInvite {
-                manifest_key,
-                inviter_key: my_identity_key,
-            },
-        )
-        .await;
+        let signal = crate::chat::signal::PeerSignal::ConversationInvite {
+            manifest_key,
+            inviter_key: my_identity_key,
+        };
+        if !crate::chat::signal::send_signal(other_dht_key, &signal).await
+            && let Err(e) = enqueue_invite_retry(ctx, other_dht_key, &signal).await
+        {
+            report_nonfatal(
+                "chat.chat_helpers",
+                "Failed to enqueue invite retry",
+                e,
+            );
+        }
     }
+    Ok(())
+}
+
+/// Enqueues a `ConvInviteSignal` op so the sync queue retries delivery with
+/// exponential backoff (1m → 5m → 30m → 2hr cap).
+async fn enqueue_invite_retry(
+    ctx: &UserCtx,
+    other_dht_key: &str,
+    signal: &crate::chat::signal::PeerSignal,
+) -> Result<(), anyhow::Error> {
+    let mut op = ctx.new_op(OpType::ConvInviteSignal, signal.to_bytes());
+    op.target_key = Some(other_dht_key.to_string());
+    crate::sync::pending_ops::enqueue(op).await?;
     Ok(())
 }

@@ -9,9 +9,14 @@ mod session_admission {
 
     use crate::{
         chat::{manager::cancel_all_watches, signal as peer_signal},
-        session::phase::{self as session_phase, SESSION},
+        session::{
+            epoch as session_epoch,
+            phase::{self as session_phase, SESSION},
+        },
+        storage::background_errors::report_nonfatal,
         user::crypto::biometric,
         user::{self, User},
+        veilid::{core::parse_record_key, store::close_record},
     };
 
     /// Attempts biometric verification if enabled and available.
@@ -63,10 +68,17 @@ mod session_admission {
         })
     }
 
-    /// Logs out the current user: cancels DHT watches, releases routes,
-    /// removes the remembered session, then clears all global signals.
+    /// Logs out the current user: bumps epoch to cancel in-flight sync,
+    /// cancels DHT watches, releases routes, removes the remembered
+    /// session, then clears all global signals.
     pub async fn log_out() {
         let username = active_username();
+        // Bump epoch first so in-flight sync tasks see stale epoch and stop.
+        session_epoch::advance_epoch();
+        // NOTE: No explicit drain-wait exists for the sync queue. The epoch
+        // bump above ensures in-flight tasks detect staleness and bail out.
+        // A cooperative drain-notify could be added here if we observe
+        // data-loss on logout, but the current epoch guard is sufficient.
         cancel_all_watches().await;
         peer_signal::release_local_route().await;
         peer_signal::clear_route_cache().await;
@@ -77,12 +89,23 @@ mod session_admission {
     }
 
     /// Permanently deletes the current user's account and all local data.
-    /// Cancels DHT watches, deletes all local data, then clears global signals.
+    /// Bumps epoch to cancel in-flight sync, closes the identity DHT record,
+    /// cancels DHT watches, deletes all local data, then clears global signals.
     pub async fn delete_current_account() {
         let (username, account_id) = active_identity();
+        let dht_key = SESSION.peek().user().map(User::dht_key_arc);
+        // Bump epoch first so in-flight sync tasks see stale epoch and stop.
+        session_epoch::advance_epoch();
         cancel_all_watches().await;
         peer_signal::release_local_route().await;
         peer_signal::clear_route_cache().await;
+        // Close the identity DHT record before wiping local data.
+        if let Some(ref key_str) = dht_key
+            && let Ok(key) = parse_record_key(key_str)
+            && let Err(e) = close_record(key).await
+        {
+            report_nonfatal("user.crypto", "Failed to close identity DHT record", e);
+        }
         if let (Some(ref name), Some(ref aid)) = (username, account_id) {
             user::delete_account(name, aid).await;
         }

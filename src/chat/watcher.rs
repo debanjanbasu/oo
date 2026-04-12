@@ -4,13 +4,9 @@
 //! (0–2) trigger manifest/roster/key-ring updates. Member subkeys
 //! trigger feed meta + head page merges.
 
-use std::{
-    collections::HashSet,
-    hash::{Hash, Hasher},
-    mem,
-    sync::Arc,
-};
+use std::{collections::HashSet, mem, sync::Arc};
 
+use dioxus::logger::tracing::warn;
 use veilid_core::ValueSubkeyRangeSet;
 
 use crate::{
@@ -34,10 +30,13 @@ use crate::{
 /// Owner subkey count — subkeys 0..2 are owner-only.
 const OWNER_SUBKEYS: u32 = 3;
 
-fn sender_fingerprint(sender: &str) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    sender.hash(&mut hasher);
-    hasher.finish()
+/// Dedup key for a message: prefer `msg_id`, fall back to `seq:sender` for legacy.
+fn dedup_key(msg: &crate::chat::feed::FeedMessage) -> String {
+    if msg.msg_id.is_empty() {
+        format!("{}:{}", msg.seq, msg.sender_username)
+    } else {
+        msg.msg_id.clone()
+    }
 }
 
 /// Handle `ValueChange` for a conversation SMPL record.
@@ -127,8 +126,16 @@ pub async fn handle_conversation_change(
 /// Merges a single remote page (raw automerge bytes) into local storage
 /// and updates conversation meta + preview.
 async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8]) {
-    let Ok(remote_page) = from_automerge::<MessagePage>(raw) else {
-        return;
+    let remote_page = match from_automerge::<MessagePage>(raw) {
+        Ok(p) => p,
+        Err(e) => {
+            report_nonfatal(
+                "chat.watcher",
+                "Failed to decode remote page (skipped)",
+                format!("{manifest_key_str}: {e}"),
+            );
+            return;
+        }
     };
 
     let merged = merge_under_lock(
@@ -137,23 +144,33 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
             local_store::load_for_account(account_id, manifest_key_str).await
         },
         |conv| {
+            // Build allowlist from roster to reject messages with spoofed sender_username.
+            let valid_senders: HashSet<&str> = conv
+                .roster
+                .members
+                .iter()
+                .map(|m| m.username.as_str())
+                .collect();
+
             let mut local_page = conv.as_message_page();
-            let mut seen: HashSet<(u64, u64)> = HashSet::with_capacity(
+            let mut seen: HashSet<String> = HashSet::with_capacity(
                 local_page
                     .messages
                     .len()
                     .saturating_add(remote_page.messages.len()),
             );
-            seen.extend(
-                local_page
-                    .messages
-                    .iter()
-                    .map(|m| (m.seq, sender_fingerprint(&m.sender_username))),
-            );
+            seen.extend(local_page.messages.iter().map(dedup_key));
             let mut changed = false;
             let mut needs_sort = false;
             for msg in &remote_page.messages {
-                if seen.insert((msg.seq, sender_fingerprint(&msg.sender_username))) {
+                if !valid_senders.contains(msg.sender_username.as_str()) {
+                    warn!(
+                        "Dropped message from sender not in roster: {} (conv {})",
+                        msg.sender_username, manifest_key_str
+                    );
+                    continue;
+                }
+                if seen.insert(dedup_key(msg)) {
                     if local_page
                         .messages
                         .last()

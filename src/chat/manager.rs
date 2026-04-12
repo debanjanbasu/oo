@@ -2,7 +2,7 @@
 //! DHT watch lifecycle: watch, unwatch, renew, reestablish, cancel.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     sync::{Arc, MutexGuard, PoisonError},
 };
 
@@ -13,6 +13,14 @@ use crate::{
     storage::background_errors::report_nonfatal,
     veilid::core::{get_veilid_api, parse_record_key},
 };
+
+/// Per-key watch lifecycle state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchState {
+    Opening,
+    Open,
+    Closing,
+}
 
 /// Acquires the `CONV_MANAGER` mutex, recovering from poison.
 fn lock_manager() -> MutexGuard<'static, ConversationManager> {
@@ -27,33 +35,48 @@ fn lock_manager() -> MutexGuard<'static, ConversationManager> {
 /// from the global `CONV_MANAGER` static.
 #[derive(Debug, Default)]
 pub struct ConversationManager {
-    active: HashSet<Arc<str>>,
+    active: HashMap<Arc<str>, WatchState>,
 }
 
 impl ConversationManager {
-    /// Register a conversation as active.
-    pub fn open(&mut self, key: &str) {
-        self.active.insert(Arc::from(key));
+    /// Returns the current state for a key, if tracked.
+    fn state(&self, key: &str) -> Option<WatchState> {
+        self.active.get(key).copied()
     }
 
-    /// Unregister a conversation.
-    pub fn close(&mut self, key: &str) {
+    /// Sets the state for a key.
+    fn set_state(&mut self, key: &str, state: WatchState) {
+        self.active
+            .entry(Arc::from(key))
+            .and_modify(|s| *s = state)
+            .or_insert(state);
+    }
+
+    /// Removes a key from tracking.
+    fn remove(&mut self, key: &str) {
         self.active.remove(key);
     }
 
-    /// Check if a conversation is active.
+    /// Check if a conversation is active (`Opening` or `Open`).
     pub fn is_active(&self, key: &str) -> bool {
-        self.active.contains(key)
+        matches!(
+            self.state(key),
+            Some(WatchState::Opening | WatchState::Open)
+        )
     }
 
     /// Returns all active conversation keys (for reestablish/cancel).
     pub fn active_keys(&self) -> Vec<Arc<str>> {
-        self.active.iter().cloned().collect()
+        self.active
+            .iter()
+            .filter(|(_, s)| matches!(s, WatchState::Opening | WatchState::Open))
+            .map(|(k, _)| Arc::clone(k))
+            .collect()
     }
 
     /// Drain all active conversations, returning their keys.
     pub fn drain_keys(&mut self) -> Vec<Arc<str>> {
-        self.active.drain().collect()
+        self.active.drain().map(|(k, _)| k).collect()
     }
 }
 
@@ -94,24 +117,43 @@ async fn routing_context_opt() -> Option<RoutingContext> {
 pub async fn watch_conversation(key: &str) {
     {
         let mut mgr = lock_manager();
-        if mgr.is_active(key) {
-            return; // Already watching
+        if mgr.state(key).is_some() {
+            return; // already opening/open/closing
         }
-        mgr.open(key);
+        mgr.set_state(key, WatchState::Opening);
     }
 
     let Some(ctx) = routing_context_opt().await else {
-        lock_manager().close(key);
+        lock_manager().remove(key);
         return;
     };
     let Ok(record_key) = parse_record_key(key) else {
-        lock_manager().close(key);
+        lock_manager().remove(key);
         return;
     };
 
     if let Err(e) = open_and_watch(&ctx, record_key).await {
         report_nonfatal("chat.manager", "Failed to open/watch DHT values", e);
-        lock_manager().close(key);
+        lock_manager().remove(key);
+        return;
+    }
+
+    // Promote to Open, but if it became Closing during our await, cancel
+    let should_cancel = {
+        let mut mgr = lock_manager();
+        if mgr.state(key) == Some(WatchState::Opening) {
+            mgr.set_state(key, WatchState::Open);
+            false
+        } else {
+            // Was closed/closing while we were opening
+            mgr.remove(key);
+            true
+        }
+    };
+    if should_cancel
+        && let Ok(rk) = parse_record_key(key)
+    {
+        cancel_and_close(&ctx, rk).await;
     }
 }
 
@@ -122,9 +164,26 @@ pub fn is_watched_conversation(key: &str) -> bool {
 
 /// Stop watching a conversation record.
 pub async fn unwatch_conversation(key: &str) {
-    lock_manager().close(key);
+    let should_cancel = {
+        let mut mgr = lock_manager();
+        match mgr.state(key) {
+            Some(WatchState::Open) => {
+                mgr.remove(key);
+                true
+            }
+            Some(WatchState::Opening) => {
+                mgr.set_state(key, WatchState::Closing);
+                false // the opening task will handle cancel
+            }
+            _ => {
+                mgr.remove(key);
+                false
+            }
+        }
+    };
 
-    if let Some(ctx) = routing_context_opt().await
+    if should_cancel
+        && let Some(ctx) = routing_context_opt().await
         && let Ok(record_key) = parse_record_key(key)
     {
         cancel_and_close(&ctx, record_key).await;

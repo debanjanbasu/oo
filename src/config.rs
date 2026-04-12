@@ -78,6 +78,8 @@ pub mod pin_gate {
 // ── Chat / conversation ──────────────────────────────────────────────
 
 pub mod chat {
+    /// Maximum raw contact-input length accepted (deep-link, paste, QR).
+    pub const MAX_CONTACT_INPUT_LEN: usize = 4096;
     /// Maximum chars in a conversation preview snippet.
     pub const PREVIEW_MAX_CHARS: usize = 50;
     /// Maximum automerge payload size before archive rotation.
@@ -88,6 +90,8 @@ pub mod chat {
     pub const MAX_ARCHIVE_CHAIN_DEPTH: usize = 64;
     /// Maximum concurrent conversation hydration tasks.
     pub const MAX_HYDRATE_CONCURRENCY: usize = 4;
+    /// Overall timeout for post-pairing conversation hydration (seconds).
+    pub const HYDRATION_TIMEOUT_SECS: u64 = 120;
     /// Maximum concurrent peer signal fanout tasks.
     pub const MAX_SIGNAL_FANOUT: usize = 8;
 }
@@ -114,6 +118,28 @@ pub mod sync {
     pub const MAX_BACKOFF_MS: u64 = super::ONE_HOUR_MS;
     /// Bulk operation concurrency (`retry_all` / `dismiss_all`).
     pub const BULK_OP_CONCURRENCY: usize = 8;
+
+    /// Invite signal retry: base delay (1 minute).
+    pub const INVITE_BACKOFF_BASE_MS: u64 = 60_000;
+    /// Invite signal retry: maximum backoff (2 hours).
+    pub const INVITE_MAX_BACKOFF_MS: u64 = 2 * super::ONE_HOUR_MS;
+    /// Invite signal retry: maximum attempts before dead-letter.
+    pub const INVITE_MAX_RETRIES: u8 = 8;
+}
+
+// ── Routes / peer signaling ──────────────────────────────────────────
+
+pub mod route {
+    /// Maximum age (ms) of a route entry before it is considered stale.
+    pub const FRESHNESS_MS: u64 = 120_000;
+    /// Per-route send attempt timeout (ms). Keeps fan-out fast when one
+    /// device is unreachable.
+    pub const SEND_TIMEOUT_MS: u64 = 500;
+    /// Maximum route entries stored in a single subkey. Well within the
+    /// 32 KB DHT value limit (~300 bytes per entry × 16 = ~5 KB).
+    pub const MAX_ENTRIES: usize = 16;
+    /// Cache TTL for resolved peer routes (ms).
+    pub const CACHE_TTL_MS: u64 = 120_000;
 }
 
 // ── Change dispatcher ────────────────────────────────────────────────

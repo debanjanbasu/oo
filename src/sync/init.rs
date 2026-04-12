@@ -145,6 +145,27 @@ fn register_conv_handlers() -> Result<()> {
         conv_sync_entry!(OpType::ConvArchiveSync, chat_record::sync_conv_feed),
     ])?;
     register_handler(
+        OpType::ConvInviteSignal,
+        HandlerEntry {
+            ctx: CtxRequirement::None,
+            run: |op, _ctx| {
+                Box::pin(async move {
+                    let target = op
+                        .target_key
+                        .as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("invite op missing target_key"))?;
+                    let signal =
+                        crate::chat::signal::PeerSignal::from_bytes(&op.payload)?;
+                    if crate::chat::signal::send_signal(target, &signal).await {
+                        Ok(())
+                    } else {
+                        Err(anyhow::anyhow!("peer offline or no route"))
+                    }
+                })
+            },
+        },
+    )?;
+    register_handler(
         OpType::ConvRecordCreate,
         HandlerEntry {
             ctx: CtxRequirement::Identity,

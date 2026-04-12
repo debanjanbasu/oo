@@ -8,6 +8,11 @@ use dioxus::prelude::*;
 #[component]
 pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bool>) -> Element {
     let mut toggle_error = use_signal(|| None::<String>);
+    let mut checked = use_signal(&*bio_enabled);
+
+    // Keep the controlled signal in sync with the upstream memo (e.g. after
+    // a successful change from another device).
+    use_effect(move || checked.set(bio_enabled()));
 
     rsx! {
         ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
@@ -22,23 +27,27 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bo
                 input {
                     r#type: "checkbox",
                     class: "toggle toggle-primary",
-                    checked: bio_enabled(),
+                    checked: checked(),
                     oninput: {
                         move |ev| {
-                            let checked = ev.checked();
+                            let desired = ev.checked();
                             let name = username();
                             async move {
                                 toggle_error.set(None);
+                                // Optimistically flip the toggle.
+                                checked.set(desired);
                                 // Verify identity before both enabling and disabling.
-                                let prompt = if checked {
+                                let prompt = if desired {
                                     "Confirm to enable biometrics"
                                 } else {
                                     "Confirm to disable biometrics"
                                 };
                                 if !biometric::authenticate_async(prompt).await {
+                                    // Auth cancelled — revert.
+                                    checked.set(!desired);
                                     return Ok(());
                                 }
-                                match user::update_biometrics(&name, checked).await {
+                                match user::update_biometrics(&name, desired).await {
                                     Ok(updated) => {
                                         crate::session::phase::mutate_authenticated_user(|u| {
                                             u.set_pin_hash(updated.pin_hash());
@@ -46,6 +55,8 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bo
                                         });
                                     }
                                     Err(e) => {
+                                        // Revert on failure.
+                                        checked.set(!desired);
                                         report_nonfatal(
                                             "settings.biometric_toggle",
                                             "Failed to update biometric setting",

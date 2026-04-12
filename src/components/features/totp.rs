@@ -119,7 +119,7 @@ pub fn Totp() -> Element {
                 input {
                   r#type: "text",
                   class: "input input-sm validator join-item w-full",
-                  placeholder: "Paste otpauth:// URI, scan QR, or upload QR image",
+                  placeholder: "otpauth://totp/… (HOTP not supported)",
                   value: scanned_uri,
                   oninput: move |ev| {
                       action_error.set(None);

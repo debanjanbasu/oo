@@ -46,6 +46,7 @@ use dioxus::{
     logger::tracing::{self, Level},
     prelude::*,
 };
+use dioxus_router::RouterConfig;
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
@@ -102,7 +103,19 @@ fn ActiveRouter() -> Element {
             Router::<Route> { config: route_update_config() }
         },
         SessionPhase::Anonymous => rsx! {
-            Router::<AuthRoute> {}
+            Router::<AuthRoute> {
+                config: |()| {
+                    RouterConfig::default().on_update(|state| {
+                        // Auto-route to /pair when a pair deep link is pending
+                        if platform::deep_link::has_pair_action()
+                            && state.current() != AuthRoute::Pairing
+                        {
+                            return NavigationTarget::Internal(AuthRoute::Pairing).into();
+                        }
+                        None
+                    })
+                }
+            }
         },
     }
 }
@@ -192,6 +205,8 @@ fn App() -> Element {
     let hydration = use_resource(|| async {
         drop(get_veilid_api().await?);
         platform::deep_link::consume_pending_action();
+        platform::device_id::device_id().await?;
+        platform::device_id::ensure_device_label().await?;
         compression::codec::reload_from_tablestore().await?;
         pending_ops::init_indexes().await?;
         if let Some(theme) = user::load_guest_theme_opt().await? {

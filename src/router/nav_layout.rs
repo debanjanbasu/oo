@@ -6,10 +6,16 @@
 //! Main app navigation layout with a bottom dock, drag-and-drop reorder,
 //! and a hidden-checkbox popup for overflow items.
 
+use std::sync::Arc;
+
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
-    chat::chat_helpers::add_contact_from_input,
-    components::ErrorToast,
+    chat::{
+        chat_helpers::{add_contact_from_input, parse_contact_input},
+        invite::PENDING_INVITES,
+    },
+    components::{ErrorToast, report_overlay_error},
+    components::overlays::deep_link_toast::{DeepLinkToast, show_deep_link_toast},
     helpers::spawn,
     storage::background_errors::report_nonfatal,
     platform::deep_link,
@@ -174,6 +180,9 @@ fn NavItem(
             ontouchcancel: end_touch,
 
             span { class: "{nav_item_data.icon} text-base", "aria-hidden": "true" }
+            if nav_item_data.id == NavItemId::Chat && !PENDING_INVITES.read().is_empty() {
+                span { class: "badge badge-xs badge-accent absolute top-0 right-1" }
+            }
             span { class: "dock-label text-center", "{nav_item_data.label}" }
 
             Link {
@@ -312,8 +321,17 @@ pub fn NavLayout() -> Element {
     use_resource(move || async move {
         if let Some(input) = deep_link::take_add_contact_action() {
             if let Err(e) = add_contact_from_input(&input).await {
-                report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", e);
+                report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", &e);
+                report_overlay_error("nav_layout.deep_link", format!("Failed to add contact: {e}"));
             } else {
+                let username = parse_contact_input(&input)
+                    .map(|(u, _)| u)
+                    .unwrap_or_default();
+                let label = if username.is_empty() { "Contact".to_string() } else { username };
+                show_deep_link_toast(
+                    format!("{label} added"),
+                    Arc::from(input.as_str()),
+                );
                 nav.replace(Route::Chat);
             }
         } else if deep_link::has_pair_action() {
@@ -322,6 +340,7 @@ pub fn NavLayout() -> Element {
     });
 
     rsx! {
+        DeepLinkToast {}
         div {
             class: "flex flex-col h-dvh overflow-hidden landscape:flex-row",
             DockSection {}

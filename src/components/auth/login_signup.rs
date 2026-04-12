@@ -4,8 +4,10 @@
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     helpers::async_utils::sleep_ms,
+    session::phase::{SESSION, SessionPhase},
     storage::background_errors::report_nonfatal,
     user::crypto::admit_user,
+    user::store,
     user::validation::{validate_password, validate_username},
     user::{self, AuthOutcome},
 };
@@ -43,7 +45,20 @@ fn should_skip_auth_attempt(
 pub fn LoginSignup() -> Element {
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
-    let mut remember_me = use_signal(|| true);
+    // Default to true for returning devices (existing last_active session), false for first launch.
+    let mut remember_me = use_signal(|| false);
+    let mut remember_me_initialized = use_signal(|| false);
+    let has_existing_session =
+        use_resource(|| async { store::load_last_active().await.ok().flatten().is_some() });
+    use_effect(move || {
+        if remember_me_initialized() {
+            return;
+        }
+        if let Some(&is_returning) = has_existing_session.read().as_ref() {
+            remember_me_initialized.set(true);
+            remember_me.set(is_returning);
+        }
+    });
     let mut status = use_signal(|| None::<AuthStatus>);
     let mut submitting = use_signal(|| false);
     let mut signup_error = use_signal(|| None::<String>);
@@ -60,6 +75,9 @@ pub fn LoginSignup() -> Element {
     // valid), spawn a credential check. Stale results are discarded by comparing
     // current signal values against the captured snapshot.
     use_effect(move || {
+        if matches!(*SESSION.read(), SessionPhase::Authenticated(_)) {
+            return;
+        }
         if !is_valid() || submitting() {
             status.set(None);
             is_checking.set(false);

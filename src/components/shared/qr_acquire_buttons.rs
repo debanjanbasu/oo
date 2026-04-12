@@ -12,6 +12,7 @@ use super::QrScannerOverlay;
 #[component]
 pub fn QrAcquireButtons(
     on_result: EventHandler<String>,
+    on_error: Option<EventHandler<String>>,
     #[props(default = "Scan QR code")] scan_aria_label: &'static str,
     #[props(default = "Upload QR image")] upload_aria_label: &'static str,
 ) -> Element {
@@ -38,7 +39,7 @@ pub fn QrAcquireButtons(
             "aria-label": "{upload_aria_label}",
             input {
                 r#type: "file",
-                accept: "image/webp",
+                accept: "image/png,image/jpeg,image/webp,image/gif",
                 class: "hidden",
                 onchange: move |e: Event<FormData>| {
                     let files = e.files();
@@ -47,10 +48,15 @@ pub fn QrAcquireButtons(
                             return;
                         };
                         let Ok(bytes) = first.read_bytes().await else {
+                            if let Some(handler) = &on_error {
+                                handler.call("Failed to read the uploaded image".to_string());
+                            }
                             return;
                         };
-                        if let Some(content) = qr_scanner::decode_webp_bytes(&bytes) {
+                        if let Some(content) = qr_scanner::decode_image_bytes(&bytes) {
                             on_result.call(content);
+                        } else if let Some(handler) = &on_error {
+                            handler.call("No QR code found in the uploaded image".to_string());
                         }
                     });
                 },

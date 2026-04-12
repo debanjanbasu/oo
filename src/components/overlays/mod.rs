@@ -6,6 +6,7 @@ pub mod activity_bar;
 pub mod activity_modal;
 mod activity_panels;
 pub mod activity_timeline_row;
+pub mod deep_link_toast;
 pub mod error_toast;
 pub mod post_register;
 

@@ -194,6 +194,7 @@ fn PairModeSection() -> Element {
     let mut payload_input = use_signal(String::new);
     let mut pin_input = use_signal(String::new);
     let mut password_input = use_signal(String::new);
+    let mut remember_me = use_signal(|| false);
     let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
     let mut is_pairing = use_signal(|| false);
@@ -238,7 +239,8 @@ fn PairModeSection() -> Element {
             last_pair_attempt.set(None);
             return;
         }
-        let attempt = flow::PairAttempt::new(payload_input(), pin_input(), password_input());
+        let attempt =
+            flow::PairAttempt::new(payload_input(), pin_input(), password_input(), remember_me());
         if !flow::should_auto_pair(
             pair_valid(),
             is_pairing(),
@@ -272,7 +274,7 @@ fn PairModeSection() -> Element {
             input {
                 r#type: "text",
                 class: "input input-sm validator join-item w-full",
-                placeholder: "Pairing data or oo:// link",
+                placeholder: "Paste pairing code, deep link (oo://pair?…), or shared message",
                 required: true,
                 value: payload_input,
                 oninput: move |ev| {
@@ -284,6 +286,9 @@ fn PairModeSection() -> Element {
                 on_result: move |result: String| {
                     reset_pair_state();
                     payload_input.set(flow::normalize_pairing_input(&result));
+                },
+                on_error: move |msg: String| {
+                    scan_error.set(Some(Cow::from(msg)));
                 },
                 scan_aria_label: "Scan pairing QR code",
                 upload_aria_label: "Upload pairing QR image",
@@ -343,6 +348,19 @@ fn PairModeSection() -> Element {
                 p { class: "validator-hint text-error", "Password must be at least 8 characters" }
             } else {
                 p { class: "validator-hint", "Your existing account password" }
+            }
+        }
+
+        if pair_valid() {
+            label { class: "label cursor-pointer gap-4 justify-center my-4",
+                input {
+                    r#type: "checkbox",
+                    class: "checkbox checkbox-xs",
+                    checked: remember_me,
+                    "aria-label": "Remember on this device",
+                    oninput: move |ev| remember_me.set(ev.checked()),
+                }
+                "Remember on this device"
             }
         }
 

@@ -118,28 +118,34 @@ ConversationInvite:
 
 1. **`create_local_route()`** — Called on Veilid attach/reconnect. Creates a new Veilid private route, releases any prior route, caches the `RouteId` in a `tokio::RwLock<Option<LocalRoute>>` behind a `OnceLock`. Returns the route blob.
 
-2. **`publish_route_to_dht(dht_key, keypair, blob)`** — Writes route blob to identity DHT record subkey 8. Payload format: `[timestamp_ms: 8B LE][route_blob]`. Uses `store_unencrypted` (route blobs are already opaque to non-holders).
+2. **`publish_route_to_dht(dht_key, keypair, blob)`** — Read-modify-write to identity DHT record subkey 8. Reads existing multi-device entries, adds/replaces this device's entry (keyed by `device_id()`), prunes stale entries (> `FRESHNESS_MS`), and writes back. Uses `store_unencrypted` (route blobs are already opaque to non-holders).
 
-3. **`publish_local_route()`** (in `signal.rs`) — Orchestrator that calls `create_local_route()` then `publish_route_to_dht()` with the current user's identity key and keypair.
+3. **Multi-device binary format** (subkey 8): `[entry_count: u32 LE]` followed by per-device entries: `[device_id_len: u16 LE][device_id][timestamp: u64 LE][blob_len: u32 LE][blob]`. Backward-compatible: legacy single-entry format (`[timestamp: u64 LE][blob]`) is auto-detected and parsed as a single `"legacy"` device entry.
 
-4. **`release_local_route()`** — Releases the private route on shutdown/logout.
+4. **`publish_local_route()`** (in `signal.rs`) — Orchestrator that calls `create_local_route()` then `publish_route_to_dht()` with the current user's identity key and keypair.
 
-### Resolving Peer Routes (remote)
+5. **`release_local_route()`** — Releases the private route on shutdown/logout.
 
-**`resolve_peer_route(identity_key)`**:
+### Resolving Peer Routes (remote, multi-device)
 
-1. Check in-memory cache (`HashMap<String, CachedRoute>`)
-2. If cached and < 5 minutes old (TTL = 300,000 ms) → return cached `RouteId`
-3. On cache miss → `load_route_from_dht(identity_key)`:
-   - Open peer's identity record read-only
-   - Read subkey 8, extract `[timestamp][blob]`
-   - Discard if timestamp > 10 minutes old (staleness = 600,000 ms)
-4. Import blob via `api.import_remote_private_route(blob)` → `RouteId`
-5. Cache the `RouteId` with current timestamp
+**`resolve_peer_routes(identity_key) -> Vec<RouteId>`**:
+
+1. Fetch all entries from DHT via `load_routes_from_dht(identity_key)` — filters stale entries (> `FRESHNESS_MS`)
+2. Check per-device cache (`HashMap<Arc<str>, CachedRoute>`, key = `"{identity}:{device_id}"`)
+3. If cached and < `CACHE_TTL_MS` old → use cached `RouteId`
+4. On cache miss → import blob via `api.import_remote_private_route(blob)` → `RouteId`
+5. Cache each `RouteId` with current timestamp
+6. Return all resolved `RouteId`s (one per device)
 
 **Cache eviction:**
-- `evict_route(identity_key)` — Removes one entry + releases `RouteId`. Called on send failure.
+- `evict_routes_for_identity(identity_key)` — Removes all device entries for an identity + releases `RouteId`s. Called when all routes fail.
 - `clear_route_cache()` — Drains all entries. Called on logout.
+
+**Configuration** (`config::route`):
+- `FRESHNESS_MS` — 120s, max age of a route entry in DHT
+- `SEND_TIMEOUT_MS` — 500ms, per-route fast-fail timeout
+- `MAX_ENTRIES` — 16, max device entries per identity in subkey 8
+- `CACHE_TTL_MS` — 120s, resolved route cache lifetime
 
 ---
 
@@ -148,18 +154,23 @@ ConversationInvite:
 **`send_signal(identity_key, signal) -> bool`**:
 
 ```
-resolve_peer_route(identity_key)
-  └─ cache hit or DHT fetch + import
+resolve_peer_routes(identity_key)
+  └─ DHT fetch → Vec<RouteId> (one per device)
        │
        ▼
-api.routing_context()
-  └─ rc.app_message(Target::RouteId(route_id), signal.to_bytes())
+for each route_id:
+  └─ timeout(500ms, rc.app_message(Target::RouteId(route_id), bytes))
        │
-       ├─ Ok(()) → return true
-       └─ Err(_) → evict_route(identity_key), return false
+       ├─ Ok(Ok(())) → any_ok = true
+       ├─ Ok(Err(_)) → warn, continue
+       └─ Err(timeout) → warn, continue
+           │
+           ▼
+all failed → evict_routes_for_identity(), return false
+any succeeded → return true
 ```
 
-Fire-and-forget: callers should not retry. If the peer is unreachable, DHT watches handle eventual consistency.
+Fan-out delivery: signal is sent to **all** device routes for the peer with a 500ms per-route timeout. Returns `true` if at least one device received it. If all fail, the route cache is evicted so the next attempt re-resolves from DHT.
 
 **Group-aware sending:** `hooks.rs` uses `signal_all_peers()` to send signals to ALL peers in a conversation, not just a single contact. This ensures group conversations receive consistent updates.
 

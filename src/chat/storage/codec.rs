@@ -161,7 +161,7 @@ fn unpack_feed_meta(bytes: &[u8]) -> Result<(ParticipantFeedMeta, u32)> {
             ParticipantFeedMeta {
                 last_seq: root.last_seq(),
                 last_message_at: root.last_message_at(),
-                archive_key: root.archive_key().get().as_str().unwrap_or_default().to_string(),
+                archive_key: root.archive_key().get().as_str()?.to_string(),
                 archive_page_count: root.archive_page_count(),
                 head_page_start_seq: root.head_page_start_seq(),
             },
@@ -186,6 +186,7 @@ pub(super) fn pack_message_page(page: &MessagePage) -> Result<Vec<u8>> {
             capnp_message.content().set_str(&message.content);
             capnp_message.timestamp().set(message.timestamp);
             capnp_message.kind().set(message.kind.into());
+            capnp_message.msg_id().set_str(&message.msg_id);
         }
     })
 }
@@ -206,6 +207,7 @@ fn unpack_message_page(bytes: &[u8]) -> Result<(MessagePage, u32)> {
                 content: message.content().get().as_str()?.to_string(),
                 timestamp: message.timestamp(),
                 kind,
+                msg_id: message.msg_id().get().as_str().unwrap_or_default().to_string(),
             });
         }
         Ok((

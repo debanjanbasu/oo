@@ -1,6 +1,8 @@
 //! Participant feed and message page models for group chat.
 
-use crate::storage::background_errors::report_nonfatal;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::{helpers::async_utils::now_epoch_millis, storage::background_errors::report_nonfatal};
 use autosurgeon::{Hydrate, Reconcile};
 
 // ── Enums ──────────────────────────────────────────────────────────────────
@@ -23,6 +25,16 @@ pub struct FeedMessage {
     pub content: String,
     pub timestamp: u64,
     pub kind: MessageKind,
+    /// Unique message ID (hex-encoded u128). Generated on send, used for cross-device dedup.
+    pub msg_id: String,
+}
+
+/// Generates a unique 32-char hex message ID from timestamp + monotonic counter.
+pub fn generate_msg_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let ts = now_epoch_millis();
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{ts:016x}{counter:016x}")
 }
 
 /// Metadata for a participant's feed record.

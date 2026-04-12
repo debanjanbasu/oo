@@ -1,6 +1,8 @@
 //! Conversation invite/join handlers.
 
 use anyhow::{Context, Result};
+use dioxus::logger::tracing::info;
+use dioxus::prelude::*;
 use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
@@ -11,13 +13,29 @@ use crate::{
         manifest::{ConvSubkey, ConversationKeyRing},
         record, signal,
     },
-    helpers::encryption::unwrap_conversation_key,
-    storage::{automerge::from_automerge, background_errors::report_nonfatal},
+    helpers::{async_utils::now_epoch_millis, encryption::unwrap_conversation_key},
+    storage::{
+        automerge::from_automerge,
+        background_errors::report_nonfatal,
+        store_trait::load_local,
+    },
     models::pending_operation::OpType,
     sync::mutate::MutationResult,
     user::ctx::UserCtx,
     veilid::{store, sync_manager},
 };
+
+/// A conversation invite from an unknown sender, awaiting user consent.
+#[derive(Debug, Clone)]
+pub struct PendingInvite {
+    pub manifest_key: RecordKey,
+    pub manifest_key_str: String,
+    pub inviter_key: RecordKey,
+    pub received_at: u64,
+}
+
+/// Pending invites from unknown senders, awaiting user accept/reject.
+pub static PENDING_INVITES: GlobalSignal<Vec<PendingInvite>> = Signal::global(Vec::new);
 
 /// Loads the key ring from DHT, unwraps the conversation key for this member,
 /// and caches both locally. Returns the conversation secret on success.
@@ -84,6 +102,15 @@ async fn save_invite_local_state(
     Ok(())
 }
 
+/// Checks whether `inviter_dht_key` is a known (active or pending) contact.
+async fn is_known_contact(ctx: &UserCtx, inviter_dht_key: &str) -> bool {
+    let contacts: ContactList = match load_local(ctx.storage_key()).await {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    contacts.find_by_dht_key(inviter_dht_key).is_some()
+}
+
 pub async fn handle_conversation_invite(
     manifest_key: RecordKey,
     manifest_key_str: &str,
@@ -95,6 +122,74 @@ pub async fn handle_conversation_invite(
     if !ctx.has_identity() {
         return Ok(());
     }
+    if ctx.keypair.is_none() {
+        return Ok(());
+    }
+
+    let inviter_key_str = inviter_key.to_string();
+
+    // Gate unknown senders — known contacts auto-accept.
+    if !is_known_contact(&ctx, &inviter_key_str).await {
+        info!("Invite from unknown sender {inviter_key_str} queued as pending");
+        PENDING_INVITES.with_mut(|invites| {
+            if !invites
+                .iter()
+                .any(|p| p.manifest_key_str == *manifest_key_str)
+            {
+                invites.push(PendingInvite {
+                    manifest_key,
+                    manifest_key_str: manifest_key_str.to_string(),
+                    inviter_key,
+                    received_at: now_epoch_millis(),
+                });
+            }
+        });
+        return Ok(());
+    }
+
+    process_invite(ctx, manifest_key, manifest_key_str, inviter_key).await
+}
+
+/// Accepts a pending invite by index. Returns `Err` if the index is invalid.
+pub async fn accept_pending_invite(index: usize) -> Result<()> {
+    let invite = PENDING_INVITES.with_mut(|invites| {
+        if index < invites.len() {
+            Some(invites.remove(index))
+        } else {
+            None
+        }
+    });
+    let Some(invite) = invite else {
+        anyhow::bail!("Invalid pending invite index {index}");
+    };
+    let Some(ctx) = UserCtx::try_current() else {
+        return Ok(());
+    };
+    process_invite(
+        ctx,
+        invite.manifest_key,
+        &invite.manifest_key_str,
+        invite.inviter_key,
+    )
+    .await
+}
+
+/// Rejects (dismisses) a pending invite by index.
+pub fn reject_pending_invite(index: usize) {
+    PENDING_INVITES.with_mut(|invites| {
+        if index < invites.len() {
+            invites.remove(index);
+        }
+    });
+}
+
+/// Core invite processing — resolves key, hydrates conversation, signals peers.
+async fn process_invite(
+    ctx: UserCtx,
+    manifest_key: RecordKey,
+    manifest_key_str: &str,
+    inviter_key: RecordKey,
+) -> Result<()> {
     let Some(kp) = ctx.keypair.as_ref() else {
         return Ok(());
     };

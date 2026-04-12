@@ -110,7 +110,7 @@ See `README.md § DHT Record Structure` for the full subkey map (0–15).
 
 **Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `user::record::resolve_child_key_for_id()`. New features must claim the next available subkey and update both README.md and this file. `FeatureId` is a string-based newtype (`struct FeatureId(pub Arc<str>)`) — not an enum.
 
-Subkey 8 carries the active route blob for direct `app_message` delivery.
+Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `app_message` delivery. Each device publishes its own route entry keyed by `device_id()`. Signals fan out to all non-stale device routes with a 500ms per-route timeout.
 
 ## Key Components
 
@@ -148,7 +148,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, peer-key usage, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
 | `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, conversation-scoped typing state updates) |
 | `chat/watch_lifecycle.rs` | Chat DHT watch lifecycle flow used by hooks/manager (start, renew, reestablish, cancel) |
-| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, `retry_pending_contact`, `finalize_conversation_bootstrap` |
+| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, `retry_pending_contact`, `finalize_conversation_bootstrap`, durable invite retry (`ConvInviteSignal`) |
 | `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
 | `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) + archive pagination models (ArchiveIndex, SeqRange) |
@@ -181,7 +181,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `components/overlays/post_register.rs` | Post-registration orchestrator + route handoff helpers |
 | `components/overlays/post_register/steps.rs` | Onboarding step components (TermsStep, DobStep, PinStep, BiometricsStep, CompleteSetupButton, StepCollapse) |
 | `sync/queue.rs` | Lane-based parallel drain loop (`JoinSet` + `LaneKey`); per-lane serial, cross-lane concurrent; active-user prioritization, retry, and DLQ |
-| `sync/queue_policy.rs` | `OpFamily` enum, `LaneKey`, `MAX_CONCURRENT_LANES`, ready window, retry/dead-letter decisions |
+| `sync/queue_policy.rs` | `OpFamily` enum, `LaneKey`, `MAX_CONCURRENT_LANES`, ready window, retry/dead-letter decisions, per-op-type `retry_params` |
 | `sync/pending_ops/` | Queue persistence with dedup indexes and dead letter queue (split: `indexes.rs`, `storage.rs`) |
 | `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
 | `sync/handler.rs` | Dynamic op + model handler registries (replace monolithic `execute_operation` / `dispatch_model` matches) |
@@ -217,6 +217,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `storage/snapshots.rs` | Snapshot archive, auto-compaction (16 KB threshold), retention policy, time-travel API |
 | `storage/sync_status.rs` | `SYNC_STATUS` global signal + queue phase tracking |
 | `storage/training_status.rs` | `TRAINING_STATUS` global signal for dictionary trainer lifecycle |
+| `storage/hydration_status.rs` | `HYDRATION_STATUS` global signal for post-pairing conversation hydration progress + timeout |
 | `storage/upgrade_status.rs` | `UPGRADE_STATUS` global signal for recompression progress |
 | `storage/migration.rs` | Versioned schema migration registry |
 | `helpers/validation/totp.rs` | TOTP URI validation (parse, decode, generate) |
@@ -232,7 +233,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 ## Global State Governance
 
 - **App-level globals** (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`.
-- **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/storage/` with domain-specific update helpers.
+- **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/storage/` with domain-specific update helpers.
 - **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`) instead of moving into shared utility modules.
 - **Discoverability index**: keep `README.md § Global State Index` updated whenever adding/removing/renaming statics, signals, or caches, and when ownership/lifecycle semantics change.
 - **When adding a new global/static**:
@@ -451,7 +452,7 @@ Three primary spawn patterns, designed for simplicity and safety:
 
 ### Global Signals (require Dioxus runtime)
 
-See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`, `SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, plus UI-local `SHOW_ACTIVITY_MODAL` (`components/overlays/mod.rs`). Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
+See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`, `SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, plus UI-local `SHOW_ACTIVITY_MODAL` (`components/overlays/mod.rs`). Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
 
 # Logging
 

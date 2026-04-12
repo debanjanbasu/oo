@@ -47,7 +47,7 @@ pub async fn get_veilid_api() -> VeilidAPIResult<VeilidAPI> {
         return Ok(api.clone());
     }
 
-    let (sender, receiver) = mpsc::channel(100);
+    let (sender, receiver) = mpsc::channel(1024);
 
     change_dispatcher::init();
     spawn(process_updates(receiver, sender.clone()));

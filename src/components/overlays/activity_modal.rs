@@ -5,6 +5,7 @@ use crate::{
     components::overlays::activity_bar::read_activity_summary,
     storage::{
         background_errors::{report_nonfatal, BACKGROUND_ERRORS},
+        hydration_status::{HydrationState, HYDRATION_STATUS},
         sync_status::SYNC_STATUS,
         training_status::TRAINING_STATUS,
         upgrade_status::UPGRADE_STATUS,
@@ -81,12 +82,19 @@ pub fn ActivityModal() -> Element {
         let training = TRAINING_STATUS.read();
         (training.is_training(), training.last_trained())
     };
+    let hydration_state = *HYDRATION_STATUS.read();
+    let is_hydrating = hydration_state.is_active();
+    let hydration_progress = hydration_state.progress().map(|p| (p.completed, p.failed, p.total));
+    let hydration_timed_out = match hydration_state {
+        HydrationState::TimedOut { completed, total } => Some((completed, total)),
+        _ => None,
+    };
 
     let connection_text = summary.connection_text;
 
     let pending_count = u32::try_from(pending_items.len()).unwrap_or(u32::MAX);
     let dead_letter_count = u32::try_from(dl_items.len()).unwrap_or(u32::MAX);
-    let has_background_activity = is_upgrading || is_training;
+    let has_background_activity = is_upgrading || is_training || is_hydrating || hydration_timed_out.is_some();
     let has_items = !pending_items.is_empty() || !dl_items.is_empty();
     let has_background_errors = !BACKGROUND_ERRORS.read().is_empty();
 
@@ -203,6 +211,9 @@ pub fn ActivityModal() -> Element {
                         upgrading: is_upgrading,
                         upgrade_progress,
                         last_trained: last_trained.filter(|_| !is_training),
+                        hydrating: is_hydrating,
+                        hydration_progress,
+                        hydration_timed_out,
                     }
                 }
 

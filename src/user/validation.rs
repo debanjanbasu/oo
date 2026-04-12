@@ -95,7 +95,11 @@ pub fn validate_pin(pin: &str) -> bool {
 /// Cryptographic validation happens server-side during actual pairing.
 #[must_use]
 pub fn validate_pairing_payload(payload: &str) -> bool {
-    let Some(payload_only) = extract_pairing_payload(payload) else {
+    let trimmed = payload.trim();
+    if trimmed.len() > config::pairing::MAX_BASE64_PAYLOAD_LEN {
+        return false;
+    }
+    let Some(payload_only) = extract_pairing_payload(trimmed) else {
         return false;
     };
     if payload_only.len() < config::pairing::MIN_PAYLOAD_LEN {

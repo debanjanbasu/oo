@@ -9,12 +9,14 @@
 use crate::{
     components::shared::CenteredPage,
     config,
-    helpers::{async_utils::now_epoch_secs, hooks::use_countdown, spawn},
+    helpers::{async_utils::{now_epoch_secs, sleep_ms}, hooks::use_countdown, spawn},
     session::{epoch as session, phase::{abandon_second_factor, SESSION}},
     storage::background_errors::report_nonfatal,
     user::{self, crypto::finalize_admission, store},
 };
 use dioxus::prelude::*;
+
+const PIN_DEBOUNCE_MS: u64 = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum PinState {
@@ -35,6 +37,8 @@ pub fn PinGate() -> Element {
     let mut attempts = use_signal(|| 0u32);
     let mut state = use_signal(PinState::default);
     let mut lock_remaining = use_countdown(0);
+    let mut generation = use_signal(|| 0u64);
+    let mut verifying = use_signal(|| false);
 
     let username = SESSION
         .peek()
@@ -47,6 +51,8 @@ pub fn PinGate() -> Element {
             error.set(false);
             return;
         }
+        generation.set(generation().wrapping_add(1));
+        let snap = generation();
         let Some(pending) = SESSION.peek().pending_user().cloned() else {
             return;
         };
@@ -55,7 +61,13 @@ pub fn PinGate() -> Element {
         error.set(false);
         internal_error.set(None);
         spawn(async move {
+            sleep_ms(PIN_DEBOUNCE_MS).await;
+            if generation() != snap || verifying() {
+                return;
+            }
+            verifying.set(true);
             let result = user::verify_pin(&name, &attempt).await;
+            verifying.set(false);
             if !session::is_current(epoch)
                 || pin.peek().as_str() != attempt
                 || SESSION.peek().pending_user().is_none()

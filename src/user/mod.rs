@@ -35,8 +35,9 @@
 use std::fmt::Write;
 
 use anyhow::{Context, Result};
+use dioxus::logger::tracing::warn;
 
-use crate::storage::background_errors::report_nonfatal;
+use crate::storage::background_errors::{ErrorSeverity, report_nonfatal_with_severity};
 use crate::storage::migration::{enqueue_stale_rewrite, migrate_and_unpack};
 
 /// Obtains the cached sync crypto system guard.
@@ -101,14 +102,17 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
         return Ok(None);
     };
 
-    let (preview_user, preview_version) = User::from_packed_capnp(&bytes)?;
+    let (_, preview_version) = User::from_packed_capnp(&bytes)?;
     if preview_version > USER_SCHEMA_VERSION {
-        report_nonfatal(
+        if let Err(e) = store::quarantine_user_blob(username, &bytes).await {
+            warn!("Failed to quarantine user blob: {e}");
+        }
+        report_nonfatal_with_severity(
             "user.mod",
-            "Dropped incompatible local user snapshot",
+            ErrorSeverity::ActionRequired,
+            "Quarantined incompatible local user snapshot",
             format!("{username}: schema_version={preview_version} supported={USER_SCHEMA_VERSION}"),
         );
-        store::delete_all_user_data(username, preview_user.account_id()).await;
         return Ok(None);
     }
 

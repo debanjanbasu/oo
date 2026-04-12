@@ -101,6 +101,12 @@ static PENDING_ACTION: Mutex<Option<DeepLinkAction>> = Mutex::new(None);
 /// Reads `pending_url()` once, parses it into a [`DeepLinkAction`], and
 /// stores the result. Call this during startup hydration before any
 /// component can consume the URL.
+///
+/// The action is retained until explicitly consumed by [`take_pair_action`]
+/// or [`take_add_contact_action`]. The non-consuming [`has_pair_action`]
+/// check allows router `on_update` hooks to auto-route to the pairing
+/// screen before the component mounts and calls `take_pair_action`,
+/// preventing early-consume races.
 pub fn consume_pending_action() {
     let url = pending_url();
     if url.is_empty() {

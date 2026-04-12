@@ -76,6 +76,19 @@ impl ContactList {
         self.contacts.values().find(|c| c.username == username)
     }
 
+    pub fn find_by_dht_key(&self, dht_key: &str) -> Option<&ChatContact> {
+        self.contacts.get(dht_key)
+    }
+
+    pub fn remove_by_dht_key(&mut self, dht_key: &str) -> bool {
+        if self.contacts.remove(dht_key).is_some() {
+            self.last_updated = now_epoch_millis();
+            true
+        } else {
+            false
+        }
+    }
+
     pub async fn persist_and_sync(&self, ctx: &UserCtx) -> Result<()> {
         <Self as CrdtModel>::persist_and_sync(self, ctx).await
     }

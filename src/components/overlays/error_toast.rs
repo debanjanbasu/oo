@@ -2,9 +2,24 @@
 
 use dioxus::prelude::*;
 
+use crate::helpers::async_utils::sleep_ms;
+
+/// Auto-dismiss delay for non-actionable errors.
+const AUTO_DISMISS_MS: u64 = 8_000;
+
 /// Displays a dismissible error alert that slides in from the top.
+/// Non-actionable errors auto-dismiss after 8 seconds.
 #[component]
 pub fn ErrorToast(error: ErrorContext) -> Element {
+    let dismiss_error = error.clone();
+    use_effect(move || {
+        let error = dismiss_error.clone();
+        spawn(async move {
+            sleep_ms(AUTO_DISMISS_MS).await;
+            error.clear_errors();
+        });
+    });
+
     rsx! {
         // Top-center on mobile, top-right on sm+; slides down with a motion preset animation.
         div {

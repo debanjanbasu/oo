@@ -5,7 +5,7 @@ use std::cell::Cell;
 use dioxus::prelude::*;
 
 use crate::{
-    USER,
+    NETWORK_STATUS, USER,
     chat::hooks::use_chat_store,
     components::shared::CenteredPage,
     helpers::async_utils::{format_relative_time_at, now_epoch_millis},
@@ -15,7 +15,7 @@ use crate::{
 #[component]
 pub fn ConversationView(conversation_key: String) -> Element {
     let mut input_text = use_signal(String::new);
-    let mut send_error = use_signal(|| None::<String>);
+    let mut last_draft = use_signal(String::new);
     let last_typing_sent = use_hook(|| Cell::new(0u64));
 
     // Initialize chat store
@@ -24,7 +24,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
     let is_typing = chat_store.is_typing;
     let send_message = chat_store.send_message;
     let send_typing = chat_store.send_typing;
-    let send_internal_error = chat_store.send_error;
+    let mut send_internal_error = chat_store.send_error;
 
     let identity_memo = use_memo(move || USER.read().as_ref().map(|u| u.username().to_string()));
 
@@ -33,13 +33,29 @@ pub fn ConversationView(conversation_key: String) -> Element {
         if text.is_empty() {
             return;
         }
-        send_error.set(None);
+        send_internal_error.set(None);
+        last_draft.set(text.clone());
         input_text.set(String::new());
         send_message.call(text);
     });
 
     use_effect(move || {
-        send_error.set(send_internal_error());
+        if send_internal_error().is_some() {
+            let draft = last_draft.peek().clone();
+            if !draft.is_empty() && input_text.peek().is_empty() {
+                input_text.set(draft);
+                last_draft.set(String::new());
+            }
+        }
+    });
+
+    // Scroll to bottom whenever message count changes
+    let msg_count = use_memo(move || messages.read().len());
+    use_effect(move || {
+        let _count = msg_count();
+        document::eval(
+            "let el = document.getElementById('chat-messages'); if (el) el.scrollTop = el.scrollHeight;",
+        );
     });
 
     rsx! {
@@ -55,8 +71,10 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     h1 { class: "flex-1", "Chat" }
                 }
 
-                // Messages area — flex-col-reverse auto-scrolls to bottom
-                div { class: "flex-1 overflow-y-auto flex flex-col-reverse space-y-2 space-y-reverse p-2",
+                // Messages area — scroll to bottom on new messages
+                div {
+                    id: "chat-messages",
+                    class: "flex-1 overflow-y-auto flex flex-col space-y-2 p-2",
                     {
                         let my_username = identity_memo();
                         let message_list = messages.read();
@@ -70,7 +88,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         } else {
                             let now = now_epoch_millis();
                             rsx! {
-                                for msg in message_list.iter().rev() {
+                                for msg in message_list.iter() {
                                     {
                                         let is_mine = my_username
                                             .as_ref()
@@ -115,7 +133,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         placeholder: "Type a message...",
                         value: input_text,
                         oninput: move |ev| {
-                            send_error.set(None);
+                            send_internal_error.set(None);
                             input_text.set(ev.value());
                             let now = now_epoch_millis();
                             if now - last_typing_sent.get() > 3000 {
@@ -137,8 +155,14 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         span { class: "icon-[heroicons--paper-airplane]" }
                     }
                 }
-                if let Some(ref err) = *send_error.read() {
+                if let Some(ref err) = *send_internal_error.read() {
                     p { class: "validator-hint text-error mt-1", "{err}" }
+                }
+                if !NETWORK_STATUS.read().is_attached {
+                    p { class: "text-warning text-xs mt-1 flex items-center gap-1",
+                        span { class: "icon-[heroicons--cloud-arrow-up] text-sm" }
+                        "Offline — messages will be queued for delivery"
+                    }
                 }
             }
         }

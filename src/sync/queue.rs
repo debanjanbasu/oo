@@ -245,12 +245,14 @@ impl SyncQueue {
         op.attempts += 1;
         op.last_error = error.to_string();
 
+        let (max_retries, backoff_base, max_backoff) =
+            queue_policy::retry_params(op.op_type);
         match queue_policy::retry_decision(
             op.attempts,
             now_epoch_millis(),
-            pending_ops::MAX_RETRIES,
-            pending_ops::BACKOFF_BASE_MS,
-            pending_ops::MAX_BACKOFF_MS,
+            max_retries,
+            backoff_base,
+            max_backoff,
         ) {
             RetryDecision::MoveToDeadLetter => {
                 if let Err(error) = pending_ops::move_to_dead_letter(op).await {

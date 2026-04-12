@@ -140,6 +140,10 @@ async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
 /// Returns `Ok(true)` on success (clears counter), `Ok(false)` on wrong PIN
 /// (increments counter), or `Err` if locked out or on internal failure.
 pub async fn verify_pin(username: &str, pin: &str) -> Result<bool> {
+    // Lock the entire read→verify→increment cycle to prevent concurrent
+    // attempts from producing non-monotonic or duplicate counts.
+    let _guard = crate::helpers::store_lock::lock_store(username.as_bytes()).await;
+
     let count = store::load_pin_attempts(username).await.unwrap_or(config::pin_gate::MAX_PIN_ATTEMPTS);
     if count >= config::pin_gate::MAX_PIN_ATTEMPTS {
         bail!("PIN locked: too many failed attempts");

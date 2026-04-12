@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use dioxus::logger::tracing::warn;
 use veilid_core::{NodeId, RecordKey, ValueSubkeyRangeSet};
 
 use crate::{
@@ -15,8 +16,6 @@ use crate::{
 };
 
 use super::wire::PeerSignal;
-
-const ANONYMOUS_TYPER: &str = "<anonymous>";
 
 fn apply_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
     CONVERSATION_META.with_mut(|map| {
@@ -53,15 +52,15 @@ fn clear_typing_from_peer(key: &str, peer: &str) {
     });
 }
 
-fn source_typing_peer(source_identity: Option<String>) -> Arc<str> {
-    source_identity.map_or_else(|| Arc::from(ANONYMOUS_TYPER), Arc::from)
+fn source_typing_peer(source_identity: &str) -> Arc<str> {
+    Arc::from(source_identity)
 }
 
 fn conv_key_arc(conv_key: &RecordKey) -> Arc<str> {
     Arc::from(conv_key.to_string())
 }
 
-fn handle_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
+fn handle_typing_signal(conv_key: &RecordKey, source_identity: &str) {
     let key = conv_key_arc(conv_key);
     if !is_watched_conversation(&key) {
         return;
@@ -77,7 +76,7 @@ fn handle_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
     });
 }
 
-fn handle_stop_typing_signal(conv_key: &RecordKey, source_identity: Option<String>) {
+fn handle_stop_typing_signal(conv_key: &RecordKey, source_identity: &str) {
     let key = conv_key_arc(conv_key);
     let epoch = session::current_epoch();
     let peer = source_typing_peer(source_identity);
@@ -91,18 +90,30 @@ fn handle_stop_typing_signal(conv_key: &RecordKey, source_identity: Option<Strin
 
 /// Handles an incoming `AppMessage` by parsing it as a `PeerSignal` and
 /// dispatching to the appropriate handler.
+///
+/// Rejects messages with no source identity to prevent anonymous/unauthenticated
+/// peers from mutating local state.
 pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
-    let source_identity = source_key.map(ToString::to_string);
+    if source_key.is_none() {
+        warn!("Rejected app_message with no source identity");
+        return;
+    }
     let Ok(signal) = PeerSignal::from_bytes(message) else {
         return;
     };
 
     match signal {
-        PeerSignal::Typing { conv_key } => {
-            handle_typing_signal(&conv_key, source_identity);
+        PeerSignal::Typing {
+            conv_key,
+            sender_identity,
+        } => {
+            handle_typing_signal(&conv_key, &sender_identity.to_string());
         }
-        PeerSignal::StopTyping { conv_key } => {
-            handle_stop_typing_signal(&conv_key, source_identity);
+        PeerSignal::StopTyping {
+            conv_key,
+            sender_identity,
+        } => {
+            handle_stop_typing_signal(&conv_key, &sender_identity.to_string());
         }
         PeerSignal::ReadUpTo {
             conv_key,
@@ -118,8 +129,10 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
                     if let Some(entry) = map.get_mut(&*key)
                         && timestamp > entry.read_up_to
                     {
-                        entry.read_up_to = timestamp;
-                        entry.read_at = now_epoch_millis();
+                        let now = now_epoch_millis();
+                        let max_allowed = now + 60_000;
+                        entry.read_up_to = timestamp.min(max_allowed);
+                        entry.read_at = now;
                     }
                 });
             });

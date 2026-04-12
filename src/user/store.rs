@@ -304,6 +304,18 @@ async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
     }
 }
 
+/// Moves the raw user blob to a quarantine key (`quarantine:{username}`) in the
+/// users table so it can be recovered after a future app upgrade. The original
+/// user key is left untouched — callers should return `Ok(None)` to skip the
+/// incompatible blob.
+pub async fn quarantine_user_blob(username: &str, raw: &[u8]) -> Result<()> {
+    let qkey = format!("quarantine:{username}");
+    users_table()
+        .await?
+        .store(COL_USER, qkey.as_bytes(), raw)
+        .await
+}
+
 /// Deletes ALL local data for a user across every table store table.
 ///
 /// Tables cleared:

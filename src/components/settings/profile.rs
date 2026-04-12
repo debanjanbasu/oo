@@ -24,6 +24,8 @@ pub fn Profile() -> Element {
 
     let mut dob = use_signal(|| yyyymmdd_to_input(dob_yyyymmdd));
     let mut confirmed = use_signal(|| dob_yyyymmdd != 0);
+    let mut saving = use_signal(|| false);
+    let mut save_error = use_signal(|| None::<String>);
 
     let dob_valid = use_memo(move || input_to_yyyymmdd(&dob.read()).is_some());
 
@@ -63,7 +65,7 @@ pub fn Profile() -> Element {
                                     },
                                 }
                             }
-                            p { class: "validator-hint", "Required" }
+                            p { class: "validator-hint", "Date of birth (must be 13+ years old)" }
                         }
 
                         div { class: "w-full",
@@ -73,11 +75,14 @@ pub fn Profile() -> Element {
                                     class: "checkbox checkbox-xs",
                                     required: true,
                                     checked: confirmed,
-                                    disabled: !dob_valid(),
+                                    disabled: !dob_valid() || saving(),
                                     oninput: move |ev| {
                                         let checked = ev.checked();
                                         confirmed.set(checked);
                                         if !checked {
+                                            return;
+                                        }
+                                        if saving() {
                                             return;
                                         }
                                         let Some(dob_value) = input_to_yyyymmdd(&dob.read()) else {
@@ -85,19 +90,29 @@ pub fn Profile() -> Element {
                                             return;
                                         };
 
-                                        crate::session::phase::mutate_authenticated_user(|u| {
-                                            u.set_dob(dob_value);
-                                        });
-                                        nav.replace(Route::Account);
+                                        save_error.set(None);
+                                        saving.set(true);
 
                                         let uname = username.clone();
                                         spawn(async move {
-                                            if let Err(e) = user::update_dob(&uname, dob_value).await {
-                                                report_nonfatal(
-                                                    "settings.profile",
-                                                    "Failed to persist DOB update",
-                                                    format!("{uname}: {e}"),
-                                                );
+                                            match user::update_dob(&uname, dob_value).await {
+                                                Ok(()) => {
+                                                    crate::session::phase::mutate_authenticated_user(|u| {
+                                                        u.set_dob(dob_value);
+                                                    });
+                                                    saving.set(false);
+                                                    nav.replace(Route::Account);
+                                                }
+                                                Err(e) => {
+                                                    confirmed.set(false);
+                                                    saving.set(false);
+                                                    save_error.set(Some(format!("Failed to save: {e}")));
+                                                    report_nonfatal(
+                                                        "settings.profile",
+                                                        "Failed to persist DOB update",
+                                                        format!("{uname}: {e}"),
+                                                    );
+                                                }
                                             }
                                         });
                                     },
@@ -105,6 +120,9 @@ pub fn Profile() -> Element {
                                 "I confirm this is my true date of birth"
                             }
                             p { class: "validator-hint", "Please confirm" }
+                            if let Some(ref err) = *save_error.read() {
+                                p { class: "text-error mt-1", "{err}" }
+                            }
                         }
                     }
                 }

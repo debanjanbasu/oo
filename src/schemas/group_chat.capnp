@@ -72,6 +72,7 @@ struct FeedMessage {
   content @2 :Text;
   timestamp @3 :UInt64;
   kind @4 :MessageKind;
+  msgId @5 :Text;
 }
 
 struct MessagePage {

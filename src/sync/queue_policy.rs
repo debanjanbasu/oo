@@ -63,7 +63,8 @@ pub const fn op_family(op_type: OpType) -> OpFamily {
         | OpType::ConvRosterSync
         | OpType::ConvKeyRingSync
         | OpType::ConvRecordCreate
-        | OpType::ConvArchiveSync => OpFamily::Conversation,
+        | OpType::ConvArchiveSync
+        | OpType::ConvInviteSignal => OpFamily::Conversation,
         OpType::AppState | OpType::Directory | OpType::DictPublish => OpFamily::System,
     }
 }
@@ -74,6 +75,22 @@ pub fn lane_key(op: &PendingOperation) -> LaneKey {
         op_family(op.op_type),
         op.target_key.as_deref().map(Arc::from),
     )
+}
+
+/// Returns `(max_retries, backoff_base_ms, max_backoff_ms)` for the given op type.
+pub const fn retry_params(op_type: OpType) -> (u8, u64, u64) {
+    match op_type {
+        OpType::ConvInviteSignal => (
+            crate::config::sync::INVITE_MAX_RETRIES,
+            crate::config::sync::INVITE_BACKOFF_BASE_MS,
+            crate::config::sync::INVITE_MAX_BACKOFF_MS,
+        ),
+        _ => (
+            crate::config::sync::MAX_RETRIES,
+            crate::config::sync::BACKOFF_BASE_MS,
+            crate::config::sync::MAX_BACKOFF_MS,
+        ),
+    }
 }
 
 /// Maximum concurrent lanes executing at once.

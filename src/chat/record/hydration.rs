@@ -1,6 +1,6 @@
 //! Cold-start conversation hydration and failed-hydration tracking.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use dioxus::logger::tracing::warn;
@@ -206,11 +206,7 @@ async fn load_archive_chain(
                 .await?
                 .map_or_else(ArchiveIndex::default, |b| {
                     from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
-                        report_nonfatal(
-                            "chat.record",
-                            "Corrupt ArchiveIndex in archive chain, using default",
-                            e,
-                        );
+                        warn!("Corrupt ArchiveIndex in archive chain, using default: {e}");
                         ArchiveIndex::default()
                     })
                 });
@@ -241,6 +237,16 @@ async fn load_archive_chain(
     Ok(all_messages)
 }
 
+/// Result of a bulk hydration run.
+pub struct HydrationResult {
+    /// Conversation keys that failed to hydrate.
+    pub failed: Vec<String>,
+    /// Total number of conversations attempted.
+    pub total: usize,
+    /// Whether the operation was cut short by timeout.
+    pub timed_out: bool,
+}
+
 /// Hydrates ALL conversations from the `ConversationIndex` — pulls every
 /// conversation's key ring, manifest, roster, and message history from DHT.
 ///
@@ -248,13 +254,19 @@ async fn load_archive_chain(
 /// before the old device potentially goes offline. Individual conversation
 /// failures are logged and skipped (non-fatal).
 ///
-/// Returns the list of conversation record keys that failed to hydrate.
-/// The caller should persist these for retry on network reconnect (D5 fix).
+/// `on_start` is called once with the total conversation count before tasks are spawned.
+/// `on_progress` is called after each conversation completes (success or failure)
+/// from the `JoinSet` drain loop — safe for `GlobalSignal` writes when the caller
+/// is running inside a Dioxus `spawn` context.
+///
+/// The overall operation is bounded by `config::chat::HYDRATION_TIMEOUT_SECS`.
 pub async fn hydrate_all_conversations(
     account_id: &str,
     my_identity_key: &str,
     keypair: &veilid_core::KeyPair,
-) -> Vec<String> {
+    on_start: impl FnOnce(usize),
+    on_progress: impl Fn(bool),
+) -> HydrationResult {
     let Ok(index) = crate::storage::store_trait::load_local::<
         super::super::models::conversation::ConversationIndex,
     >(account_id.as_bytes())
@@ -265,9 +277,15 @@ pub async fn hydrate_all_conversations(
             "Failed to load ConversationIndex for hydration",
             "load_local error",
         );
-        return Vec::new();
+        return HydrationResult {
+            failed: Vec::new(),
+            total: 0,
+            timed_out: false,
+        };
     };
 
+    let total = index.conversations.len();
+    on_start(total);
     let semaphore = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
 
@@ -275,11 +293,7 @@ pub async fn hydrate_all_conversations(
         let conversation_record_key = entry.conversation_record_key.clone();
         let contact_username = entry.contact_username.clone();
         let Ok(manifest_key) = parse_record_key(&conversation_record_key) else {
-            report_nonfatal(
-                "chat.record",
-                "Invalid conversation key during hydration",
-                &conversation_record_key,
-            );
+            warn!("Invalid conversation key during hydration: {conversation_record_key}");
             continue;
         };
         let sem = Arc::clone(&semaphore);
@@ -288,11 +302,7 @@ pub async fn hydrate_all_conversations(
         let keypair = keypair.clone();
         tasks.spawn(async move {
             let Ok(_permit) = sem.acquire_owned().await else {
-                report_nonfatal(
-                    "chat.record",
-                    "Failed to acquire hydration permit",
-                    &conversation_record_key,
-                );
+                warn!("Failed to acquire hydration permit: {conversation_record_key}");
                 return Some(conversation_record_key);
             };
             if let Err(e) = hydrate_conversation(
@@ -304,10 +314,9 @@ pub async fn hydrate_all_conversations(
             )
             .await
             {
-                report_nonfatal(
-                    "chat.record",
-                    "Failed to hydrate conversation after pairing",
-                    format!("{contact_username} ({conversation_record_key}): {e}"),
+                warn!(
+                    "Failed to hydrate conversation after pairing: \
+                     {contact_username} ({conversation_record_key}): {e}",
                 );
                 return Some(conversation_record_key);
             }
@@ -315,17 +324,46 @@ pub async fn hydrate_all_conversations(
         });
     }
 
+    let deadline = Duration::from_secs(config::chat::HYDRATION_TIMEOUT_SECS);
     let mut failed = Vec::new();
-    while let Some(result) = tasks.join_next().await {
-        match result {
-            Ok(Some(key)) => failed.push(key),
-            Ok(None) => {}
-            Err(e) => {
-                report_nonfatal("chat.record", "Hydration task panicked", format!("{e}"));
+    let mut timed_out = false;
+
+    if let Err(_timeout) = crate::helpers::async_utils::timeout(deadline, async {
+        while let Some(result) = tasks.join_next().await {
+            match result {
+                Ok(Some(key)) => {
+                    on_progress(false);
+                    failed.push(key);
+                }
+                Ok(None) => on_progress(true),
+                Err(e) => {
+                    warn!("Hydration task panicked: {e}");
+                    on_progress(false);
+                }
             }
         }
+    })
+    .await
+    {
+        warn!("Conversation hydration timed out after {deadline:?}");
+        timed_out = true;
+        tasks.abort_all();
     }
-    failed
+
+    // Report failures from the Dioxus-safe caller context (not from JoinSet tasks).
+    if !failed.is_empty() {
+        report_nonfatal(
+            "chat.record",
+            "Some conversations failed to hydrate after pairing",
+            format!("{} conversation(s): {}", failed.len(), failed.join(", ")),
+        );
+    }
+
+    HydrationResult {
+        failed,
+        total,
+        timed_out,
+    }
 }
 
 // ── Failed hydration tracking (D5 fix) ──────────────────────────────────
@@ -361,7 +399,14 @@ async fn load_failed_hydrations(account_id: &str) -> Result<Vec<String>> {
     let Some(bytes) = bytes else {
         return Ok(Vec::new());
     };
-    let text = String::from_utf8(bytes).unwrap_or_default();
+    let text = String::from_utf8(bytes).map_err(|e| {
+        report_nonfatal(
+            "chat.record",
+            "Corrupt failed-hydration tracker (invalid UTF-8)",
+            format!("{account_id}: {e}"),
+        );
+        anyhow::anyhow!("invalid UTF-8 in failed hydration tracker")
+    })?;
     Ok(text
         .lines()
         .filter(|l| !l.is_empty())

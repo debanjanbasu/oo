@@ -70,6 +70,7 @@ pub enum OpType {
     ConvKeyRingSync,
     ConvRecordCreate,
     ConvArchiveSync,
+    ConvInviteSignal,
     /// Unified child-record sync for [`CrdtModel`] types.
     /// The string is `CrdtModel::ID` (e.g. `"totp"`, `"contacts"`).
     Model(&'static str),
@@ -98,6 +99,7 @@ impl OpType {
             Self::ConvKeyRingSync => "Key ring sync",
             Self::ConvRecordCreate => "Conv bootstrap",
             Self::ConvArchiveSync => "Archive sync",
+            Self::ConvInviteSignal => "Invite signal",
             Self::Model(_) => "Model sync",
         }
     }
@@ -125,6 +127,7 @@ impl From<pending_operation_capnp::OpType> for OpType {
             pending_operation_capnp::OpType::ConvKeyRingSync => Self::ConvKeyRingSync,
             pending_operation_capnp::OpType::ConvRecordCreate => Self::ConvRecordCreate,
             pending_operation_capnp::OpType::ConvArchiveSync => Self::ConvArchiveSync,
+            pending_operation_capnp::OpType::ConvInviteSignal => Self::ConvInviteSignal,
             pending_operation_capnp::OpType::Model => Self::Model(""),
         }
     }
@@ -152,6 +155,7 @@ impl From<OpType> for pending_operation_capnp::OpType {
             OpType::ConvKeyRingSync => Self::ConvKeyRingSync,
             OpType::ConvRecordCreate => Self::ConvRecordCreate,
             OpType::ConvArchiveSync => Self::ConvArchiveSync,
+            OpType::ConvInviteSignal => Self::ConvInviteSignal,
             OpType::Model(_) => Self::Model,
         }
     }
@@ -271,7 +275,7 @@ impl PendingOperation {
                     .map_err(|_| anyhow!("Invalid OpType value"))?,
             );
             let op_type = if matches!(op_type, OpType::Model(_)) {
-                let model_id = root.model_id().get().as_str().unwrap_or_default();
+                let model_id = root.model_id().get().as_str()?;
                 OpType::Model(intern_model_id(model_id))
             } else {
                 op_type
@@ -288,14 +292,14 @@ impl PendingOperation {
                     last_error: root.last_error().get().as_str()?.to_string(),
                     scheduled_at: root.scheduled_at(),
                     target_key: {
-                        let tk = root.target_key().get().as_str().unwrap_or_default();
+                        let tk = root.target_key().get().as_str()?;
                         if tk.is_empty() {
                             None
                         } else {
                             Some(tk.to_string())
                         }
                     },
-                    identity_key: Arc::from(root.identity_key().get().as_str().unwrap_or_default()),
+                    identity_key: Arc::from(root.identity_key().get().as_str()?),
                 },
                 version,
             ))

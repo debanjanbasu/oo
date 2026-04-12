@@ -15,7 +15,7 @@ pub fn Account() -> Element {
     let (username, dht_key) = {
         let guard = USER.read();
         let Some(user) = guard.as_ref() else {
-            return rsx! {};
+            return rsx! { div { class: "flex items-center justify-center h-full", "Redirecting…" } };
         };
         (user.username().to_owned(), user.dht_key().to_owned())
     };
@@ -76,7 +76,7 @@ pub fn Account() -> Element {
                     }
                     div {
                         div { "Data & Backups" }
-                        div { "Snapshots · Retention · Time Travel" }
+                        div { "Local snapshots · Retention" }
                     }
                 }
                 Link { to: Route::Pairing, class: "list-row",
@@ -100,12 +100,15 @@ pub fn Account() -> Element {
                     }
                     ThemeDropdown {}
                 }
-                li { class: "list-row",
+                li { class: "list-row opacity-50",
                     span {
                         class: "icon-[line-md--bell-twotone-loop]",
                         "aria-hidden": "true",
                     }
-                    div { "Notifications" }
+                    div {
+                        div { "Notifications" }
+                        div { "Coming soon" }
+                    }
                 }
             }
 
@@ -183,7 +186,7 @@ pub fn Account() -> Element {
                 div { class: "collapse-title text-error", "Danger Zone" }
                 div { class: "collapse-content space-y-3",
                     p { class: "text-base-content/70",
-                        "Permanently delete your account and all local data. "
+                        "Permanently delete your account and all local device data. "
                         "This cannot be undone."
                     }
                     // Use a DaisyUI modal for confirmation

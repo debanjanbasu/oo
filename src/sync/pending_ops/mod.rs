@@ -39,10 +39,6 @@ pub const PENDING_OPS_COLS: u32 = 2;
 pub const COL_PENDING: u32 = 0;
 pub const COL_DEAD_LETTER: u32 = 1;
 
-pub use crate::config::sync::MAX_RETRIES;
-pub use crate::config::sync::BACKOFF_BASE_MS;
-pub use crate::config::sync::MAX_BACKOFF_MS;
-
 // ---------------------------------------------------------------------------
 // Key helpers
 // ---------------------------------------------------------------------------
@@ -78,11 +74,15 @@ pub async fn init_indexes() -> Result<()> {
     let mut dead_letter = BTreeSet::new();
     let mut dedup = HashMap::new();
     let mut dedup_by_id = HashMap::new();
+    let mut validated_dead_letters = BTreeSet::new();
     let mut max_id = 0u64;
     let mut max_seq = 0u64;
 
     for k in table.get_keys(COL_PENDING).await? {
-        let Some(id) = key_to_id(&k) else { continue };
+        let Some(id) = key_to_id(&k) else {
+            table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?;
+            continue;
+        };
         let Some(bytes) =
             table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?
         else {
@@ -109,7 +109,10 @@ pub async fn init_indexes() -> Result<()> {
         }
     }
     for k in table.get_keys(COL_DEAD_LETTER).await? {
-        let Some(id) = key_to_id(&k) else { continue };
+        let Some(id) = key_to_id(&k) else {
+            table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &k).await?;
+            continue;
+        };
         max_id = max_id.max(id);
         dead_letter.insert(id);
         if let Some(bytes) =
@@ -120,6 +123,7 @@ pub async fn init_indexes() -> Result<()> {
                 Ok((op, version)) => {
                     max_seq = max_seq.max(op.sequence_number);
                     queue_stale_pending_rewrite(COL_DEAD_LETTER, &k, &op, version);
+                    validated_dead_letters.insert(id);
                 }
                 Err(e) => {
                     report_nonfatal("sync.pending_ops", "Deleting corrupt dead-letter op at init", format!("id={id}: {e}"));
@@ -129,6 +133,17 @@ pub async fn init_indexes() -> Result<()> {
             }
         }
     }
+
+    // Remove phantom dead-letter IDs with no valid backing row
+    dead_letter.retain(|id| {
+        if validated_dead_letters.contains(id) {
+            true
+        } else {
+            report_nonfatal("sync.pending_ops", "Ghost dead-letter ID removed during rebuild", format!("id={id}"));
+            false
+        }
+    });
+
     drop(table);
 
     {

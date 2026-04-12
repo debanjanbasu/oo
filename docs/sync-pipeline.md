@@ -131,6 +131,7 @@ Dispatch uses a **handler registry** (`sync/handler.rs`) instead of a monolithic
 | `ConvManifestSync` | `chat_record::sync_conv_manifest(op, &ctx)` | Writes manifest owner subkey |
 | `ConvRosterSync` | `chat_record::sync_conv_roster(op, &ctx)` | Writes roster owner subkey |
 | `ConvKeyRingSync` | `chat_record::sync_conv_key_ring(op, &ctx)` | Writes key ring owner subkey |
+| `ConvInviteSignal` | `send_signal(target, signal)` | Retries invite delivery with 1m-base / 2hr-cap backoff |
 
 All DHT writes go through `sync_manager::with_record`, which opens/closes the DHT record around the operation with a 30-second timeout.
 
@@ -139,7 +140,9 @@ All DHT writes go through `sync_manager::with_record`, which opens/closes the DH
 Failed ops (via `queue_policy::retry_decision`):
 
 1. Increment `attempts` counter.
-2. Get exponential backoff: `2^attempts × 1000ms`, capped at 1 hour.
+2. Get exponential backoff via `queue_policy::retry_params(op_type)`:
+   - **Default**: `2^attempts × 1s`, capped at 1 hour, 5 max retries.
+   - **`ConvInviteSignal`**: `2^attempts × 1min`, capped at 2 hours, 8 max retries (1m→2m→4m→…→2hr).
 3. `scheduled_at` is set to the future retry time.
 4. The queue's next wake time accounts for the earliest scheduled op — no busy-waiting.
 

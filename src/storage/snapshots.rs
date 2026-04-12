@@ -164,7 +164,7 @@ pub async fn maybe_compact<T: CrdtModel>(
 
     // 2. Update snapshot index
     let ik = index_key(T::ID, account_key);
-    let mut entries = load_index(&ik).await;
+    let mut entries = load_index(&ik).await?;
     // SAFETY: Individual snapshot sizes are bounded by DHT record limits (~32 KB); well under u32::MAX.
     #[allow(clippy::cast_possible_truncation)]
     entries.push(SnapshotEntry {
@@ -212,7 +212,7 @@ pub async fn maybe_compact<T: CrdtModel>(
 /// List all archived snapshots for a model.
 pub async fn list_snapshots<T: CrdtModel>(account_key: &[u8]) -> Result<Vec<SnapshotEntry>> {
     let ik = index_key(T::ID, account_key);
-    Ok(load_index(&ik).await)
+    load_index(&ik).await
 }
 
 /// Create a manual snapshot (user-initiated "save backup point").
@@ -230,7 +230,7 @@ pub async fn create_manual_snapshot<T: CrdtModel>(account_key: &[u8], value: &T)
     .await?;
 
     let ik = index_key(T::ID, account_key);
-    let mut entries = load_index(&ik).await;
+    let mut entries = load_index(&ik).await?;
     // SAFETY: Individual snapshot sizes are bounded by DHT record limits (~32 KB); well under u32::MAX.
     #[allow(clippy::cast_possible_truncation)]
     entries.push(SnapshotEntry {
@@ -276,7 +276,17 @@ pub async fn create_manual_snapshot<T: CrdtModel>(account_key: &[u8], value: &T)
 /// are pruned right away — not deferred until the next compaction event.
 pub async fn apply_retention<T: CrdtModel>(account_key: &[u8], policy: RetentionPolicy) {
     let ik = index_key(T::ID, account_key);
-    let mut entries = load_index(&ik).await;
+    let mut entries = match load_index(&ik).await {
+        Ok(e) => e,
+        Err(e) => {
+            report_nonfatal(
+                "sync.snapshots",
+                "Failed to load snapshot index for retention",
+                format!("model={} error={e}", T::DISPLAY_NAME),
+            );
+            return;
+        }
+    };
     if entries.is_empty() {
         return;
     }
@@ -302,12 +312,11 @@ pub async fn apply_retention<T: CrdtModel>(account_key: &[u8], policy: Retention
 
 // ── Internal helpers ────────────────────────────────────────────────────
 
-async fn load_index(ik: &[u8]) -> Vec<SnapshotEntry> {
-    table_store::load_opt(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_INDEX, ik)
-        .await
-        .ok()
-        .flatten()
-        .map_or_else(Vec::new, |b| deserialize_index(&b))
+async fn load_index(ik: &[u8]) -> Result<Vec<SnapshotEntry>> {
+    let entries = table_store::load_opt(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_INDEX, ik)
+        .await?
+        .map_or_else(Vec::new, |b| deserialize_index(&b));
+    Ok(entries)
 }
 
 async fn prune_entries<T: CrdtModel>(

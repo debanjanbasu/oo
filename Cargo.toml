@@ -17,6 +17,9 @@ keywords = [
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+# NOTE: dioxus-desktop pulls in cocoa → block v0.1.6 which has a future-
+# incompatibility warning (undeclared `extern crate` in edition 2024).  This is
+# a transitive dependency we cannot patch; track upstream fix in the Dioxus repo.
 dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
     "router",
 ] }
@@ -26,6 +29,7 @@ recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.8"
 autosurgeon = "0.11"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 image-webp = "0.2.4"
 rqrr = { version = "0.10", default-features = false }
 base64 = "0.22"

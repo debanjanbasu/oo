@@ -33,10 +33,17 @@ fn persist_with_route(last_active_route: String) {
         .collect();
     let theme = THEME.peek().clone();
     spawn(async move {
-        let existing_retention = load_local::<AppState>(ctx.storage_key())
-            .await
-            .map(|s| s.retention_policy)
-            .unwrap_or_default();
+        let existing_retention = match load_local::<AppState>(ctx.storage_key()).await {
+            Ok(s) => s.retention_policy,
+            Err(e) => {
+                report_nonfatal(
+                    "router.helpers",
+                    "Failed to load AppState for route persistence",
+                    e,
+                );
+                return;
+            }
+        };
         let state = AppState {
             nav_order,
             last_active_route,

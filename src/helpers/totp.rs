@@ -3,7 +3,7 @@
 
 use std::str;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use totp_rs::Algorithm;
 
 /// Parsed TOTP token from a QR code URI.
@@ -64,9 +64,13 @@ pub fn parse_totp_uri(uri: &str) -> Result<TotpToken> {
         .strip_prefix("otpauth://")
         .context("Not an otpauth URI")?;
 
-    let (_, rest) = uri
+    let (otp_type, rest) = uri
         .split_once('/')
         .context("Invalid URI format: missing path separator")?;
+
+    if otp_type != "totp" {
+        bail!("Only TOTP is supported (got \"{otp_type}\")");
+    }
 
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
 
@@ -94,16 +98,27 @@ pub fn parse_totp_uri(uri: &str) -> Result<TotpToken> {
             }
             "algorithm" => {
                 algorithm = match value {
+                    "SHA1" => Algorithm::SHA1,
                     "SHA256" => Algorithm::SHA256,
                     "SHA512" => Algorithm::SHA512,
-                    _ => Algorithm::SHA1,
+                    other => bail!("Unsupported algorithm \"{other}\""),
                 };
             }
             "digits" => {
-                digits = value.parse().unwrap_or(6);
+                digits = value
+                    .parse()
+                    .context("Invalid digits value")?;
+                if digits != 6 && digits != 8 {
+                    bail!("Digits must be 6 or 8 (got {digits})");
+                }
             }
             "period" => {
-                period = value.parse().unwrap_or(30).max(1);
+                period = value
+                    .parse()
+                    .context("Invalid period value")?;
+                if period == 0 || period > 300 {
+                    bail!("Period must be between 1 and 300 seconds (got {period})");
+                }
             }
             "issuer"
                 // Only use query issuer if path didn't provide one

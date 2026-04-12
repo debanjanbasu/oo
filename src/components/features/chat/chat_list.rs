@@ -10,9 +10,11 @@ use crate::{
         chat_helpers::retry_pending_contact,
         contact::{ChatContact, ContactList},
         conversation::{ConversationEntry, ConversationIndex},
+        invite::{PENDING_INVITES, accept_pending_invite, reject_pending_invite},
     },
     components::{features::chat::add_contact::AddContact, shared::CenteredPage},
-    storage::store_trait,
+    helpers::spawn,
+    storage::{background_errors::report_nonfatal, store_trait},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -44,6 +46,7 @@ pub fn ChatList() -> Element {
         use_memo(move || USER.read().as_ref().map(crate::user::User::account_id_arc));
 
     let mut reload_trigger = use_signal(|| 0u32);
+    let mut retrying_key = use_signal(|| None::<String>);
 
     // Reactive version derived from CONVERSATION_META — changes when the
     // DHT watcher merges remote data, triggering a contact list reload
@@ -67,9 +70,13 @@ pub fn ChatList() -> Element {
             store_trait::load_local::<ContactList>(account_id.as_bytes()),
             store_trait::load_local::<ConversationIndex>(account_id.as_bytes()),
         );
+        let mut load_error = None::<String>;
         match contacts_result {
             Ok(list) => contacts.set(list.contacts.into_values().collect()),
-            Err(e) => error.set(Some(format!("Failed to load contacts: {e}"))),
+            Err(e) => {
+                report_nonfatal("chat.chat_list", "Failed to load contacts", &e);
+                load_error = Some(format!("Failed to load contacts: {e}"));
+            }
         }
         match conversations_result {
             Ok(index) => {
@@ -78,8 +85,17 @@ pub fn ChatList() -> Element {
                 entries.sort_by_key(|c| Reverse(c.last_message_at));
                 conv_entries.set(entries);
             }
-            Err(e) => error.set(Some(format!("Failed to load conversations: {e}"))),
+            Err(e) => {
+                report_nonfatal("chat.chat_list", "Failed to load conversations", &e);
+                let msg = format!("Failed to load conversations: {e}");
+                load_error = Some(match load_error.take() {
+                    Some(prev) => format!("{prev}; {msg}"),
+                    None => msg,
+                });
+            }
         }
+        error.set(load_error);
+        retrying_key.set(None);
     });
 
     let has_filtered_contacts = use_memo(move || {
@@ -134,6 +150,45 @@ pub fn ChatList() -> Element {
                         }
                     }
 
+                    if !PENDING_INVITES.read().is_empty() {
+                        div { class: "mb-4 space-y-2",
+                            h3 { class: "text-sm font-semibold text-base-content/70", "Pending Invites" }
+                            for (i, invite) in PENDING_INVITES.read().iter().enumerate() {
+                                div {
+                                    key: "{invite.manifest_key_str}",
+                                    class: "flex items-center gap-3 p-3 rounded-btn bg-base-200",
+                                    div { class: "avatar placeholder",
+                                        div { class: "bg-accent text-accent-content rounded-full w-10",
+                                            span { class: "icon-[line-md--account]" }
+                                        }
+                                    }
+                                    div { class: "flex-1 min-w-0",
+                                        p { class: "truncate text-sm", "Unknown sender" }
+                                        p { class: "text-xs text-base-content/50 truncate",
+                                            "{crate::helpers::time::format_local_ymdhm_from_millis(invite.received_at)}"
+                                        }
+                                    }
+                                    button {
+                                        class: "btn btn-xs btn-success",
+                                        onclick: move |_| {
+                                            spawn(async move {
+                                                if let Err(e) = accept_pending_invite(i).await {
+                                                    report_nonfatal("chat.invite_ui", "Failed to accept invite", e);
+                                                }
+                                            });
+                                        },
+                                        "Accept"
+                                    }
+                                    button {
+                                        class: "btn btn-xs btn-ghost",
+                                        onclick: move |_| reject_pending_invite(i),
+                                        "Dismiss"
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     div { class: "filter mb-3",
                         input {
                             r#type: "radio",
@@ -182,11 +237,16 @@ pub fn ChatList() -> Element {
                                     if conv_key.is_empty() {
                                         {
                                             let contact_clone = contact.clone();
+                                            let is_retrying = retrying_key()
+                                                .as_ref()
+                                                .is_some_and(|k| k == &contact.dht_key);
                                             rsx! {
                                                 div {
                                                     key: "{contact.dht_key}",
                                                     class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
+                                                    class: if is_retrying { "opacity-60 pointer-events-none" },
                                                     onclick: move |_| {
+                                                        retrying_key.set(Some(contact_clone.dht_key.clone()));
                                                         retry_pending_contact(&contact_clone);
                                                         reload_trigger += 1;
                                                     },
@@ -201,9 +261,13 @@ pub fn ChatList() -> Element {
                                                         p { class: "truncate", "{contact.display_name}" }
                                                         p { class: "text-base-content/50 truncate", "@{contact.username}" }
                                                     }
-                                                    span { class: "badge badge-warning gap-1",
-                                                        span { class: "icon-[line-md--rotate-270]" }
-                                                        "Retry"
+                                                    if is_retrying {
+                                                        span { class: "loading loading-spinner loading-sm" }
+                                                    } else {
+                                                        span { class: "badge badge-warning gap-1",
+                                                            span { class: "icon-[line-md--rotate-270]" }
+                                                            "Retry"
+                                                        }
                                                     }
                                                 }
                                             }

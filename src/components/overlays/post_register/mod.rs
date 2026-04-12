@@ -150,6 +150,9 @@ fn CompleteSetupButton(
             disabled: !can_continue || submitting(),
             onclick: move |_| {
                 async move {
+                    if submitting() {
+                        return;
+                    }
                     submitting.set(true);
                     let (name, dob_val, pin_val, terms, bio) = {
                         let d = draft.read();

@@ -29,14 +29,21 @@ pub(super) struct PairAttempt {
     pub payload: String,
     pub pin: String,
     pub password: String,
+    pub remember_me: bool,
 }
 
 impl PairAttempt {
-    pub(super) const fn new(payload: String, pin: String, password: String) -> Self {
+    pub(super) const fn new(
+        payload: String,
+        pin: String,
+        password: String,
+        remember_me: bool,
+    ) -> Self {
         Self {
             payload,
             pin,
             password,
+            remember_me,
         }
     }
 }
@@ -147,7 +154,8 @@ pub(super) async fn pair_device(attempt: &PairAttempt) -> std::result::Result<()
     let payload_data = extract_pairing_payload(&attempt.payload).unwrap_or(&attempt.payload);
     let (dht_key, keypair) =
         decrypt_pairing_payload(payload_data, &attempt.pin, &attempt.password).await?;
-    let user = user::new_device_login(dht_key, keypair, &attempt.password, true).await?;
+    let user =
+        user::new_device_login(dht_key, keypair, &attempt.password, attempt.remember_me).await?;
     admit_user(user).await;
     Ok(())
 }

@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 
 use crate::{
     USER,
-    chat::chat_helpers::add_contact_from_input,
+    chat::chat_helpers::{add_contact_from_input, parse_contact_input},
     components::shared::{QrAcquireButtons, QrShareCard},
     helpers::spawn,
     platform::{
@@ -19,6 +19,7 @@ use crate::{
 pub fn AddContact(on_close: EventHandler<()>) -> Element {
     let mut contact_input = use_signal(String::new);
     let mut scan_error = use_signal(|| None::<String>);
+    let mut qr_error = use_signal(|| None::<String>);
 
     // Generate shareable QR from current user identity.
     // peek() avoids subscribing inside the ReactiveContext — identity
@@ -45,8 +46,16 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         }
         .to_multiline_text();
         let qr_link = contact_share_url(&username, &dht_key);
-        let qr = ShareableQrData::generate(&payload, qr_link).await.ok()?;
-        Some((qr, username, compact, share_text))
+        match ShareableQrData::generate(&payload, qr_link).await {
+            Ok(qr) => {
+                qr_error.set(None);
+                Some((qr, username, compact, share_text))
+            }
+            Err(e) => {
+                qr_error.set(Some(format!("Failed to generate QR code: {e}")));
+                None
+            }
+        }
     });
 
     rsx! {
@@ -66,6 +75,9 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                     }
 
                     // Share your QR
+                    if let Some(err) = qr_error() {
+                        div { class: "text-error text-xs text-center mb-2", "{err}" }
+                    }
                     if let Some(Some((qr, username, copy_text, share_text))) = share_data.read().clone() {
                         div { class: "mb-6",
                             QrShareCard {
@@ -92,7 +104,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                             input {
                                 r#type: "text",
                                 class: "input input-sm join-item w-full",
-                                placeholder: "username|dht_key or scan QR",
+                                placeholder: "Username, identity link (oo://contact?…), or shared text",
                                 value: contact_input,
                                 oninput: move |ev| {
                                     scan_error.set(None);
@@ -102,7 +114,31 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                             QrAcquireButtons {
                                 on_result: move |result: String| {
                                     scan_error.set(None);
-                                    contact_input.set(result);
+                                    contact_input.set(result.clone());
+                                    // Auto-submit if the scanned payload is valid
+                                    if parse_contact_input(&result).is_ok() {
+                                        let input = result;
+                                        spawn(async move {
+                                            if let Err(e) = add_contact_from_input(&input).await {
+                                                report_nonfatal(
+                                                    "components.chat.add_contact",
+                                                    "Failed to add contact from QR",
+                                                    &e,
+                                                );
+                                                scan_error.set(Some(match e {
+                                                    crate::chat::chat_helpers::ChatInputError::ContactExists => {
+                                                        "This contact is already in your list.".to_string()
+                                                    }
+                                                    crate::chat::chat_helpers::ChatInputError::SelfContact => {
+                                                        "You cannot add yourself as a contact.".to_string()
+                                                    }
+                                                    _ => "Failed to add contact. Please try again.".to_string(),
+                                                }));
+                                            } else {
+                                                on_close.call(());
+                                            }
+                                        });
+                                    }
                                 },
                                 scan_aria_label: "Scan contact QR",
                                 upload_aria_label: "Upload contact QR",
@@ -135,7 +171,9 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                             &e,
                                         );
                                         scan_error.set(Some(match e {
-                                            crate::chat::chat_helpers::ChatInputError::InvalidFormat => {
+                                            crate::chat::chat_helpers::ChatInputError::InvalidFormat
+                                            | crate::chat::chat_helpers::ChatInputError::InputTooLong
+                                            | crate::chat::chat_helpers::ChatInputError::InvalidUsername => {
                                                 "Invalid contact format. Use username|dht_key or scan a valid QR code."
                                                     .to_string()
                                             }

@@ -9,5 +9,7 @@ mod routes;
 pub mod wire;
 
 pub use dispatch::handle_app_message;
-pub use routes::{clear_route_cache, publish_local_route, release_local_route, send_signal};
+pub use routes::{
+    clear_route_cache, handle_dead_routes, publish_local_route, release_local_route, send_signal,
+};
 pub use wire::PeerSignal;

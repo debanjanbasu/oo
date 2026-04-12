@@ -197,7 +197,7 @@ Each user identity is stored as a single DFLT(16) DHT record with independently 
 | 5 | Dictionary metadata (`dict_version`) | Automerge CRDT |
 | 6 | Trained dictionary blob | Encrypt-only (no dict-compression) |
 | 7 | Reserved (currently unused; available for future allocation) | — |
-| 8 | Active route blob (current device's private route for `app_message` delivery) | Unencrypted, timestamped |
+| 8 | Per-device route blobs (multi-entry list of private routes for `app_message` delivery) | Unencrypted, per-device timestamped |
 | 9–15 | Reserved | — |
 
 Subkey 4 acts as a dynamic registry enabling near-infinite growth beyond the 8 KB record limit. Features resolve child record keys via `user::record::resolve_child_key_for_id()`.
@@ -292,10 +292,11 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 | `SYNC_STATUS` | `SyncPhase` | Queue phase (`Idle`, `Processing`, `Drained`) with pending + dead-letter counts |
 | `TRAINING_STATUS` | `TrainingState` | Dictionary trainer state (`InProgress` or `Idle { last_trained_epoch_ms }`) |
 | `UPGRADE_STATUS` | `UpgradeState` | Recompression migration progress (`domain`, `total`, `completed`) |
+| `HYDRATION_STATUS` | `HydrationState` | Post-pairing conversation hydration progress (`Idle`, `InProgress { total, completed, failed }`, `TimedOut { completed, total }`) |
 | `BACKGROUND_ERRORS` | `Vec<BackgroundError>` | User-visible background non-fatal failures shown in Activity modal |
 | `SHOW_ACTIVITY_MODAL` | `bool` | UI-local activity modal visibility state (`components/overlays/mod.rs`) |
 
-`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, and `BACKGROUND_ERRORS` are declared in `storage/` and power the `ActivityBar` / `ActivityModal` operational UI.
+`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, and `BACKGROUND_ERRORS` are declared in `storage/` and power the `ActivityBar` / `ActivityModal` operational UI.
 
 `RetentionPolicy` (Days30 / Days90 / Forever) is stored inside `SyncAppState` and synced across devices via DHT — not a standalone global signal.
 
@@ -325,7 +326,7 @@ Rule of thumb: if a caller must distinguish failure kinds, model it with `thiser
 ### Global State Governance
 
 - App-level UI/session globals (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) live in `src/main.rs`.
-- Operational/status globals (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `BACKGROUND_ERRORS`) live in `src/storage/` beside their updater helpers.
+- Operational/status globals (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) live in `src/storage/` beside their updater helpers.
 - Feature-local globals or static caches should live in their owning domain module (`src/chat/*`, `src/veilid/*`, `src/compression/*`) and stay out of unrelated shared modules.
 - When adding a global: prefer the narrowest owner module, define mutation helpers near the declaration, avoid writing from `tokio::spawn`, and document the new global in both `README.md` and `AGENTS.md` in the same change.
 
@@ -340,6 +341,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `SYNC_STATUS` | `src/storage/sync_status.rs` | `GlobalSignal<SyncPhase>` | Queue phase and counts surfaced in Activity UI |
 | `TRAINING_STATUS` | `src/storage/training_status.rs` | `GlobalSignal<TrainingState>` | Compression training lifecycle status |
 | `UPGRADE_STATUS` | `src/storage/upgrade_status.rs` | `GlobalSignal<UpgradeState>` | Recompression migration progress |
+| `HYDRATION_STATUS` | `src/storage/hydration_status.rs` | `GlobalSignal<HydrationState>` | Post-pairing conversation hydration progress with timeout tracking |
 | `BACKGROUND_ERRORS` | `src/storage/background_errors.rs` | `GlobalSignal<Vec<BackgroundError>>` | User-visible background non-fatal failures |
 | `CONV_MANAGER` | `src/main.rs` | `LazyLock<Mutex<ConversationManager>>` | Process-local watch ownership and lifecycle coordinator |
 | `LOCAL_ROUTE`, `ROUTE_CACHE` | `src/chat/signal/` | `OnceLock<RwLock<...>>` | Ephemeral private-route publish/cache state for `app_message` delivery |
@@ -432,6 +434,7 @@ src/
 │   ├── snapshots.rs           # Snapshot archive, auto-compaction, retention policy, time-travel API
 │   ├── sync_status.rs         # SYNC_STATUS signal + queue phase tracking
 │   ├── training_status.rs     # TRAINING_STATUS signal for dictionary trainer lifecycle
+│   ├── hydration_status.rs     # HYDRATION_STATUS signal for post-pairing hydration progress
 │   ├── upgrade_status.rs      # UPGRADE_STATUS signal for recompression progress
 │   ├── signal_mutation.rs     # Shared macros for status-signal mutation patterns
 │   └── migration.rs           # Versioned schema migration registry

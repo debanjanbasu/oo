@@ -135,38 +135,20 @@ pub async fn scan_async() -> String {
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm_impl::decode_rgba;
 
-/// Decode a QR code from raw WebP bytes. Works on all platforms.
-pub fn decode_webp_bytes(data: &[u8]) -> Option<String> {
-    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data)).ok()?;
-    let (w, h) = decoder.dimensions();
-    let has_alpha = decoder.has_alpha();
-    let buf_size = decoder.output_buffer_size()?;
-    let mut buf = vec![0u8; buf_size];
-    decoder.read_image(&mut buf).ok()?;
-
+/// Decode a QR code from any common image format (PNG, JPEG, GIF, WebP).
+/// Uses the `image` crate for auto-detection and decoding.
+pub fn decode_image_bytes(data: &[u8]) -> Option<String> {
+    let img = image::load_from_memory(data).ok()?;
+    let grey = img.to_luma8();
+    let (w, h) = grey.dimensions();
+    let raw = grey.into_raw();
     let w = w as usize;
     let h = h as usize;
-
-    let greyscale: Vec<u8> = if has_alpha {
-        buf.chunks_exact(4)
-            .map(|px| {
-                ((u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) >> 8)
-                    as u8
-            })
-            .collect()
-    } else {
-        buf.chunks_exact(3)
-            .map(|px| {
-                ((u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) >> 8)
-                    as u8
-            })
-            .collect()
-    };
-
-    let mut img = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
-        greyscale.get(y * w + x).copied().unwrap_or(0)
+    let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
+        raw.get(y * w + x).copied().unwrap_or(0)
     });
-    img.detect_grids()
+    prepared
+        .detect_grids()
         .into_iter()
         .find_map(|g| g.decode().ok().map(|(_, content)| content))
 }

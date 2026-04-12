@@ -14,6 +14,11 @@ pub enum TotpUriValidationError {
 /// Returns `Ok(())` if the URI is valid and can produce a TOTP code,
 /// or a typed error describing the first problem found.
 pub fn validate_totp_uri_full(uri: &str) -> Result<(), TotpUriValidationError> {
+    if !uri.starts_with("otpauth://totp/") {
+        return Err(TotpUriValidationError::InvalidUri(anyhow::anyhow!(
+            "URI must start with otpauth://totp/"
+        )));
+    }
     let token =
         crate::helpers::totp::parse_totp_uri(uri).map_err(TotpUriValidationError::InvalidUri)?;
     let data = crate::models::totp::TotpTokenData::from(token);

@@ -222,8 +222,33 @@ fn trim_extracted_payload(payload: &str) -> &str {
     payload.split(['?', '&']).next().unwrap_or(payload)
 }
 
+/// Finds the first occurrence of a URL/token starting with `prefix` in a
+/// multi-line text block (e.g. a pasted share message). Returns the token
+/// up to the next whitespace boundary.
+fn extract_token_from_text<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.contains(prefix))
+        .find_map(|line| line.split_whitespace().find(|word| word.contains(prefix)))
+}
+
 #[must_use]
 pub fn extract_pairing_payload(input: &str) -> Option<&str> {
+    let input = input.trim();
+
+    // Multi-line paste: extract a known pairing URL from a share message block
+    if input.contains('\n') {
+        for prefix in [
+            "oo://pair?",
+            "oo://pair/?",
+            "https://oo-app.pages.dev/#p/",
+        ] {
+            if let Some(token) = extract_token_from_text(input, prefix) {
+                return extract_pairing_payload(token);
+            }
+        }
+    }
+
     input
         .strip_prefix("oo://pair?")
         .or_else(|| input.strip_prefix("oo://pair/?"))
@@ -233,7 +258,7 @@ pub fn extract_pairing_payload(input: &str) -> Option<&str> {
             let (_, fragment) = input.split_once('#')?;
             fragment.strip_prefix("p/").map(trim_extracted_payload)
         })
-        .or_else(|| (!input.contains("://")).then_some(input))
+        .or_else(|| (!input.contains("://") && !input.contains('\n')).then_some(input))
 }
 
 #[must_use]

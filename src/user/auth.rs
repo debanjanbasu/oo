@@ -40,7 +40,7 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
     let keypair = crypto.generate_keypair();
     let dht_secret = derive_dht_secret_from_password(password).await?;
     let encrypted_keypair = encrypt_keypair(&keypair, &dht_secret).await?;
-    let user = User::new(
+    let mut user = User::new(
         username,
         "",
         generate_account_id(&*crypto),
@@ -48,6 +48,10 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         keypair.clone(),
         salt,
     );
+    match crate::platform::device_id::device_id().await {
+        Ok(dev_id) => user.runtime.device_id = Some(dev_id),
+        Err(e) => report_nonfatal("user.auth", "Failed to load device ID at signup", e),
+    }
     store_user(&user).await?;
     set_session_crypto(username, keypair, dht_secret);
     if remember_me {
@@ -285,5 +289,9 @@ async fn do_login(
         }
     }
     user.runtime.keypair = Some(keypair);
+    match crate::platform::device_id::device_id().await {
+        Ok(dev_id) => user.runtime.device_id = Some(dev_id),
+        Err(e) => report_nonfatal("user.auth", "Failed to load device ID at login", e),
+    }
     Ok(user)
 }

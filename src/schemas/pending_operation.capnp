@@ -21,6 +21,7 @@ enum OpType {
   model @17;
   convRecordCreate @18;
   convArchiveSync @19;
+  convInviteSignal @20;
 }
 
 struct PendingOperation {

@@ -7,11 +7,13 @@ use std::{
 use tokio::sync::mpsc;
 use veilid_core::VeilidUpdate;
 
+use dioxus::logger::tracing::{debug, info};
+
 use crate::{
     NETWORK_STATUS,
     chat::{
         manager::reestablish_watches,
-        signal::{handle_app_message, publish_local_route},
+        signal::{handle_app_message, handle_dead_routes, publish_local_route},
     },
     helpers::network::NetworkStatus as AppNetworkStatus,
     storage::background_errors::report_nonfatal,
@@ -48,6 +50,27 @@ pub(super) async fn process_updates(
             VeilidUpdate::Attachment(attachment) => handle_attachment(*attachment).await,
             VeilidUpdate::ValueChange(change) => {
                 change_dispatcher::enqueue(*change);
+            }
+            VeilidUpdate::RouteChange(change) => {
+                let dead = &change.dead_routes;
+                let dead_remote = &change.dead_remote_routes;
+                if !dead.is_empty() || !dead_remote.is_empty() {
+                    debug!(
+                        "RouteChange: {} dead local, {} dead remote",
+                        dead.len(),
+                        dead_remote.len()
+                    );
+                    handle_dead_routes(dead, dead_remote).await;
+                }
+            }
+            VeilidUpdate::Network(net) => {
+                info!(
+                    started = net.started,
+                    bps_down = net.bps_down.as_u64(),
+                    bps_up = net.bps_up.as_u64(),
+                    peers = net.peers.len(),
+                    "Network state update"
+                );
             }
             _ => {}
         }

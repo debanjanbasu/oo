@@ -1,5 +1,5 @@
 use super::{
-    User,
+    User, load_user,
     auth::encrypt_keypair,
     generate_account_id,
     session_crypto::{get_session_crypto, set_session_crypto},
@@ -10,6 +10,10 @@ use crate::{
     helpers::encryption::derive_dht_secret_from_password,
     storage::{
         background_errors::{report_nonfatal, spawn_report},
+        hydration_status::{
+            clear_hydration_status, increment_hydration_completed, increment_hydration_failed,
+            set_hydration_started, set_hydration_timed_out,
+        },
         store_trait::pull_and_merge,
     },
     user::sync_models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
@@ -57,6 +61,7 @@ async fn build_local_user(
     Ok(user)
 }
 
+#[allow(clippy::too_many_lines)]
 fn post_pairing_hydration(
     username: String,
     account_id: String,
@@ -132,16 +137,37 @@ fn post_pairing_hydration(
 
             // Eagerly hydrate ALL conversations — pull key rings, manifests,
             // rosters, and message history from DHT before the old device goes offline.
-            let failed = chat_record::hydrate_all_conversations(
+            let result = chat_record::hydrate_all_conversations(
                 &account_id,
                 &dht_key.to_string(),
                 &session.keypair,
+                |total| {
+                    #[allow(clippy::cast_possible_truncation)]
+                    set_hydration_started(total as u32);
+                },
+                |success| {
+                    if success {
+                        increment_hydration_completed();
+                    } else {
+                        increment_hydration_failed();
+                    }
+                },
             )
             .await;
-            if !failed.is_empty()
+            if result.timed_out {
+                // SAFETY: total/completed bounded by conversation count, well under u32::MAX.
+                #[allow(clippy::cast_possible_truncation)]
+                let completed =
+                    (result.total - result.failed.len()) as u32;
+                #[allow(clippy::cast_possible_truncation)]
+                set_hydration_timed_out(completed, result.total as u32);
+            } else {
+                clear_hydration_status();
+            }
+            if !result.failed.is_empty()
                 && let Err(e) = crate::chat::record::store_failed_hydrations(
                     &account_id,
-                    &failed,
+                    &result.failed,
                 )
                 .await
             {
@@ -176,8 +202,24 @@ pub async fn new_device_login(
     let dht_secret = derive_dht_secret_from_password(password).await?;
     let (profile, security, app_state, pointers) =
         hydrate_identity_profile(&dht_key, &dht_secret).await?;
-    let user =
+    let mut user =
         build_local_user(&dht_key, &keypair, &dht_secret, profile, security, pointers).await?;
+
+    if let Some(existing) = load_user(user.username()).await?
+        && existing.dht_key() != user.dht_key()
+    {
+        bail!(
+            "A different account with username '{}' already exists on this device. Remove it first to pair this identity.",
+            user.username()
+        );
+    }
+
+    // Eagerly initialise the persistent device ID so it is available for
+    // routing and trust decisions on this new device.
+    match crate::platform::device_id::device_id().await {
+        Ok(dev_id) => user.runtime.device_id = Some(dev_id),
+        Err(e) => report_nonfatal("user.pairing", "Failed to initialise device ID", e),
+    }
 
     store_user(&user).await?;
     if remember_me {

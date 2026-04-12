@@ -64,6 +64,8 @@ pub struct UserRuntime {
     /// Transient DHT secret — set during login, consumed by `finalize_admission`.
     /// Never serialized to Cap'n Proto.
     pub dht_secret: Option<SharedSecret>,
+    /// Persistent per-install device identifier for routing/trust.
+    pub device_id: Option<Arc<str>>,
 }
 
 /// Local user profile, stored as packed Cap'n Proto in Veilid's table store.
@@ -187,6 +189,7 @@ impl User {
                 keypair: Some(keypair),
                 sync_pointers: None,
                 dht_secret: None,
+                device_id: None,
             },
         }
     }

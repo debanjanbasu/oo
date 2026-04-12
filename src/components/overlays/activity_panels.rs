@@ -57,6 +57,9 @@ pub(super) fn BackgroundTasks(
     upgrading: bool,
     upgrade_progress: (u64, u64),
     last_trained: Option<u64>,
+    hydrating: bool,
+    hydration_progress: Option<(u32, u32, u32)>,
+    hydration_timed_out: Option<(u32, u32)>,
 ) -> Element {
     let (total, completed) = upgrade_progress;
 
@@ -64,6 +67,25 @@ pub(super) fn BackgroundTasks(
         div { class: "mb-4",
             h4 { class: "mb-2 text-base-content/70", "Background" }
             ul { class: "space-y-2",
+                if hydrating {
+                    if let Some((h_completed, h_failed, h_total)) = hydration_progress {
+                        li {
+                            class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2",
+                            span { class: "icon-[line-md--downloading-loop] text-primary size-3" }
+                            span { "Syncing history ({h_completed}/{h_total})…" }
+                            if h_failed > 0 {
+                                span { class: "badge badge-xs badge-error", "{h_failed} failed" }
+                            }
+                        }
+                    }
+                }
+                if let Some((h_completed, h_total)) = hydration_timed_out {
+                    li {
+                        class: "flex items-center gap-2 bg-warning/10 border border-warning/30 rounded-field px-3 py-2",
+                        span { class: "icon-[heroicons--exclamation-triangle] text-warning size-3" }
+                        span { "History sync timed out ({h_completed}/{h_total} synced)" }
+                    }
+                }
                 if training_active {
                     li {
                         class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2",

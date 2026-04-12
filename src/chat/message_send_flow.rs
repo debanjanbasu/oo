@@ -8,7 +8,7 @@ use crate::{
     CONVERSATION_META, config,
     chat::{
         conversation,
-        feed::{FeedMessage, MessageKind},
+        feed::{FeedMessage, MessageKind, generate_msg_id},
         local_store, record,
         signal::{self, PeerSignal},
     },
@@ -158,16 +158,10 @@ fn rollback_optimistic_message(
         return;
     }
     let mut current = messages.write();
-    if current.last().is_some_and(|m| {
-        m.seq == msg.seq && m.timestamp == msg.timestamp && m.sender_username == msg.sender_username
-    }) {
+    if current.last().is_some_and(|m| m.msg_id == msg.msg_id) {
         current.pop();
     } else {
-        current.retain(|m| {
-            !(m.seq == msg.seq
-                && m.timestamp == msg.timestamp
-                && m.sender_username == msg.sender_username)
-        });
+        current.retain(|m| m.msg_id != msg.msg_id);
     }
 }
 
@@ -346,11 +340,13 @@ async fn enqueue_and_signal(
 
     if enqueue_ok
         && let Ok(conv_dht_key) = parse_record_key(ck)
+        && let Some(sender_identity) = UserCtx::try_current().and_then(|c| parse_record_key(&c.dht_key).ok())
     {
         signal_all_peers(
             peers,
             &PeerSignal::StopTyping {
                 conv_key: conv_dht_key.clone(),
+                sender_identity,
             },
         );
         signal_all_peers(
@@ -416,6 +412,7 @@ async fn do_send_message(
         content: text.to_string(),
         timestamp,
         kind: MessageKind::Text,
+        msg_id: generate_msg_id(),
     };
 
     page.add_message(msg.clone());

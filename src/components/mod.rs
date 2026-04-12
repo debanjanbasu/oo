@@ -2,7 +2,7 @@
 
 mod auth;
 mod features;
-mod overlays;
+pub mod overlays;
 mod settings;
 pub mod shared;
 

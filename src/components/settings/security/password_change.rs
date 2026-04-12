@@ -74,7 +74,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 oninput: move |ev| draft.write().next = ev.value(),
                             }
                         }
-                        p { class: "validator-hint", "8+ chars, with digit, lower, upper & special" }
+                        p { class: "validator-hint", "8+ characters, requires uppercase, lowercase, and number" }
                     }
                     {
                         let d = draft.read();

@@ -97,13 +97,12 @@ fn unpack_app_state(bytes: &[u8]) -> Result<(AppState, u32)> {
     unpack::<app_state_capnp::AppState, _>(bytes, |root| {
         let labels = root.nav_bar_labels().get();
         let nav_order: Vec<String> = (0..labels.len())
-            .filter_map(|i| labels.at(i).get().as_str().ok().map(str::to_string))
-            .collect();
+            .map(|i| Ok(labels.at(i).get().as_str()?.to_owned()))
+            .collect::<Result<_>>()?;
         let last_active_route = root
             .last_active_route()
             .get()
-            .as_str()
-            .unwrap_or_default()
+            .as_str()?
             .to_owned();
         let theme = match root.theme().get().as_str() {
             Ok(s) if !s.is_empty() => s.to_owned(),

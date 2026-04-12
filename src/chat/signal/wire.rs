@@ -11,9 +11,15 @@ use crate::config;
 #[derive(Debug, Clone)]
 pub enum PeerSignal {
     /// Remote user started typing in conversation.
-    Typing { conv_key: RecordKey },
+    Typing {
+        conv_key: RecordKey,
+        sender_identity: RecordKey,
+    },
     /// Remote user stopped typing.
-    StopTyping { conv_key: RecordKey },
+    StopTyping {
+        conv_key: RecordKey,
+        sender_identity: RecordKey,
+    },
     /// Remote user read messages up to `timestamp`.
     ReadUpTo { conv_key: RecordKey, timestamp: u64 },
     /// New data written to conversation DHT record — pull immediately.
@@ -84,18 +90,26 @@ fn key_from_wire(bytes: &[u8]) -> Result<(RecordKey, usize)> {
 impl PeerSignal {
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
-            Self::Typing { conv_key } => {
+            Self::Typing {
+                conv_key,
+                sender_identity,
+            } => {
                 let mut buf =
-                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN);
+                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2);
                 buf.push(SignalTag::Typing as u8);
                 key_to_wire(&mut buf, conv_key);
+                key_to_wire(&mut buf, sender_identity);
                 buf
             }
-            Self::StopTyping { conv_key } => {
+            Self::StopTyping {
+                conv_key,
+                sender_identity,
+            } => {
                 let mut buf =
-                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN);
+                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2);
                 buf.push(SignalTag::StopTyping as u8);
                 key_to_wire(&mut buf, conv_key);
+                key_to_wire(&mut buf, sender_identity);
                 buf
             }
             Self::ReadUpTo {
@@ -144,8 +158,20 @@ impl PeerSignal {
         let key_end = key_end + 1; // offset past tag byte
 
         match tag {
-            SignalTag::Typing => Ok(Self::Typing { conv_key }),
-            SignalTag::StopTyping => Ok(Self::StopTyping { conv_key }),
+            SignalTag::Typing => {
+                let (sender_identity, _) = key_from_wire(&bytes[key_end..])?;
+                Ok(Self::Typing {
+                    conv_key,
+                    sender_identity,
+                })
+            }
+            SignalTag::StopTyping => {
+                let (sender_identity, _) = key_from_wire(&bytes[key_end..])?;
+                Ok(Self::StopTyping {
+                    conv_key,
+                    sender_identity,
+                })
+            }
             SignalTag::ReadUpTo => {
                 if bytes.len() < key_end + 8 {
                     bail!("ReadUpTo signal too short");

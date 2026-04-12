@@ -8,8 +8,9 @@ use crate::{
     components::shared::ThemeDropdown,
     helpers::network::AttachmentQuality,
     storage::{
-        background_errors::BACKGROUND_ERRORS, sync_status::SYNC_STATUS,
-        training_status::TRAINING_STATUS, upgrade_status::UPGRADE_STATUS,
+        background_errors::BACKGROUND_ERRORS, hydration_status::HYDRATION_STATUS,
+        sync_status::SYNC_STATUS, training_status::TRAINING_STATUS,
+        upgrade_status::UPGRADE_STATUS,
     },
 };
 use dioxus::prelude::*;
@@ -23,6 +24,7 @@ pub(super) struct ActivitySummary {
     pub activity_icon: ActivityIcon,
     pub pending_count: u32,
     pub error_count: u32,
+    pub is_hydrating: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +38,7 @@ pub(super) enum NetworkIcon {
 #[derive(Clone, Copy)]
 pub(super) enum ActivityIcon {
     DeadLetter,
+    Hydrating,
     Upgrading,
     Training,
     Processing,
@@ -53,6 +56,7 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
             sync.is_processing(),
         )
     };
+    let is_hydrating = HYDRATION_STATUS.read().is_active();
     let is_upgrading = UPGRADE_STATUS.read().is_upgrading();
     let is_training = TRAINING_STATUS.read().is_training();
     // SAFETY: Background error count is a small diagnostic collection; well under u32::MAX.
@@ -74,6 +78,8 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
 
     let activity_icon = if dead_letter_count > 0 || error_count > 0 {
         ActivityIcon::DeadLetter
+    } else if is_hydrating {
+        ActivityIcon::Hydrating
     } else if is_upgrading {
         ActivityIcon::Upgrading
     } else if is_training {
@@ -93,6 +99,7 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
         activity_icon,
         pending_count,
         error_count,
+        is_hydrating,
     }
 }
 
@@ -117,6 +124,9 @@ pub fn ActivityBar() -> Element {
         ActivityIcon::DeadLetter => Some(rsx! {
             span { class: "icon-[line-md--alert-circle] text-error" }
         }),
+        ActivityIcon::Hydrating => Some(rsx! {
+            span { class: "icon-[line-md--downloading-loop] text-secondary" }
+        }),
         ActivityIcon::Upgrading => Some(rsx! {
             span { class: "icon-[heroicons--arrow-path] text-secondary" }
         }),
@@ -132,7 +142,33 @@ pub fn ActivityBar() -> Element {
         ActivityIcon::None => None,
     };
 
+    let hydration_banner = if summary.is_hydrating {
+        let hs = HYDRATION_STATUS.read();
+        hs.progress().map(|p| {
+            let label = if p.total > 0 {
+                format!("Syncing history ({}/{})\u{2026}", p.completed, p.total)
+            } else {
+                "Syncing history\u{2026}".to_owned()
+            };
+            rsx! {
+                div {
+                    class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-50",
+                    div {
+                        class: "flex items-center gap-2 bg-secondary/90 text-secondary-content backdrop-blur-sm rounded-full px-4 py-1 shadow-md",
+                        span { class: "icon-[line-md--downloading-loop] size-4" }
+                        span { "{label}" }
+                    }
+                }
+            }
+        })
+    } else {
+        None
+    };
+
     rsx! {
+        if let Some(banner) = hydration_banner {
+            {banner}
+        }
         div { class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] right-2 z-50 flex items-center gap-1",
             ThemeDropdown { compact: true }
             button {

@@ -52,9 +52,17 @@ fn apply_retention_policy(
         let Some(ctx) = UserCtx::try_current() else {
             return;
         };
-        let mut state = load_local::<AppState>(ctx.storage_key())
-            .await
-            .unwrap_or_default();
+        let mut state = match load_local::<AppState>(ctx.storage_key()).await {
+            Ok(s) => s,
+            Err(e) => {
+                report_nonfatal(
+                    "settings.snapshots",
+                    "Failed to load AppState for retention update",
+                    e,
+                );
+                return;
+            }
+        };
         state.retention_policy = policy;
         if let Err(e) = state.persist_and_sync(&ctx).await {
             report_nonfatal("settings.snapshots", "Failed to persist retention policy", e);
@@ -75,6 +83,8 @@ pub fn Snapshots() -> Element {
     let mut retention = use_signal(RetentionPolicy::default);
     let mut reload = use_signal(|| 0u32);
     let mut pending_policy = use_signal(|| None::<RetentionPolicy>);
+    let mut create_error = use_signal(|| None::<String>);
+    let mut creating = use_signal(|| false);
 
     use_resource(move || async move {
         let Some(ctx) = UserCtx::try_current() else {
@@ -108,43 +118,46 @@ pub fn Snapshots() -> Element {
     });
 
     let create_snapshot = move |_| async move {
-        let Some(ctx) = UserCtx::try_current() else {
+        if creating() {
             return;
-        };
-        if let Err(e) = match active_tab() {
-            SnapshotTab::Totp => {
-                let Ok(v) = crate::storage::store_trait::load_local::<TotpTokenList>(
-                    ctx.storage_key(),
-                )
-                .await
-                else {
-                    return;
-                };
-                snapshots::create_manual_snapshot::<TotpTokenList>(ctx.storage_key(), &v).await
-            }
-            SnapshotTab::Contacts => {
-                let Ok(v) =
-                    crate::storage::store_trait::load_local::<ContactList>(ctx.storage_key())
-                        .await
-                else {
-                    return;
-                };
-                snapshots::create_manual_snapshot::<ContactList>(ctx.storage_key(), &v).await
-            }
-            SnapshotTab::Conversations => {
-                let Ok(v) = crate::storage::store_trait::load_local::<ConversationIndex>(
-                    ctx.storage_key(),
-                )
-                .await
-                else {
-                    return;
-                };
-                snapshots::create_manual_snapshot::<ConversationIndex>(ctx.storage_key(), &v).await
-            }
-        } {
-            report_nonfatal("settings.snapshots", "Failed to create manual snapshot", e);
         }
-        reload.with_mut(|r| *r = r.wrapping_add(1));
+        creating.set(true);
+        create_error.set(None);
+
+        let result: Result<(), String> = async {
+            let ctx = UserCtx::try_current()
+                .ok_or_else(|| "No active session".to_string())?;
+            let key = ctx.storage_key();
+            match active_tab() {
+                SnapshotTab::Totp => {
+                    let v = load_local::<TotpTokenList>(key).await
+                        .map_err(|e| format!("Failed to load TOTP data: {e}"))?;
+                    snapshots::create_manual_snapshot::<TotpTokenList>(key, &v).await
+                        .map_err(|e| format!("Failed to create snapshot: {e}"))?;
+                }
+                SnapshotTab::Contacts => {
+                    let v = load_local::<ContactList>(key).await
+                        .map_err(|e| format!("Failed to load contacts: {e}"))?;
+                    snapshots::create_manual_snapshot::<ContactList>(key, &v).await
+                        .map_err(|e| format!("Failed to create snapshot: {e}"))?;
+                }
+                SnapshotTab::Conversations => {
+                    let v = load_local::<ConversationIndex>(key).await
+                        .map_err(|e| format!("Failed to load conversations: {e}"))?;
+                    snapshots::create_manual_snapshot::<ConversationIndex>(key, &v).await
+                        .map_err(|e| format!("Failed to create snapshot: {e}"))?;
+                }
+            }
+            Ok(())
+        }.await;
+
+        if let Err(msg) = result {
+            report_nonfatal("settings.snapshots", "Manual snapshot creation failed", &msg);
+            create_error.set(Some(msg));
+        } else {
+            reload.with_mut(|r| *r = r.wrapping_add(1));
+        }
+        creating.set(false);
     };
 
     let snapshot_entries = entries().unwrap_or_default();
@@ -158,7 +171,7 @@ pub fn Snapshots() -> Element {
                     span { class: "icon-[line-md--cloud-down-twotone]", "aria-hidden": "true" }
                     div {
                         div { "Data & Backups" }
-                        div { "Browse and restore from automatic snapshots" }
+                        div { "Local snapshots — browse and restore on this device only" }
                     }
                 }
             }
@@ -232,8 +245,9 @@ pub fn Snapshots() -> Element {
                                 }
                             }
                             button {
-                                class: "btn btn-ghost btn-sm",
-                                title: "Preview",
+                                class: "btn btn-ghost btn-sm btn-disabled",
+                                title: "Preview (coming soon)",
+                                disabled: true,
                                 span { class: "icon-[line-md--watch-loop]" }
                             }
                         }
@@ -242,11 +256,19 @@ pub fn Snapshots() -> Element {
             }
 
             // ── Manual snapshot ──
+            if let Some(msg) = create_error() {
+                div { class: "text-error text-xs text-center", "{msg}" }
+            }
             button {
                 class: "btn btn-sm btn-outline btn-block",
+                disabled: creating(),
                 onclick: create_snapshot,
-                span { class: "icon-[line-md--download-loop]", "aria-hidden": "true" }
-                "Create Backup Now"
+                if creating() {
+                    span { class: "loading loading-spinner loading-xs" }
+                } else {
+                    span { class: "icon-[line-md--download-loop]", "aria-hidden": "true" }
+                }
+                "Create Local Backup Now"
             }
         }
 
