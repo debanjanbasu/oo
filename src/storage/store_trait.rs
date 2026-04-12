@@ -24,6 +24,17 @@ use crate::{
     veilid::{store, sync_manager, table_store},
 };
 
+/// Loads the user's saved retention policy from `AppState`.
+/// Falls back to default if no user is logged in or load fails.
+async fn load_user_retention_policy() -> RetentionPolicy {
+    let Some(ctx) = UserCtx::try_current() else {
+        return RetentionPolicy::default();
+    };
+    load_local::<crate::models::app_state::AppState>(ctx.storage_key())
+        .await
+        .map_or_else(|_| RetentionPolicy::default(), |s| s.retention_policy)
+}
+
 // ── CrdtModel ───────────────────────────────────────────────────────────
 
 /// Column 0: Cap'n Proto snapshot (fast zero-copy reads).
@@ -211,12 +222,13 @@ async fn ensure_automerge_current<T: CrdtModel>(name: &str, key: &[u8]) -> Resul
             "sync.store_trait",
             "Failed to compact CRDT snapshot/doc pair",
             async move {
+                let policy = load_user_retention_policy().await;
                 snapshots::maybe_compact::<T>(
                     &key,
                     &doc,
                     &snapshot,
                     DEFAULT_COMPACTION_THRESHOLD,
-                    RetentionPolicy::default(),
+                    policy,
                 )
                 .await
                 .map(|_| ())
