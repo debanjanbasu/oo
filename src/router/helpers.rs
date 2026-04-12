@@ -7,7 +7,10 @@ use dioxus_router::RouterConfig;
 
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,
-    helpers::{spawn, sync::background_errors::report_nonfatal},
+    helpers::{
+        spawn,
+        sync::{background_errors::report_nonfatal, store_trait::load_local},
+    },
     models::app_state::AppState,
     router::Route,
     user::ctx::UserCtx,
@@ -25,16 +28,23 @@ fn persist_with_route(last_active_route: String) {
     let Some(ctx) = UserCtx::try_current() else {
         return;
     };
-    let state = AppState {
-        nav_order: NAV_BAR_ITEMS
-            .peek()
-            .iter()
-            .map(|i| i.id.as_str().to_string())
-            .collect(),
-        last_active_route,
-        theme: THEME.peek().clone(),
-    };
+    let nav_order: Vec<String> = NAV_BAR_ITEMS
+        .peek()
+        .iter()
+        .map(|i| i.id.as_str().to_string())
+        .collect();
+    let theme = THEME.peek().clone();
     spawn(async move {
+        let existing_retention = load_local::<AppState>(ctx.storage_key())
+            .await
+            .map(|s| s.retention_policy)
+            .unwrap_or_default();
+        let state = AppState {
+            nav_order,
+            last_active_route,
+            theme,
+            retention_policy: existing_retention,
+        };
         if let Err(e) = state.persist_and_sync(&ctx).await {
             report_nonfatal("router.helpers", "Failed to persist AppState", e);
         }

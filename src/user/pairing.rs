@@ -76,6 +76,7 @@ fn post_pairing_hydration(
                     nav_order: app_state.nav_order.clone(),
                     last_active_route: String::new(),
                     theme: app_state.theme.clone(),
+                    retention_policy: app_state.retention_policy,
                 };
                 if let Err(e) = crate::helpers::sync::store_trait::save_local::<AppState>(
                     account_id.as_bytes(),

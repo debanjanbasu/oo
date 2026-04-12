@@ -16,7 +16,7 @@ pub async fn sync_app_state(ctx: &IdentityContext) -> Result<()> {
     let sync = SyncAppState {
         nav_order: state.nav_order,
         theme: state.theme,
-        ..SyncAppState::default()
+        retention_policy: state.retention_policy,
     };
     sync.write_to(ctx.key.clone(), Some(ctx.keypair.clone()), &ctx.secret)
         .await

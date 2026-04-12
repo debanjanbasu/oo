@@ -4,7 +4,7 @@
 use crate::{
     helpers::{
         capnp::{pack, unpack},
-        sync::store_trait::CrdtModel,
+        sync::{snapshots::RetentionPolicy, store_trait::CrdtModel},
     },
     identity::models::FeatureId,
     models::{generated::app_state_capnp, pending_operation::OpType},
@@ -17,7 +17,7 @@ use autosurgeon::{Hydrate, Reconcile};
 use std::{collections::HashSet, str::FromStr};
 
 /// Current schema version for the `AppState` Cap'n Proto struct.
-const APP_STATE_SCHEMA_VERSION: u32 = 1;
+const APP_STATE_SCHEMA_VERSION: u32 = 2;
 
 /// Application-level UI state persisted per user.
 ///
@@ -28,6 +28,7 @@ pub struct AppState {
     pub nav_order: Vec<String>,
     pub last_active_route: String,
     pub theme: String,
+    pub retention_policy: RetentionPolicy,
 }
 
 impl AppState {
@@ -59,6 +60,22 @@ impl AppState {
     }
 }
 
+const fn retention_to_u8(p: RetentionPolicy) -> u8 {
+    match p {
+        RetentionPolicy::Days30 => 0,
+        RetentionPolicy::Days90 => 1,
+        RetentionPolicy::Forever => 2,
+    }
+}
+
+const fn u8_to_retention(v: u8) -> RetentionPolicy {
+    match v {
+        1 => RetentionPolicy::Days90,
+        2 => RetentionPolicy::Forever,
+        _ => RetentionPolicy::Days30,
+    }
+}
+
 fn pack_app_state(state: &AppState) -> Result<Vec<u8>> {
     pack::<app_state_capnp::AppState>(|mut root| {
         root.schema_version().set(APP_STATE_SCHEMA_VERSION);
@@ -72,6 +89,7 @@ fn pack_app_state(state: &AppState) -> Result<Vec<u8>> {
         }
         root.last_active_route().set_str(&state.last_active_route);
         root.theme().set_str(&state.theme);
+        root.retention_policy().set(retention_to_u8(state.retention_policy));
     })
 }
 
@@ -96,6 +114,7 @@ fn unpack_app_state(bytes: &[u8]) -> Result<(AppState, u32)> {
                 nav_order,
                 last_active_route,
                 theme,
+                retention_policy: u8_to_retention(root.retention_policy()),
             },
             root.schema_version(),
         ))

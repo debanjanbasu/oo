@@ -7,12 +7,14 @@ use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex},
     helpers::{
         async_utils::now_epoch_millis,
+        spawn,
         sync::{
             background_errors::report_nonfatal,
             snapshots::{self, RetentionPolicy},
+            store_trait::load_local,
         },
     },
-    models::totp::TotpTokenList,
+    models::{app_state::AppState, totp::TotpTokenList},
     user::ctx::UserCtx,
 };
 use dioxus::prelude::*;
@@ -33,6 +35,15 @@ pub fn Snapshots() -> Element {
     let mut active_tab = use_signal(|| SnapshotTab::Totp);
     let mut retention = use_signal(RetentionPolicy::default);
     let mut reload = use_signal(|| 0u32);
+
+    use_resource(move || async move {
+        let Some(ctx) = UserCtx::try_current() else {
+            return;
+        };
+        if let Ok(state) = load_local::<AppState>(ctx.storage_key()).await {
+            retention.set(state.retention_policy);
+        }
+    });
 
     let entries = use_resource(move || {
         let tab = active_tab();
@@ -133,6 +144,22 @@ pub fn Snapshots() -> Element {
                                 _ => RetentionPolicy::Days30,
                             };
                             retention.set(policy);
+                            spawn(async move {
+                                let Some(ctx) = UserCtx::try_current() else {
+                                    return;
+                                };
+                                let mut state = load_local::<AppState>(ctx.storage_key())
+                                    .await
+                                    .unwrap_or_default();
+                                state.retention_policy = policy;
+                                if let Err(e) = state.persist_and_sync(&ctx).await {
+                                    report_nonfatal(
+                                        "settings.snapshots",
+                                        "Failed to persist retention policy",
+                                        e,
+                                    );
+                                }
+                            });
                         },
                         option { value: "30", "30 days" }
                         option { value: "90", "90 days" }
