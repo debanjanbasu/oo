@@ -1,0 +1,143 @@
+//! Table store persistence for pending operations and dead-letter queue.
+
+use std::{future::Future, sync::Arc};
+
+use anyhow::Result;
+use veilid_core::TableDB;
+
+use crate::{
+    helpers::migration::enqueue_stale_rewrite,
+    models::pending_operation::{PENDING_OP_SCHEMA_VERSION, PendingOperation},
+    veilid::table_store,
+};
+
+use super::{
+    COL_DEAD_LETTER, COL_PENDING, PENDING_OPS_COLS, PENDING_OPS_TABLE,
+    indexes::{Indexes, with_indexes_mut},
+};
+
+const PENDING_OP_TYPE_NAME: &str = "PendingOperation";
+
+pub(super) fn queue_stale_pending_rewrite(
+    column: u32,
+    key: &[u8],
+    op: &PendingOperation,
+    version: u32,
+) {
+    if version >= PENDING_OP_SCHEMA_VERSION {
+        return;
+    }
+    if let Ok(cleaned) = op.to_bytes() {
+        enqueue_stale_rewrite(
+            PENDING_OPS_TABLE,
+            PENDING_OPS_COLS,
+            column,
+            key.to_vec(),
+            cleaned,
+            PENDING_OP_TYPE_NAME,
+        );
+    }
+}
+
+pub(super) async fn open_table() -> Result<Arc<TableDB>> {
+    table_store::open_table(PENDING_OPS_TABLE, PENDING_OPS_COLS).await
+}
+
+pub(super) async fn load_pending_opt(id: u64) -> Result<Option<PendingOperation>> {
+    let key = super::id_to_key(id);
+    let Some(bytes) =
+        table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?
+    else {
+        return Ok(None);
+    };
+    Ok(match PendingOperation::from_bytes_with_version(&bytes) {
+        Ok((op, version)) => {
+            queue_stale_pending_rewrite(COL_PENDING, &key, &op, version);
+            Some(op)
+        }
+        Err(_) => None,
+    })
+}
+
+pub(super) async fn load_dead_letter_opt(id: u64) -> Result<Option<PendingOperation>> {
+    let key = super::id_to_key(id);
+    let Some(bytes) =
+        table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key).await?
+    else {
+        return Ok(None);
+    };
+    Ok(match PendingOperation::from_bytes_with_version(&bytes) {
+        Ok((op, version)) => {
+            queue_stale_pending_rewrite(COL_DEAD_LETTER, &key, &op, version);
+            Some(op)
+        }
+        Err(_) => None,
+    })
+}
+
+pub(super) async fn store_pending(op: &PendingOperation) -> Result<()> {
+    table_store::store(
+        PENDING_OPS_TABLE,
+        PENDING_OPS_COLS,
+        COL_PENDING,
+        &super::id_to_key(op.id),
+        &op.to_bytes()?,
+    )
+    .await
+}
+
+pub(super) async fn store_dead_letter(op: &PendingOperation) -> Result<()> {
+    table_store::store(
+        PENDING_OPS_TABLE,
+        PENDING_OPS_COLS,
+        COL_DEAD_LETTER,
+        &super::id_to_key(op.id),
+        &op.to_bytes()?,
+    )
+    .await
+}
+
+pub(super) async fn delete_pending(id: u64) -> Result<()> {
+    table_store::delete(
+        PENDING_OPS_TABLE,
+        PENDING_OPS_COLS,
+        COL_PENDING,
+        &super::id_to_key(id),
+    )
+    .await
+}
+
+pub(super) async fn delete_dead_letter(id: u64) -> Result<()> {
+    table_store::delete(
+        PENDING_OPS_TABLE,
+        PENDING_OPS_COLS,
+        COL_DEAD_LETTER,
+        &super::id_to_key(id),
+    )
+    .await
+}
+
+pub(super) async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<PendingOperation>> {
+    let table = table_store::Table::open(PENDING_OPS_TABLE, PENDING_OPS_COLS).await?;
+    let mut ops = Vec::with_capacity(ids.len());
+    for id in ids {
+        let key = id.to_le_bytes();
+        if let Some(bytes) = table.load_opt(col, &key).await?
+            && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
+        {
+            queue_stale_pending_rewrite(col, &key, &op, version);
+            ops.push(op);
+        }
+    }
+    Ok(ops)
+}
+
+pub(super) async fn run_transition<F, U>(persist: F, update_indexes: U) -> Result<()>
+where
+    F: Future<Output = Result<()>>,
+    U: FnOnce(&mut Indexes),
+{
+    persist.await?;
+    with_indexes_mut(update_indexes).await;
+    Ok(())
+}

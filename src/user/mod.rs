@@ -32,25 +32,12 @@
 //! hash is then used to derive a shared secret that encrypts/decrypts the
 //! user's Veilid `KeyPair` using AEAD.
 
-use std::sync::Arc;
-
 use crate::helpers::{
     migration::{enqueue_stale_rewrite, migrate_and_unpack},
     sync::background_errors::report_nonfatal,
 };
 
-use sync_models::SyncPointers;
-
 use anyhow::{Context, Result};
-use bytes::Bytes;
-use veilid_core::{KeyPair, SharedSecret};
-
-/// Veilid VLD0 nonce length (XChaCha20-Poly1305).
-const NONCE_LEN: usize = 24;
-
-/// Current schema version for the `User` Cap'n Proto struct.
-const USER_SCHEMA_VERSION: u32 = 1;
-const USER_TYPE_NAME: &str = "User";
 
 /// Obtains the cached sync crypto system guard.
 macro_rules! crypto {
@@ -64,6 +51,7 @@ mod codec;
 pub mod crypto;
 pub mod ctx;
 pub mod identity_context;
+mod model;
 mod onboarding;
 mod pairing;
 pub mod password;
@@ -75,6 +63,10 @@ pub mod sync_models;
 pub mod sync_ops;
 pub mod validation;
 pub mod watcher;
+
+// Re-export model types so `crate::user::User` etc. still resolve.
+pub use model::{EncryptedKeypair, User, UserIdentity, UserProfile, UserRuntime, UserSecurity};
+use model::{NONCE_LEN, USER_SCHEMA_VERSION, USER_TYPE_NAME};
 
 // Re-export public API
 pub use auth::{
@@ -93,199 +85,6 @@ pub async fn load_guest_theme_opt() -> Result<Option<String>> {
 
 pub async fn store_guest_theme(theme: &str) -> Result<()> {
     store::store_guest_theme(theme).await
-}
-
-/// Immutable identity fields set at signup.
-#[derive(Clone, Debug, Default)]
-pub struct UserIdentity {
-    pub(crate) username: Arc<str>,
-    pub(crate) dht_key: Arc<str>,
-    pub(crate) account_id: Arc<str>,
-    /// Per-user Argon2 salt (24 bytes).
-    pub(crate) salt: Vec<u8>,
-}
-
-/// Encrypted keypair blob (password-AEAD-encrypted).
-#[derive(Clone, Debug)]
-pub struct EncryptedKeypair {
-    pub(crate) ciphertext: Bytes,
-    /// AEAD nonce — always 24 bytes (XChaCha20-Poly1305).
-    pub(crate) nonce: [u8; NONCE_LEN],
-}
-
-impl Default for EncryptedKeypair {
-    fn default() -> Self {
-        Self {
-            ciphertext: Bytes::new(),
-            nonce: [0u8; NONCE_LEN],
-        }
-    }
-}
-
-/// Profile fields synced to DHT subkey 0.
-#[derive(Clone, Debug, Default)]
-pub struct UserProfile {
-    pub(crate) dob: i32,
-    pub(crate) terms_accepted: bool,
-}
-
-/// Security fields synced to DHT subkey 1.
-#[derive(Clone, Debug, Default)]
-pub struct UserSecurity {
-    pub(crate) pin_hash: String,
-    pub(crate) biometrics_enabled: bool,
-}
-
-/// Runtime-only fields (never serialized to Cap'n Proto).
-#[derive(Clone, Debug, Default)]
-pub struct UserRuntime {
-    /// Decrypted Veilid keypair; `None` until the user logs in.
-    pub keypair: Option<KeyPair>,
-    /// Cached pointers to child DHT records; `None` until fetched.
-    pub sync_pointers: Option<SyncPointers>,
-    /// Transient DHT secret — set during login, consumed by `finalize_admission`.
-    /// Never serialized to Cap'n Proto.
-    pub dht_secret: Option<SharedSecret>,
-}
-
-/// Local user profile, stored as packed Cap'n Proto in Veilid's table store.
-///
-/// Composed of domain sub-structs: identity, encrypted keypair, profile,
-/// security, and runtime state.
-#[derive(Clone, Debug, Default)]
-pub struct User {
-    pub identity: UserIdentity,
-    pub encrypted_keypair: EncryptedKeypair,
-    pub profile: UserProfile,
-    pub security: UserSecurity,
-    pub runtime: UserRuntime,
-}
-
-impl User {
-    #[must_use]
-    pub fn username(&self) -> &str {
-        &self.identity.username
-    }
-
-    #[must_use]
-    pub fn username_arc(&self) -> Arc<str> {
-        Arc::clone(&self.identity.username)
-    }
-
-    #[must_use]
-    pub fn dht_key(&self) -> &str {
-        &self.identity.dht_key
-    }
-    #[must_use]
-    pub fn dht_key_arc(&self) -> Arc<str> {
-        Arc::clone(&self.identity.dht_key)
-    }
-    #[must_use]
-    pub fn account_id(&self) -> &str {
-        &self.identity.account_id
-    }
-    #[must_use]
-    pub fn account_id_arc(&self) -> Arc<str> {
-        Arc::clone(&self.identity.account_id)
-    }
-    #[must_use]
-    pub const fn terms_accepted(&self) -> bool {
-        self.profile.terms_accepted
-    }
-    #[must_use]
-    pub const fn dob_yyyymmdd(&self) -> i32 {
-        self.profile.dob
-    }
-    #[must_use]
-    pub fn pin_hash(&self) -> &str {
-        &self.security.pin_hash
-    }
-    #[must_use]
-    pub const fn has_pin(&self) -> bool {
-        !self.security.pin_hash.is_empty()
-    }
-    #[must_use]
-    pub const fn biometrics_enabled(&self) -> bool {
-        self.security.biometrics_enabled
-    }
-    #[must_use]
-    pub const fn nonce(&self) -> &[u8] {
-        &self.encrypted_keypair.nonce
-    }
-    #[must_use]
-    pub fn keypair_encrypted(&self) -> &[u8] {
-        &self.encrypted_keypair.ciphertext
-    }
-    pub const fn set_dob(&mut self, dob_yyyymmdd: i32) {
-        self.profile.dob = dob_yyyymmdd;
-    }
-    pub fn set_pin_hash(&mut self, pin_hash: impl Into<String>) {
-        self.security.pin_hash = pin_hash.into();
-    }
-    pub const fn set_biometrics_enabled(&mut self, enabled: bool) {
-        self.security.biometrics_enabled = enabled;
-    }
-    pub fn set_dht_key(&mut self, key: &str) {
-        self.identity.dht_key = key.into();
-    }
-    pub const fn set_terms_accepted(&mut self, accepted: bool) {
-        self.profile.terms_accepted = accepted;
-    }
-    pub fn set_sync_pointers(&mut self, pointers: SyncPointers) {
-        self.runtime.sync_pointers = Some(pointers);
-    }
-
-    /// Enqueue a sync op if the user has a DHT identity. No-op for pre-onboarding users.
-    pub async fn enqueue_if_identity(
-        &self,
-        op_type: crate::models::pending_operation::OpType,
-        payload: impl Into<veilid_core::bytes::Bytes>,
-    ) -> Result<()> {
-        ctx::UserCtx::from_user(self)
-            .enqueue_if_identity(op_type, payload)
-            .await
-    }
-
-    /// Creates a new user with default profile/security and the given identity + keypair.
-    pub(crate) fn new(
-        username: impl Into<Arc<str>>,
-        dht_key: impl Into<Arc<str>>,
-        account_id: impl Into<Arc<str>>,
-        encrypted_keypair: EncryptedKeypair,
-        keypair: KeyPair,
-        salt: Vec<u8>,
-    ) -> Self {
-        Self {
-            identity: UserIdentity {
-                username: username.into(),
-                dht_key: dht_key.into(),
-                account_id: account_id.into(),
-                salt,
-            },
-            encrypted_keypair,
-            profile: UserProfile::default(),
-            security: UserSecurity::default(),
-            runtime: UserRuntime {
-                keypair: Some(keypair),
-                sync_pointers: None,
-                dht_secret: None,
-            },
-        }
-    }
-
-    /// Returns `true` if the user still needs to complete post-registration steps.
-    #[must_use]
-    pub const fn needs_onboarding(&self) -> bool {
-        !self.profile.terms_accepted || self.security.pin_hash.is_empty() || self.profile.dob == 0
-    }
-
-    pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {
-        codec::pack_user(self)
-    }
-
-    fn from_packed_capnp(bytes: &[u8]) -> Result<(Self, u32)> {
-        codec::unpack_user(bytes)
-    }
 }
 
 /// Loads a user from local storage by username.
