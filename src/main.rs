@@ -11,6 +11,7 @@ mod compression;
 mod helpers;
 mod identity;
 mod models;
+pub(crate) mod platform;
 mod router;
 mod session;
 mod storage;

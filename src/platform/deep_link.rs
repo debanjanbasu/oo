@@ -13,7 +13,7 @@
 use std::sync::Mutex;
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-use crate::helpers::ffi_boundary::normalize_ffi_result_string;
+use crate::platform::ffi_boundary::normalize_ffi_result_string;
 use crate::helpers::sync::background_errors::report_nonfatal;
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use crate::helpers::ffi_boundary::{normalize_ffi_result_string, parse_ffi_bool_result};
+use crate::platform::ffi_boundary::{normalize_ffi_result_string, parse_ffi_bool_result};
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 #[manganis::ffi("native/apple")]
