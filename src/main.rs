@@ -13,6 +13,7 @@ mod identity;
 mod models;
 mod router;
 mod session;
+mod storage;
 mod sync;
 mod user;
 mod veilid;
