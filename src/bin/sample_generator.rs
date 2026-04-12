@@ -6,8 +6,7 @@
 //! Output:
 //! - `assets/dict/samples/structured_capnp.bin` - Cap'n Proto serialized data (chat + structured)
 
-use std::fs;
-use std::path::Path;
+use std::{fmt::Write, fs, path::Path};
 
 use anyhow::Result;
 
@@ -192,7 +191,6 @@ fn sample_account_id(username: &str) -> String {
     }
     let mut out = String::with_capacity(32);
     for b in raw {
-        use std::fmt::Write;
         let _ = write!(out, "{b:02x}");
     }
     out

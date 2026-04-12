@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 
 #[cfg(target_arch = "wasm32")]
-use crate::helpers::sync::background_errors::report_nonfatal;
+use crate::storage::background_errors::report_nonfatal;
 
 #[cfg(target_arch = "wasm32")]
 use js_sys::{Function, Reflect};

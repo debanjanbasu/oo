@@ -11,10 +11,8 @@ use crate::{
         manifest::{ConvSubkey, ConversationKeyRing},
         record, signal,
     },
-    helpers::{
-        encryption::unwrap_conversation_key, sync::automerge::from_automerge,
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::encryption::unwrap_conversation_key,
+    storage::{automerge::from_automerge, background_errors::report_nonfatal},
     models::pending_operation::OpType,
     sync::mutate::MutationResult,
     user::ctx::UserCtx,

@@ -38,6 +38,7 @@ pub(super) fn merge_structured_pattern(
     }
 }
 
+// SAFETY: Truncation is handled by try_from fallback to usize::MAX, then clamped by cap.
 #[allow(clippy::cast_possible_truncation)]
 fn capped_repetitions(count: u64, cap: usize) -> usize {
     usize::try_from(count).unwrap_or(usize::MAX).min(cap)

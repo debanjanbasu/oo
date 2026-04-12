@@ -1,6 +1,6 @@
 //! Participant feed and message page models for group chat.
 
-use crate::helpers::sync::background_errors::report_nonfatal;
+use crate::storage::background_errors::report_nonfatal;
 use autosurgeon::{Hydrate, Reconcile};
 
 // ── Enums ──────────────────────────────────────────────────────────────────

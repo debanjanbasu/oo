@@ -1,6 +1,8 @@
 use anyhow::{Context, Result, bail};
 use veilid_core::RecordKey;
 
+use crate::config;
+
 /// Compact binary signal sent via `app_message`. No CRDT, no compression —
 /// these are ephemeral hints, not durable data.
 ///
@@ -26,14 +28,30 @@ pub enum PeerSignal {
     },
 }
 
-const TAG_TYPING: u8 = 0x01;
-const TAG_STOP_TYPING: u8 = 0x02;
-const TAG_READ_UP_TO: u8 = 0x03;
-const TAG_NEW_DATA: u8 = 0x04;
-const TAG_CONVERSATION_INVITE: u8 = 0x05;
+/// Wire protocol tag identifying the signal type.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SignalTag {
+    Typing = 0x01,
+    StopTyping = 0x02,
+    ReadUpTo = 0x03,
+    NewData = 0x04,
+    ConversationInvite = 0x05,
+}
 
-/// Fixed size of a `RecordKey` on the wire: 4 bytes kind + 32 bytes value.
-const KEY_WIRE_LEN: usize = 4 + 32;
+impl TryFrom<u8> for SignalTag {
+    type Error = u8;
+    fn try_from(value: u8) -> Result<Self, u8> {
+        match value {
+            0x01 => Ok(Self::Typing),
+            0x02 => Ok(Self::StopTyping),
+            0x03 => Ok(Self::ReadUpTo),
+            0x04 => Ok(Self::NewData),
+            0x05 => Ok(Self::ConversationInvite),
+            other => Err(other),
+        }
+    }
+}
 
 /// Writes a `RecordKey` as 36 fixed bytes: `[4B kind][32B key]`.
 fn key_to_wire(buf: &mut Vec<u8>, key: &RecordKey) {
@@ -42,18 +60,24 @@ fn key_to_wire(buf: &mut Vec<u8>, key: &RecordKey) {
 }
 
 fn key_from_wire(bytes: &[u8]) -> Result<(RecordKey, usize)> {
-    if bytes.len() < KEY_WIRE_LEN {
-        bail!("key wire data too short: {} < {KEY_WIRE_LEN}", bytes.len());
+    if bytes.len() < config::crypto::RECORD_KEY_WIRE_LEN {
+        bail!(
+            "key wire data too short: {} < {}",
+            bytes.len(),
+            config::crypto::RECORD_KEY_WIRE_LEN
+        );
     }
     Ok((
         RecordKey::new(
             veilid_core::CryptoKind::from(<[u8; 4]>::try_from(&bytes[..4])?),
             veilid_core::BareRecordKey::new(
-                veilid_core::BareOpaqueRecordKey::from(&bytes[4..KEY_WIRE_LEN]),
+                veilid_core::BareOpaqueRecordKey::from(
+                    &bytes[4..config::crypto::RECORD_KEY_WIRE_LEN],
+                ),
                 None,
             ),
         ),
-        KEY_WIRE_LEN,
+        config::crypto::RECORD_KEY_WIRE_LEN,
     ))
 }
 
@@ -61,14 +85,16 @@ impl PeerSignal {
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
             Self::Typing { conv_key } => {
-                let mut buf = Vec::with_capacity(1 + KEY_WIRE_LEN);
-                buf.push(TAG_TYPING);
+                let mut buf =
+                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN);
+                buf.push(SignalTag::Typing as u8);
                 key_to_wire(&mut buf, conv_key);
                 buf
             }
             Self::StopTyping { conv_key } => {
-                let mut buf = Vec::with_capacity(1 + KEY_WIRE_LEN);
-                buf.push(TAG_STOP_TYPING);
+                let mut buf =
+                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN);
+                buf.push(SignalTag::StopTyping as u8);
                 key_to_wire(&mut buf, conv_key);
                 buf
             }
@@ -76,8 +102,9 @@ impl PeerSignal {
                 conv_key,
                 timestamp,
             } => {
-                let mut buf = Vec::with_capacity(1 + KEY_WIRE_LEN + 8);
-                buf.push(TAG_READ_UP_TO);
+                let mut buf =
+                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN + 8);
+                buf.push(SignalTag::ReadUpTo as u8);
                 key_to_wire(&mut buf, conv_key);
                 buf.extend_from_slice(&timestamp.to_le_bytes());
                 buf
@@ -86,8 +113,9 @@ impl PeerSignal {
                 conv_key,
                 member_subkey,
             } => {
-                let mut buf = Vec::with_capacity(1 + KEY_WIRE_LEN + 4);
-                buf.push(TAG_NEW_DATA);
+                let mut buf =
+                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN + 4);
+                buf.push(SignalTag::NewData as u8);
                 key_to_wire(&mut buf, conv_key);
                 buf.extend_from_slice(&member_subkey.to_le_bytes());
                 buf
@@ -96,8 +124,9 @@ impl PeerSignal {
                 manifest_key,
                 inviter_key,
             } => {
-                let mut buf = Vec::with_capacity(1 + KEY_WIRE_LEN * 2);
-                buf.push(TAG_CONVERSATION_INVITE);
+                let mut buf =
+                    Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2);
+                buf.push(SignalTag::ConversationInvite as u8);
                 key_to_wire(&mut buf, manifest_key);
                 key_to_wire(&mut buf, inviter_key);
                 buf
@@ -109,14 +138,15 @@ impl PeerSignal {
         if bytes.len() < 2 {
             bail!("signal too short: {} bytes", bytes.len());
         }
-        let tag = bytes[0];
+        let tag = SignalTag::try_from(bytes[0])
+            .map_err(|t| anyhow::anyhow!("unknown signal tag: {t:#x}"))?;
         let (conv_key, key_end) = key_from_wire(&bytes[1..])?;
         let key_end = key_end + 1; // offset past tag byte
 
         match tag {
-            TAG_TYPING => Ok(Self::Typing { conv_key }),
-            TAG_STOP_TYPING => Ok(Self::StopTyping { conv_key }),
-            TAG_READ_UP_TO => {
+            SignalTag::Typing => Ok(Self::Typing { conv_key }),
+            SignalTag::StopTyping => Ok(Self::StopTyping { conv_key }),
+            SignalTag::ReadUpTo => {
                 if bytes.len() < key_end + 8 {
                     bail!("ReadUpTo signal too short");
                 }
@@ -128,7 +158,7 @@ impl PeerSignal {
                     timestamp: u64::from_le_bytes(ts_bytes),
                 })
             }
-            TAG_NEW_DATA => {
+            SignalTag::NewData => {
                 if bytes.len() < key_end + 4 {
                     bail!("NewData signal too short");
                 }
@@ -140,14 +170,13 @@ impl PeerSignal {
                     member_subkey: u32::from_le_bytes(subkey_bytes),
                 })
             }
-            TAG_CONVERSATION_INVITE => {
+            SignalTag::ConversationInvite => {
                 let (inviter_key, _) = key_from_wire(&bytes[key_end..])?;
                 Ok(Self::ConversationInvite {
                     manifest_key: conv_key,
                     inviter_key,
                 })
             }
-            _ => bail!("unknown signal tag: {tag:#x}"),
         }
     }
 }

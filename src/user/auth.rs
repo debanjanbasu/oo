@@ -2,10 +2,8 @@ use super::{
     User, generate_account_id, load_user, session_crypto::set_session_crypto, store, store_user,
 };
 use crate::{
-    helpers::{
-        encryption::{app_pepper, derive_dht_secret_from_password, hash_password_with_pepper},
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::encryption::{app_pepper, derive_dht_secret_from_password, hash_password_with_pepper},
+    storage::background_errors::report_nonfatal,
     user::validation::{validate_password, validate_username},
 };
 use anyhow::{Result, bail};
@@ -202,8 +200,7 @@ pub(super) async fn encrypt_keypair(
 }
 
 /// Hash password using app-level pepper (matches DHT secret derivation material).
-pub(super) async fn hash_for_user(password: &str, user: &User) -> Result<String> {
-    let _ = user;
+pub(super) async fn hash_for_user(password: &str, _user: &User) -> Result<String> {
     hash_password_with_pepper(password).await
 }
 

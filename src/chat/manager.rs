@@ -10,7 +10,7 @@ use anyhow::Result;
 use veilid_core::{RecordKey, RoutingContext};
 
 use crate::{
-    helpers::sync::background_errors::report_nonfatal,
+    storage::background_errors::report_nonfatal,
     veilid::core::{get_veilid_api, parse_record_key},
 };
 

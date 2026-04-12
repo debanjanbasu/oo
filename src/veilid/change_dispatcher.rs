@@ -12,22 +12,24 @@ use std::{
 use tokio::sync::{Semaphore, mpsc};
 use veilid_core::VeilidValueChange;
 
+use dioxus::logger::tracing::warn;
+
 use crate::{
     chat::manager::{is_watched_conversation, renew_watch},
-    helpers::{spawn, sync::background_errors::report_nonfatal},
-    identity::watcher,
+    helpers::spawn,
+    storage::background_errors::report_nonfatal,
+    user::watcher,
 };
 
-const CHANNEL_CAPACITY: usize = 256;
-const MAX_CONCURRENT_HANDLERS: usize = 4;
+use crate::config;
 
 static CHANGE_SENDER: OnceLock<mpsc::Sender<VeilidValueChange>> = OnceLock::new();
 
 pub fn init() {
     CHANGE_SENDER.get_or_init(|| {
-        let (tx, mut rx) = mpsc::channel::<VeilidValueChange>(CHANNEL_CAPACITY);
+        let (tx, mut rx) = mpsc::channel::<VeilidValueChange>(config::dispatcher::CHANNEL_CAPACITY);
         let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Arc<str>>();
-        let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_HANDLERS));
+        let permits = Arc::new(Semaphore::new(config::dispatcher::MAX_CONCURRENT_HANDLERS));
 
         spawn(async move {
             let mut keys = HashMap::<Arc<str>, Option<VeilidValueChange>>::new();
@@ -92,7 +94,9 @@ fn spawn_handler(
                     "Failed to acquire change-dispatch permit",
                     e,
                 );
-                let _ = done_tx.send(key);
+                if let Err(e) = done_tx.send(key) {
+                    warn!("Change dispatcher done channel closed: {e}");
+                }
                 return;
             }
         };
@@ -100,7 +104,9 @@ fn spawn_handler(
         watcher::handle_dht_change(change).await;
         drop(permit);
 
-        let _ = done_tx.send(key);
+        if let Err(e) = done_tx.send(key) {
+            warn!("Change dispatcher done channel closed: {e}");
+        }
     });
 }
 

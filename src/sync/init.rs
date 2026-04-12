@@ -10,7 +10,7 @@ use crate::{
         chat_helpers, contact::ContactList, conversation::ConversationIndex,
         record as chat_record,
     },
-    identity::models::{SyncProfile, SyncSecurity},
+    user::sync_models::{SyncProfile, SyncSecurity},
     models::{pending_operation::OpType, totp::TotpTokenList},
     sync::{
         handler::{CtxRequirement, HandlerEntry, register_handler},
@@ -176,7 +176,7 @@ fn register_conv_handlers() -> Result<()> {
                         )
                         .await
                         {
-                            crate::helpers::sync::background_errors::report_nonfatal(
+                            crate::storage::background_errors::report_nonfatal(
                                 "sync.init",
                                 "Failed to finalize conversation bootstrap",
                                 e,

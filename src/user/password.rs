@@ -6,8 +6,8 @@ use super::{
     sync_bridge::dht_secret_for_username,
 };
 use crate::{
-    helpers::sync::background_errors::report_nonfatal, models::pending_operation::OpType,
-    user::validation::validate_password,
+    config, storage::background_errors::report_nonfatal,
+    models::pending_operation::OpType, user::validation::validate_password,
 };
 use anyhow::{Result, bail};
 use dioxus::prelude::ReadableExt;
@@ -136,15 +136,12 @@ async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
     .await?
 }
 
-/// Maximum PIN failures before lockout.
-const MAX_PIN_ATTEMPTS: u32 = 10;
-
 /// Verifies a PIN against the locally stored user hash, with brute-force tracking.
 /// Returns `Ok(true)` on success (clears counter), `Ok(false)` on wrong PIN
 /// (increments counter), or `Err` if locked out or on internal failure.
 pub async fn verify_pin(username: &str, pin: &str) -> Result<bool> {
-    let count = store::load_pin_attempts(username).await.unwrap_or(0);
-    if count >= MAX_PIN_ATTEMPTS {
+    let count = store::load_pin_attempts(username).await.unwrap_or(config::pin_gate::MAX_PIN_ATTEMPTS);
+    if count >= config::pin_gate::MAX_PIN_ATTEMPTS {
         bail!("PIN locked: too many failed attempts");
     }
 

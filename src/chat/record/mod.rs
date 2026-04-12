@@ -1,0 +1,62 @@
+//! Chat DHT record CRUD — SMPL conversation record operations.
+//!
+//! Each conversation uses a single SMPL (multi-writer) DHT record. The owner
+//! gets subkeys 0–2 (manifest, roster, key ring). Each member gets 2
+//! subkeys (feed meta, head message page) at offset `3 + member_index * 2`.
+
+pub mod bootstrap;
+pub mod feed_sync;
+pub mod hydration;
+
+mod sync_ctx;
+
+use anyhow::Result;
+use veilid_core::BareMemberId;
+
+use crate::veilid::core::parse_record_key;
+
+// ── Shared constants ────────────────────────────────────────────────────
+
+/// Owner subkey count in the SMPL schema (manifest, roster, key ring).
+pub const OWNER_SUBKEY_COUNT: u16 = 3;
+
+/// Subkeys per member (feed meta + head message page).
+pub const MEMBER_SUBKEY_COUNT: u16 = 2;
+
+// ── Shared helpers ──────────────────────────────────────────────────────
+
+/// Computes the feed meta subkey for a member at the given roster index.
+// SAFETY: Subkey indices are bounded by SMPL schema limits (max ~32 members); well under u32::MAX.
+#[allow(clippy::cast_possible_truncation)]
+pub const fn member_feed_subkey(member_index: usize) -> u32 {
+    OWNER_SUBKEY_COUNT as u32 + (member_index as u32) * MEMBER_SUBKEY_COUNT as u32
+}
+
+/// Computes the head page subkey for a member at the given roster index.
+// SAFETY: Subkey indices are bounded by SMPL schema limits (max ~32 members); well under u32::MAX.
+#[allow(clippy::cast_possible_truncation)]
+pub const fn member_page_subkey(member_index: usize) -> u32 {
+    member_feed_subkey(member_index) + 1
+}
+
+/// Derives a `BareMemberId` from an identity key string.
+///
+/// Veilid public keys are 32 bytes = `MEMBER_ID_LENGTH`, so the raw key bytes
+/// are the member ID (identity mapping, no hashing).
+fn identity_to_member_id(identity_key: &str) -> Result<BareMemberId> {
+    let rk =
+        parse_record_key(identity_key).map_err(|e| anyhow::anyhow!("invalid identity key: {e}"))?;
+    Ok(BareMemberId::new(rk.ref_value().ref_key().as_ref()))
+}
+
+// ── Re-exports (preserve public API) ────────────────────────────────────
+
+pub use bootstrap::{bootstrap_conversation_dht, build_local_conversation};
+pub use feed_sync::{
+    load_manifest, load_roster, sync_conv_feed, sync_conv_key_ring, sync_conv_manifest,
+    sync_conv_roster,
+};
+pub use hydration::{
+    hydrate_all_conversations, hydrate_conversation, retry_failed_hydrations,
+    store_failed_hydrations,
+};

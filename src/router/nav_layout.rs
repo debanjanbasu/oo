@@ -1,3 +1,8 @@
+// NOTE: This file is intentionally kept as a single module (~333 LOC) because
+// NavItem, DockSection, and NavLayout share tightly coupled drag-and-drop state
+// (dragging, is_dragging, dock_rect signals) and helper functions (displace_item,
+// split_nav_items) that would require awkward cross-file signal threading if split.
+
 //! Main app navigation layout with a bottom dock, drag-and-drop reorder,
 //! and a hidden-checkbox popup for overflow items.
 
@@ -5,11 +10,9 @@ use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
     chat::chat_helpers::add_contact_from_input,
     components::ErrorToast,
-    helpers::{
-        deep_link,
-        spawn,
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::spawn,
+    storage::background_errors::report_nonfatal,
+    platform::deep_link,
     router::{
         Route,
         helpers::persist_nav_order,
@@ -158,6 +161,8 @@ fn NavItem(
                     (y - rect.y, rect.h)
                 };
                 if coord < 0.0 || coord > size { return; }
+                // SAFETY: coord and size are non-negative pixel values (guarded above); total is a small dock item count.
+                // Precision loss from usize→f64 is irrelevant for counts <20. Result is clamped to dock bounds.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
                 let slot = (coord / (size / total as f64)) as usize;
                 let target = NAV_BAR_ITEMS.peek().get(slot.min(dock_len.saturating_sub(1))).map(|t| t.id);

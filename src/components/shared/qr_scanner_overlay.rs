@@ -1,3 +1,8 @@
+// NOTE: This file is intentionally kept as a single module (~313 LOC) because
+// it is a single component (QrScannerOverlay) with platform-conditional logic
+// (#[cfg] blocks for wasm32 vs native). Splitting by platform would duplicate
+// the component signature and complicate the cfg gating.
+
 //! Fullscreen camera QR scanner overlay.
 //!
 //! On WASM, uses `getUserMedia` for live camera feed with `rqrr` decode.
@@ -5,7 +10,7 @@
 
 use dioxus::prelude::*;
 
-use crate::helpers::qr_scanner;
+use crate::platform::qr_scanner;
 
 #[cfg(target_arch = "wasm32")]
 use crate::helpers::async_utils::sleep_ms;

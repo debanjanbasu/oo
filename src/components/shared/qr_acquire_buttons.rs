@@ -2,7 +2,8 @@
 
 use dioxus::prelude::*;
 
-use crate::helpers::{qr_scanner, spawn};
+use crate::helpers::spawn;
+use crate::platform::qr_scanner;
 
 use super::QrScannerOverlay;
 

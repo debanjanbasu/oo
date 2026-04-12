@@ -8,12 +8,12 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         spawn,
-        sync::{
-            background_errors::report_nonfatal,
-            snapshots::{self, RetentionPolicy},
-            store_trait::load_local,
-        },
         time::format_local_ymdhm_from_millis,
+    },
+    storage::{
+        background_errors::report_nonfatal,
+        snapshots::{self, RetentionPolicy},
+        store_trait::load_local,
     },
     models::{app_state::AppState, totp::TotpTokenList},
     user::ctx::UserCtx,
@@ -113,7 +113,7 @@ pub fn Snapshots() -> Element {
         };
         if let Err(e) = match active_tab() {
             SnapshotTab::Totp => {
-                let Ok(v) = crate::helpers::sync::store_trait::load_local::<TotpTokenList>(
+                let Ok(v) = crate::storage::store_trait::load_local::<TotpTokenList>(
                     ctx.storage_key(),
                 )
                 .await
@@ -124,7 +124,7 @@ pub fn Snapshots() -> Element {
             }
             SnapshotTab::Contacts => {
                 let Ok(v) =
-                    crate::helpers::sync::store_trait::load_local::<ContactList>(ctx.storage_key())
+                    crate::storage::store_trait::load_local::<ContactList>(ctx.storage_key())
                         .await
                 else {
                     return;
@@ -132,7 +132,7 @@ pub fn Snapshots() -> Element {
                 snapshots::create_manual_snapshot::<ContactList>(ctx.storage_key(), &v).await
             }
             SnapshotTab::Conversations => {
-                let Ok(v) = crate::helpers::sync::store_trait::load_local::<ConversationIndex>(
+                let Ok(v) = crate::storage::store_trait::load_local::<ConversationIndex>(
                     ctx.storage_key(),
                 )
                 .await

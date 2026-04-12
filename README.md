@@ -158,7 +158,7 @@ PostRegister → Set PIN → Accept terms → Enter date of birth
 AI (default) · TOTP · Chat · Calendar · Calls · Account settings
 
 - `NavLayout` wraps authenticated routes with a reorderable dock navigation bar
-- `AccountLayout` wraps account sub-pages (Profile, Security, Pairing)
+- Account sub-pages (Profile, Security, Snapshots, Pairing) are nested under `/account` via `#[nest]`
 
 ### Signup Flow
 
@@ -200,7 +200,7 @@ Each user identity is stored as a single DFLT(16) DHT record with independently 
 | 8 | Active route blob (current device's private route for `app_message` delivery) | Unencrypted, timestamped |
 | 9–15 | Reserved | — |
 
-Subkey 4 acts as a dynamic registry enabling near-infinite growth beyond the 8 KB record limit. Features resolve child record keys via `identity::record::resolve_child_key_for_id()`.
+Subkey 4 acts as a dynamic registry enabling near-infinite growth beyond the 8 KB record limit. Features resolve child record keys via `user::record::resolve_child_key_for_id()`.
 
 ### Conversation Records (SMPL Architecture)
 
@@ -344,7 +344,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `CONV_MANAGER` | `src/main.rs` | `LazyLock<Mutex<ConversationManager>>` | Process-local watch ownership and lifecycle coordinator |
 | `LOCAL_ROUTE`, `ROUTE_CACHE` | `src/chat/signal/` | `OnceLock<RwLock<...>>` | Ephemeral private-route publish/cache state for `app_message` delivery |
 | `SYNC_QUEUE`, `IS_PROCESSING` | `src/sync/queue.rs` | `OnceLock<SyncQueue>`, `AtomicBool` | Single queue runtime + processing guard for drain loop |
-| `indexes()/INSTANCE`, `SEQ_COUNTER` | `src/sync/pending_ops.rs` | `OnceLock<RwLock<Indexes>>`, `AtomicU64` | In-memory dedup/index state and monotonic enqueue sequencing |
+| `indexes()/INSTANCE`, `SEQ_COUNTER` | `src/sync/pending_ops/mod.rs` | `OnceLock<RwLock<Indexes>>`, `AtomicU64` | In-memory dedup/index state and monotonic enqueue sequencing |
 | `VEILID_API`, `UPDATE_SENDER`, `CHANGE_SENDER`, `ROUTING_CONTEXT` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` | Veilid API handle, update dispatcher wiring, and routing-context cache |
 | `TABLE_CACHE`, `TABLE_OPEN_LOCK` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache + serialized open path |
 | `REGISTRY` (handlers), `REGISTRY` (store locks), `MIGRATION_REGISTRY`, `REWRITE_QUEUE` | `src/sync/handler.rs`, `src/helpers/store_lock.rs`, `src/storage/migration.rs` | `OnceLock` / `LazyLock` | Runtime registries for sync dispatch, per-key lock ownership, and migration rewrite pipeline |
@@ -361,6 +361,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 ```
 src/
 ├── main.rs                    # App entry, global signals, router selection
+├── config.rs                  # Centralized tuning constants (validation, crypto, timing, compression, sync, QR, deep links)
 ├── chat/                      # ALL conversation logic (models, records, watchers, hooks, signals)
 │   ├── models/                # Chat data models
 │   │   ├── contact.rs         # Contact model
@@ -369,11 +370,13 @@ src/
 │   │   └── manifest.rs        # Manifest, roster, key ring models
 │   ├── signal/                # Peer signaling subsystem
 │   │   ├── mod.rs             # PeerSignal enum + send_signal, publish_local_route
-│   │   ├── signal_routes.rs   # Route lifecycle management
-│   │   ├── signal_wire.rs     # Wire format serialization
-│   │   └── signal_dispatch.rs # handle_app_message dispatch
+│   │   ├── routes.rs          # Route lifecycle management
+│   │   ├── wire.rs            # Wire format serialization
+│   │   └── dispatch.rs        # handle_app_message dispatch
 │   ├── storage/               # Local conversation storage and caching
-│   │   └── mod.rs             # Dual-format (Cap'n Proto + automerge)
+│   │   ├── mod.rs             # LocalConversation model, ConvKey, re-exports
+│   │   ├── codec.rs           # Cap'n Proto pack/unpack for conversation sub-models
+│   │   └── crud.rs            # Load/save/delete with account scoping
 │   ├── chat_helpers.rs        # Contact input parsing, add-contact flow, retry_pending_contact
 │   ├── hooks.rs               # use_chat_store composition layer (wires send/typing/watch flows + shared chat state)
 │   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, delivery/persist flow, inline send errors, enqueue_and_signal)
@@ -381,7 +384,12 @@ src/
 │   ├── watch_lifecycle.rs     # Conversation watch lifecycle orchestration (start/renew/reestablish/stop)
 │   ├── invite.rs              # Conversation invite/join handlers
 │   ├── manager.rs             # Conversation manager + DHT watch lifecycle
-│   ├── record.rs              # SMPL conversation record CRUD + conv sync (feed archive rotation, manifest, roster, key ring) + hydrate with archive chain + load_archive_chain/write_archive_page
+│   ├── record/                # SMPL conversation record operations
+│   │   ├── mod.rs             # Public facade, shared constants, subkey math
+│   │   ├── bootstrap.rs       # build_local_conversation, bootstrap_conversation_dht
+│   │   ├── feed_sync.rs       # sync_conv_feed, archive rotation, manifest/roster/key-ring sync
+│   │   ├── hydration.rs       # hydrate_conversation, hydrate_all_conversations, archive chain
+│   │   └── sync_ctx.rs        # ConvSyncCtx, conv_sync_preamble, with_conv_sync_ctx
 │   └── watcher.rs             # DHT ValueChange watcher for conversation records
 ├── user/                      # Unified user domain (model, auth, identity record, sync, validation, crypto)
 │   ├── model.rs               # User struct + sub-structs, Packable trait
@@ -399,7 +407,8 @@ src/
 │   ├── identity_context.rs    # Identity sync context (profile, security, children, pointers)
 │   ├── ctx.rs                 # UserCtx — lightweight user identity snapshot from USER signal
 │   ├── validation.rs          # Username/password/PIN/DOB validators, pairing validation
-│   └── crypto.rs              # Session admission, biometric check/enroll, pairing payload encode/decode
+│   ├── crypto.rs              # Session admission, biometric check/enroll, pairing payload encode/decode
+│   └── codec.rs               # (private) User model serialization codec
 ├── session/                   # Session lifecycle management
 │   ├── epoch.rs               # Session epoch guard, SessionGuard, spawn_session_scoped
 │   └── phase.rs               # SessionPhase state machine + mutate_authenticated_user
@@ -424,6 +433,7 @@ src/
 │   ├── sync_status.rs         # SYNC_STATUS signal + queue phase tracking
 │   ├── training_status.rs     # TRAINING_STATUS signal for dictionary trainer lifecycle
 │   ├── upgrade_status.rs      # UPGRADE_STATUS signal for recompression progress
+│   ├── signal_mutation.rs     # Shared macros for status-signal mutation patterns
 │   └── migration.rs           # Versioned schema migration registry
 ├── platform/                  # Platform-specific bridges
 │   ├── deep_link.rs           # Deep link / universal link handling; type-specific take functions
@@ -434,7 +444,8 @@ src/
 │   ├── qr_scanner_mobile.rs   # iOS/macOS/Android native FFI scanner plugin
 │   ├── qr_scanner_wasm.rs     # WASM file-picker/camera + canvas decode + rqrr
 │   ├── qr_scanner_windows.rs  # Windows MediaCapture + rqrr
-│   └── share.rs               # Copy/share/download helpers + invite URL/deep-link builders
+│   ├── share.rs               # Platform I/O: clipboard, download, share sheet
+│   └── share_urls.rs          # Pure URL/deep-link builders, ShareBundle, json_escape
 ├── router/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
 │   ├── nav_layout.rs          # Reorderable dock navigation
@@ -446,7 +457,14 @@ src/
 │   │   ├── pairing.rs         # Pairing UI (QR/deep-link copy-share, scan/import, PIN+password verify)
 │   │   └── pin_gate.rs        # PIN verification gate for session resume
 │   ├── settings/              # Account/profile/security/snapshots + shared dialog helpers
-│   │   └── security/          # Security sub-components (`pin_change.rs`, `biometric_toggle.rs`, `password_change.rs`)
+│   │   ├── account.rs         # Account management page (delete account)
+│   │   ├── profile.rs         # Profile editing page (DOB)
+│   │   ├── modal.rs           # Shared settings dialog open helper (use_modal_opener)
+│   │   ├── snapshots.rs       # Data & Backups UI (snapshot browser, retention settings)
+│   │   └── security/          # Security sub-components
+│   │       ├── pin_change.rs      # PIN change flow
+│   │       ├── password_change.rs # Password change flow
+│   │       └── biometric_toggle.rs # Biometric enrollment toggle
 │   ├── features/              # TOTP, chat, AI, calendar, calls
 │   │   ├── totp.rs            # TOTP setup/management page and QR enrollment flow
 │   │   └── chat/              # `chat_list.rs` + `conversation_view.rs` + `add_contact.rs` (conversation view surfaces send failures inline)
@@ -457,13 +475,17 @@ src/
 │   │   ├── shared_widgets.rs  # Shared page primitives (`CenteredPage`, `OrDividerLink`)
 │   │   ├── glitch_text.rs     # Animated glitch-styled text component
 │   │   ├── placeholder.rs     # Generic placeholder/empty-state widget
-│   │   └── page_not_found.rs  # Route fallback UI with glitch-styled 404 rendering
+│   │   ├── page_not_found.rs  # Route fallback UI with glitch-styled 404 rendering
+│   │   └── theme_dropdown.rs  # Reusable theme dropdown (System/Light/Dark)
 │   └── overlays/              # Activity bar, activity modal, error toast, post-register
 │       ├── activity_bar.rs    # Compact status chip (network + queue/training/upgrade indicators)
 │       ├── activity_modal.rs  # Queue + DLQ timeline with background-task detail
+│       ├── activity_panels.rs # Activity sub-panels (stats, background tasks, errors)
 │       ├── activity_timeline_row.rs # Pending/DLQ timeline rows + retry/dismiss actions
 │       ├── error_toast.rs     # Transient error toast notifications
-│       └── post_register.rs   # Post-registration success overlay + route handoff helpers
+│       └── post_register/     # Post-registration onboarding
+│           ├── mod.rs         # Orchestrator + route handoff helpers
+│           └── steps.rs       # Step components (Terms, DOB, PIN, Biometrics, Complete)
 ├── helpers/                    # Remaining cross-domain utilities
 │   ├── about.rs               # Build metadata (version, commit hash) from `shared/about.json`
 │   ├── crypto/                # Encryption (user-specific crypto moved to `src/user/crypto.rs`)
@@ -475,7 +497,7 @@ src/
 │   ├── hooks.rs               # Reusable Dioxus hooks (countdown timer)
 │   ├── network.rs             # Network status monitoring (NetworkStatus type)
 │   ├── store_lock.rs          # Per-key async mutex for serializing local record mutations
-│   ├── totp.rs                # TOTP generation/validation helpers
+│   └── totp.rs                # TOTP generation/validation helpers
 ├── models/
 │   ├── totp.rs                # TOTP token model
 │   ├── app_state.rs           # Navigation state

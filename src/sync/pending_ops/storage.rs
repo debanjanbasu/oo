@@ -6,8 +6,9 @@ use anyhow::Result;
 use veilid_core::TableDB;
 
 use crate::{
-    helpers::migration::enqueue_stale_rewrite,
+    storage::migration::enqueue_stale_rewrite,
     models::pending_operation::{PENDING_OP_SCHEMA_VERSION, PendingOperation},
+    storage::background_errors::report_nonfatal,
     veilid::table_store,
 };
 
@@ -50,13 +51,17 @@ pub(super) async fn load_pending_opt(id: u64) -> Result<Option<PendingOperation>
     else {
         return Ok(None);
     };
-    Ok(match PendingOperation::from_bytes_with_version(&bytes) {
+    match PendingOperation::from_bytes_with_version(&bytes) {
         Ok((op, version)) => {
             queue_stale_pending_rewrite(COL_PENDING, &key, &op, version);
-            Some(op)
+            Ok(Some(op))
         }
-        Err(_) => None,
-    })
+        Err(e) => {
+            report_nonfatal("sync.pending_ops", "Deleting corrupt pending op", format!("id={id}: {e}"));
+            delete_pending(id).await?;
+            Ok(None)
+        }
+    }
 }
 
 pub(super) async fn load_dead_letter_opt(id: u64) -> Result<Option<PendingOperation>> {
@@ -66,13 +71,17 @@ pub(super) async fn load_dead_letter_opt(id: u64) -> Result<Option<PendingOperat
     else {
         return Ok(None);
     };
-    Ok(match PendingOperation::from_bytes_with_version(&bytes) {
+    match PendingOperation::from_bytes_with_version(&bytes) {
         Ok((op, version)) => {
             queue_stale_pending_rewrite(COL_DEAD_LETTER, &key, &op, version);
-            Some(op)
+            Ok(Some(op))
         }
-        Err(_) => None,
-    })
+        Err(e) => {
+            report_nonfatal("sync.pending_ops", "Deleting corrupt dead-letter op", format!("id={id}: {e}"));
+            delete_dead_letter(id).await?;
+            Ok(None)
+        }
+    }
 }
 
 pub(super) async fn store_pending(op: &PendingOperation) -> Result<()> {
@@ -122,11 +131,46 @@ pub(super) async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<Pending
     let mut ops = Vec::with_capacity(ids.len());
     for id in ids {
         let key = id.to_le_bytes();
-        if let Some(bytes) = table.load_opt(col, &key).await?
-            && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
-        {
-            queue_stale_pending_rewrite(col, &key, &op, version);
-            ops.push(op);
+        let Some(bytes) = table.load_opt(col, &key).await? else {
+            continue;
+        };
+
+        match PendingOperation::from_bytes_with_version(&bytes) {
+            Ok((op, version)) => {
+                queue_stale_pending_rewrite(col, &key, &op, version);
+                ops.push(op);
+            }
+            Err(e) => {
+                let domain = "sync.pending_ops";
+                let context = if col == COL_PENDING {
+                    "Deleting corrupt pending op during batch load"
+                } else {
+                    "Deleting corrupt dead-letter op during batch load"
+                };
+                report_nonfatal(domain, context, format!("id={id}: {e}"));
+
+                if col == COL_PENDING {
+                    delete_pending(*id).await?;
+                } else {
+                    delete_dead_letter(*id).await?;
+                }
+
+                with_indexes_mut(|idx| {
+                    if col == COL_PENDING {
+                        if let Some(entry) = idx.pending_by_id.remove(id) {
+                            idx.pending.remove(&entry);
+                        }
+                    } else {
+                        idx.dead_letter.remove(id);
+                    }
+                    if let Some(dk) = idx.dedup_by_id.remove(id)
+                        && idx.dedup.get(&dk) == Some(id)
+                    {
+                        idx.dedup.remove(&dk);
+                    }
+                })
+                .await;
+            }
         }
     }
     Ok(ops)

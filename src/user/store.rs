@@ -1,5 +1,6 @@
+use crate::config;
 use crate::helpers::encryption::{decrypt_with_nonce, encrypt_with_nonce};
-use crate::helpers::sync::background_errors::report_nonfatal;
+use crate::storage::background_errors::report_nonfatal;
 use crate::veilid::table_store::{self, Table};
 use anyhow::{Result, bail};
 use veilid_core::{BareSharedSecret, SharedSecret, VALID_CRYPTO_KINDS};
@@ -332,10 +333,10 @@ const DEVICE_KEY_KIND_KEY: &[u8] = b"device_key_kind";
 async fn get_or_create_device_key() -> Result<SharedSecret> {
     let table = Table::open(DEVICE_TABLE, 1).await?;
     if let Some(raw) = table.load_opt(0, DEVICE_KEY_KEY).await?
-        && raw.len() == 32
+        && raw.len() == config::crypto::KEY_LEN
     {
         let kind = match table.load_opt(0, DEVICE_KEY_KIND_KEY).await? {
-            Some(kind) if kind.len() == 4 => veilid_core::CryptoKind::new(
+            Some(kind) if kind.len() == config::crypto::CRYPTO_KIND_LEN => veilid_core::CryptoKind::new(
                 kind.as_slice()
                     .try_into()
                     .map_err(|_| anyhow::anyhow!("invalid stored device-key kind"))?,

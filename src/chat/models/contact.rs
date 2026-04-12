@@ -9,9 +9,9 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{capnp_enum_convert, pack, unpack},
-        sync::store_trait::CrdtModel,
     },
-    identity::models::FeatureId,
+    storage::store_trait::CrdtModel,
+    user::sync_models::FeatureId,
     models::{generated::chat_capnp, pending_operation::OpType},
     user::ctx::UserCtx,
 };
@@ -87,10 +87,12 @@ fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
     pack::<chat_capnp::ChatContactList>(|mut root| {
         root.schema_version().set(CONTACT_SCHEMA_VERSION);
         root.last_updated().set(list.last_updated);
+        // SAFETY: Cap'n Proto lists are limited to u32::MAX elements; practical contact counts are far smaller.
         #[allow(clippy::cast_possible_truncation)]
         let len = list.contacts.len() as u32;
         let mut contacts = root.contacts().init(len);
         for (i, contact) in list.contacts.values().enumerate() {
+            // SAFETY: Loop index bounded by contacts.len() which fits in u32 (see len above).
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
             let mut entry = contacts.at(idx).get();
@@ -111,6 +113,7 @@ fn pack_contact_list(list: &ContactList) -> Result<Vec<u8>> {
 fn unpack_contact_list(bytes: &[u8]) -> Result<(ContactList, u32)> {
     unpack::<chat_capnp::ChatContactList, _>(bytes, |root| {
         let contacts_capnp = root.contacts().get();
+        // SAFETY: Cap'n Proto list length is u32; converting to usize never truncates (usize ≥ 32 bits).
         #[allow(clippy::cast_possible_truncation)]
         let mut contacts = HashMap::with_capacity(contacts_capnp.len() as usize);
         for i in 0..contacts_capnp.len() {

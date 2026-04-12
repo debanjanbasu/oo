@@ -6,8 +6,7 @@
 
 use std::collections::HashMap;
 
-/// Maximum n-gram length for word sequences.
-const MAX_NGRAM_LEN: usize = 3;
+use crate::config;
 
 /// Extracted patterns from a chat message.
 #[derive(Debug, Clone, Default)]
@@ -44,7 +43,7 @@ pub fn extract_chat_pattern(sender: &str, content: &str) -> ChatPattern {
         .filter(|w| w.len() >= 2 && w.len() <= 50) // Filter noise
         .collect();
 
-    for n in 1..=MAX_NGRAM_LEN.min(words.len()) {
+    for n in 1..=config::compression::MAX_NGRAM_LEN.min(words.len()) {
         for window in words.windows(n) {
             let ngram = window.join(" ");
             *pattern.word_freq.entry(ngram).or_default() += 1;

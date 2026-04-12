@@ -11,16 +11,32 @@ use dioxus::{logger::tracing::warn, prelude::*};
 
 use crate::helpers::{async_utils::now_epoch_millis, spawn};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorSeverity {
+    /// No user impact, log/debug only — not stored in `BACKGROUND_ERRORS`.
+    Silent,
+    /// User should know, no action required.
+    Notice,
+    /// User intervention helpful/needed.
+    ActionRequired,
+    /// User at risk of data loss or blocked workflow.
+    Critical,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundError {
     pub domain: &'static str,
     pub message: String,
     pub epoch_ms: u64,
+    pub severity: ErrorSeverity,
+    pub op_id: Option<u64>,
+    pub op_type: Option<&'static str>,
+    pub target_key: Option<String>,
 }
 
 pub static BACKGROUND_ERRORS: GlobalSignal<Vec<BackgroundError>> = Signal::global(Vec::new);
 
-const MAX_BACKGROUND_ERRORS: usize = 20;
+use crate::config;
 
 pub fn push_background_error(domain: &'static str, message: impl Into<String>) {
     BACKGROUND_ERRORS.with_mut(|errors| {
@@ -28,9 +44,13 @@ pub fn push_background_error(domain: &'static str, message: impl Into<String>) {
             domain,
             message: message.into(),
             epoch_ms: now_epoch_millis(),
+            severity: ErrorSeverity::Notice,
+            op_id: None,
+            op_type: None,
+            target_key: None,
         });
-        if errors.len() > MAX_BACKGROUND_ERRORS {
-            let to_remove = errors.len() - MAX_BACKGROUND_ERRORS;
+        if errors.len() > config::storage::MAX_BACKGROUND_ERRORS {
+            let to_remove = errors.len() - config::storage::MAX_BACKGROUND_ERRORS;
             errors.drain(..to_remove);
         }
     });
@@ -39,6 +59,34 @@ pub fn push_background_error(domain: &'static str, message: impl Into<String>) {
 pub fn report_nonfatal(domain: &'static str, context: &'static str, error: impl std::fmt::Display) {
     warn!("{context}: {error}");
     push_background_error(domain, format!("{context}: {error}"));
+}
+
+pub fn report_nonfatal_with_severity(
+    domain: &'static str,
+    severity: ErrorSeverity,
+    context: &'static str,
+    error: impl std::fmt::Display,
+) {
+    if matches!(severity, ErrorSeverity::Silent) {
+        dioxus::logger::tracing::debug!("{context}: {error}");
+        return;
+    }
+    warn!("{context}: {error}");
+    BACKGROUND_ERRORS.with_mut(|errors| {
+        errors.push(BackgroundError {
+            domain,
+            message: format!("{context}: {error}"),
+            epoch_ms: now_epoch_millis(),
+            severity,
+            op_id: None,
+            op_type: None,
+            target_key: None,
+        });
+        if errors.len() > config::storage::MAX_BACKGROUND_ERRORS {
+            let to_remove = errors.len() - config::storage::MAX_BACKGROUND_ERRORS;
+            errors.drain(..to_remove);
+        }
+    });
 }
 
 pub fn spawn_report(

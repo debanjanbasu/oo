@@ -2,11 +2,9 @@
 //! locally via dual-format `CrdtModel` (Cap'n Proto + automerge).
 
 use crate::{
-    helpers::{
-        capnp::{pack, unpack},
-        sync::{snapshots::RetentionPolicy, store_trait::CrdtModel},
-    },
-    identity::models::FeatureId,
+    helpers::capnp::{pack, unpack},
+    storage::{snapshots::RetentionPolicy, store_trait::CrdtModel},
+    user::sync_models::FeatureId,
     models::{generated::app_state_capnp, pending_operation::OpType},
     router::nav_item::{NavItemData, NavItemId},
     user::ctx::UserCtx,
@@ -79,10 +77,12 @@ const fn u8_to_retention(v: u8) -> RetentionPolicy {
 fn pack_app_state(state: &AppState) -> Result<Vec<u8>> {
     pack::<app_state_capnp::AppState>(|mut root| {
         root.schema_version().set(APP_STATE_SCHEMA_VERSION);
+        // SAFETY: Cap'n Proto lists are limited to u32::MAX elements; nav_order has a handful of items.
         #[allow(clippy::cast_possible_truncation)]
         let len = state.nav_order.len() as u32;
         let mut labels_builder = root.nav_bar_labels().init(len);
         for (i, label) in state.nav_order.iter().enumerate() {
+            // SAFETY: Loop index bounded by nav_order.len() which fits in u32 (see len above).
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
             labels_builder.at(idx).set_str(label);

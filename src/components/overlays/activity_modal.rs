@@ -3,12 +3,11 @@
 use crate::{
     NETWORK_STATUS,
     components::overlays::activity_bar::read_activity_summary,
-    helpers::{
-        async_utils::format_relative_time,
-        sync::{
-            BACKGROUND_ERRORS, SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS,
-            background_errors::{clear_background_errors, dismiss_background_error},
-        },
+    storage::{
+        background_errors::{report_nonfatal, BACKGROUND_ERRORS},
+        sync_status::SYNC_STATUS,
+        training_status::TRAINING_STATUS,
+        upgrade_status::UPGRADE_STATUS,
     },
     models::pending_operation::PendingOperation,
     sync::pending_ops,
@@ -17,6 +16,7 @@ use dioxus::prelude::*;
 
 use super::{
     activity_modal_visible,
+    activity_panels::{ActivityStats, BackgroundErrorsPanel, BackgroundTasks, EmptyActivityState},
     activity_timeline_row::{DeadLetterTimelineRow, PendingTimelineRow},
     hide_activity_modal,
 };
@@ -147,7 +147,41 @@ pub fn ActivityModal() -> Element {
                             }
                         }
                         if !dl_items.is_empty() {
-                            h5 { class: "uppercase text-error/80 mb-2", "Failed (DLQ)" }
+                            div { class: "flex items-center justify-between mb-2",
+                                h5 { class: "uppercase text-error/80", "Failed (DLQ)" }
+                                div { class: "flex gap-1",
+                                    button {
+                                        class: "btn btn-xs btn-secondary",
+                                        onclick: move |_| {
+                                            spawn(async move {
+                                                if let Err(e) = pending_ops::retry_all_dead_letters().await {
+                                                    report_nonfatal(
+                                                        "components.activity_modal",
+                                                        "Failed to retry all dead-letter ops",
+                                                        &e,
+                                                    );
+                                                }
+                                            });
+                                        },
+                                        "Retry all"
+                                    }
+                                    button {
+                                        class: "btn btn-xs btn-ghost",
+                                        onclick: move |_| {
+                                            spawn(async move {
+                                                if let Err(e) = pending_ops::dismiss_all_dead_letters().await {
+                                                    report_nonfatal(
+                                                        "components.activity_modal",
+                                                        "Failed to dismiss all dead-letter ops",
+                                                        &e,
+                                                    );
+                                                }
+                                            });
+                                        },
+                                        "Dismiss all"
+                                    }
+                                }
+                            }
                             ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon",
                                 for op in dl_items {
                                     DeadLetterTimelineRow {
@@ -178,135 +212,6 @@ pub fn ActivityModal() -> Element {
 
                 if loaded && !has_items && !has_background_activity && !has_background_errors {
                     EmptyActivityState {}
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn ActivityStats(
-    network_attached: bool,
-    connection_text: &'static str,
-    pending_count: u32,
-    processing: bool,
-    dead_letter_count: u32,
-) -> Element {
-    rsx! {
-        div { class: "stats stats-vertical sm:stats-horizontal shadow mb-4 w-full bg-base-200",
-            div { class: "stat px-4 py-2",
-                div { class: "stat-title",
-                    div { class: "flex items-center gap-1",
-                        span {
-                            class: "inline-block w-2 h-2 rounded-full",
-                            class: if network_attached { "bg-secondary" } else { "bg-error" },
-                        }
-                        "Network"
-                    }
-                }
-                div { class: "stat-value text-sm", "{connection_text}" }
-            }
-            div { class: "stat px-4 py-2",
-                div { class: "stat-title", "Queue" }
-                div { class: "stat-value text-sm", "{pending_count}" }
-                if pending_count > 0 && processing {
-                    div { class: "stat-desc text-primary", "Syncing…" }
-                } else if pending_count > 0 {
-                    div { class: "stat-desc", "Queued" }
-                } else {
-                    div { class: "stat-desc", "Up to date" }
-                }
-            }
-            if dead_letter_count > 0 {
-                div { class: "stat px-4 py-2",
-                    div { class: "stat-title", "Failed (DLQ)" }
-                    div { class: "stat-value text-sm text-error", "{dead_letter_count}" }
-                    div { class: "stat-desc text-error", "Needs attention" }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn BackgroundTasks(
-    training_active: bool,
-    upgrading: bool,
-    upgrade_progress: (u64, u64),
-    last_trained: Option<u64>,
-) -> Element {
-    let (total, completed) = upgrade_progress;
-
-    rsx! {
-        div { class: "mb-4",
-            h4 { class: "mb-2 text-base-content/70", "Background" }
-            ul { class: "space-y-2",
-                if training_active {
-                    li {
-                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2",
-                        span { class: "icon-[line-md--cog-loop] text-primary size-3" }
-                        span { "Training dictionary…" }
-                    }
-                }
-                if upgrading {
-                    li {
-                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2",
-                        span { class: "icon-[heroicons--arrow-path] text-primary size-3" }
-                        span { "Migrating storage ({completed}/{total})…" }
-                    }
-                }
-                if let Some(ts) = last_trained {
-                    li {
-                        class: "flex items-center gap-2 bg-base-200 rounded-field px-3 py-2",
-                        span { class: "icon-[heroicons--clock] size-3 text-base-content/40" }
-                        span { class: "text-base-content/60", "Last trained {format_relative_time(ts)}" }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn EmptyActivityState() -> Element {
-    rsx! {
-        div { class: "text-center py-6 text-base-content/60",
-            span { class: "icon-[line-md--confirm-circle-twotone] size-5 text-secondary" }
-            p { class: "mt-2", "All clear — nothing in the queue" }
-        }
-    }
-}
-
-#[component]
-fn BackgroundErrorsPanel() -> Element {
-    let errors = BACKGROUND_ERRORS.read();
-    rsx! {
-        div { class: "mb-4",
-            div { class: "mb-2 flex items-center justify-between",
-                h4 { class: "text-base-content/70", "Background Errors" }
-                button {
-                    class: "btn btn-ghost btn-xs",
-                    onclick: move |_| clear_background_errors(),
-                    "Clear all"
-                }
-            }
-            ul { class: "space-y-2",
-                for (idx, err) in errors.iter().enumerate() {
-                    li {
-                        key: "{idx}",
-                        class: "rounded-field border border-error/30 bg-error/10 px-3 py-2",
-                        div { class: "flex items-start justify-between gap-2",
-                            div {
-                                p { class: "text-error", "{err.domain}" }
-                                p { class: "text-base-content/80 break-all", "{err.message}" }
-                            }
-                            button {
-                                class: "btn btn-ghost btn-xs",
-                                onclick: move |_| dismiss_background_error(idx),
-                                "Dismiss"
-                            }
-                        }
-                    }
                 }
             }
         }

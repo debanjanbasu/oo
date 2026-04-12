@@ -22,7 +22,8 @@ use anyhow::{Result, anyhow};
 use tokio::sync::mpsc;
 
 use crate::{
-    helpers::{spawn, sync::background_errors::report_nonfatal},
+    helpers::spawn,
+    storage::background_errors::report_nonfatal,
     veilid::table_store,
 };
 

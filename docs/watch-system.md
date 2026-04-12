@@ -41,10 +41,10 @@ A single process-level `LazyLock<Mutex<ConversationManager>>` (`CONV_MANAGER` in
 │                                                                     │
 │  Semaphore(4) — max 4 concurrent handlers                           │
 └────────────────────────────┬────────────────────────────────────────┘
-                             │ identity/watcher.rs :: handle_dht_change()
+                             │ user/watcher.rs :: handle_dht_change()
                              ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│  identity/watcher.rs :: handle_dht_change()                         │
+│  user/watcher.rs :: handle_dht_change()                             │
 │                                                                     │
 │  Dispatch by key lookup:                                            │
 │                                                                     │
@@ -221,7 +221,7 @@ Veilid drops all active watches on network detach. When reattachment occurs with
 
 ### Active Check — `is_watched_conversation(key)`
 
-O(1) lookup against the `HashSet<Arc<str>>`. Used by `identity/watcher.rs` to route `ValueChange` events to conversation handling vs identity handling.
+O(1) lookup against the `HashSet<Arc<str>>`. Used by `user/watcher.rs` to route `ValueChange` events to conversation handling vs identity handling.
 
 ## Direct Peer Signaling Integration
 
@@ -236,7 +236,7 @@ Sender writes to SMPL record
        │
        ▼ app_message (private route, ~50ms)
        │
-       Receiver: handle_app_message() in chat/signal.rs
+       Receiver: handle_app_message() in chat/signal/dispatch.rs
        └─► dispatch through handle_conversation_change(conv_key, subkey)
 ```
 
@@ -248,7 +248,8 @@ The DHT watch system serves as the **durable fallback** — if the peer is offli
 |---|---|
 | `chat/manager.rs` | Watch lifecycle: `watch_conversation`, `unwatch_conversation`, `renew_watch`, `reestablish_watches`, `cancel_all_watches`, `is_watched_conversation` |
 | `chat/watcher.rs` | Change handling: `handle_conversation_change`, `handle_roster_change`, `merge_remote_page` |
-| `chat/signal.rs` | `PeerSignal` enum, `send_signal()`, `handle_app_message()` dispatch |
+| `chat/signal/mod.rs` | `PeerSignal` enum + signaling facade exports |
+| `chat/signal/dispatch.rs` | `handle_app_message()` dispatch |
 | `veilid/core/updates.rs` | `VeilidUpdate` processing, renewal trigger, dispatcher handoff |
 | `veilid/change_dispatcher.rs` | Coalescing dispatcher with semaphore concurrency limit |
-| `identity/watcher.rs` | Two-way dispatch: conversation vs identity |
+| `user/watcher.rs` | Two-way dispatch: conversation vs identity |

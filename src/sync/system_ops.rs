@@ -5,14 +5,14 @@ use std::str;
 use anyhow::{Context, Result};
 
 use crate::{
-    helpers::sync::store_trait::DhtSubkey,
-    identity::{context::IdentityContext, models::SyncAppState, record as identity_record},
+    storage::store_trait::DhtSubkey,
+    user::{identity_context::IdentityContext, sync_models::SyncAppState, record as identity_record},
     models::{app_state::AppState, pending_operation::PendingOperation},
     veilid::core::parse_record_key,
 };
 
 pub async fn sync_app_state(ctx: &IdentityContext) -> Result<()> {
-    let state = crate::helpers::sync::store_trait::load_local::<AppState>(ctx.key_bytes()).await?;
+    let state = crate::storage::store_trait::load_local::<AppState>(ctx.key_bytes()).await?;
     let sync = SyncAppState {
         nav_order: state.nav_order,
         theme: state.theme,

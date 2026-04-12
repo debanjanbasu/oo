@@ -14,14 +14,12 @@ use crate::{
         watcher as chat_watcher,
     },
     components::report_overlay_error,
-    helpers::{
-        session,
-        sync::{
-            background_errors::report_nonfatal, merge_under_lock::merge_under_lock,
-            store_trait::pull_and_merge, sync_status::refresh_sync_status,
-        },
+    storage::{
+        background_errors::report_nonfatal, merge_under_lock::merge_under_lock,
+        store_trait::pull_and_merge, sync_status::refresh_sync_status,
     },
-    identity::models::{SyncProfile, SyncSecurity},
+    session::epoch as session,
+    user::sync_models::{SyncProfile, SyncSecurity},
     models::totp::TotpTokenList,
     user,
     veilid::core::parse_record_key,
@@ -82,7 +80,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
     match result {
         Ok((profile, security, _app_state, pointers)) => {
             // Cache remote pointers so child record resolution uses fresh data
-            crate::helpers::session_phase::mutate_authenticated_user(|user| {
+            crate::session::phase::mutate_authenticated_user(|user| {
                 user.set_sync_pointers(pointers);
             });
 
@@ -234,7 +232,7 @@ async fn update_local_user(
     let biometrics_enabled = security.biometrics_enabled;
 
     let _committed = guard.commit(move || {
-        crate::helpers::session_phase::mutate_authenticated_user(|user| {
+        crate::session::phase::mutate_authenticated_user(|user| {
             if user.username() == username.as_str() {
                 user.set_dob(dob);
                 user.set_terms_accepted(terms_accepted);

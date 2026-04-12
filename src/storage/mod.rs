@@ -8,4 +8,5 @@ pub mod snapshots;
 pub mod store_trait;
 pub mod sync_status;
 pub mod training_status;
+pub mod signal_mutation;
 pub mod upgrade_status;

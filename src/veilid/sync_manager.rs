@@ -9,10 +9,7 @@ use anyhow::{Context, Result};
 use dioxus::logger::tracing::warn;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
-use crate::{compression::codec::CompressionDomain, helpers::async_utils::timeout, veilid::store};
-
-/// Default timeout for DHT operations (30 seconds).
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::{compression::codec::CompressionDomain, config, helpers::async_utils::timeout, veilid::store};
 
 /// Opens a DHT record, runs `f`, then always closes it — even on error or timeout.
 pub async fn with_record<F, Fut, T>(key: RecordKey, keypair: Option<KeyPair>, f: F) -> Result<T>
@@ -20,7 +17,7 @@ where
     F: FnOnce(RecordKey) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
-    with_record_timeout(key, keypair, DEFAULT_TIMEOUT, f).await
+    with_record_timeout(key, keypair, config::dht::RECORD_TIMEOUT, f).await
 }
 
 /// Opens a DHT record with custom timeout, runs `f`, then always closes it.

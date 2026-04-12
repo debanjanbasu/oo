@@ -32,12 +32,12 @@
 //! hash is then used to derive a shared secret that encrypts/decrypts the
 //! user's Veilid `KeyPair` using AEAD.
 
-use crate::helpers::{
-    migration::{enqueue_stale_rewrite, migrate_and_unpack},
-    sync::background_errors::report_nonfatal,
-};
+use std::fmt::Write;
 
 use anyhow::{Context, Result};
+
+use crate::storage::background_errors::report_nonfatal;
+use crate::storage::migration::{enqueue_stale_rewrite, migrate_and_unpack};
 
 /// Obtains the cached sync crypto system guard.
 macro_rules! crypto {
@@ -137,7 +137,6 @@ pub fn generate_account_id(crypto: &(impl veilid_core::CryptoSystem + ?Sized)) -
     let bytes = nonce.bytes();
     let mut hex = String::with_capacity(32);
     for &b in &bytes[..16] {
-        use std::fmt::Write;
         let _ = write!(hex, "{b:02x}");
     }
     hex

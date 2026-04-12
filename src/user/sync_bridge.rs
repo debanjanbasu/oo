@@ -17,10 +17,21 @@ pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
     if let Some(secret) = get_session_dht_secret(username) {
         return Some(secret);
     }
-    let hash = super::store::load_password_hash_opt(username)
-        .await
-        .ok()??;
-    super::record::derive_dht_secret(&hash).await.ok()
+    let hash = match super::store::load_password_hash_opt(username).await {
+        Ok(Some(h)) => h,
+        Ok(None) => return None,
+        Err(e) => {
+            dioxus::logger::tracing::warn!("Failed to load password hash for {username}: {e}");
+            return None;
+        }
+    };
+    match super::record::derive_dht_secret(&hash).await {
+        Ok(secret) => Some(secret),
+        Err(e) => {
+            dioxus::logger::tracing::warn!("Failed to derive DHT secret for {username}: {e}");
+            None
+        }
+    }
 }
 
 /// Enqueues a `CreateIdentity` operation — no `dht_key` guard.

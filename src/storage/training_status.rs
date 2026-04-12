@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 
-use crate::helpers::sync::signal_mutation::set_signal_state;
+use crate::storage::signal_mutation::set_signal_state;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrainingState {

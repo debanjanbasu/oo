@@ -7,12 +7,17 @@
 //! [`SessionGuard`] provides cooperative cancellation via a `watch` channel
 //! that fires when the epoch advances.
 
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    future::Future,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use tokio::sync::watch;
+
+use crate::helpers;
 
 static SESSION_EPOCH: AtomicU64 = AtomicU64::new(0);
 
@@ -84,10 +89,10 @@ impl SessionGuard {
 /// Spawns an async task that is canceled cooperatively when the session changes.
 pub fn spawn_session_scoped<F>(future: F)
 where
-    F: std::future::Future<Output = ()> + 'static,
+    F: Future<Output = ()> + 'static,
 {
     let guard = SessionGuard::capture();
-    crate::helpers::spawn(async move {
+    helpers::spawn(async move {
         tokio::select! {
             () = future => {}
             changed = async {

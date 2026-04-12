@@ -42,6 +42,7 @@ pub fn to_data_url(webp: &[u8]) -> String {
 
 /// Renders `data` as a QR code WebP (lossless, 8-bit grayscale, scaled up).
 /// Returns raw WebP bytes suitable for download/sharing/display.
+// SAFETY: QR module dimensions and pixel indices are small (≤177×scale); well under u32::MAX and usize::MAX.
 #[allow(clippy::cast_possible_truncation)]
 pub fn render_webp(data: &str, scale: u32) -> Result<Vec<u8>> {
     let code = QrCode::new(data.as_bytes())?;

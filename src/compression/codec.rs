@@ -73,18 +73,12 @@ mod embedded {
 }
 
 /// Maximum zstd compression level for best size reduction.
-pub const ZSTD_LEVEL: i32 = 22;
+pub use crate::config::compression::ZSTD_LEVEL;
 
 /// Number of bytes used for dictionary version header.
 pub const VERSION_HEADER_BYTES: usize = size_of::<u64>();
 
-/// Maximum dictionary versions kept in memory.
-/// Set to 8 so recompression can finish migrating old blobs before eviction
-/// removes a version still referenced by stored data.
-const MAX_DICT_VERSIONS: usize = 8;
-
-/// Maximum decompressed size for any single blob.
-const MAX_DECOMPRESSED_BYTES: usize = 10 * 1024 * 1024;
+use crate::config;
 
 /// Domain tag for dictionary selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,11 +130,11 @@ impl DictionaryRegistry {
 
     fn add_version(&mut self, version: u64, dict: Arc<[u8]>) {
         self.dicts.insert(version, dict);
-        while self.dicts.len() > MAX_DICT_VERSIONS {
+        while self.dicts.len() > config::compression::MAX_DICT_VERSIONS {
             let Some(oldest) = self.dicts.keys().min().copied() else {
                 break;
             };
-            warn!("Evicting dictionary v{oldest} (max {MAX_DICT_VERSIONS} versions)");
+            warn!("Evicting dictionary v{oldest} (max {} versions)", config::compression::MAX_DICT_VERSIONS);
             self.dicts.remove(&oldest);
         }
     }
@@ -158,7 +152,7 @@ pub fn init() {
 }
 
 fn retained_version_start(version: u64) -> u64 {
-    version.saturating_sub(MAX_DICT_VERSIONS as u64 - 1).max(1)
+    version.saturating_sub(config::compression::MAX_DICT_VERSIONS as u64 - 1).max(1)
 }
 
 /// Reload dictionary versions from `TableDB` after Veilid is available.
@@ -178,6 +172,7 @@ pub async fn reload_from_tablestore() -> Result<()> {
     let start = retained_version_start(table_version);
 
     // Load dicts outside the lock to avoid holding it across awaits
+    // SAFETY: Dictionary version range is tiny (retained window); difference fits in usize.
     #[allow(clippy::cast_possible_truncation)]
     let mut loaded: Vec<(u64, Vec<u8>)> =
         Vec::with_capacity(table_version.saturating_sub(start) as usize + 1);
@@ -219,7 +214,7 @@ fn decompress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
     }
     let mut decoder = Decompressor::new().context("failed to create plain decompressor")?;
     decoder
-        .decompress(data, MAX_DECOMPRESSED_BYTES)
+        .decompress(data, config::compression::MAX_DECOMPRESSED_BYTES)
         .map_err(|e| anyhow::anyhow!("plain decompression failed: {e}"))
 }
 
@@ -320,7 +315,7 @@ fn decompress_with_version_blocking(data: &[u8], version: u64) -> Result<Vec<u8>
 fn decompress_structured_with_dict(data: &[u8], dict: &[u8]) -> Result<Vec<u8>> {
     let mut decoder = Decompressor::with_dictionary(dict)?;
     decoder
-        .decompress(data, MAX_DECOMPRESSED_BYTES)
+        .decompress(data, config::compression::MAX_DECOMPRESSED_BYTES)
         .map_err(anyhow::Error::from)
 }
 

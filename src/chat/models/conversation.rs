@@ -10,13 +10,13 @@ use autosurgeon::{Hydrate, Reconcile};
 
 use crate::{
     chat::feed::MessagePage,
+    config,
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        sync::background_errors::report_nonfatal,
-        sync::store_trait::CrdtModel,
     },
-    identity::models::FeatureId,
+    storage::{background_errors::report_nonfatal, store_trait::CrdtModel},
+    user::sync_models::FeatureId,
     models::{generated::chat_capnp, pending_operation::OpType},
     sync::mutate::MutationResult,
     user::ctx::UserCtx,
@@ -94,10 +94,12 @@ fn pack_conversation_index(index: &ConversationIndex) -> Result<Vec<u8>> {
     pack::<chat_capnp::ConversationIndex>(|mut root| {
         root.schema_version().set(SCHEMA_VERSION);
         root.last_updated().set(index.last_updated);
+        // SAFETY: Cap'n Proto lists are limited to u32::MAX elements; practical conversation counts are far smaller.
         #[allow(clippy::cast_possible_truncation)]
         let len = index.conversations.len() as u32;
         let mut entries = root.conversations().init(len);
         for (i, entry) in index.conversations.values().enumerate() {
+            // SAFETY: Loop index bounded by conversations.len() which fits in u32 (see len above).
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
             let mut e = entries.at(idx).get();
@@ -201,7 +203,7 @@ pub async fn update_conversation_preview(
     let username = ctx.username.clone();
     let preview: String = content
         .char_indices()
-        .take_while(|(i, _)| *i < 50)
+        .take_while(|(i, _)| *i < config::chat::PREVIEW_MAX_CHARS)
         .map(|(_, c)| c)
         .collect();
 

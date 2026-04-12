@@ -11,22 +11,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::Notify;
 
 use super::codec::{self, CompressionDomain, VERSION_HEADER_BYTES};
-use crate::helpers::{
-    async_utils::sleep_ms,
-    session::spawn_session_scoped,
-    sync::background_errors::report_nonfatal,
-    sync::upgrade_status::{
+use crate::helpers::async_utils::sleep_ms;
+use crate::storage::{
+    background_errors::report_nonfatal,
+    upgrade_status::{
         UpgradeDomain, clear_upgrade_status, increment_upgrade_progress, set_upgrade_status,
     },
 };
+use crate::session::epoch::spawn_session_scoped;
 use crate::user::store::{USER_TABLE, USER_TABLE_COLS};
-use crate::{compression::training_queue, veilid::table_store};
-
-/// Fallback check interval (1 hour).
-const CHECK_INTERVAL_MS: u64 = 3_600_000;
-
-/// Minimum number of old-version items to trigger recompression.
-const MIN_OLD_ITEMS: usize = 50;
+use crate::{compression::training_queue, config, veilid::table_store};
 
 /// Global counter for tracking old-version data.
 static OLD_VERSION_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -75,7 +69,7 @@ pub fn spawn_recompressor() {
         loop {
             tokio::select! {
                 () = RECOMPRESS_NOTIFY.notified() => {}
-                () = sleep_ms(CHECK_INTERVAL_MS) => {}
+                () = sleep_ms(config::compression::RECOMPRESSION_INTERVAL_MS) => {}
             }
             if let Err(e) = run_recompression_cycle().await {
                 report_nonfatal("compression.recompression", "Recompression cycle failed", e);
@@ -89,7 +83,7 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
     let current_version = codec::current_version();
     let old_count = OLD_VERSION_COUNT.load(Ordering::Relaxed);
 
-    if old_count < MIN_OLD_ITEMS as u64 {
+    if old_count < config::compression::MIN_OLD_ITEMS_FOR_RECOMPRESSION as u64 {
         return Ok(());
     }
 

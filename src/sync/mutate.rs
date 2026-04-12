@@ -5,10 +5,8 @@
 
 use anyhow::Result;
 
-use crate::helpers::{
-    store_lock::lock_store,
-    sync::store_trait::{self as crdt, CrdtModel},
-};
+use crate::helpers::store_lock::lock_store;
+use crate::storage::store_trait::{self as crdt, CrdtModel};
 use crate::user::ctx::UserCtx;
 
 /// Result of a mutation closure.

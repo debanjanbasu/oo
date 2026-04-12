@@ -5,9 +5,12 @@
 //! A background processor wakes on `Notify` to drain the queue whenever
 //! new operations are enqueued or the network comes back online.
 
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+    },
 };
 
 use dioxus::prelude::ReadableExt;
@@ -18,14 +21,14 @@ use crate::{
     helpers::{
         async_utils::{now_epoch_millis, sleep_ms},
         spawn,
-        sync::{
-            background_errors::report_nonfatal,
-            sync_status::{
-                mark_sync_processing_finished, mark_sync_processing_started, refresh_sync_status,
-            },
-        },
     },
     models::pending_operation::PendingOperation,
+    storage::{
+        background_errors::{ErrorSeverity, report_nonfatal, report_nonfatal_with_severity},
+        sync_status::{
+            mark_sync_processing_finished, mark_sync_processing_started, refresh_sync_status,
+        },
+    },
     sync::{
         handler, pending_ops,
         queue_policy::{self, RetryDecision},
@@ -141,9 +144,13 @@ impl SyncQueue {
 
     async fn load_prioritized_ready_ops(&self) -> Vec<PendingOperation> {
         let now = now_epoch_millis();
-        let (mut ready, next_wake_at) = pending_ops::list_ready_pending(now)
-            .await
-            .unwrap_or_default();
+        let (mut ready, next_wake_at) = match pending_ops::list_ready_pending(now).await {
+            Ok(result) => result,
+            Err(e) => {
+                report_nonfatal("sync.queue", "Failed to load ready ops from DB", e);
+                return Vec::new();
+            }
+        };
         if let Some(next_wake_at) = next_wake_at {
             self.schedule_wake_if_earlier(next_wake_at);
         }
@@ -154,13 +161,53 @@ impl SyncQueue {
     }
 
     async fn process_ready_ops(&self, ready: Vec<PendingOperation>) {
-        for op in ready {
-            if let Err(e) = self.execute_operation(&op).await {
-                self.handle_failure(op, e).await;
-                continue;
-            }
+        if ready.is_empty() {
+            return;
+        }
 
-            self.handle_success(op.id).await;
+        // Preserve lane-dispatch order from prioritized `ready` list so active-user
+        // lanes are not randomized by `HashMap` iteration when lanes exceed semaphore slots.
+        let mut lane_order = Vec::new();
+        let mut lanes: HashMap<queue_policy::LaneKey, Vec<PendingOperation>> = HashMap::new();
+        for op in ready {
+            let lane = queue_policy::lane_key(&op);
+            match lanes.entry(lane.clone()) {
+                Entry::Occupied(mut occ) => occ.get_mut().push(op),
+                Entry::Vacant(vac) => {
+                    lane_order.push(lane);
+                    vac.insert(vec![op]);
+                }
+            }
+        }
+
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(
+            queue_policy::MAX_CONCURRENT_LANES,
+        ));
+        let lane_count = lanes.len().min(u32::MAX as usize);
+        // SAFETY: lane_count is clamped to u32::MAX on the line above; cast cannot truncate.
+        #[allow(clippy::cast_possible_truncation)]
+        let remaining = Arc::new(AtomicU32::new(lane_count as u32));
+        let done = Arc::new(Notify::new());
+
+        for lane in lane_order {
+            let Some(ops) = lanes.remove(&lane) else {
+                continue;
+            };
+            let sem = semaphore.clone();
+            let rem = remaining.clone();
+            let done_notify = done.clone();
+            spawn(async move {
+                if let Ok(_permit) = sem.acquire().await {
+                    execute_lane(ops).await;
+                }
+                if rem.fetch_sub(1, Ordering::SeqCst) == 1 {
+                    done_notify.notify_one();
+                }
+            });
+        }
+
+        if remaining.load(Ordering::SeqCst) > 0 {
+            done.notified().await;
         }
     }
 
@@ -183,8 +230,9 @@ impl SyncQueue {
     }
 
     async fn handle_failure(&self, mut op: PendingOperation, error: anyhow::Error) {
-        report_nonfatal(
+        report_nonfatal_with_severity(
             "sync.queue",
+            ErrorSeverity::ActionRequired,
             "Sync operation failed",
             format!("{} ({:?}): {error:#}", op.username, op.op_type),
         );
@@ -206,7 +254,12 @@ impl SyncQueue {
         ) {
             RetryDecision::MoveToDeadLetter => {
                 if let Err(error) = pending_ops::move_to_dead_letter(op).await {
-                    report_nonfatal("sync.queue", "Failed to move op to dead letter", error);
+                    report_nonfatal_with_severity(
+                        "sync.queue",
+                        ErrorSeverity::Critical,
+                        "Failed to move op to dead letter",
+                        error,
+                    );
                 }
             }
             RetryDecision::RetryAt(scheduled_at) => {
@@ -221,7 +274,13 @@ impl SyncQueue {
 
     async fn handle_success(&self, op_id: u64) {
         if let Err(error) = pending_ops::remove(op_id).await {
-            report_nonfatal("sync.queue", "Failed to remove completed op", error);
+            report_nonfatal_with_severity(
+                "sync.queue",
+                ErrorSeverity::Silent,
+                "Failed to remove completed op",
+                error,
+            );
+            pending_ops::force_forget(op_id).await;
         }
     }
 
@@ -232,6 +291,17 @@ impl SyncQueue {
 
     pub async fn execute_operation(&self, op: &PendingOperation) -> anyhow::Result<()> {
         handler::dispatch(op).await
+    }
+}
+
+async fn execute_lane(ops: Vec<PendingOperation>) {
+    let queue = get_sync_queue();
+    for op in ops {
+        if let Err(e) = queue.execute_operation(&op).await {
+            queue.handle_failure(op, e).await;
+            continue;
+        }
+        queue.handle_success(op.id).await;
     }
 }
 

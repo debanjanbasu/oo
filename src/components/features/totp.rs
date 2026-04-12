@@ -5,9 +5,10 @@ use dioxus::prelude::*;
 use crate::{
     components::shared::{CenteredPage, QrAcquireButtons},
     helpers::{
-        async_utils::sleep_ms, share, spawn, sync::background_errors::report_nonfatal,
-        sync::store_trait::load_local, validation::totp::validate_totp_uri_full,
+        async_utils::sleep_ms, spawn, validation::totp::validate_totp_uri_full,
     },
+    storage::{background_errors::report_nonfatal, store_trait::load_local},
+    platform::share,
     models::totp::{TotpTokenData, TotpTokenList},
     user::ctx::UserCtx,
 };

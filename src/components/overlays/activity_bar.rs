@@ -6,9 +6,10 @@
 use crate::{
     NETWORK_STATUS,
     components::shared::ThemeDropdown,
-    helpers::{
-        network::AttachmentQuality,
-        sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
+    helpers::network::AttachmentQuality,
+    storage::{
+        background_errors::BACKGROUND_ERRORS, sync_status::SYNC_STATUS,
+        training_status::TRAINING_STATUS, upgrade_status::UPGRADE_STATUS,
     },
 };
 use dioxus::prelude::*;
@@ -21,6 +22,7 @@ pub(super) struct ActivitySummary {
     pub network_icon: NetworkIcon,
     pub activity_icon: ActivityIcon,
     pub pending_count: u32,
+    pub error_count: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +55,9 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
     };
     let is_upgrading = UPGRADE_STATUS.read().is_upgrading();
     let is_training = TRAINING_STATUS.read().is_training();
+    // SAFETY: Background error count is a small diagnostic collection; well under u32::MAX.
+    #[allow(clippy::cast_possible_truncation)]
+    let error_count = BACKGROUND_ERRORS.read().len() as u32;
 
     let (tooltip, connection_text, network_icon) = match attachment_quality {
         AttachmentQuality::FullyAttached | AttachmentQuality::OverAttached => (
@@ -67,7 +72,7 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
         AttachmentQuality::Unknown => ("Offline", "Offline", NetworkIcon::SignalOffline),
     };
 
-    let activity_icon = if dead_letter_count > 0 {
+    let activity_icon = if dead_letter_count > 0 || error_count > 0 {
         ActivityIcon::DeadLetter
     } else if is_upgrading {
         ActivityIcon::Upgrading
@@ -87,6 +92,7 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
         network_icon,
         activity_icon,
         pending_count,
+        error_count,
     }
 }
 
@@ -141,8 +147,10 @@ pub fn ActivityBar() -> Element {
                     {icon}
                 }
 
-                if summary.pending_count > 0 {
-                    span { class: "badge badge-xs badge-secondary", "{summary.pending_count}" }
+                if summary.pending_count > 0 || summary.error_count > 0 {
+                    span { class: if summary.error_count > 0 { "badge badge-xs badge-error" } else { "badge badge-xs badge-secondary" },
+                        "{summary.pending_count + summary.error_count}"
+                    }
                 }
             }
         }

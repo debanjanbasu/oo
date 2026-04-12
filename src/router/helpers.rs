@@ -7,10 +7,8 @@ use dioxus_router::RouterConfig;
 
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,
-    helpers::{
-        spawn,
-        sync::{background_errors::report_nonfatal, store_trait::load_local},
-    },
+    helpers::spawn,
+    storage::{background_errors::report_nonfatal, store_trait::load_local},
     models::app_state::AppState,
     router::Route,
     user::ctx::UserCtx,

@@ -10,10 +10,10 @@ use crate::{
     helpers::{
         async_utils::{now_epoch_millis, now_epoch_secs},
         capnp::{pack, unpack},
-        sync::store_trait::CrdtModel,
         totp::TotpToken,
     },
-    identity::models::FeatureId,
+    storage::store_trait::CrdtModel,
+    user::sync_models::FeatureId,
     models::{generated::totp_capnp, pending_operation::OpType},
     user::ctx::UserCtx,
 };
@@ -210,10 +210,12 @@ const TOTP_SCHEMA_VERSION: u32 = 1;
 fn pack_totp_list(list: &TotpTokenList) -> Result<Vec<u8>> {
     pack::<totp_capnp::TotpTokenList>(|mut root| {
         root.schema_version().set(TOTP_SCHEMA_VERSION);
+        // SAFETY: Cap'n Proto lists are limited to u32::MAX elements; practical TOTP token counts are far smaller.
         #[allow(clippy::cast_possible_truncation)]
         let len = list.tokens.len() as u32;
         let mut tokens = root.tokens().init(len);
         for (i, token) in list.tokens.values().enumerate() {
+            // SAFETY: Loop index bounded by tokens.len() which fits in u32 (see len above).
             #[allow(clippy::cast_possible_truncation)]
             let idx = i as u32;
             let mut entry = tokens.at(idx).get();

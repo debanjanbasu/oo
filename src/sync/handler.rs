@@ -14,7 +14,7 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 
 use crate::{
-    identity::context::IdentityContext,
+    user::identity_context::IdentityContext,
     models::pending_operation::{OpType, PendingOperation},
 };
 

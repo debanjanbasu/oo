@@ -5,12 +5,13 @@ use dioxus::logger::tracing::warn;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
-    helpers::sync::{
+    session::phase::mutate_authenticated_user,
+    storage::{
         automerge::{AutomergeSyncError, from_automerge},
         background_errors::report_nonfatal,
         store_trait::{CrdtModel, DhtSubkey},
     },
-    user::{self, User, sync_models::SyncPointers},
+    user::{self, User, store::store_user_bytes, sync_models::SyncPointers},
     veilid::core::parse_record_key,
     veilid::{dict_sync, store},
 };
@@ -126,7 +127,7 @@ impl IdentityContext {
         .await
         .context("resolve_child_key_for_id failed")?;
 
-        let data = crate::helpers::sync::store_trait::load_local::<T>(self.key_bytes()).await?;
+        let data = crate::storage::store_trait::load_local::<T>(self.key_bytes()).await?;
 
         let result = store::reconcile_write(
             child_key,
@@ -151,19 +152,18 @@ impl IdentityContext {
                 T::DISPLAY_NAME
             );
             let fid = T::feature_id();
-            crate::helpers::session_phase::mutate_authenticated_user(|user| {
+            mutate_authenticated_user(|user| {
                 if let Some(ref mut ptrs) = user.runtime.sync_pointers {
                     ptrs.remove_feature_record(&fid);
                 }
             });
-            if let Ok(Some(mut persisted_user)) = crate::user::load_user(self.user.username()).await
-            {
+            if let Ok(Some(mut persisted_user)) = user::load_user(self.user.username()).await {
                 if let Some(ref mut ptrs) = persisted_user.runtime.sync_pointers {
                     ptrs.remove_feature_record(&fid);
                 }
                 if let Ok(bytes) = persisted_user.to_packed_capnp()
                     && let Err(persist_err) =
-                        crate::user::store::store_user_bytes(self.user.username(), &bytes).await
+                        store_user_bytes(self.user.username(), &bytes).await
                 {
                     report_nonfatal(
                         "identity.context",

@@ -18,17 +18,19 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 
 | File | Purpose |
 |------|---------|
-| `src/sync/pending_ops.rs` | Queue persistence, dedup indexes, dead letter queue |
+| `src/sync/pending_ops/mod.rs` | Queue facade (public API), dedup indexes, dead-letter orchestration |
+| `src/sync/pending_ops/indexes.rs` | In-memory indexes (`pending`, `pending_by_id`, `dead_letter`, dedup maps) |
+| `src/sync/pending_ops/storage.rs` | TableDB persistence/load helpers + stale rewrite hooks |
 | `src/sync/queue.rs` | Background drain orchestration (network gate, wake scheduling, dispatch loop) |
-| `src/sync/queue_policy.rs` | Queue policy helpers for ready window, active-user prioritization, and retry/dead-letter decisions |
-| `src/identity/context.rs` | `IdentityContext` — bundles record key, keypair, secret, user for sync |
+| `src/sync/queue_policy.rs` | Queue policy: `OpFamily` enum, `LaneKey`, `MAX_CONCURRENT_LANES`, ready window, active-user prioritization, retry/dead-letter decisions |
+| `src/user/identity_context.rs` | `IdentityContext` — bundles record key, keypair, secret, user for sync |
 | `src/sync/orchestrator.rs` | System state machine (network status gating) |
-| `src/helpers/sync/store_trait.rs` | `CrdtModel` trait + dual-format storage (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) with auto-compaction |
-| `src/helpers/sync/snapshots.rs` | Snapshot archive, compaction, retention policy, time-travel API |
-| `src/helpers/sync/sync_status.rs` | `SYNC_STATUS` (`Idle` / `Processing` / `Drained`) for queue visibility |
-| `src/helpers/sync/training_status.rs` | `TRAINING_STATUS` for dictionary training lifecycle |
-| `src/helpers/sync/upgrade_status.rs` | `UPGRADE_STATUS` for recompression migration progress |
-| `src/helpers/sync/automerge.rs` | Core automerge ops: `reconcile_doc`, `from_automerge`, `merge_docs`, `merge_and_hydrate` |
+| `src/storage/store_trait.rs` | `CrdtModel` trait + dual-format storage (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) with auto-compaction |
+| `src/storage/snapshots.rs` | Snapshot archive, compaction, retention policy, time-travel API |
+| `src/storage/sync_status.rs` | `SYNC_STATUS` (`Idle` / `Processing` / `Drained`) for queue visibility |
+| `src/storage/training_status.rs` | `TRAINING_STATUS` for dictionary training lifecycle |
+| `src/storage/upgrade_status.rs` | `UPGRADE_STATUS` for recompression migration progress |
+| `src/storage/automerge.rs` | Core automerge ops: `reconcile_doc`, `from_automerge`, `merge_docs`, `merge_and_hydrate` |
 | `src/sync/handler.rs` | Dynamic handler registry — `dispatch()` replaces `execute_operation` match arm |
 | `src/sync/init.rs` | Handler registration — `register_all_handlers()` + free functions (`sync_directory`, `create_identity`, `reencrypt_subkeys`) |
 | `src/sync/mutate.rs` | Unified mutation API: `mutate()` and `load()` |
@@ -36,18 +38,24 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 | `src/components/overlays/activity_modal.rs` | Queue + dead-letter + background task detail surface |
 | `src/veilid/sync_manager.rs` | `with_record` — opens/closes DHT records with 30s timeout |
 | `src/user/record.rs` | Identity record CRUD, child record resolution, and pointer reconciliation |
-| `src/chat/record.rs` | Conversation sync functions (`sync_conv_feed`, `sync_conv_manifest`, etc.) |
+| `src/chat/record/mod.rs` | Conversation record facade + shared subkey helpers/constants |
+| `src/chat/record/bootstrap.rs` | Local conversation build + DHT bootstrap (`ConvRecordCreate`) |
+| `src/chat/record/feed_sync.rs` | Feed/meta sync + archive rotation + owner-subkey sync |
+| `src/chat/record/hydration.rs` | Conversation hydration + failed-hydration retry tracking |
+| `src/chat/record/sync_ctx.rs` | Shared sync preamble/context helpers for conversation ops |
 
 ## Flow in Detail
 
 ### 1. Local Save
 
-A model calls `save_and_enqueue()` from `helpers/sync/store_trait.rs`. This:
+A model calls `save_and_enqueue()` from `storage/store_trait.rs`. This:
 
 1. Serializes the model to **dual-format** local storage (Cap'n Proto snapshot + automerge doc).
 2. Triggers auto-compaction if the automerge doc exceeds 16 KB (see [Dual-Format Storage & Auto-Compaction](#dual-format-storage--auto-compaction)).
 3. Creates a `PendingOperation` with a monotonic sequence number.
 4. Calls `enqueue()` to persist the operation.
+
+Steps 1–2 (save) and 3–4 (enqueue) execute **sequentially** — save completes before enqueue begins.
 
 ### 2. Enqueue
 
@@ -65,13 +73,15 @@ The dedup index maps `(username, OpType) → op_id`. On collision, the old op is
 
 ### 4. Drain Loop
 
-`sync_queue::start_background_processor` runs a loop that:
+`sync_queue::start_background_processor` runs a **lane-based parallel** drain loop:
 
 1. Waits on the `Notify` signal.
 2. Checks network gating: only processes when `is_attached && public_internet_ready`.
-3. Reads pending ops in index order, selects the ready window, and schedules wake-up for the earliest future op.
-4. Executes each op via `SyncQueue::execute_operation`.
+3. Reads pending ops, groups them by `LaneKey` (derived from `OpFamily` + target), and dispatches up to `MAX_CONCURRENT_LANES` lanes concurrently via `JoinSet`.
+4. **Per-lane ordering is preserved** (ops within a lane execute sequentially). **Cross-lane execution is concurrent** (e.g., profile sync and conversation sync run in parallel).
 5. Uses a `recheck` flag — if new work arrives during processing, another drain cycle runs immediately after.
+
+Lane assignment uses `OpFamily` (from `queue_policy.rs`): `Identity`, `Conversation`, `System`, etc. Each family + target key produces a unique `LaneKey`.
 
 A `ProcessingGuard` ensures the `IS_PROCESSING` flag resets even on panic.
 
@@ -135,15 +145,15 @@ Failed ops (via `queue_policy::retry_decision`):
 
 ### 8. Dead Letter Queue (DLQ)
 
-After 5 failures (`MAX_RETRIES`), ops move to the dead letter queue (persisted in TableDB). Users can retry or dismiss dead-lettered ops from the UI.
+After 5 failures (`MAX_RETRIES`), ops move to the dead letter queue. The transition is **store-first**: `store_dead_letter` persists the DLQ entry, then `delete_pending` removes the original op. This ensures no data loss if the process crashes mid-transition. Users can retry or dismiss dead-lettered ops from the UI (including bulk `dismiss_all` / `retry_all` actions).
 
 ### Queue/Training/Upgrade Status Signals
 
 Three global signals provide live operational status to `ActivityBar` and `ActivityModal`:
 
-- `SYNC_STATUS` (`helpers/sync/sync_status.rs`) tracks queue phase + pending/dead-letter counts.
-- `TRAINING_STATUS` (`helpers/sync/training_status.rs`) tracks dictionary training lifecycle.
-- `UPGRADE_STATUS` (`helpers/sync/upgrade_status.rs`) tracks recompression migration progress.
+- `SYNC_STATUS` (`storage/sync_status.rs`) tracks queue phase + pending/dead-letter counts.
+- `TRAINING_STATUS` (`storage/training_status.rs`) tracks dictionary training lifecycle.
+- `UPGRADE_STATUS` (`storage/upgrade_status.rs`) tracks recompression migration progress.
 
 ## Sync Methods
 
@@ -162,9 +172,9 @@ Three global signals provide live operational status to `ActivityBar` and `Activ
 3. Calls `reconcile_write` on the child record (loads existing DHT doc, reconciles local state into it, writes back).
 4. On schema validation failure (stale/corrupt record), clears cached pointer so the next attempt re-resolves.
 
-> **Note:** The inbound path is `pull_and_merge()` in `helpers/sync/store_trait.rs`, which loads the remote automerge doc from DHT, merges via `doc.merge()`, and saves both formats locally (Cap'n Proto snapshot + automerge doc).
+> **Note:** The inbound path is `pull_and_merge()` in `storage/store_trait.rs`, which loads the remote automerge doc from DHT, merges via `doc.merge()`, and saves both formats locally (Cap'n Proto snapshot + automerge doc).
 
-### Conversation Sync Functions (`chat/record.rs`)
+### Conversation Sync Functions (`chat/record/feed_sync.rs`)
 
 Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT writes:
 
@@ -184,7 +194,7 @@ Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT
 | Col 0 | Cap'n Proto packed bytes | **Fast reads** — zero-copy deserialization for UI rendering |
 | Col 1 | Automerge document bytes | **CRDT merge** — full change history for conflict-free sync |
 
-**Read path**: `load_local::<T>()` reads Col 0 (Cap'n Proto) first. Snapshot bytes pass through `helpers::migration::migrate_and_unpack(...)`; if stale (`version < current`), a background stale-rewrite is queued. If Col 0 is missing, it returns `Default`.
+**Read path**: `load_local::<T>()` reads Col 0 (Cap'n Proto) first. Snapshot bytes pass through `storage::migration::migrate_and_unpack(...)`; if stale (`version < current`), a background stale-rewrite is queued. If Col 0 is missing, it returns `Default`.
 
 **Write path**: `save_local::<T>()` writes Cap'n Proto snapshot to Col 0. Col 1 (automerge doc) is reconciled on-demand before merge/sync operations.
 
@@ -224,7 +234,7 @@ Archived snapshots are stored in the `oo_snapshots` TableDB table (2 columns: in
 
 ### For child-record models (preferred — use `CrdtModel`):
 
-1. **Implement `CrdtModel`** for your type (see `helpers/sync/store_trait.rs` for the trait definition — requires `ID`, `DISPLAY_NAME`, `OP_TYPE`, `feature_id()`, `pack()`, `unpack()`).
+1. **Implement `CrdtModel`** for your type (see `storage/store_trait.rs` for the trait definition — requires `ID`, `DISPLAY_NAME`, `OP_TYPE`, `feature_id()`, `pack()`, `unpack()`).
 2. **Choose an `OpType`** for `YourType::OP_TYPE` (new variant in `pending_operation.rs`, or a `Model("...")` entry if you use model IDs).
 3. **Register a child handler** in `sync/init.rs` (`register_child_handlers()`), mapping that `OpType` to `ctx.identity()?.sync_child_crdt::<YourType>().await`.
 4. **Use `mutate::<YourType, _>(&ctx, ...)`** from `sync/mutate.rs` for mutations. It handles lock → load → closure → save → enqueue.
@@ -232,8 +242,8 @@ Archived snapshots are stored in the `oo_snapshots` TableDB table (2 columns: in
 
 ### For non-model ops (identity subkeys, conversation ops, etc.):
 
-1. **Add the `OpType` variant** in `pending_ops.rs`.
-2. **Implement the handler** — either as a method on `IdentityContext`, a standalone function in `chat/record.rs`, or a free function in `sync/init.rs`.
+1. **Add the `OpType` variant** in `models/pending_operation.rs`.
+2. **Implement the handler** — either as a method on `IdentityContext`, a standalone function under `chat/record/`, or a free function in `sync/init.rs`.
 3. **Register the handler** in `sync/init.rs` inside `register_all_handlers()`.
 4. **Decide on squashing**: Chat-like ops (each instance is unique) should be excluded from squashing. Most other ops should squash.
 5. **Enqueue from your mutation site**: Call `enqueue_user_sync(username, dht_key, YourOpType, payload)`, or `enqueue_with_target` for conversation records.

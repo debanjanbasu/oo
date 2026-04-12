@@ -16,12 +16,12 @@ All DHT operations go through a cached `RoutingContext` with `with_default_safet
 | `user/record.rs` | Identity record creation, child record resolution, re-encryption |
 | `chat/record.rs` | SMPL conversation record CRUD + conv sync functions |
 | `veilid/sync_manager.rs` | Record open/close lifecycle with guaranteed cleanup |
-| `identity/models.rs` | CRDT types (`SyncProfile`, `SyncPointers`, `FeatureId`, etc.) |
-| `helpers/sync/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits, dual-format local storage, and DHT merge helpers |
+| `user/sync_models.rs` | CRDT types (`SyncProfile`, `SyncPointers`, `FeatureId`, etc.) |
+| `storage/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits, dual-format local storage, and DHT merge helpers |
 | `sync/handler.rs` | Dynamic handler registry — replaces `execute_operation` match arm in `queue.rs` |
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
 | `sync/init.rs` | Handler registration — `register_all_handlers()` called at startup |
-| `identity/context.rs` | `IdentityContext` — bundles key + keypair + secret for identity sync |
+| `user/identity_context.rs` | `IdentityContext` — bundles key + keypair + secret for identity sync |
 
 ---
 
@@ -120,7 +120,7 @@ pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
 }
 ```
 
-`CrdtModel` lives in `helpers/sync/store_trait.rs`. Dual-format local storage + DHT helpers (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) also live there.
+`CrdtModel` lives in `storage/store_trait.rs`. Dual-format local storage + DHT helpers (`load_local`, `save_local`, `save_and_enqueue`, `pull_and_merge`) also live there.
 
 ### Currently Registered Children
 

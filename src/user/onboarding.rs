@@ -5,7 +5,7 @@ use super::{
 use crate::{
     compression::samples::collect_fields,
     helpers::store_lock::lock_store,
-    helpers::sync::background_errors::report_nonfatal,
+    storage::background_errors::report_nonfatal,
     models::pending_operation::OpType,
     user::validation::{validate_dob, validate_pin},
 };

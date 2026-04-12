@@ -5,24 +5,20 @@ use dioxus::{logger::tracing::warn, prelude::*};
 use veilid_core::RecordKey;
 
 use crate::{
-    CONVERSATION_META,
+    CONVERSATION_META, config,
     chat::{
         conversation,
         feed::{FeedMessage, MessageKind},
         local_store, record,
         signal::{self, PeerSignal},
     },
-    helpers::{
-        async_utils::now_epoch_millis, session, store_lock::lock_store,
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::{async_utils::now_epoch_millis, store_lock::lock_store},
+    storage::background_errors::report_nonfatal,
+    session::epoch as session,
     models::pending_operation::OpType,
     user::ctx::UserCtx,
     veilid::core::parse_record_key,
 };
-
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_SIGNAL_FANOUT_CONCURRENCY: usize = 8;
 
 #[derive(Clone, Copy)]
 pub(super) struct MessageSendFlow {
@@ -58,24 +54,47 @@ pub(super) fn signal_all_peers(peers: &[String], sig: &PeerSignal) {
         }
     }
     let sig = Arc::new(sig.clone());
+    let total = unique.len();
     session::spawn_session_scoped(async move {
+        let mut failed = 0u32;
+
         #[cfg(not(target_arch = "wasm32"))]
         {
             let mut in_flight = tokio::task::JoinSet::new();
             for peer in unique {
                 let sig = Arc::clone(&sig);
                 in_flight.spawn(async move {
-                    signal::send_signal(&peer, sig.as_ref()).await;
+                    signal::send_signal(&peer, sig.as_ref()).await
                 });
-                if in_flight.len() >= MAX_SIGNAL_FANOUT_CONCURRENCY
-                    && let Some(Err(e)) = in_flight.join_next().await
+                if in_flight.len() >= config::chat::MAX_SIGNAL_FANOUT
+                    && let Some(result) = in_flight.join_next().await
                 {
-                    report_nonfatal("chat.hooks", "Signal fanout worker failed", format!("{e}"));
+                    match result {
+                        Ok(false) => failed += 1,
+                        Err(e) => {
+                            failed += 1;
+                            report_nonfatal(
+                                "chat.signal",
+                                "Signal fanout worker failed",
+                                format!("{e}"),
+                            );
+                        }
+                        _ => {}
+                    }
                 }
             }
-            while let Some(joined) = in_flight.join_next().await {
-                if let Err(e) = joined {
-                    report_nonfatal("chat.hooks", "Signal fanout worker failed", format!("{e}"));
+            while let Some(result) = in_flight.join_next().await {
+                match result {
+                    Ok(false) => failed += 1,
+                    Err(e) => {
+                        failed += 1;
+                        report_nonfatal(
+                            "chat.signal",
+                            "Signal fanout worker failed",
+                            format!("{e}"),
+                        );
+                    }
+                    _ => {}
                 }
             }
         }
@@ -83,8 +102,18 @@ pub(super) fn signal_all_peers(peers: &[String], sig: &PeerSignal) {
         #[cfg(target_arch = "wasm32")]
         {
             for peer in unique {
-                signal::send_signal(&peer, sig.as_ref()).await;
+                if !signal::send_signal(&peer, sig.as_ref()).await {
+                    failed += 1;
+                }
             }
+        }
+
+        if failed > 0 {
+            report_nonfatal(
+                "chat.signal",
+                "Realtime delivery degraded",
+                format!("{failed}/{total} peers unreachable — message queued for DHT sync"),
+            );
         }
     });
 }

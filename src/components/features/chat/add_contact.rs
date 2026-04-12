@@ -6,12 +6,12 @@ use crate::{
     USER,
     chat::chat_helpers::add_contact_from_input,
     components::shared::{QrAcquireButtons, QrShareCard},
-    helpers::{
+    helpers::spawn,
+    platform::{
         qr::ShareableQrData,
-        share::{self, compact_identity, contact_deep_link},
-        spawn,
-        sync::background_errors::report_nonfatal,
+        share_urls::{compact_identity, contact_deep_link, contact_share_url, ShareBundle},
     },
+    storage::background_errors::report_nonfatal,
 };
 
 /// Dialog for exchanging contacts via QR code or manual entry.
@@ -37,14 +37,14 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         let payload = format!("{username}|{dht_key}");
         let deep = contact_deep_link(&username, &dht_key);
         let compact = compact_identity(&username, &dht_key);
-        let share_text = share::ShareBundle {
+        let share_text = ShareBundle {
             title: Some("Add me on oo".to_string()),
             username: Some(username.clone()),
             deep_link: Some(deep),
-            ..share::ShareBundle::default()
+            ..ShareBundle::default()
         }
         .to_multiline_text();
-        let qr_link = share::contact_share_url(&username, &dht_key);
+        let qr_link = contact_share_url(&username, &dht_key);
         let qr = ShareableQrData::generate(&payload, qr_link).await.ok()?;
         Some((qr, username, compact, share_text))
     });

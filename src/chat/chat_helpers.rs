@@ -8,10 +8,8 @@ use crate::{
         conversation::{ConversationEntry, ConversationIndex},
         record,
     },
-    helpers::{
-        async_utils::now_epoch_millis, spawn, store_lock::lock_store,
-        sync::background_errors::report_nonfatal, sync::store_trait,
-    },
+    helpers::{async_utils::now_epoch_millis, spawn, store_lock::lock_store},
+    storage::{background_errors::report_nonfatal, store_trait},
     models::pending_operation::OpType,
     user::ctx::UserCtx,
     veilid::core::parse_record_key,

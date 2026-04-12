@@ -1,4 +1,6 @@
-use crate::models::pending_operation::PendingOperation;
+use std::sync::Arc;
+
+use crate::models::pending_operation::{OpType, PendingOperation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryDecision {
@@ -30,3 +32,49 @@ pub fn retry_decision(
     let delay = (2u64.pow(attempts.min(10)) * backoff_base_ms).min(max_backoff_ms);
     RetryDecision::RetryAt(now + delay)
 }
+
+/// Lane key for conflict-free parallel execution.
+/// Ops with the same lane key execute serially; different keys execute concurrently.
+pub type LaneKey = (Arc<str>, OpFamily, Option<Arc<str>>);
+
+/// Groups op types that share the same DHT record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OpFamily {
+    Identity,
+    Conversation,
+    System,
+}
+
+pub const fn op_family(op_type: OpType) -> OpFamily {
+    match op_type {
+        OpType::Profile
+        | OpType::Security
+        | OpType::ProfileAndSecurity
+        | OpType::Pointers
+        | OpType::Keypair
+        | OpType::ReencryptSubkeys
+        | OpType::CreateIdentity
+        | OpType::Totp
+        | OpType::ChatContacts
+        | OpType::Model(_) => OpFamily::Identity,
+        OpType::Chat
+        | OpType::ConvFeedSync
+        | OpType::ConvManifestSync
+        | OpType::ConvRosterSync
+        | OpType::ConvKeyRingSync
+        | OpType::ConvRecordCreate
+        | OpType::ConvArchiveSync => OpFamily::Conversation,
+        OpType::AppState | OpType::Directory | OpType::DictPublish => OpFamily::System,
+    }
+}
+
+pub fn lane_key(op: &PendingOperation) -> LaneKey {
+    (
+        op.username.clone(),
+        op_family(op.op_type),
+        op.target_key.as_deref().map(Arc::from),
+    )
+}
+
+/// Maximum concurrent lanes executing at once.
+pub use crate::config::sync::MAX_CONCURRENT_LANES;

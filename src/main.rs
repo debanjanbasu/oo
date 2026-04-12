@@ -8,8 +8,8 @@
 mod chat;
 mod components;
 mod compression;
+pub(crate) mod config;
 mod helpers;
-mod identity;
 mod models;
 pub(crate) mod platform;
 mod router;
@@ -26,12 +26,9 @@ use std::{
 use crate::{
     chat::conversation::ConversationMetaSnapshot,
     components::{ActivityBar, ActivityModal, CenteredPage, ErrorToast, GlitchText, PinGate},
-    helpers::{
-        network::NetworkStatus,
-        session_phase::{SESSION, SessionPhase},
-        spawn,
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::{network::NetworkStatus, spawn},
+    session::phase::{SESSION, SessionPhase},
+    storage::background_errors::report_nonfatal,
     models::app_state::AppState,
     router::{
         AuthRoute, OnboardingRoute, Route,
@@ -115,7 +112,7 @@ fn ActiveRouter() -> Element {
 /// Called inline during startup hydration so signals are populated
 /// before `ActiveRouter` mounts (avoiding the route-persistence race).
 async fn hydrate_app_state(account_id: &str) {
-    let state = helpers::sync::store_trait::load_local::<AppState>(account_id.as_bytes())
+    let state = storage::store_trait::load_local::<AppState>(account_id.as_bytes())
         .await
         .unwrap_or_default();
     hydrate_app_state_signals(&state);
@@ -194,7 +191,7 @@ fn App() -> Element {
     // snapshots default signal values during startup.
     let hydration = use_resource(|| async {
         drop(get_veilid_api().await?);
-        helpers::deep_link::consume_pending_action();
+        platform::deep_link::consume_pending_action();
         compression::codec::reload_from_tablestore().await?;
         pending_ops::init_indexes().await?;
         if let Some(theme) = user::load_guest_theme_opt().await? {
@@ -228,7 +225,7 @@ fn App() -> Element {
     // logout, PIN gate → admission). Memo deduplicates by username so
     // field-only writes skip re-hydration. Skips the initial hydration
     // (already done inline above) by capturing the startup epoch.
-    let startup_epoch = use_hook(helpers::session::current_epoch);
+    let startup_epoch = use_hook(session::epoch::current_epoch);
     let identity = use_memo(move || {
         let phase = SESSION.read();
         phase.user().map(|u| (u.username_arc(), u.account_id_arc()))
@@ -237,14 +234,14 @@ fn App() -> Element {
         let Some((_, account_id)) = identity() else {
             return Ok(());
         };
-        let epoch = helpers::session::current_epoch();
+        let epoch = session::epoch::current_epoch();
         if epoch == startup_epoch {
             return Ok(());
         }
-        let state = helpers::sync::store_trait::load_local::<AppState>(account_id.as_bytes())
+        let state = storage::store_trait::load_local::<AppState>(account_id.as_bytes())
             .await
             .unwrap_or_default();
-        if !helpers::session::is_current(epoch) {
+        if !session::epoch::is_current(epoch) {
             return Ok(());
         }
         hydrate_app_state_signals(&state);

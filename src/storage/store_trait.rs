@@ -10,17 +10,14 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     compression::codec::CompressionDomain,
-    helpers::{
-        migration,
-        sync::{
-            automerge::{from_automerge, merge_and_hydrate, reconcile_to_automerge},
-            background_errors::spawn_report,
-            snapshots::{self, DEFAULT_COMPACTION_THRESHOLD, RetentionPolicy},
-        },
-    },
-    identity::models::FeatureId,
     models::pending_operation::OpType,
-    user::ctx::UserCtx,
+    storage::{
+        automerge::{from_automerge, merge_and_hydrate, reconcile_to_automerge},
+        background_errors::spawn_report,
+        migration,
+        snapshots::{self, DEFAULT_COMPACTION_THRESHOLD, RetentionPolicy},
+    },
+    user::{ctx::UserCtx, sync_models::FeatureId},
     veilid::{store, sync_manager, table_store},
 };
 
@@ -165,20 +162,20 @@ pub async fn save_local<T: CrdtModel>(key: &[u8], value: &T) -> Result<()> {
 
 /// Save local + enqueue for background DHT sync.
 pub async fn save_and_enqueue<T: CrdtModel>(key: &[u8], value: &T, ctx: &UserCtx) -> Result<()> {
-    run_save_and_enqueue_parallel(
+    run_save_and_enqueue(
         save_local::<T>(key, value),
         ctx.enqueue(T::OP_TYPE, Vec::<u8>::new()),
     )
     .await
 }
 
-async fn run_save_and_enqueue_parallel<S, E>(save: S, enqueue: E) -> Result<()>
+async fn run_save_and_enqueue<S, E>(save: S, enqueue: E) -> Result<()>
 where
     S: std::future::Future<Output = Result<()>>,
     E: std::future::Future<Output = Result<()>>,
 {
-    let (_save_ok, _enqueue_ok) = tokio::try_join!(save, enqueue)?;
-    Ok(())
+    save.await?;
+    enqueue.await
 }
 
 // ── DHT operations ──────────────────────────────────────────────────────

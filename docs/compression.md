@@ -8,13 +8,16 @@ The compression system provides versioned zstd compression with trained dictiona
 |------|---------|
 | `src/compression/codec.rs` | Versioned zstd with trained dictionaries, `DictionaryRegistry`, compress/decompress |
 | `src/compression/trainer.rs` | Background dictionary training (1hr min interval) |
-| `src/compression/training_queue.rs` | Persists aggregated patterns to TableDB (CRDT-based) |
+| `src/compression/training_queue/mod.rs` | Training queue facade (patterns + persistence + serialization) |
+| `src/compression/training_queue/patterns.rs` | Aggregated pattern CRDT model + training sample conversion |
+| `src/compression/training_queue/persistence.rs` | TableDB read/write + stale-rewrite handling |
+| `src/compression/training_queue/serialization.rs` | Cap'n Proto pack/unpack helpers for queue payloads |
 | `src/compression/samples.rs` | LRU sample collection with auto-flush |
 | `src/compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `src/compression/recompression.rs` | Migrates old data to current dictionary version |
 | `src/veilid/dict_sync.rs` | Cross-device dictionary sync via DHT subkeys 5–6 |
-| `src/helpers/sync/training_status.rs` | `TRAINING_STATUS` global signal (trainer lifecycle) |
-| `src/helpers/sync/upgrade_status.rs` | `UPGRADE_STATUS` global signal (recompression progress) |
+| `src/storage/training_status.rs` | `TRAINING_STATUS` global signal (trainer lifecycle) |
+| `src/storage/upgrade_status.rs` | `UPGRADE_STATUS` global signal (recompression progress) |
 | `src/components/overlays/activity_bar.rs` | Compact status surface for training/recompression indicators |
 | `src/components/overlays/activity_modal.rs` | Detailed background-task status (training + migration progress) |
 
@@ -122,7 +125,7 @@ Training is a multi-stage pipeline that runs entirely in the background without 
           │ flush()
           ▼
  ┌─────────────────┐
- │ Training         │  training_queue.rs
+  │ Training         │  training_queue/mod.rs (+ split modules)
  │ Queue            │  Persists AggregatedPatterns to TableDB.
  │                  │  CRDT merge (autosurgeon) for cross-device sync.
  └────────┬────────┘
@@ -258,10 +261,12 @@ Dictionary blobs use `store_encrypted_no_dict()` / `load_opt_no_dict()` to avoid
 
 Triggered by `OpType::DictPublish` after training. Batches into a single `with_record` call:
 
-1. Read current metadata from subkey 5.
-2. Update `dict_version` field, reconcile via automerge.
-3. Write updated metadata to subkey 5.
-4. Write dict blob to subkey 6 (encrypted, no dict compression).
+1. Write dict blob to subkey 6 first (encrypted, no dict compression).
+2. Read current metadata from subkey 5.
+3. Update `dict_version` field, reconcile via automerge.
+4. Write updated metadata to subkey 5.
+
+**Ordering rationale:** Blob writes before meta so a remote device that sees the new version in meta can immediately fetch the blob. If meta wrote first, there'd be a window where a watcher sees a version but the blob isn't available yet.
 
 ### Syncing (`check_and_sync`)
 

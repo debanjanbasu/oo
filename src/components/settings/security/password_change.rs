@@ -1,7 +1,7 @@
 //! Password change sub-component for the security settings page.
 
 use crate::{
-    helpers::sync::background_errors::report_nonfatal,
+    storage::background_errors::report_nonfatal,
     user::validation::validate_password,
     user::{self, password::PasswordChangeError},
 };

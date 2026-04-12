@@ -11,13 +11,12 @@ use dioxus::prelude::*;
 use crate::{
     CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, USER,
     chat::signal::publish_local_route,
-    helpers::{
-        session, spawn,
-        sync::{
-            sync_status::{SYNC_STATUS, SyncPhase},
-            upgrade_status::clear_upgrade_status,
-        },
+    helpers::spawn,
+    storage::{
+        sync_status::{SYNC_STATUS, SyncPhase},
+        upgrade_status::clear_upgrade_status,
     },
+    session::epoch as session,
     sync::queue::get_sync_queue,
     user::{User, session_crypto::set_session_crypto},
 };

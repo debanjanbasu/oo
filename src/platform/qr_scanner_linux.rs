@@ -1,6 +1,11 @@
 #![allow(non_snake_case)]
 
-use std::time::{Duration, Instant};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::config;
 
 use v4l::{
     Format, FourCC,
@@ -38,7 +43,7 @@ fn scan_loop() -> Option<String> {
 
     let mut stream = MmapStream::with_buffers(&mut dev, Type::VideoCapture, 4).ok()?;
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(config::qr::SCAN_TIMEOUT_SECS);
     while Instant::now() < deadline {
         if let Ok((buf, _meta)) = stream.next() {
             let luma = if is_grey {
@@ -50,7 +55,7 @@ fn scan_loop() -> Option<String> {
                 return Some(code);
             }
         }
-        std::thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(config::qr::POLL_INTERVAL_MS));
     }
     None
 }

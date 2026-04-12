@@ -4,11 +4,12 @@ use dioxus::prelude::*;
 
 pub mod activity_bar;
 pub mod activity_modal;
+mod activity_panels;
 pub mod activity_timeline_row;
 pub mod error_toast;
 pub mod post_register;
 
-use crate::helpers::sync::background_errors::push_background_error;
+use crate::storage::background_errors::push_background_error;
 
 static SHOW_ACTIVITY_MODAL: GlobalSignal<bool> = Signal::global(|| false);
 

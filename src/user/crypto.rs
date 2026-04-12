@@ -9,7 +9,7 @@ mod session_admission {
 
     use crate::{
         chat::{manager::cancel_all_watches, signal as peer_signal},
-        helpers::session_phase::{self, SESSION},
+        session::phase::{self as session_phase, SESSION},
         user::crypto::biometric,
         user::{self, User},
     };
@@ -116,11 +116,11 @@ pub mod biometric {
     #[cfg(target_os = "windows")]
     use crate::helpers::async_utils::block_on_winrt;
     #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-    use crate::helpers::ffi_boundary::parse_ffi_bool;
+    use crate::platform::ffi_boundary::parse_ffi_bool;
     #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-    use crate::helpers::ffi_boundary::parse_ffi_bool_result;
+    use crate::platform::ffi_boundary::parse_ffi_bool_result;
     use crate::helpers::spawn_blocking;
-    use crate::helpers::sync::background_errors::report_nonfatal;
+    use crate::storage::background_errors::report_nonfatal;
     #[cfg(target_os = "windows")]
     use windows::{
         Security::Credentials::UI::{

@@ -1,14 +1,11 @@
 use dioxus::prelude::*;
 
 use crate::{
-    CONVERSATION_META, chat::signal::PeerSignal, helpers::async_utils::now_epoch_millis,
+    CONVERSATION_META, chat::signal::PeerSignal, config, helpers::async_utils::now_epoch_millis,
     veilid::core::parse_record_key,
 };
 
 use super::message_send_flow::signal_all_peers;
-
-/// Typing indicator expiry threshold (5 seconds).
-const TYPING_EXPIRY_MS: u64 = 5000;
 
 #[derive(Clone, Copy)]
 pub(super) struct TypingFlow {
@@ -36,7 +33,7 @@ fn use_typing_state(key_memo: Memo<String>) -> Memo<bool> {
             .get(key_memo().as_str())
             .is_some_and(|snap| {
                 snap.typing_at > 0
-                    && now_epoch_millis().saturating_sub(snap.typing_at) < TYPING_EXPIRY_MS
+                    && now_epoch_millis().saturating_sub(snap.typing_at) < config::typing::EXPIRY_MS
             })
     })
 }

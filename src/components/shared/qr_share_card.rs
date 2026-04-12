@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use dioxus::prelude::*;
 
-use crate::helpers::{qr, share};
+use crate::platform::{qr, share};
 
 #[component]
 pub fn QrShareCard(

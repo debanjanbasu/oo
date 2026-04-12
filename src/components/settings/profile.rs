@@ -3,7 +3,8 @@
 
 use crate::{
     USER,
-    helpers::{spawn, sync::background_errors::report_nonfatal},
+    helpers::spawn,
+    storage::background_errors::report_nonfatal,
     router::Route,
     user,
     user::validation::{input_to_yyyymmdd, yyyymmdd_to_input},
@@ -84,7 +85,7 @@ pub fn Profile() -> Element {
                                             return;
                                         };
 
-                                        crate::helpers::session_phase::mutate_authenticated_user(|u| {
+                                        crate::session::phase::mutate_authenticated_user(|u| {
                                             u.set_dob(dob_value);
                                         });
                                         nav.replace(Route::Account);

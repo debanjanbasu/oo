@@ -11,8 +11,6 @@ use std::{
     sync::Arc,
 };
 
-use dioxus::logger::tracing::warn;
-
 use veilid_core::ValueSubkeyRangeSet;
 
 use crate::{
@@ -24,9 +22,10 @@ use crate::{
         manifest::{ConvSubkey, ConversationRoster},
         record,
     },
-    helpers::sync::automerge::from_automerge,
-    helpers::sync::{background_errors::report_nonfatal, merge_under_lock::merge_under_lock},
-    helpers::{async_utils::now_epoch_millis, session, store_lock::lock_store},
+    storage::automerge::from_automerge,
+    storage::{background_errors::report_nonfatal, merge_under_lock::merge_under_lock},
+    helpers::{async_utils::now_epoch_millis, store_lock::lock_store},
+    session::epoch as session,
     user::ctx::UserCtx,
     veilid::core::parse_record_key,
     veilid::{store, sync_manager},
@@ -188,7 +187,11 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
         Ok(Some(last_msg)) => last_msg,
         Ok(None) => return,
         Err(e) => {
-            report_nonfatal("chat.watcher", "Failed to save merged page", e);
+            report_nonfatal(
+                "chat.watcher",
+                "Failed to save merged page",
+                format!("{manifest_key_str}: {e}"),
+            );
             return;
         }
     };
@@ -229,7 +232,7 @@ async fn handle_roster_change(account_id: &str, manifest_key_str: &str, epoch: u
     let new_manifest = match record::load_manifest(manifest_key.clone(), &secret).await {
         Ok(m) => Some(m),
         Err(e) => {
-            warn!("Failed to load manifest from DHT: {e}");
+            report_nonfatal("chat.watcher", "Failed to load manifest from DHT", e);
             None
         }
     };
@@ -247,6 +250,10 @@ async fn handle_roster_change(account_id: &str, manifest_key_str: &str, epoch: u
     updated.roster = roster;
 
     if let Err(e) = local_store::save_for_account(account_id, manifest_key_str, &updated).await {
-        report_nonfatal("chat.watcher", "Failed to save updated conversation", e);
+        report_nonfatal(
+            "chat.watcher",
+            "Failed to save updated conversation",
+            format!("{manifest_key_str}: {e}"),
+        );
     }
 }

@@ -15,11 +15,9 @@ use super::{
 };
 use crate::{
     compression::patterns::{ChatPattern, StructuredPattern},
-    helpers::{
-        async_utils::{now_epoch_millis, now_epoch_secs},
-        migration::{enqueue_stale_rewrite, migrate_and_unpack},
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::async_utils::{now_epoch_millis, now_epoch_secs},
+    storage::background_errors::report_nonfatal,
+    storage::migration::{enqueue_stale_rewrite, migrate_and_unpack},
     veilid::table_store,
 };
 

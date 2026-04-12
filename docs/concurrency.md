@@ -18,7 +18,7 @@ This document describes every concurrency primitive the application uses, why it
 
 ## Session Epoch Guard
 
-**File:** `src/helpers/session.rs`
+**File:** `src/session/epoch.rs`
 
 ### Problem
 
@@ -40,21 +40,23 @@ SESSION_EPOCH: AtomicU64 = 0
 
 ### When the epoch advances
 
-- **Login:** `admit_user()` calls `advance_epoch()` before writing to `USER` (`helpers/crypto/auth.rs:39`)
-- **Logout:** `clear_signals()` calls `advance_epoch()` before wiping all global signals (`helpers/crypto/auth.rs:67`)
+- **Login:** `admit_user()` calls `advance_epoch()` before writing to `USER` (`user/crypto.rs`)
+- **Logout:** `log_out()` / session clear paths advance epoch before wiping authenticated state (`user/crypto.rs`, `session/phase.rs`)
 
 ### Usage pattern
 
 #### Preferred: `SessionGuard` (new code)
 
-`SessionGuard::capture()` snapshots the epoch at creation. `guard.commit()` returns `Err` if the session has changed, making it easy to gate writes:
+`SessionGuard::capture()` snapshots the epoch at creation. `guard.commit(...)` executes only if the session is still current and returns `true` when it runs:
 
 ```rust
 let guard = SessionGuard::capture();
 
 // ... async work: DHT pulls, feed merges, etc. ...
 
-guard.commit()?; // Returns Err(SessionChanged) if epoch advanced
+if !guard.commit(|| {}) {
+    return Ok(()); // Session changed — bail silently
+}
 
 // Safe to write to USER, CONVERSATION_META, local storage, etc.
 USER.with_mut(|u| { /* ... */ });
@@ -63,11 +65,11 @@ USER.with_mut(|u| { /* ... */ });
 For session-scoped tasks that should auto-cancel on logout, use `spawn_session_scoped`:
 
 ```rust
-spawn_session_scoped(|guard| async move {
+spawn_session_scoped(async move {
     let data = pull_from_dht().await;
-    guard.commit()?; // Bail if session changed during pull
-    USER.with_mut(|u| { /* ... */ });
-    Ok(())
+    SessionGuard::capture().commit(|| {
+        USER.with_mut(|u| { /* ... */ });
+    });
 });
 ```
 
@@ -90,10 +92,10 @@ USER.with_mut(|u| { /* ... */ });
 
 ### Where it's used
 
-- `identity/watcher.rs` — guards identity record merges
+- `user/watcher.rs` — guards identity record merges
 - `chat/watcher.rs` — guards feed/manifest change handlers
 - `chat/hooks.rs` — guards chat store updates and feed watches
-- `chat/signal.rs` — passes epoch into `PeerSignal` dispatch
+- `chat/signal/dispatch.rs` — passes epoch into `PeerSignal` dispatch
 - `main.rs` — guards app-state hydration on startup
 
 ### ⚠ Rules
@@ -165,7 +167,7 @@ data.save_local(key_bytes).await?;
 |-----------|-----|----------|
 | `chat/watcher.rs` — `handle_member_feed_change` | manifest key bytes | `MessagePage` load/merge/save |
 | `chat/watcher.rs` — `update_conversation_preview` | username bytes | `ConversationIndex` update |
-| `identity/watcher.rs` — `pull_child` | username bytes | Child record merge into local state |
+| `user/watcher.rs` — `pull_child` | username bytes | Child record merge into local state |
 | `chat/hooks.rs` — message send/receive | username bytes | `ConversationIndex` update |
 | `chat/chat_helpers.rs` — `add_contact_from_input` | username bytes | Contact list mutation |
 | `chat/invite.rs` — `handle_conversation_invite` | username bytes | Conversation index on invite accept |
@@ -181,8 +183,8 @@ data.save_local(key_bytes).await?;
 
 ## Spawn Patterns
 
-**File:** `src/helpers/async_utils.rs`, `src/helpers/session.rs`  
-**Re-exported:** `use crate::helpers::{spawn, spawn_blocking}`, `use crate::helpers::session::spawn_session_scoped`
+**File:** `src/helpers/async_utils.rs`, `src/session/epoch.rs`  
+**Re-exported:** `use crate::helpers::{spawn, spawn_blocking}`, `use crate::session::epoch::spawn_session_scoped`
 
 ### `spawn` — the default
 
@@ -224,11 +226,10 @@ let hash = spawn_blocking(move || argon2_hash(&password)).await?;
 ```rust
 pub fn spawn_session_scoped<F, Fut>(f: F)
 where
-    F: FnOnce(SessionGuard) -> Fut + 'static,
-    Fut: Future<Output = Result<()>> + 'static,
+    F: Future<Output = ()> + 'static,
 ```
 
-Captures a `SessionGuard` at spawn time and passes it to the closure. Auto-cancels via cooperative watch channel when the session epoch advances (login/logout). The closure receives the guard for fine-grained `guard.commit()` checks at write points.
+Captures a `SessionGuard` at spawn time and races the task against epoch-change notifications. Use `SessionGuard::capture().commit(...)` at critical post-await write points.
 
 **Use for:** Long-running tasks that should not survive a session change — identity syncs, feed watchers, background polling tied to a specific user session.
 
@@ -245,7 +246,7 @@ Captures a `SessionGuard` at spawn time and passes it to the closure. Auto-cance
 
 ## GlobalSignal Safety
 
-**Declared in:** `src/main.rs` (app/session signals), `src/helpers/sync/` (sync lifecycle signals), and `src/components/overlays/mod.rs` (activity modal visibility)
+**Declared in:** `src/main.rs` (app/session signals), `src/storage/` (sync lifecycle signals), and `src/components/overlays/mod.rs` (activity modal visibility)
 
 ### Signal inventory
 
@@ -376,7 +377,7 @@ spawn(async {
 });
 ```
 
-**Fix:** Use `SessionGuard::capture()` + `guard.commit()` before writing, or use `spawn_session_scoped` for tasks that should auto-cancel on session change.
+**Fix:** Use `SessionGuard::capture()` + `guard.commit(...)` before writing, or use `spawn_session_scoped` for tasks that should auto-cancel on session change.
 
 ### ❌ Load-modify-save without store lock
 

@@ -11,7 +11,7 @@ use veilid_core::{
 };
 use zeroize::Zeroizing;
 
-use crate::veilid::core::{get_veilid_api, parse_record_key};
+use crate::{config, veilid::core::{get_veilid_api, parse_record_key}};
 
 /// Returns the application pepper bytes, or an error if `OO_APP_PEPPER` was not set at build time.
 /// The pepper is expected to be base64-encoded in the environment variable.
@@ -208,7 +208,7 @@ pub async fn unwrap_conversation_key(
     let cs = get_cached_crypto_system().await?;
     let decrypted = decrypt_with_nonce(wrapped, &dh_secret, &cs)
         .context("failed to unwrap conversation key")?;
-    if decrypted.len() != 32 {
+    if decrypted.len() != config::crypto::KEY_LEN {
         bail!("unwrapped key has invalid length");
     }
     Ok(veilid_core::SharedSecret::new(

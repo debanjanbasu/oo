@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 
-use crate::helpers::sync::signal_mutation::{mutate_signal_state, set_signal_state};
+use crate::storage::signal_mutation::{mutate_signal_state, set_signal_state};
 use crate::sync::pending_ops;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

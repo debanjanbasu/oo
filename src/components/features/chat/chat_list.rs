@@ -12,7 +12,7 @@ use crate::{
         conversation::{ConversationEntry, ConversationIndex},
     },
     components::{features::chat::add_contact::AddContact, shared::CenteredPage},
-    helpers::sync::store_trait,
+    storage::store_trait,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]

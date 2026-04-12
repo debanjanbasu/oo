@@ -5,6 +5,7 @@
 //! with a one-time pairing PIN plus the account password. The payload is
 //! transported via QR code or deep link URL (`oo://pair?data=<base64url>`).
 
+use crate::config;
 use crate::helpers::{
     async_utils::now_epoch_secs,
     encryption::{app_pepper, crypto_system, hash_password_with_pepper},
@@ -17,12 +18,11 @@ use veilid_core::{
 };
 
 const PAIRING_VERSION: u8 = 1;
-const PAIRING_PIN_LEN: usize = 6;
 /// How long a pairing payload stays valid (5 minutes).
 ///
 /// Used both for the cryptographic expiry encoded in the binary payload and
 /// for the UI countdown timer on the sharing device.
-pub const PAIRING_TTL_SECS: u64 = 300;
+pub use crate::config::pairing::TTL_SECS as PAIRING_TTL_SECS;
 
 #[derive(Debug, Error)]
 pub enum PairingError {
@@ -42,7 +42,7 @@ pub enum PairingError {
     EmptyPayload,
     #[error("unsupported pairing payload version {0}")]
     UnsupportedVersion(u8),
-    #[error("pairing payload malformed (expected 108 bytes, got {0})")]
+    #[error("pairing payload malformed (expected {V1_PAYLOAD_LEN} bytes, got {0})", V1_PAYLOAD_LEN = crate::config::pairing::V1_PAYLOAD_LEN)]
     MalformedPayload(usize),
     #[error("pairing payload contains invalid bytes")]
     InvalidPayloadBytes,
@@ -66,13 +66,13 @@ fn pairing_key_material(password_hash: &[u8], pin: &str) -> Vec<u8> {
 }
 
 fn validate_pairing_pin(pin: &str) -> bool {
-    pin.len() == PAIRING_PIN_LEN && pin.bytes().all(|byte| byte.is_ascii_digit())
+    pin.len() == config::pairing::PIN_LEN && pin.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// V1 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
 /// Raw bytes (no compression, as keys are random and incompressible).
 fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Vec<u8> {
-    let mut raw = Vec::with_capacity(109);
+    let mut raw = Vec::with_capacity(config::pairing::V1_PLAINTEXT_LEN);
     raw.push(PAIRING_VERSION);
     raw.extend_from_slice(&expires_at.to_le_bytes());
     raw.extend_from_slice(dht_key.kind().bytes());
@@ -89,7 +89,7 @@ fn decode_plaintext(data: &[u8]) -> Result<(RecordKey, KeyPair, u64), PairingErr
     if version != PAIRING_VERSION {
         return Err(PairingError::UnsupportedVersion(version));
     }
-    if payload.len() != 108 {
+    if payload.len() != config::pairing::V1_PAYLOAD_LEN {
         return Err(PairingError::MalformedPayload(payload.len()));
     }
 
@@ -178,7 +178,7 @@ pub async fn decrypt_pairing_payload(
 
     // Pairing payload is 109 bytes plaintext + 24 nonce + 16 AEAD tag = ~149 bytes binary
     // Base64 expands ~33%, so ~200 chars. 1024 is generous.
-    if base64_payload.len() > 1024 {
+    if base64_payload.len() > config::pairing::MAX_BASE64_PAYLOAD_LEN {
         return Err(PairingError::PayloadTooLarge);
     }
     let data = URL_SAFE_NO_PAD

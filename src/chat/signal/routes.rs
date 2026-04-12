@@ -11,7 +11,8 @@ use veilid_core::{RecordKey, RouteBlob, RouteId, Target};
 use crate::{
     USER,
     components::report_overlay_error,
-    helpers::{async_utils::now_epoch_millis, sync::background_errors::report_nonfatal},
+    helpers::async_utils::now_epoch_millis,
+    storage::background_errors::report_nonfatal,
     veilid::core::parse_record_key,
     veilid::{core::get_veilid_api, store, sync_manager},
 };

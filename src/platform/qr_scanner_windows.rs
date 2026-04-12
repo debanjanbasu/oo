@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use crate::config;
 use crate::helpers::async_utils::{block_on_winrt, sleep_ms};
 use std::time::{Duration, Instant};
 
@@ -45,7 +46,7 @@ async fn scan_loop() -> Option<String> {
     let capture = init_capture().await?;
     capture.StartPreviewAsync().ok()?.await.ok()?;
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(config::qr::SCAN_TIMEOUT_SECS);
     while Instant::now() < deadline {
         if let Some(code) = try_decode_frame(&capture).await {
             let _ = capture.StopPreviewAsync().ok()?.await;

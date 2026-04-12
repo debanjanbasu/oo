@@ -108,7 +108,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 
 See `README.md § DHT Record Structure` for the full subkey map (0–15).
 
-**Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `identity::record::resolve_child_key_for_id()`. New features must claim the next available subkey and update both README.md and this file. `FeatureId` is a string-based newtype (`struct FeatureId(pub Arc<str>)`) — not an enum.
+**Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `user::record::resolve_child_key_for_id()`. New features must claim the next available subkey and update both README.md and this file. `FeatureId` is a string-based newtype (`struct FeatureId(pub Arc<str>)`) — not an enum.
 
 Subkey 8 carries the active route blob for direct `app_message` delivery.
 
@@ -116,12 +116,13 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 
 | File | Purpose |
 |------|---------|
+| `config.rs` | Centralized tuning constants: validation limits, crypto sizes, timing, compression, sync queue, QR, deep links |
 | `veilid/core/api.rs` | Veilid API singleton lifecycle (`get_veilid_api`, `veilid_shutdown`) |
 | `veilid/core/updates.rs` | Veilid update callback, attachment handler |
 | `veilid/config.rs` | Platform-specific Veilid data directory |
 | `veilid/startup.rs` | Pre-network initialization (compression + samples) |
 | `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs); `reconcile_write` / `reconcile_write_open` for CRDT DHT writes (load existing → reconcile → store) |
-| `veilid/table_store.rs` | Local key-value storage with compression + handle caching |
+| `veilid/table_store.rs` | Local key-value storage with compression + column-aware handle caching (cache key includes `column_count`) |
 | `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
 | `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–6: meta + blob) |
 | `veilid/change_dispatcher.rs` | Coalescing dispatcher for DHT `ValueChange` events (dedup + concurrency limiting) |
@@ -133,10 +134,15 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `user/ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
 | `user/validation.rs` | Shared username/password/PIN/DOB validators and pairing validation helpers |
 | `user/crypto.rs` | Session admission (`admit_user`), biometric check/enroll, pairing payload encode/decode; delegates to `session_phase` for state transitions |
+| `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `chat/invite.rs` | Conversation invite/join handlers |
-| `chat/signal/` | `PeerSignal` enum + wire format, route lifecycle, `send_signal()`, `publish_local_route()`, `handle_app_message()` dispatch |
-| `chat/record.rs` | SMPL conversation record CRUD: `build_local_conversation` (local-only), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`); conv sync functions (`sync_conv_feed` with archive rotation on page overflow, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`); `hydrate_conversation` / `hydrate_all_conversations` with archive chain traversal (`load_archive_chain`); `write_archive_page` for DFLT archive creation/chaining; `split_for_rotation` for head page splitting |
+| `chat/signal/` | `PeerSignal` enum + wire format, route lifecycle, `send_signal()`, `publish_local_route()`, `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
+| `chat/record/mod.rs` | Public facade, shared constants (`OWNER_SUBKEY_COUNT`, etc.), subkey math |
+| `chat/record/bootstrap.rs` | `build_local_conversation` (local-only), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
+| `chat/record/feed_sync.rs` | `sync_conv_feed` with archive rotation, `split_for_rotation`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring` |
+| `chat/record/hydration.rs` | `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, `collect_sorted_messages`, failed hydration tracking |
+| `chat/record/sync_ctx.rs` | `ConvSyncCtx`, `conv_sync_preamble`, `conv_target_and_local`, `with_conv_sync_ctx` |
 | `chat/watcher.rs` | DHT ValueChange watcher for SMPL conversation record changes |
 | `chat/hooks.rs` | `use_chat_store` composition hook: shared chat state + orchestration across send/typing/watch flow modules |
 | `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, peer-key usage, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
@@ -146,7 +152,9 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
 | `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) + archive pagination models (ArchiveIndex, SeqRange) |
-| `chat/storage/` | Local conversation storage and caching (dual-format: Cap'n Proto + automerge) |
+| `chat/storage/mod.rs` | Local conversation models (`LocalConversation`, `ConvKey`) + re-exports |
+| `chat/storage/codec.rs` | Cap'n Proto pack/unpack for all conversation sub-models |
+| `chat/storage/crud.rs` | Local storage CRUD (load/save/delete with account scoping) |
 | `chat/manager.rs` | Conversation manager (`HashSet<Arc<str>>`) + DHT watch lifecycle (watch/unwatch/renew/reestablish/cancel) |
 | `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper |
 | `chat/models/contact.rs` | Contact management and resolution |
@@ -166,11 +174,14 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `components/shared/placeholder.rs` | Generic placeholder/empty-state widget |
 | `components/shared/page_not_found.rs` | Fallback route UI with glitch-styled 404 rendering |
 | `components/overlays/activity_bar.rs` | Top-right status indicator (network + queue/training/recompression state) |
-| `components/overlays/activity_modal.rs` | Activity detail modal (queue + DLQ timeline + background task state) |
+| `components/overlays/activity_modal.rs` | Activity detail modal (queue + DLQ timeline + background task state); DLQ bulk actions (`dismiss_all_dead_letters`, `retry_all_dead_letters` — concurrent) |
+| `components/overlays/activity_panels.rs` | Activity sub-panels: `ActivityStats`, `BackgroundTasks`, `EmptyActivityState`, `BackgroundErrorsPanel` |
 | `components/overlays/activity_timeline_row.rs` | Timeline row primitives + dead-letter retry/dismiss actions |
 | `components/overlays/error_toast.rs` | Transient error toast notifications |
-| `components/overlays/post_register.rs` | Post-registration success overlay + route handoff helpers |
-| `sync/queue.rs` | Multi-user background drain loop with active-user prioritization, retry, and DLQ |
+| `components/overlays/post_register.rs` | Post-registration orchestrator + route handoff helpers |
+| `components/overlays/post_register/steps.rs` | Onboarding step components (TermsStep, DobStep, PinStep, BiometricsStep, CompleteSetupButton, StepCollapse) |
+| `sync/queue.rs` | Lane-based parallel drain loop (`JoinSet` + `LaneKey`); per-lane serial, cross-lane concurrent; active-user prioritization, retry, and DLQ |
+| `sync/queue_policy.rs` | `OpFamily` enum, `LaneKey`, `MAX_CONCURRENT_LANES`, ready window, retry/dead-letter decisions |
 | `sync/pending_ops/` | Queue persistence with dedup indexes and dead letter queue (split: `indexes.rs`, `storage.rs`) |
 | `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
 | `sync/handler.rs` | Dynamic op + model handler registries (replace monolithic `execute_operation` / `dispatch_model` matches) |
@@ -188,17 +199,19 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `session/epoch.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
 | `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes; `mutate_authenticated_user` for atomic USER+SESSION updates |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
+| `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `platform/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
 | `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); type-specific take functions (`take_pair_action`, `take_add_contact_action`, `has_pair_action`) |
 | `platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
 | `platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |
 | `platform/qr_scanner_linux.rs` | Linux V4L2 camera capture + rqrr QR decode |
-| `platform/share.rs` | Copy/share/download helpers + invite URL/deep-link builders |
+| `platform/share.rs` | Platform I/O: clipboard, download, share sheet |
+| `platform/share_urls.rs` | Pure URL/deep-link builders (`contact_share_url`, `pairing_share_url`, `ShareBundle`, `json_escape`) |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
 | `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
 | `storage/automerge.rs` | Automerge document management (reconcile, merge, hydrate) |
-| `storage/background_errors.rs` | Global `BACKGROUND_ERRORS` signal + non-fatal reporting helpers (`spawn_report`, `report_nonfatal`) |
+| `storage/background_errors.rs` | Global `BACKGROUND_ERRORS` signal with `ErrorSeverity` + `op_id`/`op_type`/`target_key` fields; non-fatal reporting helpers (`spawn_report`, `report_nonfatal`) |
 | `storage/merge_under_lock.rs` | Shared watcher mutation helper for lock -> load -> merge -> save local storage flows |
 | `storage/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits for dual-format sync |
 | `storage/snapshots.rs` | Snapshot archive, auto-compaction (16 KB threshold), retention policy, time-travel API |
@@ -212,6 +225,9 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `helpers/time.rs` | Chrono-backed calendar/date helpers (DOB parsing/age math, local timestamp formatting) |
 | `components/settings/snapshots.rs` | Data & Backups UI (snapshot browser, retention settings) |
 | `components/settings/modal.rs` | Shared settings dialog open helper (`use_modal_opener`) |
+| `components/settings/account.rs` | Account management page (delete account) |
+| `components/settings/profile.rs` | Profile editing page (date of birth) |
+| `components/settings/security/` | Security settings sub-components: `pin_change.rs`, `password_change.rs`, `biometric_toggle.rs` |
 
 ## Global State Governance
 
@@ -235,7 +251,7 @@ Key directories for coding context:
 |-----------|----------------|
 | `src/router/` | Route enums (`AuthRoute`, `OnboardingRoute`, `Route`), nav layout, route persistence |
 | `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` (includes QR primitives + activity overlays) |
-| `src/chat/` | Chat domain: `models/` (conversation, contact, manifest, feed), `signal/` (peer signaling), `storage/` (local store), hooks, watchers, invite, watch lifecycle, conv sync |
+| `src/chat/` | Chat domain: `models/` (conversation, contact, manifest, feed), `signal/` (peer signaling), `storage/` (local store, codec, CRUD), `record/` (SMPL record CRUD, sync, hydration), hooks, watchers, invite, watch lifecycle |
 | `src/user/` | Unified user domain: `model.rs` (User struct + sub-structs, `Packable` trait), auth, password, pairing, session crypto, identity record CRUD, identity context, watcher, sync ops/models/bridge, validation, crypto helpers, user context |
 | `src/session/` | Session lifecycle: `epoch.rs` (session guard, `spawn_session_scoped`), `phase.rs` (session phase state machine) |
 | `src/sync/` | Sync pipeline: `pending_ops/` (queue persistence + indexes), drain loop, network-change orchestrator, handler registry, unified mutation API |
@@ -249,16 +265,16 @@ Key directories for coding context:
 | `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing |
 | `src/bin/` | Sample generator binary (`sample_generator.rs`) for dictionary training data |
 
-## Re-export Compatibility
+## Import Paths
 
-Old import paths (`helpers::session`, `helpers::session_phase`, `helpers::sync::*`, `helpers::platform::*`, `helpers::ffi_boundary`, `helpers::migration`, `identity::context`, `identity::models`) remain functional via re-exports in the original modules. New code should use the canonical paths (`session::`, `storage::`, `platform::`, `user::identity_context`, `user::sync_models`).
+All internal imports use canonical paths. No re-export shims exist. Use: `session::`, `storage::`, `platform::`, `user::identity_context`, `user::sync_models`.
 
 ## Module Boundary Rules
 
 ### `helpers/` boundary (prevent catch-all growth)
 
-- `src/helpers/` is reserved for remaining cross-domain utilities (`crypto/`, `validation/`, hooks, network, store lock, async utils).
-- Platform bridges have moved to `src/platform/`. Storage/sync infrastructure has moved to `src/storage/`. Session management has moved to `src/session/`.
+- `src/helpers/` is reserved for remaining cross-domain utilities (`crypto/`, `validation/`, hooks, network, store lock, async utils). No re-export shims remain.
+- Platform bridges live in `src/platform/`. Storage/sync infrastructure lives in `src/storage/`. Session management lives in `src/session/`.
 - If a helper is primarily used by one domain, keep or move it to that domain (`src/chat/`, `src/user/`, `src/compression/`). User-specific helpers (validation, crypto, context) have been consolidated into `src/user/`.
 - Prefer narrow modules with explicit purpose over broad grab-bag helper files.
 
@@ -387,7 +403,7 @@ Keep these high-priority rules in mind:
 Keep these operational invariants in mind:
 
 * Durable data is **always local-first**: save local → enqueue `PendingOperation` → background drain loop → DHT.
-* The queue drains for **all local users**, prioritizing the active user first; retries back off and dead-letter after max attempts.
+* The queue uses **lane-based parallel execution** for all local users, prioritizing the active user first. Per-lane ordering preserved, cross-lane concurrent. Retries back off and dead-letter (store-first) after max attempts.
 * `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
 * Pairing flow: existing device generates QR/PIN, new device enters PIN+password, then hydrates identity + conversations from DHT.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
@@ -424,7 +440,7 @@ Three primary spawn patterns, designed for simplicity and safety:
 |---------|--------|-------------|
 | `spawn` | `use crate::helpers::spawn` | **The default**. Used for all async tasks, including those that access Dioxus signals. Safe on all platforms. |
 | `spawn_blocking` | `use crate::helpers::spawn_blocking` | **CPU-bound tasks only**. Use for hashing, compression, or complex math. Offloads to background on native; runs inline on WASM. |
-| `spawn_session_scoped` | `use crate::helpers::session::spawn_session_scoped` | **Session-scoped tasks**. Auto-cancels when the user session changes (login/logout). |
+| `spawn_session_scoped` | `use crate::session::epoch::spawn_session_scoped` | **Session-scoped tasks**. Auto-cancels when the user session changes (login/logout). |
 
 ### Rules
 
@@ -463,7 +479,7 @@ All serialized data has a `[schema_version: u32 LE][payload]` header. To add a s
 This project uses nightly Rust (1.96.0+). Required features:
 
 ```rust
-#![feature(try_blocks)]       // try { } blocks for error handling
+#![cfg_attr(target_arch = "wasm32", feature(try_blocks))]  // try { } blocks — WASM only
 ```
 
 # context-mode — MANDATORY routing rules

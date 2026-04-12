@@ -12,11 +12,13 @@ use crate::{
     NETWORK_STATUS,
     helpers::{
         async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
-        session::spawn_session_scoped,
         spawn, spawn_blocking,
-        sync::background_errors::report_nonfatal,
-        sync::training_status::{set_training_idle, set_training_in_progress},
     },
+    storage::{
+        background_errors::report_nonfatal,
+        training_status::{set_training_idle, set_training_in_progress},
+    },
+    session::epoch::spawn_session_scoped,
     models::pending_operation::OpType,
     sync::orchestrator,
     user::ctx::UserCtx,
@@ -26,21 +28,7 @@ use super::{
     codec::{self, train_dictionary},
     samples, training_queue,
 };
-
-/// Minimum samples before training can occur.
-const MIN_SAMPLES: usize = 1000;
-
-/// Minimum interval between training runs (1 hour in seconds).
-const MIN_INTERVAL_SECS: u64 = 3600;
-
-/// Fallback check interval (1 hour).
-const FALLBACK_INTERVAL_MS: u64 = 3_600_000;
-
-/// Dictionary size for training.
-const DICT_SIZE: usize = 16_384;
-
-/// Minimum improvement percentage to swap dictionary.
-const MIN_IMPROVEMENT_PERCENT: f64 = 1.0;
+use crate::config;
 
 /// Base training samples embedded at compile time (unified structured + chat).
 const BASE_SAMPLES: &str = include_str!("../../assets/dict/samples/structured.txt");
@@ -76,7 +64,7 @@ pub fn spawn_trainer() {
             tokio::select! {
                 () = TRAIN_NOTIFY.notified() => {}
                 () = orchestrator::NETWORK_CHANGED.notified() => {}
-                () = sleep_ms(FALLBACK_INTERVAL_MS) => {}
+                () = sleep_ms(config::compression::TRAINING_INTERVAL_MS) => {}
             }
             if let Err(e) = maybe_train().await {
                 report_nonfatal("compression.trainer", "Dictionary training failed", e);
@@ -94,7 +82,7 @@ async fn maybe_train() -> anyhow::Result<()> {
     // Debounce — don't train more than once per hour
     let last_training = training_queue::get_last_training().await?;
     let now = now_epoch_secs();
-    if now.saturating_sub(last_training) < MIN_INTERVAL_SECS {
+    if now.saturating_sub(last_training) < config::compression::MIN_TRAINING_INTERVAL_SECS {
         return Ok(());
     }
 
@@ -108,7 +96,7 @@ async fn maybe_train() -> anyhow::Result<()> {
         + chat_patterns.emoji_freq.len()
         + structured_patterns.word_freq.len();
 
-    if total < MIN_SAMPLES {
+    if total < config::compression::MIN_TRAINING_SAMPLES {
         return Ok(());
     }
 
@@ -145,14 +133,14 @@ async fn train_and_swap(
         all_samples.extend(learned_structured);
 
         let refs: Vec<&[u8]> = all_samples.iter().map(Vec::as_slice).collect();
-        let dict = train_dictionary(&refs, DICT_SIZE)?;
+        let dict = train_dictionary(&refs, config::compression::DICT_SIZE)?;
         let improvement = compare_improvement(&dict)?;
 
         Ok::<_, anyhow::Error>((dict, improvement))
     })
     .await??;
 
-    if improvement < MIN_IMPROVEMENT_PERCENT {
+    if improvement < config::compression::MIN_IMPROVEMENT_PERCENT {
         return Ok(());
     }
 
@@ -171,6 +159,7 @@ fn load_base_samples(content: &str) -> Vec<Vec<u8>> {
 }
 
 /// Compare improvement of new dictionary against current one.
+// SAFETY: Precision loss is acceptable; count is a small test-data length used for averaging.
 #[allow(clippy::cast_precision_loss)]
 fn compare_improvement(new_dict: &[u8]) -> anyhow::Result<f64> {
     let test_data: [&[u8]; 15] = [
@@ -195,18 +184,19 @@ fn compare_improvement(new_dict: &[u8]) -> anyhow::Result<f64> {
 
     let Some(current) = codec::get_dict_bytes(version) else {
         // No existing dictionary — treat new dict as significant improvement
-        return Ok(MIN_IMPROVEMENT_PERCENT + 1.0);
+        return Ok(config::compression::MIN_IMPROVEMENT_PERCENT + 1.0);
     };
 
     let (total, count) = measure_improvement(&current, new_dict, &test_data)?;
     Ok(if count > 0 {
         total / count as f64
     } else {
-        MIN_IMPROVEMENT_PERCENT + 1.0
+        config::compression::MIN_IMPROVEMENT_PERCENT + 1.0
     })
 }
 
 /// Measure compression improvement for a set of test data.
+// SAFETY: Precision loss is acceptable; byte sizes are used for compression ratio calculations.
 #[allow(clippy::cast_precision_loss)]
 fn measure_improvement(
     baseline_dict: &[u8],

@@ -13,7 +13,7 @@ use std::{
 };
 
 #[cfg(target_arch = "wasm32")]
-use std::{pin::pin, task::Poll};
+use std::{future::poll_fn, pin::pin, task::Poll};
 #[cfg(target_os = "windows")]
 use tokio::{
     runtime::{Builder, Handle},
@@ -41,7 +41,7 @@ where
             duration.as_millis().try_into().unwrap_or(u32::MAX)
         ));
 
-        std::future::poll_fn(|cx| {
+        poll_fn(|cx| {
             if let Poll::Ready(result) = future.as_mut().poll(cx) {
                 return Poll::Ready(Ok(result));
             }

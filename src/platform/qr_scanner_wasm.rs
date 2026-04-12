@@ -4,6 +4,8 @@ use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlInputElement, ImageBitmap};
 
+use crate::config;
+
 pub(crate) async fn pick_and_decode_qr(capture: bool) -> String {
     pick_file_and_decode(capture).await.unwrap_or_default()
 }
@@ -110,7 +112,7 @@ pub(crate) fn decode_rgba(rgba: &[u8], w: usize, h: usize) -> Option<String> {
     let mut img = PreparedImage::prepare_from_greyscale(w, h, |x, y| {
         let off = (y * w + x) * 4;
         rgba.get(off..off + 3).map_or(0, |px| {
-            ((u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) >> 8) as u8
+            ((u16::from(px[0]) * config::qr::LUMA_R + u16::from(px[1]) * config::qr::LUMA_G + u16::from(px[2]) * config::qr::LUMA_B) >> 8) as u8
         })
     });
     img.detect_grids()

@@ -15,20 +15,19 @@ use std::{
     },
 };
 
-use crate::helpers::{spawn, sync::background_errors::report_nonfatal};
+use crate::helpers::spawn;
+use crate::storage::background_errors::report_nonfatal;
 use anyhow::Result;
 use std::collections::HashMap;
 
 use super::patterns::{ChatPattern, StructuredPattern};
+use crate::config;
 
 /// Maximum entries in each LRU cache.
-const LRU_CAPACITY: NonZeroUsize = match NonZeroUsize::new(10_000) {
+const LRU_CAPACITY: NonZeroUsize = match NonZeroUsize::new(config::compression::SAMPLE_LRU_CAPACITY) {
     Some(v) => v,
     None => unreachable!(),
 };
-
-/// Threshold of pending samples before automatic flush.
-const FLUSH_THRESHOLD: usize = 100;
 
 /// Global sample collector instance.
 static COLLECTOR: Mutex<Option<SampleCollector>> = Mutex::new(None);
@@ -223,7 +222,7 @@ fn with_collector(f: impl FnOnce(&mut SampleCollector)) -> Result<()> {
     let mut guard = lock_collector()?;
     if let Some(collector) = guard.as_mut() {
         f(collector);
-        if pending_count() >= FLUSH_THRESHOLD {
+        if pending_count() >= config::compression::SAMPLE_FLUSH_THRESHOLD {
             drop(guard);
             spawn(async {
                 if let Err(e) = flush().await {

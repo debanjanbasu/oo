@@ -18,14 +18,12 @@ use std::collections::HashMap;
 use crate::{
     USER,
     compression::codec::CompressionDomain,
-    helpers::{
-        encryption::{app_pepper, crypto_system},
-        sync::{
-            automerge::{from_automerge, reconcile_to_automerge},
-            store_trait::{CrdtModel, DhtSubkey},
-        },
+    helpers::encryption::{app_pepper, crypto_system},
+    storage::{
+        automerge::{from_automerge, reconcile_to_automerge},
+        store_trait::{CrdtModel, DhtSubkey},
     },
-    identity::models::{
+    user::sync_models::{
         ChildPointer, FeatureId, SyncAppState, SyncPointers, SyncProfile, SyncSecurity,
     },
     models::{app_state::AppState, totp::TotpTokenList},
@@ -135,7 +133,7 @@ pub async fn resolve_child_key_for_id(
     } else {
         let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
         if is_current_user {
-            crate::helpers::session_phase::mutate_authenticated_user(|user| {
+            crate::session::phase::mutate_authenticated_user(|user| {
                 if user.runtime.sync_pointers.is_none() {
                     user.set_sync_pointers(p.clone());
                 }
@@ -163,7 +161,7 @@ pub async fn resolve_child_key_for_id(
             .await?;
 
         if is_current_user {
-            crate::helpers::session_phase::mutate_authenticated_user(|user| {
+            crate::session::phase::mutate_authenticated_user(|user| {
                 let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
                 current.set_pointer_for(fid, cp_clone);
                 user.set_sync_pointers(current);

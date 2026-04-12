@@ -18,7 +18,7 @@ use veilid_core::RecordKey;
 
 use crate::{
     compression::codec::CompressionDomain,
-    helpers::sync::store_trait::DhtSubkey,
+    storage::store_trait::DhtSubkey,
     user::User,
     veilid::core::parse_record_key,
 };
@@ -107,7 +107,7 @@ pub struct SyncAppState {
     pub nav_order: Vec<String>,
     pub theme: String,
     /// Snapshot retention policy for CRDT time-travel.
-    pub retention_policy: crate::helpers::sync::snapshots::RetentionPolicy,
+    pub retention_policy: crate::storage::snapshots::RetentionPolicy,
 }
 
 impl DhtSubkey for SyncAppState {

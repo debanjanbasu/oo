@@ -11,11 +11,11 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     compression::codec::{self as compression, CompressionDomain},
-    helpers::sync::{
+    storage::{
         automerge::{from_automerge, reconcile_to_automerge},
         upgrade_status::{UpgradeDomain, clear_upgrade_status, set_upgrade_status},
     },
-    identity::models::SyncPointers,
+    user::sync_models::SyncPointers,
 };
 
 use super::{store, sync_manager};
@@ -44,7 +44,11 @@ pub async fn publish_to_dht(
     };
 
     sync_manager::with_record(identity_key, Some(keypair), |key| async move {
-        // Read current metadata, update dict_version, reconcile
+        // Write blob FIRST so peers always see it when the version pointer updates.
+        // Encrypted-only (no dictionary compression) to avoid circular dependency.
+        store::store_encrypted_no_dict(&key, SUBKEY_DICT_BLOB, dict, secret).await?;
+
+        // Now update metadata with the new dict_version
         let existing = store::load_opt(
             &key,
             SUBKEY_DICT_META,
@@ -62,9 +66,6 @@ pub async fn publish_to_dht(
 
         let meta_bytes = reconcile_to_automerge(existing.as_deref(), &pointers)?;
         store::store(&key, SUBKEY_DICT_META, &meta_bytes, secret).await?;
-        // Dictionary blob uses encrypted-only storage (no dictionary compression)
-        // to avoid circular dependency — it can't require itself to decompress.
-        store::store_encrypted_no_dict(&key, SUBKEY_DICT_BLOB, dict, secret).await?;
 
         Ok(())
     })

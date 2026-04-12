@@ -3,12 +3,14 @@
 use std::str;
 
 use anyhow::{Result, anyhow};
+use dioxus::logger::tracing::warn;
 use veilid_core::{BareSharedSecret, Nonce, SharedSecret, VALID_CRYPTO_KINDS, bytes::Bytes};
 
 use crate::{
-    helpers::{encryption::crypto_system, sync::background_errors::report_nonfatal},
-    identity::context::IdentityContext,
-    identity::models::{SyncProfile, SyncSecurity},
+    helpers::encryption::crypto_system,
+    storage::background_errors::report_nonfatal,
+    user::identity_context::IdentityContext,
+    user::sync_models::{SyncProfile, SyncSecurity},
     models::{app_state::AppState, pending_operation::PendingOperation},
     sync::pending_ops,
     user::{self, get_session_crypto},
@@ -83,9 +85,19 @@ pub async fn create_identity(op: &PendingOperation) -> Result<()> {
     let key_from_payload = if op.payload.is_empty() {
         None
     } else {
-        str::from_utf8(&op.payload)
-            .ok()
-            .and_then(|s| parse_record_key(s).ok())
+        match str::from_utf8(&op.payload) {
+            Ok(s) => parse_record_key(s).map_or_else(
+                |e| {
+                    warn!("CreateIdentity payload has invalid record key: {e}");
+                    None
+                },
+                Some,
+            ),
+            Err(e) => {
+                warn!("CreateIdentity payload is not valid UTF-8: {e}");
+                None
+            }
+        }
     };
 
     let app_state = AppState::default();
@@ -118,7 +130,7 @@ pub async fn create_identity(op: &PendingOperation) -> Result<()> {
         return Err(e);
     }
 
-    crate::helpers::session_phase::mutate_authenticated_user(|user| {
+    crate::session::phase::mutate_authenticated_user(|user| {
         if user.username() == op.username.as_ref() {
             user.set_dht_key(&dht_key.to_string());
         }

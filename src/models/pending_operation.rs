@@ -19,8 +19,8 @@ use crate::{
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
-        migration::migrate_and_unpack,
     },
+    storage::migration::migrate_and_unpack,
     models::generated::pending_operation_capnp,
 };
 
@@ -226,6 +226,7 @@ impl PendingOperation {
             username: Arc::from(username),
             op_type,
             payload: payload.into(),
+            // SAFETY: Epoch millis fit in i64 until year 292277026; no wrap in practice.
             #[allow(clippy::cast_possible_wrap)]
             created_at: millis as i64,
             sequence_number,

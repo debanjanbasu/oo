@@ -8,12 +8,10 @@
 
 use crate::{
     components::shared::CenteredPage,
-    helpers::{
-        async_utils::now_epoch_secs, hooks::use_countdown, session,
-        session_phase::{abandon_second_factor, SESSION},
-        spawn,
-        sync::background_errors::report_nonfatal,
-    },
+    config,
+    helpers::{async_utils::now_epoch_secs, hooks::use_countdown, spawn},
+    session::{epoch as session, phase::{abandon_second_factor, SESSION}},
+    storage::background_errors::report_nonfatal,
     user::{self, crypto::finalize_admission, store},
 };
 use dioxus::prelude::*;
@@ -27,15 +25,6 @@ enum PinState {
     },
     Wiped,
 }
-
-/// Local UI cooldown after this many failures.
-const LOCKOUT_THRESHOLD: u32 = 5;
-
-/// After this many local failures, wipe session (matches `verify_pin`'s limit).
-const WIPE_THRESHOLD: u32 = 10;
-
-/// Cooldown duration in seconds after hitting the lockout threshold.
-const COOLDOWN_SECS: u64 = 30;
 
 /// Prompts the user for their PIN before granting full access.
 #[component]
@@ -54,7 +43,7 @@ pub fn PinGate() -> Element {
 
     use_effect(move || {
         let attempt = pin();
-        if attempt.len() < 6 || lock_remaining() > 0 {
+        if attempt.len() < config::validation::PIN_MIN_LEN || lock_remaining() > 0 {
             error.set(false);
             return;
         }
@@ -82,7 +71,7 @@ pub fn PinGate() -> Element {
                     let count = attempts();
                     error.set(true);
 
-                    if count >= WIPE_THRESHOLD {
+                    if count >= config::pin_gate::WIPE_THRESHOLD {
                         if let Err(e) = store::clear_last_active().await {
                             report_nonfatal(
                                 "auth.pin_gate",
@@ -93,10 +82,10 @@ pub fn PinGate() -> Element {
                         session::advance_epoch();
                         state.set(PinState::Wiped);
                         abandon_second_factor();
-                    } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
-                        let until = now_epoch_secs() + COOLDOWN_SECS;
+                    } else if count >= config::pin_gate::LOCKOUT_THRESHOLD && count % config::pin_gate::LOCKOUT_THRESHOLD == 0 {
+                        let until = now_epoch_secs() + config::pin_gate::COOLDOWN_SECS;
                         state.set(PinState::Locked { until });
-                        lock_remaining.set(COOLDOWN_SECS);
+                        lock_remaining.set(config::pin_gate::COOLDOWN_SECS);
                         pin.set(String::new());
                     }
                 }
@@ -163,9 +152,9 @@ pub fn PinGate() -> Element {
                     }
                 }
                 // Wipe warning when approaching the threshold
-                if (LOCKOUT_THRESHOLD..WIPE_THRESHOLD).contains(&current_attempts) {
+                if (config::pin_gate::LOCKOUT_THRESHOLD..config::pin_gate::WIPE_THRESHOLD).contains(&current_attempts) {
                     p { class: "text-warning text-center mt-1",
-                        "{WIPE_THRESHOLD - current_attempts} attempts remaining before session wipe"
+                        "{config::pin_gate::WIPE_THRESHOLD - current_attempts} attempts remaining before session wipe"
                     }
                 }
                 button {

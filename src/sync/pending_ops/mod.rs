@@ -6,16 +6,22 @@
 mod indexes;
 mod storage;
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, AtomicU64, Ordering},
+    },
 };
 
 use anyhow::Result;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::{
-    helpers::sync::sync_status::refresh_sync_status,
+    config,
+    helpers,
     models::pending_operation::{PendingOperation, seed_next_id},
+    storage::{background_errors::report_nonfatal, sync_status::refresh_sync_status},
     sync::queue as sync_queue,
     veilid::table_store,
 };
@@ -33,9 +39,9 @@ pub const PENDING_OPS_COLS: u32 = 2;
 pub const COL_PENDING: u32 = 0;
 pub const COL_DEAD_LETTER: u32 = 1;
 
-pub const MAX_RETRIES: u8 = 5;
-pub const BACKOFF_BASE_MS: u64 = 1_000;
-pub const MAX_BACKOFF_MS: u64 = 3_600_000;
+pub use crate::config::sync::MAX_RETRIES;
+pub use crate::config::sync::BACKOFF_BASE_MS;
+pub use crate::config::sync::MAX_BACKOFF_MS;
 
 // ---------------------------------------------------------------------------
 // Key helpers
@@ -46,7 +52,17 @@ pub const fn id_to_key(id: u64) -> [u8; 8] {
 }
 
 pub fn key_to_id(key: &[u8]) -> Option<u64> {
-    key.try_into().ok().map(u64::from_le_bytes)
+    <[u8; 8]>::try_from(key).map_or_else(
+        |_| {
+            report_nonfatal(
+                "sync.pending_ops",
+                "Malformed op key (expected 8 bytes)",
+                format!("len={}", key.len()),
+            );
+            None
+        },
+        |arr| Some(u64::from_le_bytes(arr)),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -55,7 +71,6 @@ pub fn key_to_id(key: &[u8]) -> Option<u64> {
 
 /// Rebuild the in-memory indexes by scanning the table store once.
 pub async fn init_indexes() -> Result<()> {
-    use std::collections::{BTreeSet, HashMap};
 
     let table = open_table().await?;
     let mut pending = BTreeSet::new();
@@ -67,35 +82,50 @@ pub async fn init_indexes() -> Result<()> {
     let mut max_seq = 0u64;
 
     for k in table.get_keys(COL_PENDING).await? {
-        if let Some(id) = key_to_id(&k)
-            && let Some(bytes) =
-                table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?
-            && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
-        {
-            queue_stale_pending_rewrite(COL_PENDING, &k, &op, version);
-            max_id = max_id.max(id);
-            max_seq = max_seq.max(op.sequence_number);
-            let entry = (op.scheduled_at, op.sequence_number, id);
-            pending.insert(entry);
-            pending_by_id.insert(id, entry);
-            if should_squash(op.op_type) {
-                let dk = dedup_key_for(&op);
-                dedup.insert(dk.clone(), id);
-                dedup_by_id.insert(id, dk);
+        let Some(id) = key_to_id(&k) else { continue };
+        let Some(bytes) =
+            table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?
+        else {
+            continue;
+        };
+        match PendingOperation::from_bytes_with_version(&bytes) {
+            Ok((op, version)) => {
+                queue_stale_pending_rewrite(COL_PENDING, &k, &op, version);
+                max_id = max_id.max(id);
+                max_seq = max_seq.max(op.sequence_number);
+                let entry = (op.scheduled_at, op.sequence_number, id);
+                pending.insert(entry);
+                pending_by_id.insert(id, entry);
+                if should_squash(op.op_type) {
+                    let dk = dedup_key_for(&op);
+                    dedup.insert(dk.clone(), id);
+                    dedup_by_id.insert(id, dk);
+                }
+            }
+            Err(e) => {
+                report_nonfatal("sync.pending_ops", "Deleting corrupt pending op at init", format!("id={id}: {e}"));
+                table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &k).await?;
             }
         }
     }
     for k in table.get_keys(COL_DEAD_LETTER).await? {
-        if let Some(id) = key_to_id(&k) {
-            max_id = max_id.max(id);
-            dead_letter.insert(id);
-            if let Some(bytes) =
-                table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &k)
-                    .await?
-                && let Ok((op, version)) = PendingOperation::from_bytes_with_version(&bytes)
-            {
-                max_seq = max_seq.max(op.sequence_number);
-                queue_stale_pending_rewrite(COL_DEAD_LETTER, &k, &op, version);
+        let Some(id) = key_to_id(&k) else { continue };
+        max_id = max_id.max(id);
+        dead_letter.insert(id);
+        if let Some(bytes) =
+            table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &k)
+                .await?
+        {
+            match PendingOperation::from_bytes_with_version(&bytes) {
+                Ok((op, version)) => {
+                    max_seq = max_seq.max(op.sequence_number);
+                    queue_stale_pending_rewrite(COL_DEAD_LETTER, &k, &op, version);
+                }
+                Err(e) => {
+                    report_nonfatal("sync.pending_ops", "Deleting corrupt dead-letter op at init", format!("id={id}: {e}"));
+                    dead_letter.remove(&id);
+                    table_store::delete(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &k).await?;
+                }
             }
         }
     }
@@ -190,13 +220,22 @@ pub async fn remove(id: u64) -> Result<()> {
     Ok(())
 }
 
+/// Remove an op from in-memory indexes only (no DB write).
+/// Used when DB delete fails to prevent infinite reprocess loops.
+pub async fn force_forget(id: u64) {
+    with_indexes_mut(|idx| {
+        idx.remove_pending_and_dedup(id, None);
+    })
+    .await;
+}
+
 pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
     let id = op.id;
     let entry = pending_entry(&op);
     run_transition(
         async {
-            delete_pending(op.id).await?;
-            store_dead_letter(&op).await
+            store_dead_letter(&op).await?;
+            delete_pending(op.id).await
         },
         move |idx| {
             if let Some(stored) = idx.pending_by_id.remove(&id) {
@@ -253,17 +292,43 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
 
 /// Moves ALL dead-lettered ops back to the pending queue for retry.
 /// Called on network reconnect so stale failures get a fresh chance.
+// SAFETY: ids.len() is clamped to u32::MAX before cast; practical dead-letter counts are far smaller.
+#[allow(clippy::cast_possible_truncation)]
 pub async fn retry_all_dead_letters() -> Result<u32> {
     let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
-    let mut retried = 0u32;
-    for id in ids {
-        if let Err(e) = retry_from_dead_letter(id).await {
-            dioxus::logger::tracing::warn!("Failed to retry dead-lettered op {id}: {e}");
-        } else {
-            retried += 1;
-        }
+    if ids.is_empty() {
+        return Ok(0);
     }
-    Ok(retried)
+
+    let retried = Arc::new(AtomicU32::new(0));
+    let remaining = Arc::new(AtomicU32::new(ids.len().min(u32::MAX as usize) as u32));
+    let done = Arc::new(Notify::new());
+    let semaphore = Arc::new(Semaphore::new(config::sync::BULK_OP_CONCURRENCY));
+
+    for id in ids {
+        let sem = semaphore.clone();
+        let ret = retried.clone();
+        let rem = remaining.clone();
+        let done_n = done.clone();
+        helpers::spawn(async move {
+            if let Ok(_permit) = sem.acquire().await {
+                if let Err(e) = retry_from_dead_letter(id).await {
+                    report_nonfatal("sync.pending_ops", "Failed to retry dead-lettered op", e);
+                } else {
+                    ret.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            if rem.fetch_sub(1, Ordering::SeqCst) == 1 {
+                done_n.notify_one();
+            }
+        });
+    }
+
+    if remaining.load(Ordering::SeqCst) > 0 {
+        done.notified().await;
+    }
+
+    Ok(retried.load(Ordering::Relaxed))
 }
 
 pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
@@ -272,11 +337,52 @@ pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
     Ok(())
 }
 
+// SAFETY: ids.len() is clamped to u32::MAX before cast; practical dead-letter counts are far smaller.
+#[allow(clippy::cast_possible_truncation)]
+pub async fn dismiss_all_dead_letters() -> Result<u32> {
+    let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
+    if ids.is_empty() {
+        return Ok(0);
+    }
+
+    let dismissed = Arc::new(AtomicU32::new(0));
+    let remaining = Arc::new(AtomicU32::new(ids.len().min(u32::MAX as usize) as u32));
+    let done = Arc::new(Notify::new());
+    let semaphore = Arc::new(Semaphore::new(config::sync::BULK_OP_CONCURRENCY));
+
+    for id in ids {
+        let sem = semaphore.clone();
+        let dis = dismissed.clone();
+        let rem = remaining.clone();
+        let done_n = done.clone();
+        helpers::spawn(async move {
+            if let Ok(_permit) = sem.acquire().await {
+                if let Err(e) = dismiss_from_dead_letter(id).await {
+                    report_nonfatal("sync.pending_ops", "Failed to dismiss dead-lettered op", e);
+                } else {
+                    dis.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            if rem.fetch_sub(1, Ordering::SeqCst) == 1 {
+                done_n.notify_one();
+            }
+        });
+    }
+
+    if remaining.load(Ordering::SeqCst) > 0 {
+        done.notified().await;
+    }
+
+    Ok(dismissed.load(Ordering::Relaxed))
+}
+
+// SAFETY: Pending queue length is bounded by practical operation volume; well under u32::MAX.
 #[allow(clippy::cast_possible_truncation)]
 pub async fn count_pending() -> Result<u32> {
     Ok(indexes().read().await.pending.len() as u32)
 }
 
+// SAFETY: Dead-letter queue length is bounded by practical operation volume; well under u32::MAX.
 #[allow(clippy::cast_possible_truncation)]
 pub async fn count_dead_letter() -> Result<u32> {
     Ok(indexes().read().await.dead_letter.len() as u32)
@@ -318,10 +424,14 @@ pub async fn list_ready_pending(now: u64) -> Result<(Vec<PendingOperation>, Opti
     Ok((load_ops_by_ids(&ids, COL_PENDING).await?, next_wake_at))
 }
 
-/// Returns `true` if this op ID is still the current one for its dedup key.
-/// If another op was enqueued (squashing replaced this one), returns `false`.
+/// Returns `true` if this op is still live in the queue.
+/// Squashable ops check the dedup map; non-squashable ops check `pending_by_id`.
 pub async fn is_current(op: &PendingOperation) -> bool {
     let idx = indexes().read().await;
-    let dk = dedup_key_for(op);
-    idx.dedup.get(&dk).copied() == Some(op.id)
+    if should_squash(op.op_type) {
+        let dk = dedup_key_for(op);
+        idx.dedup.get(&dk).copied() == Some(op.id)
+    } else {
+        idx.pending_by_id.contains_key(&op.id)
+    }
 }

@@ -1,3 +1,8 @@
+// NOTE: This file is intentionally kept as a single module (~348 LOC) because
+// ShareModeSection and PairModeSection are the only two modes of a single page
+// (Pairing) with shared flow logic already extracted to pairing/flow.rs. Further
+// splitting would fragment a cohesive two-branch UI without meaningful isolation.
+
 //! Device pairing UI.
 //!
 //! - **Share** (logged in): generates a QR code + pairing PIN.
@@ -9,13 +14,9 @@ mod flow;
 use crate::{
     USER,
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
-    helpers::{
-        async_utils::sleep_ms,
-        deep_link,
-        hooks::use_countdown,
-        share,
-        sync::background_errors::report_nonfatal,
-    },
+    helpers::{async_utils::sleep_ms, hooks::use_countdown},
+    storage::background_errors::report_nonfatal,
+    platform::{deep_link, share_urls},
     user::crypto::PAIRING_TTL_SECS,
     user::validation::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
 };
@@ -129,7 +130,7 @@ fn ShareModeSection() -> Element {
                 link: sd.qr.link,
                 copy_text: Some(sd.deep_link.clone()),
                 share_text: Some({
-                    share::ShareBundle {
+                    share_urls::ShareBundle {
                         title: Some("Pair your device with oo".to_string()),
                         username: USER.peek().as_ref().map(|u| u.username().to_owned()),
                         deep_link: Some(sd.deep_link.clone()),

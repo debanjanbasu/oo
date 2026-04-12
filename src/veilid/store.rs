@@ -12,8 +12,8 @@ use crate::{
     helpers::{
         encryption::{crypto_system, decrypt_with_nonce, encrypt_with_nonce},
         spawn_blocking,
-        sync::automerge::{AutomergeSyncError, reconcile_to_automerge},
     },
+    storage::automerge::{AutomergeSyncError, reconcile_to_automerge},
     veilid::{core::get_veilid_api, sync_manager},
 };
 use anyhow::{Context, Result};

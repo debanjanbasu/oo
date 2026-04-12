@@ -14,7 +14,9 @@ use std::sync::Mutex;
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use crate::platform::ffi_boundary::normalize_ffi_result_string;
-use crate::helpers::sync::background_errors::report_nonfatal;
+use crate::config;
+use crate::storage::background_errors::report_nonfatal;
+use dioxus::logger::tracing::warn;
 
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
@@ -104,14 +106,22 @@ pub fn consume_pending_action() {
     if url.is_empty() {
         return;
     }
-    if let Ok(mut slot) = PENDING_ACTION.lock() {
-        *slot = parse_action(&url);
-    }
+    let mut slot = PENDING_ACTION.lock().unwrap_or_else(|e| {
+        warn!("PENDING_ACTION lock poisoned, recovering: {e}");
+        e.into_inner()
+    });
+    *slot = parse_action(&url);
 }
 
 /// Takes a [`DeepLinkAction::Pair`] if one is pending, leaving other types.
 pub fn take_pair_action() -> Option<String> {
-    let mut slot = PENDING_ACTION.lock().ok()?;
+    let mut slot = match PENDING_ACTION.lock() {
+        Ok(guard) => guard,
+        Err(e) => {
+            warn!("PENDING_ACTION lock poisoned, recovering: {e}");
+            e.into_inner()
+        }
+    };
     if matches!(slot.as_ref(), Some(DeepLinkAction::Pair(_))) {
         match slot.take() {
             Some(DeepLinkAction::Pair(data)) => Some(data),
@@ -124,7 +134,13 @@ pub fn take_pair_action() -> Option<String> {
 
 /// Takes a [`DeepLinkAction::AddContact`] if one is pending, leaving other types.
 pub fn take_add_contact_action() -> Option<String> {
-    let mut slot = PENDING_ACTION.lock().ok()?;
+    let mut slot = match PENDING_ACTION.lock() {
+        Ok(guard) => guard,
+        Err(e) => {
+            warn!("PENDING_ACTION lock poisoned, recovering: {e}");
+            e.into_inner()
+        }
+    };
     if matches!(slot.as_ref(), Some(DeepLinkAction::AddContact(_))) {
         match slot.take() {
             Some(DeepLinkAction::AddContact(data)) => Some(data),
@@ -137,29 +153,37 @@ pub fn take_add_contact_action() -> Option<String> {
 
 /// Returns `true` if a [`DeepLinkAction::Pair`] action is pending.
 pub fn has_pair_action() -> bool {
-    PENDING_ACTION
-        .lock()
-        .ok()
-        .is_some_and(|slot| matches!(slot.as_ref(), Some(DeepLinkAction::Pair(_))))
+    let guard = match PENDING_ACTION.lock() {
+        Ok(guard) => guard,
+        Err(e) => {
+            warn!("PENDING_ACTION lock poisoned, recovering: {e}");
+            e.into_inner()
+        }
+    };
+    matches!(guard.as_ref(), Some(DeepLinkAction::Pair(_)))
 }
 
 fn parse_action(url: &str) -> Option<DeepLinkAction> {
     // oo://chat?data=... — pass the full URL so parse_contact_input can decode
-    if url.starts_with("oo://chat?") || url.starts_with("oo://chat/?") {
+    if url.starts_with(config::deep_link::CHAT_SCHEME)
+        || url.starts_with(config::deep_link::CHAT_SCHEME_SLASH)
+    {
         return Some(DeepLinkAction::AddContact(url.to_string()));
     }
 
     // oo://pair?data=... — pass the full URL so extract_pairing_payload can parse
-    if url.starts_with("oo://pair?") || url.starts_with("oo://pair/?") {
+    if url.starts_with(config::deep_link::PAIR_SCHEME)
+        || url.starts_with(config::deep_link::PAIR_SCHEME_SLASH)
+    {
         return Some(DeepLinkAction::Pair(url.to_string()));
     }
 
     // Landing page URLs: ...#c/username/dht_key or ...#p/payload
     if let Some((_, fragment)) = url.split_once('#') {
-        if fragment.starts_with("c/") {
+        if fragment.starts_with(config::deep_link::CONTACT_FRAGMENT) {
             return Some(DeepLinkAction::AddContact(url.to_string()));
         }
-        if fragment.starts_with("p/") {
+        if fragment.starts_with(config::deep_link::PAIR_FRAGMENT) {
             return Some(DeepLinkAction::Pair(url.to_string()));
         }
     }

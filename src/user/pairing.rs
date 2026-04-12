@@ -7,12 +7,12 @@ use super::{
 };
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
-    helpers::{
-        encryption::derive_dht_secret_from_password,
-        sync::background_errors::{report_nonfatal, spawn_report},
-        sync::store_trait::pull_and_merge,
+    helpers::encryption::derive_dht_secret_from_password,
+    storage::{
+        background_errors::{report_nonfatal, spawn_report},
+        store_trait::pull_and_merge,
     },
-    identity::models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
+    user::sync_models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
     models::{app_state::AppState, totp::TotpTokenList},
     user::record as identity_record,
     user::validation::validate_password,
@@ -78,7 +78,7 @@ fn post_pairing_hydration(
                     theme: app_state.theme.clone(),
                     retention_policy: app_state.retention_policy,
                 };
-                if let Err(e) = crate::helpers::sync::store_trait::save_local::<AppState>(
+                if let Err(e) = crate::storage::store_trait::save_local::<AppState>(
                     account_id.as_bytes(),
                     &local_state,
                 )

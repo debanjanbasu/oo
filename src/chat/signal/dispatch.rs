@@ -3,28 +3,27 @@ use std::sync::Arc;
 use veilid_core::{NodeId, RecordKey, ValueSubkeyRangeSet};
 
 use crate::{
-    CONVERSATION_META,
+    CONVERSATION_META, config,
     chat::{
         conversation::ConversationMetaSnapshot, invite::handle_conversation_invite,
         manager::is_watched_conversation, watcher::handle_conversation_change,
     },
     components::report_overlay_error,
-    helpers::{
-        async_utils::now_epoch_millis, session, spawn, sync::background_errors::report_nonfatal,
-    },
+    helpers::{async_utils::now_epoch_millis, spawn},
+    storage::background_errors::report_nonfatal,
+    session::epoch as session,
 };
 
 use super::wire::PeerSignal;
 
 const ANONYMOUS_TYPER: &str = "<anonymous>";
-const TYPING_STALE_MS: u64 = 10_000;
 
 fn apply_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
     CONVERSATION_META.with_mut(|map| {
         let entry = map
             .entry(key)
             .or_insert_with(ConversationMetaSnapshot::default);
-        if entry.typing_at > 0 && now.saturating_sub(entry.typing_at) > TYPING_STALE_MS {
+        if entry.typing_at > 0 && now.saturating_sub(entry.typing_at) > config::typing::STALE_MS {
             entry.typing_peers.clear();
         }
         entry.typing_peers.insert(peer);
@@ -134,7 +133,7 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
                 handle_conversation_change(
                     conv_key_str,
                     ValueSubkeyRangeSet::single(member_subkey),
-                    crate::helpers::session::current_epoch(),
+                    crate::session::epoch::current_epoch(),
                 )
                 .await;
             });
@@ -143,10 +142,10 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
             manifest_key,
             inviter_key,
         } => {
-            let epoch = crate::helpers::session::current_epoch();
+            let epoch = crate::session::epoch::current_epoch();
             let manifest_key_str = manifest_key.to_string();
             spawn(async move {
-                if !crate::helpers::session::is_current(epoch) {
+                if !crate::session::epoch::is_current(epoch) {
                     return;
                 }
                 if let Err(e) =

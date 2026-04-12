@@ -6,7 +6,10 @@ Ephemeral peer-to-peer signals sent via Veilid's `app_message` for instant deliv
 
 | File | Purpose |
 |------|---------|
-| `src/chat/signal.rs` | `PeerSignal` enum, wire format, route lifecycle, `send_signal()`, `handle_app_message()`, `publish_local_route()` |
+| `src/chat/signal/mod.rs` | Public signaling facade and exports |
+| `src/chat/signal/wire.rs` | `PeerSignal` enum + wire format |
+| `src/chat/signal/routes.rs` | Route lifecycle + `send_signal()` + `publish_local_route()` |
+| `src/chat/signal/dispatch.rs` | `handle_app_message()` dispatch |
 | `src/chat/invite.rs` | Conversation invite handlers (`handle_conversation_invite`) |
 | `src/chat/hooks.rs` | Send-side UI integration (`signal_all_peers()`) |
 
@@ -164,7 +167,7 @@ Fire-and-forget: callers should not retry. If the peer is unreachable, DHT watch
 
 ## Receiving Signals
 
-Veilid delivers `VeilidUpdate::AppMessage` → `handle_app_message(message: &[u8])` in `signal.rs`:
+Veilid delivers `VeilidUpdate::AppMessage` → `handle_app_message(message: &[u8])` in `signal/dispatch.rs`:
 
 1. Parse bytes via `PeerSignal::from_bytes()` — unparseable messages are logged and dropped
 2. Dispatch by variant:
@@ -199,7 +202,7 @@ Received ConversationInvite { manifest_key, inviter_key }
 
 ### 1. Add the variant
 
-In `src/chat/signal.rs`, add a new variant to `PeerSignal`:
+In `src/chat/signal/wire.rs`, add a new variant to `PeerSignal`:
 
 ```rust
 pub enum PeerSignal {
@@ -224,7 +227,7 @@ Add arms to `to_bytes()` and `from_bytes()` in the `PeerSignal` impl block, foll
 
 ### 4. Add the dispatch handler
 
-In `src/chat/signal.rs`, add a match arm in `handle_app_message()`:
+In `src/chat/signal/dispatch.rs`, add a match arm in `handle_app_message()`:
 
 ```rust
 PeerSignal::MyNewSignal { conv_key, some_data } => {

@@ -13,9 +13,8 @@ use crate::{
         manager::reestablish_watches,
         signal::{handle_app_message, publish_local_route},
     },
-    helpers::{
-        network::NetworkStatus as AppNetworkStatus, sync::background_errors::report_nonfatal,
-    },
+    helpers::network::NetworkStatus as AppNetworkStatus,
+    storage::background_errors::report_nonfatal,
     sync::{orchestrator, queue as sync_queue},
     veilid::change_dispatcher,
 };

@@ -16,7 +16,10 @@ use crate::{
     veilid::core::get_veilid_api,
 };
 
-static TABLE_CACHE: OnceCell<RwLock<HashMap<String, Arc<TableDB>>>> = OnceCell::const_new();
+type TableCacheKey = (String, u32);
+type TableCacheMap = HashMap<TableCacheKey, Arc<TableDB>>;
+
+static TABLE_CACHE: OnceCell<RwLock<TableCacheMap>> = OnceCell::const_new();
 
 /// Table name for dictionary storage.
 const DICTS_TABLE: &str = "oo_dicts";
@@ -116,10 +119,11 @@ pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<Table
     let cache = TABLE_CACHE
         .get_or_init(|| async { RwLock::new(HashMap::new()) })
         .await;
+    let cache_key = (table_name.to_string(), column_count);
     // Fast path (shared read lock)
     {
         let cache_read = cache.read().await;
-        if let Some(db) = cache_read.get(table_name).cloned() {
+        if let Some(db) = cache_read.get(&cache_key).cloned() {
             return Ok(db);
         }
     }
@@ -131,7 +135,7 @@ pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<Table
     // Re-check after acquiring lock (another task may have opened it)
     {
         let cache_read = cache.read().await;
-        if let Some(db) = cache_read.get(table_name).cloned() {
+        if let Some(db) = cache_read.get(&cache_key).cloned() {
             return Ok(db);
         }
     }
@@ -142,10 +146,7 @@ pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<Table
         .await
         .context("failed to open table")?;
     let db = Arc::new(db);
-    cache
-        .write()
-        .await
-        .insert(table_name.to_string(), db.clone());
+    cache.write().await.insert(cache_key, db.clone());
     Ok(db)
 }
 

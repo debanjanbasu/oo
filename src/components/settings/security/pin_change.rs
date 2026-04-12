@@ -125,7 +125,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                         }
                                         match user::update_security(&name, Some(&next), bio).await {
                                             Ok(updated) => {
-                                                crate::helpers::session_phase::mutate_authenticated_user(|u| {
+                                                crate::session::phase::mutate_authenticated_user(|u| {
                                                     u.set_pin_hash(updated.pin_hash());
                                                     u.set_biometrics_enabled(updated.biometrics_enabled());
                                                 });

@@ -2,9 +2,9 @@ use std::borrow::Cow;
 
 use crate::{
     USER,
-    helpers::{
+    platform::{
         qr::ShareableQrData,
-        share::{self, pairing_share_url},
+        share_urls::{pairing_deep_link, pairing_share_url},
     },
     user,
     user::crypto::{
@@ -105,7 +105,7 @@ pub(super) async fn generate_share(password: &str) -> Result<ShareGenerationResu
     }
 
     let (payload, pin) = generate_pairing_payload(&dht_key, &keypair, password).await?;
-    let deep_link = share::pairing_deep_link(&payload);
+    let deep_link = pairing_deep_link(&payload);
     let qr_link = pairing_share_url(&payload);
     let qr = ShareableQrData::generate(&payload, qr_link).await?;
 

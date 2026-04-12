@@ -3,7 +3,8 @@
 
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
-    helpers::{async_utils::sleep_ms, sync::background_errors::report_nonfatal},
+    helpers::async_utils::sleep_ms,
+    storage::background_errors::report_nonfatal,
     user::crypto::admit_user,
     user::validation::{validate_password, validate_username},
     user::{self, AuthOutcome},

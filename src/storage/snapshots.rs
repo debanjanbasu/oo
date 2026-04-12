@@ -13,7 +13,7 @@
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::info;
+use dioxus::logger::tracing::debug;
 
 use crate::{helpers::async_utils::now_epoch_millis, veilid::table_store};
 
@@ -29,10 +29,9 @@ const COL_DATA: u32 = 1;
 
 /// Default compaction threshold in bytes. When the automerge doc exceeds this,
 /// a snapshot is taken and the doc is compacted to a fresh document.
-pub const DEFAULT_COMPACTION_THRESHOLD: usize = 16_384; // 16 KB
+pub use crate::config::storage::COMPACTION_THRESHOLD as DEFAULT_COMPACTION_THRESHOLD;
 
-/// Maximum number of snapshots to keep per model per user (hard cap).
-const MAX_SNAPSHOTS: usize = 100;
+use crate::config;
 
 // ── Retention policy ────────────────────────────────────────────────────
 
@@ -93,6 +92,7 @@ fn data_key(model_id: &str, account_key: &[u8], timestamp: u64) -> Vec<u8> {
 
 fn serialize_index(entries: &[SnapshotEntry]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(4 + entries.len() * 12);
+    // SAFETY: Snapshot count is bounded by MAX_SNAPSHOTS config; well under u32::MAX.
     #[allow(clippy::cast_possible_truncation)]
     let count = entries.len() as u32;
     buf.extend_from_slice(&count.to_le_bytes());
@@ -165,6 +165,7 @@ pub async fn maybe_compact<T: CrdtModel>(
     // 2. Update snapshot index
     let ik = index_key(T::ID, account_key);
     let mut entries = load_index(&ik).await;
+    // SAFETY: Individual snapshot sizes are bounded by DHT record limits (~32 KB); well under u32::MAX.
     #[allow(clippy::cast_possible_truncation)]
     entries.push(SnapshotEntry {
         timestamp: now,
@@ -183,7 +184,7 @@ pub async fn maybe_compact<T: CrdtModel>(
     .await?;
 
     // 4. Replace automerge doc with fresh (no history)
-    let fresh_doc = crate::helpers::sync::automerge::reconcile_to_automerge(
+    let fresh_doc = crate::storage::automerge::reconcile_to_automerge(
         None,
         &T::unpack(snapshot_bytes).map(|(v, _)| v)?,
     )?;
@@ -196,7 +197,7 @@ pub async fn maybe_compact<T: CrdtModel>(
     )
     .await?;
 
-    info!(
+    debug!(
         "Compacted {} automerge doc: {}B → {}B, archived snapshot #{} ({}B)",
         T::DISPLAY_NAME,
         doc_bytes.len(),
@@ -230,6 +231,7 @@ pub async fn create_manual_snapshot<T: CrdtModel>(account_key: &[u8], value: &T)
 
     let ik = index_key(T::ID, account_key);
     let mut entries = load_index(&ik).await;
+    // SAFETY: Individual snapshot sizes are bounded by DHT record limits (~32 KB); well under u32::MAX.
     #[allow(clippy::cast_possible_truncation)]
     entries.push(SnapshotEntry {
         timestamp: now,
@@ -237,8 +239,8 @@ pub async fn create_manual_snapshot<T: CrdtModel>(account_key: &[u8], value: &T)
     });
 
     // Enforce hard cap
-    if entries.len() > MAX_SNAPSHOTS {
-        let to_remove = entries.len() - MAX_SNAPSHOTS;
+    if entries.len() > config::storage::MAX_SNAPSHOTS {
+        let to_remove = entries.len() - config::storage::MAX_SNAPSHOTS;
         for entry in entries.drain(..to_remove) {
             let old_dk = data_key(T::ID, account_key, entry.timestamp);
             if let Err(e) =
@@ -343,8 +345,8 @@ async fn prune_entries<T: CrdtModel>(
     }
 
     // Hard cap
-    if entries.len() > MAX_SNAPSHOTS {
-        let to_remove = entries.len() - MAX_SNAPSHOTS;
+    if entries.len() > config::storage::MAX_SNAPSHOTS {
+        let to_remove = entries.len() - config::storage::MAX_SNAPSHOTS;
         for entry in entries.drain(..to_remove) {
             let dk = data_key(T::ID, account_key, entry.timestamp);
             if let Err(e) =
