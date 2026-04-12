@@ -2,6 +2,7 @@
 
 use crate::helpers::async_utils::{block_on_winrt, sleep_ms};
 use std::time::{Duration, Instant};
+
 use windows::{
     Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
     Media::Capture::{MediaCapture, MediaCaptureInitializationSettings, StreamingCaptureMode},
@@ -38,10 +39,6 @@ pub(super) fn plugin_scan(_: &QRScannerPlugin) -> String {
     block_on_winrt(async { scan_loop().await })
         .flatten()
         .unwrap_or_default()
-}
-
-pub(super) fn plugin_scan_image(_: &QRScannerPlugin) -> String {
-    String::new()
 }
 
 async fn scan_loop() -> Option<String> {

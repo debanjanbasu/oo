@@ -1,167 +1,130 @@
 //! Platform-aware sharing utilities (Web Share API, clipboard, download).
 
+// FFI function names (shareText, copyText) use camelCase per their native language conventions.
+#![allow(non_snake_case)]
+
 /// Base URL for sharable landing page links.
 pub const SHARE_BASE_URL: &str = "https://oo-app.pages.dev";
 
 #[derive(Debug, Clone, Default)]
 pub struct ShareBundle {
     pub title: Option<String>,
+    pub username: Option<String>,
     pub deep_link: Option<String>,
-    pub landing_url: Option<String>,
-    pub raw_payload: Option<String>,
     pub pin: Option<String>,
     pub remaining_secs: Option<u64>,
-    pub compact_identity: Option<String>,
-    pub username: Option<String>,
 }
 
 impl ShareBundle {
+    /// Builds a human-readable share message.
+    ///
+    /// The `oo://` deep link is the primary actionable element — it opens the
+    /// app directly and contains all the data needed. Recipients can tap it
+    /// or copy-paste it into the app manually.
     #[must_use]
     pub fn to_multiline_text(&self) -> String {
-        let mut lines = Vec::<String>::new();
+        let mut parts = Vec::<String>::new();
+
         if let Some(title) = &self.title {
-            lines.push(title.clone());
+            parts.push(self.username.as_ref().map_or_else(
+                || title.clone(),
+                |name| format!("{title} — @{name}"),
+            ));
         }
+
+        if let Some(deep_link) = &self.deep_link {
+            parts.push(deep_link.clone());
+        }
+
+        // Pairing: PIN + expiry
+        let mut pairing_lines = Vec::new();
         if let Some(pin) = &self.pin {
-            lines.push(format!("PIN: {pin}"));
+            pairing_lines.push(format!("PIN: {pin}"));
         }
         if let Some(remaining) = self.remaining_secs {
-            lines.push(format!("Time remaining: {remaining}s"));
+            pairing_lines.push(format!("Expires in {remaining}s"));
         }
-        if let Some(deep_link) = &self.deep_link {
-            lines.push(format!("Deep link: {deep_link}"));
+        if !pairing_lines.is_empty() {
+            parts.push(pairing_lines.join(" · "));
         }
-        if let Some(landing_url) = &self.landing_url {
-            lines.push(format!("Redirect link: {landing_url}"));
-        }
-        if let Some(raw_payload) = &self.raw_payload {
-            lines.push(format!("Raw payload: {raw_payload}"));
-        }
-        if let Some(identity) = &self.compact_identity {
-            lines.push(format!("Identity: {identity}"));
-        }
-        if let Some(username) = &self.username {
-            lines.push(format!("Username: {username}"));
-        }
-        lines.join("\n")
+
+        parts.join("\n\n")
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareResult {
     #[cfg(target_arch = "wasm32")]
-    ImageAndText,
-    #[cfg(target_arch = "wasm32")]
     TextOnly,
     ClipboardFallback,
-    #[cfg(target_arch = "wasm32")]
-    Failed,
 }
+
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+use crate::helpers::{
+    ffi_boundary::parse_ffi_bool_result, sync::background_errors::report_nonfatal,
+};
 
 #[cfg(target_arch = "wasm32")]
 use {
     crate::helpers::sync::background_errors::report_nonfatal,
-    anyhow::{Context, Result},
+    anyhow::Result,
     dioxus::document::eval,
-    js_sys::{Array, Reflect, Uint8Array},
+    js_sys::{Array, Uint8Array},
     wasm_bindgen::JsCast,
     wasm_bindgen_futures::JsFuture,
-    web_sys::{Blob, BlobPropertyBag, FilePropertyBag, ShareData, Url},
+    web_sys::{Blob, BlobPropertyBag, ShareData, Url},
 };
+
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+#[manganis::ffi("native/apple")]
+extern "Swift" {
+    pub type SharePlugin;
+    pub fn shareText(this: &SharePlugin, text: String) -> String;
+    pub fn copyText(this: &SharePlugin, text: String) -> String;
+}
+
+#[cfg(target_os = "android")]
+#[manganis::ffi("native/android")]
+extern "Kotlin" {
+    pub type SharePlugin;
+    pub fn shareText(this: &SharePlugin, text: String) -> String;
+    pub fn copyText(this: &SharePlugin, text: String) -> String;
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+fn native_share_text_and_image(text: &str, image_bytes: &[u8]) -> bool {
+    use base64::engine::{Engine, general_purpose::STANDARD};
+    let Ok(plugin) = SharePlugin::new() else {
+        report_nonfatal(
+            "helpers.platform.share",
+            "Native share plugin unavailable",
+            "plugin init failed",
+        );
+        return false;
+    };
+    let b64 = STANDARD.encode(image_bytes);
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+    let payload = format!("{{\"text\":\"{escaped}\",\"image\":\"{b64}\"}}");
+    parse_ffi_bool_result(shareText(&plugin, payload))
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+fn native_copy_text(text: &str) -> bool {
+    let Ok(plugin) = SharePlugin::new() else {
+        report_nonfatal(
+            "helpers.platform.share",
+            "Native clipboard plugin unavailable",
+            "plugin init failed",
+        );
+        return false;
+    };
+    parse_ffi_bool_result(copyText(&plugin, text.to_string()))
+}
 
 #[cfg(target_arch = "wasm32")]
 fn best_effort<T, E>(_result: Result<T, E>) {
     // Browser capability hooks and cleanup calls are intentionally fire-and-forget.
     // Failures here should not block the primary flow or fallback behavior.
-}
-
-#[cfg(target_arch = "wasm32")]
-fn svg_blob(svg: &str) -> Result<Blob> {
-    let bytes = svg.as_bytes();
-    let len = u32::try_from(bytes.len()).context("SVG payload exceeds u32 length limit")?;
-    let array = Uint8Array::new_with_length(len);
-    array.copy_from(bytes);
-    let parts = Array::of1(&array.buffer());
-    let opts = BlobPropertyBag::new();
-    opts.set_type("image/svg+xml");
-    Blob::new_with_buffer_source_sequence_and_options(&parts, &opts)
-        .map_err(|_| anyhow::anyhow!("failed to create SVG blob"))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn svg_file(blob: &Blob, filename: &str) -> Result<web_sys::File> {
-    let file_bits = Array::of1(blob);
-    let file_opts = FilePropertyBag::new();
-    file_opts.set_type("image/svg+xml");
-    web_sys::File::new_with_blob_sequence_and_options(&file_bits, filename, &file_opts)
-        .map_err(|_| anyhow::anyhow!("failed to create SVG share file"))
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn share_data_with_files(
-    navigator: &web_sys::Navigator,
-    data: &ShareData,
-    files: &Array,
-) -> bool {
-    best_effort(Reflect::set(data, &"files".into(), files));
-    navigator.can_share_with_data(data)
-        && JsFuture::from(navigator.share_with_data(data))
-            .await
-            .is_ok()
-}
-
-/// Attempts `navigator.share()` with a blob file, falling back to object-URL download.
-/// Returns `true` if the native share dialog was used, `false` if it fell back to download.
-#[cfg(target_arch = "wasm32")]
-pub async fn share_image_svg(svg: &str, filename: &str) -> bool {
-    let Some(window) = web_sys::window() else {
-        report_nonfatal(
-            "helpers.platform.share",
-            "Web window unavailable for share_image_svg",
-            "window is None",
-        );
-        return false;
-    };
-
-    let blob = match svg_blob(svg) {
-        Ok(blob) => blob,
-        Err(e) => {
-            report_nonfatal("helpers.platform.share", "Failed to build SVG blob", e);
-            return false;
-        }
-    };
-
-    // Try native share with a File
-    let navigator = window.navigator();
-    let file = match svg_file(&blob, filename) {
-        Ok(file) => Some(file),
-        Err(e) => {
-            report_nonfatal(
-                "helpers.platform.share",
-                "Failed to build SVG file for share",
-                e,
-            );
-            None
-        }
-    };
-    if let Some(file) = file {
-        let files = Array::of1(&file);
-        let data = ShareData::new();
-        if share_data_with_files(&navigator, &data, &files).await {
-            return true;
-        }
-    }
-
-    // Fallback: trigger a download via object URL
-    if let Err(e) = download_blob(&blob, filename, &window) {
-        report_nonfatal(
-            "helpers.platform.share",
-            "Failed to trigger SVG download fallback",
-            e,
-        );
-        return false;
-    }
-    false
 }
 
 /// Copies text to clipboard via the async Clipboard API, falling back to
@@ -196,10 +159,21 @@ pub async fn copy_to_clipboard(text: &str) {
     }
 }
 
-/// Native clipboard copy — no-op until a clipboard crate is added.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 #[allow(clippy::unused_async)]
-pub async fn copy_to_clipboard(_text: &str) {}
+pub async fn copy_to_clipboard(text: &str) {
+    let _ = native_copy_text(text);
+}
+
+/// Native clipboard copy via webview `navigator.clipboard` on Linux/Windows.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "ios", target_os = "macos", target_os = "android"))
+))]
+pub async fn copy_to_clipboard(text: &str) {
+    let escaped = text.replace('\\', "\\\\").replace('\'', "\\'").replace('\n', "\\n");
+    dioxus::document::eval(&format!("navigator.clipboard.writeText('{escaped}')"));
+}
 
 /// Downloads a blob as a file by creating a temporary object URL and clicking a link.
 #[cfg(target_arch = "wasm32")]
@@ -289,13 +263,6 @@ pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) {
 #[cfg(not(target_arch = "wasm32"))]
 pub const fn download_bytes(_bytes: &[u8], _filename: &str, _mime: &str) {}
 
-// Native stubs — sharing is a web-only feature in this app.
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::unused_async)]
-pub async fn share_image_svg(_svg: &str, _filename: &str) -> bool {
-    false
-}
-
 /// Attempts `navigator.share()` with text + title.
 /// Returns `true` only when the share promise resolves successfully.
 #[cfg(target_arch = "wasm32")]
@@ -315,74 +282,74 @@ pub async fn share_with_title(text: &str, title: &str) -> bool {
             .is_ok()
 }
 
-#[cfg(target_arch = "wasm32")]
-pub async fn share_image_with_text(
-    svg: &str,
-    image_filename: &str,
-    text: &str,
-    title: &str,
-) -> ShareResult {
-    let Some(window) = web_sys::window() else {
-        report_nonfatal(
-            "helpers.platform.share",
-            "Web window unavailable for share_image_with_text",
-            "window is None",
-        );
-        return ShareResult::Failed;
-    };
-
-    let blob = match svg_blob(svg) {
-        Ok(blob) => Some(blob),
-        Err(e) => {
-            report_nonfatal(
-                "helpers.platform.share",
-                "Failed to create SVG blob for mixed share",
-                e,
-            );
-            None
-        }
-    };
-    if let Some(blob) = blob {
-        let file = match svg_file(&blob, image_filename) {
-            Ok(file) => Some(file),
-            Err(e) => {
-                report_nonfatal(
-                    "helpers.platform.share",
-                    "Failed to create SVG file for mixed share",
-                    e,
-                );
-                None
-            }
-        };
-        if let Some(file) = file {
-            let files = Array::of1(&file);
-            let data = ShareData::new();
-            data.set_text(text);
-            data.set_title(title);
-            if share_data_with_files(&window.navigator(), &data, &files).await {
-                return ShareResult::ImageAndText;
-            }
-        }
+/// Shares text + image via the platform share sheet.
+///
+/// On iOS/macOS, uses `UIActivityViewController` with both text and image.
+/// On other platforms, falls back to text-only clipboard copy.
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+#[allow(clippy::unused_async)]
+pub async fn share_text_and_image(text: &str, image_bytes: &[u8]) -> ShareResult {
+    if native_share_text_and_image(text, image_bytes) {
+        return ShareResult::ClipboardFallback;
     }
-
-    if share_with_title(text, title).await {
-        return ShareResult::TextOnly;
-    }
-
     copy_to_clipboard(text).await;
     ShareResult::ClipboardFallback
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "ios", target_os = "macos", target_os = "android"))
+))]
 #[allow(clippy::unused_async)]
-pub async fn share_image_with_text(
-    _svg: &str,
-    _image_filename: &str,
-    text: &str,
-    _title: &str,
-) -> ShareResult {
+pub async fn share_text_and_image(text: &str, _image_bytes: &[u8]) -> ShareResult {
     copy_to_clipboard(text).await;
     ShareResult::ClipboardFallback
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn share_text_and_image(text: &str, image_bytes: &[u8]) -> ShareResult {
+    if let Some(result) = try_share_with_image(text, image_bytes).await {
+        return result;
+    }
+    if share_with_title(text, "oo").await {
+        return ShareResult::TextOnly;
+    }
+    copy_to_clipboard(text).await;
+    ShareResult::ClipboardFallback
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn try_share_with_image(text: &str, image_bytes: &[u8]) -> Option<ShareResult> {
+    let len = u32::try_from(image_bytes.len()).ok()?;
+    let uint8 = Uint8Array::new_with_length(len);
+    uint8.copy_from(image_bytes);
+
+    let parts = Array::of1(&uint8.buffer());
+    let opts = BlobPropertyBag::new();
+    opts.set_type("image/webp");
+    let blob = Blob::new_with_buffer_source_sequence_and_options(&parts, &opts).ok()?;
+
+    let file_parts = Array::of1(&blob);
+    let mut file_opts = web_sys::FilePropertyBag::new();
+    file_opts.type_("image/webp");
+    let file =
+        web_sys::File::new_with_blob_sequence_and_options(&file_parts, "oo-qr.webp", &file_opts)
+            .ok()?;
+
+    let files = Array::of1(&file);
+    let data = ShareData::new();
+    data.set_text(text);
+    data.set_title("oo");
+    data.set_files(&files);
+
+    let navigator = web_sys::window()?.navigator();
+    if !navigator.can_share_with_data(&data) {
+        return None;
+    }
+    JsFuture::from(navigator.share_with_data(&data))
+        .await
+        .ok()?;
+    Some(ShareResult::TextOnly)
 }
 
 /// Builds a contact share URL: `https://oo-app.pages.dev/#c/{username}/{dht_key}`
@@ -398,6 +365,14 @@ pub fn pairing_share_url(payload: &str) -> String {
 #[must_use]
 pub fn pairing_deep_link(payload: &str) -> String {
     format!("oo://pair?data={payload}")
+}
+
+/// Builds a contact deep link: `oo://chat?data=<base64url(username|dht_key)>`
+#[must_use]
+pub fn contact_deep_link(username: &str, dht_key: &str) -> String {
+    use base64::engine::{Engine, general_purpose::URL_SAFE_NO_PAD};
+    let payload = format!("{username}|{dht_key}");
+    format!("oo://chat?data={}", URL_SAFE_NO_PAD.encode(payload))
 }
 
 /// Builds the compact identity format: `oo:username#dht_key`

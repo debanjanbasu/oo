@@ -279,7 +279,7 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 | Signal | Type | Purpose |
 |--------|------|---------|
 | `USER` | `Option<User>` | Current authenticated user |
-| `PENDING_USER` | `Option<User>` | User awaiting PIN verification |
+| `SESSION` | `SessionPhase` | Session state machine (`Anonymous`, `PendingSecondFactor`, `Authenticated`) |
 | `NAV_BAR_ITEMS` | `Vec<NavItemData>` | Reorderable navigation dock items |
 | `LAST_ACTIVE_ROUTE` | `String` | Route restoration across sessions |
 | `THEME` | `String` | UI theme preference (`"system"`, `"light"`, `"dark"`) — persisted in `AppState` and synced via DHT |
@@ -320,7 +320,7 @@ Rule of thumb: if a caller must distinguish failure kinds, model it with `thiser
 
 ### Global State Governance
 
-- App-level UI/session globals (`USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) live in `src/main.rs`.
+- App-level UI/session globals (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) live in `src/main.rs`.
 - Operational/status globals (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `BACKGROUND_ERRORS`) live in `src/helpers/sync/` beside their updater helpers.
 - Feature-local globals or static caches should live in their owning domain module (`src/chat/*`, `src/veilid/*`, `src/compression/*`) and stay out of unrelated shared modules.
 - When adding a global: prefer the narrowest owner module, define mutation helpers near the declaration, avoid writing from `tokio::spawn`, and document the new global in both `README.md` and `AGENTS.md` in the same change.
@@ -331,7 +331,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 
 | State | Owner module | Backing type | Lifecycle / ownership note |
 |---|---|---|---|
-| `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META` | `src/main.rs` | `GlobalSignal<...>` | App-level UI/session signals; read/write on Dioxus runtime (`spawn`, not `tokio::spawn`) |
+| `USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META` | `src/main.rs` | `GlobalSignal<...>` | App-level UI/session signals; `SESSION` is the auth state machine, `USER` is a derived convenience signal; read/write on Dioxus runtime (`spawn`, not `tokio::spawn`) |
 | `SHOW_ACTIVITY_MODAL` | `src/components/overlays/mod.rs` | `GlobalSignal<bool>` | UI-local overlay visibility; intentionally owned by overlays module |
 | `SYNC_STATUS` | `src/helpers/sync/sync_status.rs` | `GlobalSignal<SyncPhase>` | Queue phase and counts surfaced in Activity UI |
 | `TRAINING_STATUS` | `src/helpers/sync/training_status.rs` | `GlobalSignal<TrainingState>` | Compression training lifecycle status |
@@ -347,6 +347,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `REGISTRY`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, sample collector queue pressure, and recompression metrics |
 | `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
 | `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/helpers/session.rs`, `src/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
+| `SESSION` | `src/helpers/session_phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor` |
 | `ID_COUNTER`, `INTERNED_IDS`, `DYNAMIC_MODEL_ID_LIMIT_WARNED` | `src/models/pending_operation.rs` | `AtomicU64`, `OnceLock<Mutex<HashSet<&'static str>>>`, `AtomicBool` | Pending-op IDs and interned model-id pool guardrails |
 
 ---
@@ -434,8 +435,12 @@ src/
 │   ├── crypto/                # Encryption (user-specific crypto moved to `src/user/crypto.rs`)
 │   ├── platform/              # QR scanner/rendering, native sharing, deep links (platform-specific)
 │   │   ├── deep_link.rs       # Deep link / universal link handling (platform-specific)
-│   │   ├── qr.rs              # `ShareableQrData` and rendering bundle (SVG/PNG + links)
-│   │   ├── qr_scanner.rs      # Cross-platform scanner bridge (WASM camera + native FFI + image decode)
+│   │   ├── qr.rs              # `ShareableQrData` and rendering bundle (SVG/WebP + links)
+│   │   ├── qr_scanner.rs      # Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode)
+│   │   ├── qr_scanner_linux.rs # Linux V4L2 camera capture + rqrr QR decode
+│   │   ├── qr_scanner_mobile.rs # iOS/macOS/Android native FFI scanner plugin
+│   │   ├── qr_scanner_wasm.rs # WASM file-picker/camera + canvas decode + rqrr
+│   │   ├── qr_scanner_windows.rs # Windows MediaCapture + rqrr
 │   │   └── share.rs           # Copy/share/download helpers + invite URL/deep-link builders
 │   ├── sync/                  # CrdtModel storage helpers, snapshots, sync/training/upgrade status signals
 │   │   ├── automerge.rs       # Automerge document management (reconcile, merge, hydrate)

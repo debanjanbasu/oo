@@ -68,7 +68,7 @@ mod onboarding;
 mod pairing;
 pub mod password;
 pub mod record;
-mod session_crypto;
+pub mod session_crypto;
 pub mod store;
 mod sync_bridge;
 pub mod sync_models;

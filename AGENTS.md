@@ -132,7 +132,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `user/sync_bridge.rs` | User sync bridge (local persistence, pending-op enqueue, hydration handoff) |
 | `user/ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
 | `user/validation.rs` | Shared username/password/PIN/DOB validators and pairing validation helpers |
-| `user/crypto.rs` | Session admission (`admit_user`), biometric check/enroll, pairing payload encode/decode |
+| `user/crypto.rs` | Session admission (`admit_user`), biometric check/enroll, pairing payload encode/decode; delegates to `session_phase` for state transitions |
 | `identity/context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `identity/models.rs` | CRDT types — `Reconcile` + `Hydrate` via autosurgeon |
 | `chat/invite.rs` | Conversation invite/join handlers |
@@ -162,6 +162,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `components/shared/qr_scanner_overlay.rs` | Fullscreen QR scanner overlay (WASM camera + native FFI fallback) |
 | `components/shared/qr_share_card.rs` | Shared QR card with download, image share, copy, and rich share text actions |
 | `components/shared/shared_widgets.rs` | Shared page primitives (`CenteredPage`, `OrDividerLink`) used across auth and onboarding |
+| `components/shared/theme_dropdown.rs` | Reusable theme dropdown (System/Light/Dark); `compact` prop for icon-only vs icon+label trigger |
 | `components/shared/glitch_text.rs` | Animated glitch-styled text component |
 | `components/shared/placeholder.rs` | Generic placeholder/empty-state widget |
 | `components/shared/page_not_found.rs` | Fallback route UI with glitch-styled 404 rendering |
@@ -186,12 +187,14 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `helpers/session.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
+| `helpers/session_phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `helpers/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
 | `helpers/platform/deep_link.rs` | Deep link / universal link handling (platform-specific) |
-| `helpers/platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/PNG/link generation |
-| `helpers/platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + image decode) |
+| `helpers/platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
+| `helpers/platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |
+| `helpers/platform/qr_scanner_linux.rs` | Linux V4L2 camera capture + rqrr QR decode |
 | `helpers/platform/share.rs` | Copy/share/download helpers + invite URL/deep-link builders |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
 | `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
@@ -211,7 +214,7 @@ Subkey 8 carries the active route blob for direct `app_message` delivery.
 
 ## Global State Governance
 
-- **App-level globals** (`USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`.
+- **App-level globals** (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`.
 - **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/helpers/sync/` with domain-specific update helpers.
 - **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`) instead of moving into shared utility modules.
 - **Discoverability index**: keep `README.md § Global State Index` updated whenever adding/removing/renaming statics, signals, or caches, and when ownership/lifecycle semantics change.
@@ -254,7 +257,7 @@ Key directories for coding context:
 ### `user/` internal service boundaries
 
 - Keep internal boundaries explicit to reduce fan-out:
-  - **Crypto ops** (`crypto.rs`): password/keypair/encryption transforms, biometric check/enroll, pairing payload encode/decode
+  - **Crypto ops** (`crypto.rs`): biometric check/enroll, pairing payload encode/decode; session transitions delegated to `session_phase`
   - **Session/auth ops** (`auth.rs`): login state, pending user, session transitions
   - **Store/sync ops** (`store.rs`, `sync_bridge.rs`): local persistence, pending-op enqueue, hydration handoff
   - **Identity record ops** (`record.rs`, `sync_ops.rs`): DHT identity record CRUD, child record management, identity sync
@@ -424,7 +427,7 @@ Three primary spawn patterns, designed for simplicity and safety:
 
 ### Global Signals (require Dioxus runtime)
 
-See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `PENDING_USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`, `SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, plus UI-local `SHOW_ACTIVITY_MODAL` (`components/overlays/mod.rs`). Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
+See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`, `SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, plus UI-local `SHOW_ACTIVITY_MODAL` (`components/overlays/mod.rs`). Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
 
 # Logging
 

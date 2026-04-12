@@ -3,8 +3,13 @@
 
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
+    chat::chat_helpers::add_contact_from_input,
     components::ErrorToast,
-    helpers::spawn,
+    helpers::{
+        deep_link::{self, DeepLinkAction},
+        spawn,
+        sync::background_errors::report_nonfatal,
+    },
     router::{
         Route,
         helpers::persist_nav_order,
@@ -288,7 +293,7 @@ pub fn NavLayout() -> Element {
             return;
         }
         restored.set(true);
-        if last == "/" || current_path == last {
+        if last == current_path {
             return;
         }
         if let Some(route) = parse_route_from_path(&last) {
@@ -296,8 +301,25 @@ pub fn NavLayout() -> Element {
         }
     });
 
-    // Route persistence is handled by the router's on_update callback
-    // (configured in main.rs via route_update_config()).
+    // Deep link dispatch: handle oo://chat and oo://pair links that
+    // opened the app. Runs once after auth, consuming the stored action.
+    use_resource(move || async move {
+        let Some(action) = deep_link::take_pending_action() else {
+            return;
+        };
+        match action {
+            DeepLinkAction::AddContact(input) => {
+                if let Err(e) = add_contact_from_input(&input).await {
+                    report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", e);
+                } else {
+                    nav.replace(Route::Chat);
+                }
+            }
+            DeepLinkAction::Pair(_) => {
+                nav.replace(Route::Pairing);
+            }
+        }
+    });
 
     rsx! {
         div {

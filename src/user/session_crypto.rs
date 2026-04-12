@@ -42,7 +42,7 @@ fn session_crypto_map() -> &'static RwLock<HashMap<Arc<str>, SessionCrypto>> {
     SESSION_CRYPTO.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-pub(super) fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSecret) {
+pub fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSecret) {
     let Ok(mut map) = session_crypto_map().write() else {
         return;
     };

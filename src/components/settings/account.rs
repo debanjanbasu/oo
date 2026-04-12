@@ -1,10 +1,10 @@
 //! Account page — profile overview, settings sections, logout, and account deletion.
 
 use crate::{
-    THEME, USER,
-    components::settings::modal::use_modal_controller,
+    USER,
+    components::{settings::modal::use_modal_controller, shared::ThemeDropdown},
     helpers::about,
-    router::{Route, helpers::persist_nav_order},
+    router::Route,
     user::crypto::{biometric, delete_current_account, log_out},
 };
 use dioxus::prelude::*;
@@ -98,18 +98,7 @@ pub fn Account() -> Element {
                         div { "Appearance" }
                         div { "Theme" }
                     }
-                    select {
-                        class: "select select-sm w-28",
-                        value: "{THEME}",
-                        onchange: move |e: Event<FormData>| {
-                            let val = e.value();
-                            *THEME.write() = val;
-                            persist_nav_order();
-                        },
-                        option { value: "system", "🖥 System" }
-                        option { value: "light", "☀ Light" }
-                        option { value: "dark", "🌙 Dark" }
-                    }
+                    ThemeDropdown {}
                 }
                 li { class: "list-row",
                     span {

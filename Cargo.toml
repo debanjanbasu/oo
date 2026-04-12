@@ -26,7 +26,8 @@ recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.8"
 autosurgeon = "0.11"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-png = { version = "0.18", features = ["unstable"] }
+image-webp = "0.2.4"
+rqrr = { version = "0.10", default-features = false }
 base64 = "0.22"
 anyhow = { version = "1", features = ["backtrace"] }
 thiserror = "2"
@@ -67,6 +68,7 @@ tokio = { version = "1", features = [
     "parking_lot",
     "io-uring",
 ] }
+v4l = "0.14"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
@@ -77,9 +79,6 @@ windows = { version = "0.62", features = [
     "Media_Capture",
     "Storage_Streams",
 ] }
-
-[target.'cfg(any(target_os = "windows", target_arch = "wasm32"))'.dependencies]
-rqrr = { version = "0.10", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 zstd = { version = "0.13", features = ["fat-lto", "bindgen", "zdict_builder"] }

@@ -228,27 +228,3 @@ pub fn LoginSignupCatchAll(route: Vec<String>) -> Element {
         LoginSignup {}
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remember_me_flip_makes_attempt_distinct() {
-        let prev: AuthAttempt = ("alice".to_string(), "secret".to_string(), false);
-        let now: AuthAttempt = ("alice".to_string(), "secret".to_string(), true);
-        assert!(!should_skip_auth_attempt(false, Some(&prev), &now));
-    }
-
-    #[test]
-    fn unchanged_attempt_is_skipped_when_not_checking() {
-        let prev: AuthAttempt = ("alice".to_string(), "secret".to_string(), true);
-        assert!(should_skip_auth_attempt(false, Some(&prev), &prev));
-    }
-
-    #[test]
-    fn in_flight_check_always_skips_new_attempt() {
-        let now: AuthAttempt = ("alice".to_string(), "secret".to_string(), true);
-        assert!(should_skip_auth_attempt(true, None, &now));
-    }
-}

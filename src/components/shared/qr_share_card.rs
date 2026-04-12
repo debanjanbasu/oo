@@ -5,26 +5,24 @@ use std::sync::Arc;
 use bytes::Bytes;
 use dioxus::prelude::*;
 
-use crate::helpers::share;
+use crate::helpers::{qr, share};
 
 #[component]
 pub fn QrShareCard(
     title: &'static str,
     description: &'static str,
-    svg: String,
-    png: Bytes,
+    webp: Bytes,
     link: String,
-    image_filename: &'static str,
     download_filename: &'static str,
     details: Element,
     #[props(default = true)] show_actions: bool,
     #[props(default)] share_message: Option<String>,
     #[props(default)] copy_text: Option<String>,
     #[props(default)] share_text: Option<String>,
-    #[props(default)] share_title: Option<String>,
 ) -> Element {
-    let download_png = png;
-    let share_svg: Arc<str> = Arc::from(svg.as_str());
+    let download_webp = webp.clone();
+    let share_webp = webp.clone();
+    let data_url = qr::to_data_url(&webp);
     let effective_copy: Arc<str> = Arc::from(
         copy_text
             .as_deref()
@@ -37,9 +35,6 @@ pub fn QrShareCard(
             .or(share_message.as_deref())
             .unwrap_or(link.as_str()),
     );
-    let effective_share_title: Arc<str> = Arc::from(share_title.as_deref().unwrap_or(title));
-    let share_svg_image = Arc::clone(&share_svg);
-    let share_svg_share = Arc::clone(&share_svg);
 
     rsx! {
         div { class: "card bg-base-200 shadow-sm",
@@ -50,10 +45,11 @@ pub fn QrShareCard(
                 div {
                     class: "w-full max-w-40 mx-auto cursor-pointer",
                     "aria-label": "Download QR image",
-                    onclick: move |_| share::download_bytes(&download_png, download_filename, "image/png"),
-                    div {
-                        class: "[&>svg]:w-full [&>svg]:h-auto",
-                        dangerous_inner_html: "{svg}",
+                    onclick: move |_| share::download_bytes(&download_webp, download_filename, "image/webp"),
+                    img {
+                        class: "w-full h-auto",
+                        src: "{data_url}",
+                        alt: "QR code",
                     }
                 }
 
@@ -61,16 +57,6 @@ pub fn QrShareCard(
 
                 if show_actions {
                     div { class: "flex justify-center gap-2",
-                        button {
-                            class: "btn btn-sm btn-ghost",
-                            "aria-label": "Share QR image",
-                            onclick: move |_| {
-                                let svg = Arc::clone(&share_svg_image);
-                                async move { share::share_image_svg(&svg, image_filename).await; }
-                            },
-                            span { class: "icon-[heroicons--photo]" }
-                            "Image"
-                        }
                         button {
                             class: "btn btn-sm btn-ghost",
                             "aria-label": "Copy identity to clipboard",
@@ -87,11 +73,10 @@ pub fn QrShareCard(
                             class: "btn btn-sm btn-secondary",
                             "aria-label": "Share invite link via another app",
                             onclick: move |_| {
-                                let svg = Arc::clone(&share_svg_share);
                                 let text = Arc::clone(&effective_share_text);
-                                let title = Arc::clone(&effective_share_title);
+                                let webp = share_webp.clone();
                                 async move {
-                                    share::share_image_with_text(&svg, image_filename, &text, &title).await;
+                                    share::share_text_and_image(&text, &webp).await;
                                 }
                             },
                             span { class: "icon-[heroicons--share]" }

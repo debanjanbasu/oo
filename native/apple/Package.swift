@@ -29,6 +29,11 @@ let package = Package(
             type: .static,
             targets: ["NativePlugins"]
         ),
+        .library(
+            name: "SharePlugin",
+            type: .static,
+            targets: ["NativePlugins"]
+        ),
     ],
     dependencies: [],
     targets: [

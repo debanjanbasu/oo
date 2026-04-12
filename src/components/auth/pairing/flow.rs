@@ -21,9 +21,7 @@ use dioxus::prelude::ReadableExt;
 pub(super) struct PairingShare {
     pub qr: ShareableQrData,
     pub pin: String,
-    pub payload: String,
     pub deep_link: String,
-    pub landing_url: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,15 +106,13 @@ pub(super) async fn generate_share(password: &str) -> Result<ShareGenerationResu
 
     let (payload, pin) = generate_pairing_payload(&dht_key, &keypair, password).await?;
     let deep_link = share::pairing_deep_link(&payload);
-    let landing_url = pairing_share_url(&payload);
-    let qr = ShareableQrData::generate(&payload, landing_url.clone()).await?;
+    let qr_link = pairing_share_url(&payload);
+    let qr = ShareableQrData::generate(&payload, qr_link).await?;
 
     Ok(ShareGenerationResult::Ready(PairingShare {
         qr,
         pin,
-        payload,
         deep_link,
-        landing_url,
     }))
 }
 

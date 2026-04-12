@@ -148,7 +148,7 @@ impl SyncQueue {
             self.schedule_wake_if_earlier(next_wake_at);
         }
 
-        let active_username = USER.with(|u| u.as_ref().map(crate::user::User::username_arc));
+        let active_username = USER.peek().as_ref().map(crate::user::User::username_arc);
         queue_policy::prioritize_ready_ops(&mut ready, active_username.as_deref());
         ready
     }

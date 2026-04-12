@@ -1,0 +1,109 @@
+//! Session phase state machine — single source of truth for auth state.
+//!
+//! Replaces the old `USER` + `PENDING_USER` dual-signal coordination.
+//! `USER` is kept as a derived convenience signal (auto-synced by
+//! [`transition`]) so the rest of the codebase can read it unchanged.
+
+use std::sync::Arc;
+
+use dioxus::prelude::*;
+
+use crate::{
+    CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, USER,
+    helpers::{
+        session,
+        sync::{
+            sync_status::{SYNC_STATUS, SyncPhase},
+            upgrade_status::clear_upgrade_status,
+        },
+    },
+    sync::queue::get_sync_queue,
+    user::{User, session_crypto::set_session_crypto},
+};
+
+/// The phases a user session moves through.
+#[derive(Clone, Default)]
+pub enum SessionPhase {
+    /// No authenticated user.
+    #[default]
+    Anonymous,
+    /// Credentials verified; awaiting PIN / second-factor.
+    PendingSecondFactor(User),
+    /// Fully authenticated.
+    Authenticated(User),
+}
+
+impl SessionPhase {
+    /// The user, if any phase holds one.
+    pub const fn user(&self) -> Option<&User> {
+        match self {
+            Self::Anonymous => None,
+            Self::PendingSecondFactor(u) | Self::Authenticated(u) => Some(u),
+        }
+    }
+
+    pub const fn pending_user(&self) -> Option<&User> {
+        match self {
+            Self::PendingSecondFactor(u) => Some(u),
+            _ => None,
+        }
+    }
+}
+
+/// Global session phase signal.
+pub static SESSION: GlobalSignal<SessionPhase> = Signal::global(SessionPhase::default);
+
+// ── Transitions ─────────────────────────────────────────────────────────
+
+/// Move to `PendingSecondFactor`. Advances the session epoch.
+pub fn enter_second_factor(user: User) {
+    session::advance_epoch();
+    SESSION.with_mut(|s| *s = SessionPhase::PendingSecondFactor(user));
+}
+
+/// Complete admission: install crypto, promote to `Authenticated`,
+/// sync `USER` convenience signal, and wake the sync queue.
+pub fn complete_admission(user: User) {
+    session::advance_epoch();
+
+    if let (Some(keypair), Some(secret)) = (&user.runtime.keypair, &user.runtime.dht_secret) {
+        set_session_crypto(user.username(), keypair.clone(), secret.clone());
+    }
+
+    // Set USER first (derived convenience signal), then transition phase.
+    USER.with_mut(|state| *state = Some(user.clone()));
+    SESSION.with_mut(|s| *s = SessionPhase::Authenticated(user));
+
+    let should_sync = {
+        let status = NETWORK_STATUS.peek();
+        status.is_attached && status.public_internet_ready
+    };
+    if should_sync {
+        get_sync_queue().notify_enqueue();
+    }
+}
+
+/// Clear the session back to `Anonymous`, wiping all UI signals.
+/// Returns the previous user's username (if any).
+///
+/// Call **after** async cleanup so the scope that spawned the work
+/// stays mounted until cleanup finishes.
+pub fn clear_session() -> Option<Arc<str>> {
+    session::advance_epoch();
+
+    let username = USER.with_mut(Option::take).as_ref().map(User::username_arc);
+    SESSION.with_mut(|s| *s = SessionPhase::Anonymous);
+    NAV_BAR_ITEMS.write().clear();
+    *LAST_ACTIVE_ROUTE.write() = String::new();
+    CONVERSATION_META.write().clear();
+    *SYNC_STATUS.write() = SyncPhase::default();
+    clear_upgrade_status();
+    username
+}
+
+/// Abandon second-factor (e.g. "use a different account") without
+/// full logout cleanup.
+pub fn abandon_second_factor() {
+    session::advance_epoch();
+    SESSION.with_mut(|s| *s = SessionPhase::Anonymous);
+}

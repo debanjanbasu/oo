@@ -8,13 +8,12 @@
 //! Attempt counts survive app restarts via `oo_session` table store.
 
 use crate::{
-    PENDING_USER,
     components::shared::CenteredPage,
     helpers::{
-        async_utils::now_epoch_secs, hooks::use_countdown, session, spawn,
+        async_utils::now_epoch_secs, hooks::use_countdown, session, session_phase::{SESSION, abandon_second_factor}, spawn,
         sync::background_errors::report_nonfatal,
     },
-    user::crypto::{biometric, finalize_admission},
+    user::crypto::finalize_admission,
     user::{self, store},
 };
 use dioxus::prelude::*;
@@ -27,12 +26,6 @@ enum PinState {
         until: u64,
     },
     Wiped,
-}
-
-impl PinState {
-    const fn is_locked(&self) -> bool {
-        matches!(self, Self::Locked { .. })
-    }
 }
 
 /// Maximum failures before a cooldown is applied.
@@ -53,13 +46,9 @@ pub fn PinGate() -> Element {
     let mut attempts = use_signal(|| 0u32);
     let mut state = use_signal(PinState::default);
     let mut lock_remaining = use_countdown(0);
+    let mut attempts_loaded = use_signal(|| false);
 
-    let username = {
-        let guard = PENDING_USER.read();
-        guard
-            .as_ref()
-            .map_or_else(String::new, |u| u.username().to_string())
-    };
+    let username = SESSION.peek().pending_user().map_or_else(String::new, |u| u.username().to_string());
 
     // Load persisted attempt count on mount so brute-force tracking
     // survives app restarts.
@@ -72,15 +61,16 @@ pub fn PinGate() -> Element {
                     Ok(count) => {
                         if count > 0 {
                             attempts.set(count);
-                            // Re-apply lockout if we were already past the threshold
                             if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
                                 let until = now_epoch_secs() + COOLDOWN_SECS;
                                 state.set(PinState::Locked { until });
                                 lock_remaining.set(COOLDOWN_SECS);
                             }
                         }
+                        attempts_loaded.set(true);
                     }
                     Err(e) => {
+                        attempts_loaded.set(true);
                         report_nonfatal(
                             "auth.pin_gate",
                             "Failed to load persisted PIN attempts",
@@ -92,18 +82,18 @@ pub fn PinGate() -> Element {
         });
     }
 
-    // Reactive: verify PIN as the user types, just like login auto-checks credentials.
     use_effect(move || {
         let attempt = pin();
-        if attempt.len() < 6 || state().is_locked() {
+        if attempt.len() < 6 || lock_remaining() > 0 || !attempts_loaded() {
             error.set(false);
             return;
         }
-        let Some(pending) = PENDING_USER.with(Clone::clone) else {
+        let Some(pending) = SESSION.peek().pending_user().cloned() else {
             return;
         };
         let pin_hash = pending.pin_hash().to_string();
         let name = pending.username().to_string();
+        let epoch = session::current_epoch();
         error.set(false);
         internal_error.set(None);
         spawn(async move {
@@ -117,7 +107,10 @@ pub fn PinGate() -> Element {
                     return;
                 }
             };
-            if pin.peek().as_str() != attempt || PENDING_USER.read().is_none() {
+            if !session::is_current(epoch)
+                || pin.peek().as_str() != attempt
+                || SESSION.peek().pending_user().is_none()
+            {
                 return;
             }
             if ok {
@@ -155,7 +148,7 @@ pub fn PinGate() -> Element {
                     session::advance_epoch();
                     // Wipe session — force full password re-entry
                     state.set(PinState::Wiped);
-                    PENDING_USER.with_mut(|p| *p = None);
+                    abandon_second_factor();
                 } else if count >= LOCKOUT_THRESHOLD && count % LOCKOUT_THRESHOLD == 0 {
                     let until = now_epoch_secs() + COOLDOWN_SECS;
                     state.set(PinState::Locked { until });
@@ -219,7 +212,7 @@ pub fn PinGate() -> Element {
                 button {
                     class: "btn btn-sm btn-ghost btn-block",
                     onclick: move |_| {
-                        PENDING_USER.with_mut(|p| *p = None);
+                        abandon_second_factor();
                     },
                     "Use a different account"
                 }

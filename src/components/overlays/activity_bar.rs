@@ -4,12 +4,12 @@
 //! Click to open the activity modal for detailed information.
 
 use crate::{
-    NETWORK_STATUS, THEME,
+    NETWORK_STATUS,
+    components::shared::ThemeDropdown,
     helpers::{
         network::AttachmentQuality,
         sync::{SYNC_STATUS, TRAINING_STATUS, UPGRADE_STATUS},
     },
-    router::helpers::persist_nav_order,
 };
 use dioxus::prelude::*;
 
@@ -126,64 +126,9 @@ pub fn ActivityBar() -> Element {
         ActivityIcon::None => None,
     };
 
-    let current_theme = THEME.read();
-    let theme_icon = match current_theme.as_str() {
-        "light" => "icon-[line-md--sunny-twotone] text-warning",
-        "dark" => "icon-[line-md--moon-twotone] text-secondary",
-        _ => "icon-[line-md--laptop-twotone] text-base-content/60",
-    };
-
     rsx! {
         div { class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] right-2 z-50 flex items-center gap-1",
-            div { class: "dropdown dropdown-end",
-                div {
-                    tabindex: "0",
-                    role: "button",
-                    class: "flex items-center bg-base-200/80 backdrop-blur-sm rounded-full p-1.5 shadow-sm cursor-pointer border border-base-300",
-                    "aria-label": "Theme",
-                    span { class: "{theme_icon}" }
-                }
-                ul {
-                    tabindex: "0",
-                    class: "dropdown-content bg-base-300 rounded-box z-1 mt-2 w-36 p-2 shadow-2xl",
-                    li {
-                        button {
-                            class: "btn btn-sm btn-ghost w-full justify-start gap-2",
-                            class: if *current_theme == "system" { "btn-active" },
-                            onclick: move |_| {
-                                "system".clone_into(&mut THEME.write());
-                                persist_nav_order();
-                            },
-                            span { class: "icon-[line-md--laptop-twotone]" }
-                            "System"
-                        }
-                    }
-                    li {
-                        button {
-                            class: "btn btn-sm btn-ghost w-full justify-start gap-2",
-                            class: if *current_theme == "light" { "btn-active" },
-                            onclick: move |_| {
-                                "light".clone_into(&mut THEME.write());
-                                persist_nav_order();
-                            },
-                            span { class: "icon-[line-md--sunny-twotone]" }
-                            "Light"
-                        }
-                    }
-                    li {
-                        button {
-                            class: "btn btn-sm btn-ghost w-full justify-start gap-2",
-                            class: if *current_theme == "dark" { "btn-active" },
-                            onclick: move |_| {
-                                "dark".clone_into(&mut THEME.write());
-                                persist_nav_order();
-                            },
-                            span { class: "icon-[line-md--moon-twotone]" }
-                            "Dark"
-                        }
-                    }
-                }
-            }
+            ThemeDropdown { compact: true }
             button {
                 class: "flex items-center gap-2 bg-base-200/80 backdrop-blur-sm rounded-full px-3 py-1 shadow-sm cursor-pointer border border-base-300",
                 title: summary.tooltip,

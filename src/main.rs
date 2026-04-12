@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
-#![feature(try_blocks)]
+// try_blocks is used in wasm-only modules (e.g. qr_scanner_wasm.rs).
+#![cfg_attr(target_arch = "wasm32", feature(try_blocks))]
 
 //! Application entry point. Boots the Dioxus runtime, hydrates user state from
 //! Veilid's table store, and selects the appropriate router (auth / onboarding / main).
@@ -22,7 +23,12 @@ use std::{
 use crate::{
     chat::conversation::ConversationMetaSnapshot,
     components::{ActivityBar, ActivityModal, CenteredPage, ErrorToast, GlitchText, PinGate},
-    helpers::{network::NetworkStatus, spawn, sync::background_errors::report_nonfatal},
+    helpers::{
+        network::NetworkStatus,
+        session_phase::{SESSION, SessionPhase},
+        spawn,
+        sync::background_errors::report_nonfatal,
+    },
     models::app_state::AppState,
     router::{
         AuthRoute, OnboardingRoute, Route,
@@ -53,8 +59,6 @@ static NAV_BAR_ITEMS: GlobalSignal<Vec<NavItemData>> = Signal::global(Vec::new);
 static LAST_ACTIVE_ROUTE: GlobalSignal<String> = Signal::global(String::new);
 /// UI theme preference: `"system"` (default), `"light"`, or `"dark"`.
 static THEME: GlobalSignal<String> = Signal::global(|| "system".to_owned());
-/// User authenticated by credentials but awaiting PIN verification.
-static PENDING_USER: GlobalSignal<Option<User>> = Signal::global(|| None);
 /// Network connectivity status for offline-first behavior.
 static NETWORK_STATUS: GlobalSignal<NetworkStatus> = Signal::global(NetworkStatus::default);
 
@@ -88,21 +92,46 @@ fn main() {
 
 #[component]
 fn ActiveRouter() -> Element {
-    if PENDING_USER.read().is_some() {
-        return rsx! {
-            PinGate {}
-        };
-    }
-    match USER.read().as_ref() {
-        Some(user) if user.needs_onboarding() => rsx! {
+    let phase = SESSION.read();
+    match &*phase {
+        SessionPhase::PendingSecondFactor(_) => rsx! { PinGate {} },
+        SessionPhase::Authenticated(user) if user.needs_onboarding() => rsx! {
             Router::<OnboardingRoute> {}
         },
-        Some(_) => rsx! {
+        SessionPhase::Authenticated(_) => rsx! {
             Router::<Route> { config: route_update_config() }
         },
-        None => rsx! {
+        SessionPhase::Anonymous => rsx! {
             Router::<AuthRoute> {}
         },
+    }
+}
+
+/// Loads `AppState` from local storage and writes to global signals.
+///
+/// Called inline during startup hydration so signals are populated
+/// before `ActiveRouter` mounts (avoiding the route-persistence race).
+async fn hydrate_app_state(account_id: &str) {
+    let state = helpers::sync::store_trait::load_local::<AppState>(account_id.as_bytes())
+        .await
+        .unwrap_or_default();
+    hydrate_app_state_signals(&state);
+}
+
+/// Writes hydrated `AppState` fields into the corresponding global signals.
+fn hydrate_app_state_signals(state: &AppState) {
+    let new_nav = state.reconcile_nav(&NAV_ITEMS);
+    if *NAV_BAR_ITEMS.peek() != new_nav {
+        *NAV_BAR_ITEMS.write() = new_nav;
+    }
+    if !state.theme.is_empty() && THEME.peek().as_str() != state.theme {
+        THEME.write().clone_from(&state.theme);
+    }
+    if !state.last_active_route.is_empty()
+        && LAST_ACTIVE_ROUTE.peek().is_empty()
+        && LAST_ACTIVE_ROUTE.peek().as_str() != state.last_active_route
+    {
+        LAST_ACTIVE_ROUTE.write().clone_from(&state.last_active_route);
     }
 }
 
@@ -154,16 +183,21 @@ fn App() -> Element {
 
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.
+    //
+    // AppState is loaded inline (before returning Ok) so that THEME,
+    // NAV_BAR_ITEMS, and LAST_ACTIVE_ROUTE are populated before
+    // ActiveRouter mounts — eliminating the race where route persistence
+    // snapshots default signal values during startup.
     let hydration = use_resource(|| async {
         drop(get_veilid_api().await?);
-        // Load dictionaries, indexes, and hydrate user sequentially
-        // (sequential to avoid tokio::try_join! which panics on WASM)
+        helpers::deep_link::consume_pending_action();
         compression::codec::reload_from_tablestore().await?;
         pending_ops::init_indexes().await?;
         if let Some(theme) = user::load_guest_theme_opt().await? {
             *THEME.write() = theme;
         }
         if let Some(user) = user::hydrate_remembered_user().await? {
+            hydrate_app_state(user.account_id()).await;
             admit_user(user).await;
         }
         Ok::<(), anyhow::Error>(())
@@ -186,44 +220,30 @@ fn App() -> Element {
         });
     });
 
-    // Reactive: hydrate nav signals when user identity changes. Memo
-    // deduplicates by username so field-only writes skip re-hydration.
-    // Also reacts to PENDING_USER so theme/nav restore before PIN gate.
-    // Captures session epoch to discard stale hydrations after logout/login.
+    // Reactive: re-hydrate AppState when user identity changes (login,
+    // logout, PIN gate → admission). Memo deduplicates by username so
+    // field-only writes skip re-hydration. Skips the initial hydration
+    // (already done inline above) by capturing the startup epoch.
+    let startup_epoch = use_hook(helpers::session::current_epoch);
     let identity = use_memo(move || {
-        let user = USER.read();
-        let pending = PENDING_USER.read();
-        user.as_ref()
-            .or(pending.as_ref())
-            .map(crate::user::User::username_arc)
+        let phase = SESSION.read();
+        phase.user().map(|u| (u.username_arc(), u.account_id_arc()))
     });
     use_resource(move || async move {
-        let username = identity();
+        let Some((_, account_id)) = identity() else {
+            return Ok(());
+        };
         let epoch = helpers::session::current_epoch();
-        if username.is_some() {
-            let account_id: Option<String> = try {
-                USER.with(|u| u.as_ref().map(|u| u.account_id().to_string()))
-                    .or_else(|| {
-                        PENDING_USER.with(|u| u.as_ref().map(|u| u.account_id().to_string()))
-                    })?
-            };
-            let Some(account_id) = account_id else {
-                return Ok(());
-            };
-            let state = helpers::sync::store_trait::load_local::<AppState>(account_id.as_bytes())
-                .await
-                .unwrap_or_default();
-            if !helpers::session::is_current(epoch) {
-                return Ok(());
-            }
-            *NAV_BAR_ITEMS.write() = state.reconcile_nav(&NAV_ITEMS);
-            if !state.theme.is_empty() {
-                *THEME.write() = state.theme;
-            }
-            if LAST_ACTIVE_ROUTE.peek().is_empty() && !state.last_active_route.is_empty() {
-                *LAST_ACTIVE_ROUTE.write() = state.last_active_route;
-            }
+        if epoch == startup_epoch {
+            return Ok(());
         }
+        let state = helpers::sync::store_trait::load_local::<AppState>(account_id.as_bytes())
+            .await
+            .unwrap_or_default();
+        if !helpers::session::is_current(epoch) {
+            return Ok(());
+        }
+        hydrate_app_state_signals(&state);
         Ok::<(), anyhow::Error>(())
     });
 

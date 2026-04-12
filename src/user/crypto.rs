@@ -5,21 +5,14 @@
 mod session_admission {
     use std::sync::Arc;
 
-    use crate::{
-        CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, PENDING_USER, USER,
-        chat::{manager::cancel_all_watches, signal as peer_signal},
-        helpers::{
-            session,
-            sync::{
-                sync_status::{SYNC_STATUS, SyncPhase},
-                upgrade_status::clear_upgrade_status,
-            },
-        },
-        sync::queue::get_sync_queue,
-        user::crypto::biometric,
-        user::{self, User, session_crypto::set_session_crypto},
-    };
     use dioxus::prelude::*;
+
+    use crate::{
+        chat::{manager::cancel_all_watches, signal as peer_signal},
+        helpers::session_phase::{self, SESSION},
+        user::crypto::biometric,
+        user::{self, User},
+    };
 
     /// Attempts biometric verification if enabled and available.
     /// Returns `true` (user verified) or `false` (needs PIN gate).
@@ -44,77 +37,34 @@ mod session_admission {
         if try_biometric(&user).await {
             finalize_admission(user);
         } else {
-            // Entering PIN gate is a session transition; invalidate stale tasks.
-            session::advance_epoch();
-            PENDING_USER.with_mut(|p| *p = Some(user));
+            session_phase::enter_second_factor(user);
         }
     }
 
     /// Completes admission after second-factor verification (biometric or PIN).
     ///
     /// Called by `admit_user` on biometric success and by `PinGate` after PIN
-    /// verification. Advances the session epoch, installs session crypto (deferred
-    /// from `do_login` until second-factor passes), sets the `USER` signal,
-    /// clears `PENDING_USER`, and triggers the sync queue.
+    /// verification. Delegates to `session_phase::complete_admission` which
+    /// advances the session epoch, installs session crypto, sets `USER`,
+    /// transitions `SESSION`, and wakes the sync queue.
     pub fn finalize_admission(user: User) {
-        session::advance_epoch();
-
-        // Install session crypto now that second-factor is complete.
-        if let (Some(keypair), Some(secret)) = (&user.runtime.keypair, &user.runtime.dht_secret) {
-            set_session_crypto(user.username(), keypair.clone(), secret.clone());
-        }
-
-        PENDING_USER.with_mut(|p| *p = None);
-        USER.with_mut(|state| *state = Some(user));
-
-        let should_sync = {
-            let status = NETWORK_STATUS.peek();
-            status.is_attached && status.public_internet_ready
-        };
-        if should_sync {
-            get_sync_queue().notify_enqueue();
-        }
+        session_phase::complete_admission(user);
     }
 
-    /// Clears all global UI signals, returning the previous user's username (if any).
-    ///
-    /// Call this **after** async cleanup so the scope that spawned the work
-    /// stays mounted until the cleanup finishes.
-    fn clear_signals() -> Option<Arc<str>> {
-        session::advance_epoch();
-
-        let username = USER.with_mut(Option::take).as_ref().map(User::username_arc);
-        PENDING_USER.with_mut(|p| *p = None);
-        NAV_BAR_ITEMS.write().clear();
-        *LAST_ACTIVE_ROUTE.write() = String::new();
-        CONVERSATION_META.write().clear();
-        *SYNC_STATUS.write() = SyncPhase::default();
-        clear_upgrade_status();
-        username
-    }
-
-    /// Extracts the username from whichever auth signal is populated.
+    /// Extracts the username from whichever auth phase is populated.
     fn active_username() -> Option<Arc<str>> {
-        if let Some(u) = USER.read().as_ref() {
-            return Some(u.username_arc());
-        }
-        PENDING_USER.read().as_ref().map(User::username_arc)
+        SESSION.peek().user().map(User::username_arc)
     }
 
-    /// Extracts both username and account ID from whichever auth signal is populated.
+    /// Extracts both username and account ID from whichever auth phase is populated.
     fn active_identity() -> (Option<Arc<str>>, Option<Arc<str>>) {
-        if let Some(u) = USER.read().as_ref() {
-            return (Some(u.username_arc()), Some(u.account_id_arc()));
-        }
-        if let Some(u) = PENDING_USER.read().as_ref() {
-            return (Some(u.username_arc()), Some(u.account_id_arc()));
-        }
-        (None, None)
+        SESSION.peek().user().map_or((None, None), |u| {
+            (Some(u.username_arc()), Some(u.account_id_arc()))
+        })
     }
 
     /// Logs out the current user: cancels DHT watches, releases routes,
     /// removes the remembered session, then clears all global signals.
-    /// Bug #13: reads both `USER` and `PENDING_USER` so logout works from PIN gate.
     pub async fn log_out() {
         let username = active_username();
         cancel_all_watches().await;
@@ -123,7 +73,7 @@ mod session_admission {
         if let Some(ref name) = username {
             user::logout(name).await;
         }
-        clear_signals();
+        session_phase::clear_session();
     }
 
     /// Permanently deletes the current user's account and all local data.
@@ -134,7 +84,7 @@ mod session_admission {
         if let (Some(ref name), Some(ref aid)) = (username, account_id) {
             user::delete_account(name, aid).await;
         }
-        clear_signals();
+        session_phase::clear_session();
     }
 }
 

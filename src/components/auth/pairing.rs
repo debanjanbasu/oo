@@ -10,7 +10,10 @@ use crate::{
     USER,
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::{
-        async_utils::sleep_ms, deep_link, hooks::use_countdown, share,
+        async_utils::sleep_ms,
+        deep_link::{self, DeepLinkAction},
+        hooks::use_countdown,
+        share,
         sync::background_errors::report_nonfatal,
     },
     user::crypto::PAIRING_TTL_SECS,
@@ -24,20 +27,34 @@ use std::borrow::Cow;
 #[component]
 pub fn Pairing() -> Element {
     let is_logged_in = use_memo(move || USER.read().is_some());
+    let logged_in = is_logged_in();
 
     rsx! {
-        CenteredPage {
-            fieldset { class: "fieldset w-full max-w-xs gap-2",
-                if is_logged_in() {
-                    ShareModeSection {}
-                } else {
-                    PairModeSection {}
-                }
-                if is_logged_in() {
-                    OrDividerLink { href: "/account", label: "Back to account" }
-                } else {
-                    OrDividerLink { href: "/", label: "Back to login" }
-                }
+        if logged_in {
+            div { class: "w-full min-h-[calc(100dvh-4rem-env(safe-area-inset-top))] grid place-items-center px-4",
+                PairingFields { is_logged_in: true }
+            }
+        } else {
+            CenteredPage {
+                PairingFields { is_logged_in: false }
+            }
+        }
+    }
+}
+
+#[component]
+fn PairingFields(is_logged_in: bool) -> Element {
+    rsx! {
+        fieldset { class: "fieldset w-full max-w-xs mx-auto gap-2",
+            if is_logged_in {
+                ShareModeSection {}
+            } else {
+                PairModeSection {}
+            }
+            if is_logged_in {
+                OrDividerLink { href: "/account", label: "Back to account" }
+            } else {
+                OrDividerLink { href: "/", label: "Back to login" }
             }
         }
     }
@@ -108,25 +125,20 @@ fn ShareModeSection() -> Element {
                 key: "{generation}",
                 title: "Pairing QR",
                 description: "Share this QR with your other device to log in.",
-                svg: sd.qr.svg,
-                png: sd.qr.png,
+                webp: sd.qr.webp,
                 link: sd.qr.link,
                 copy_text: Some(sd.deep_link.clone()),
                 share_text: Some({
-                    let share_bundle = share::ShareBundle {
-                        title: Some("Pairing details".to_string()),
-                        pin: Some(sd.pin.clone()),
+                    share::ShareBundle {
+                        title: Some("Pair your device with oo".to_string()),
+                        username: USER.peek().as_ref().map(|u| u.username().to_owned()),
                         deep_link: Some(sd.deep_link.clone()),
-                        landing_url: Some(sd.landing_url.clone()),
-                        raw_payload: Some(sd.payload.clone()),
+                        pin: Some(sd.pin.clone()),
                         remaining_secs: Some(remaining_secs()),
-                        ..share::ShareBundle::default()
-                    };
-                    share_bundle.to_multiline_text()
+                    }
+                    .to_multiline_text()
                 }),
-                share_title: Some("Pairing QR".to_string()),
-                image_filename: "oo-pairing.svg",
-                download_filename: "oo-pairing.png",
+                download_filename: "oo-pairing.webp",
                 details: rsx! {
                     div { class: "flex items-center justify-center gap-3",
                         p { "{sd.pin}" }
@@ -187,11 +199,9 @@ fn PairModeSection() -> Element {
     let mut last_pair_attempt = use_signal(|| None::<flow::PairAttempt>);
 
     use_resource(move || async move {
-        let pending = deep_link::pending_url();
-        if pending.is_empty() {
-            return;
+        if let Some(DeepLinkAction::Pair(payload)) = deep_link::take_pending_action() {
+            payload_input.set(flow::normalize_pairing_input(&payload));
         }
-        payload_input.set(flow::normalize_pairing_input(&pending));
     });
 
     let payload_valid = use_memo(move || {

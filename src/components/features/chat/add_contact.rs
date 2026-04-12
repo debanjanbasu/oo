@@ -8,7 +8,7 @@ use crate::{
     components::shared::{QrAcquireButtons, QrShareCard},
     helpers::{
         qr::ShareableQrData,
-        share::{self, compact_identity, contact_share_url},
+        share::{self, compact_identity, contact_deep_link},
         spawn,
         sync::background_errors::report_nonfatal,
     },
@@ -20,10 +20,12 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
     let mut contact_input = use_signal(String::new);
     let mut scan_error = use_signal(|| None::<String>);
 
-    // Generate shareable QR from current user identity
+    // Generate shareable QR from current user identity.
+    // peek() avoids subscribing inside the ReactiveContext — identity
+    // changes don't need to regenerate the QR mid-dialog.
     let share_data = use_resource(move || async move {
         let (dht_key, username) = {
-            let guard = USER.read();
+            let guard = USER.peek();
             let user = guard.as_ref()?;
             let dht = user.dht_key_arc();
             let name = user.username().to_owned();
@@ -33,18 +35,17 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
             (dht, name)
         };
         let payload = format!("{username}|{dht_key}");
-        let link = contact_share_url(&username, &dht_key);
+        let deep = contact_deep_link(&username, &dht_key);
         let compact = compact_identity(&username, &dht_key);
         let share_text = share::ShareBundle {
             title: Some("Add me on oo".to_string()),
             username: Some(username.clone()),
-            compact_identity: Some(compact.clone()),
-            landing_url: Some(link.clone()),
-            raw_payload: Some(payload.clone()),
+            deep_link: Some(deep),
             ..share::ShareBundle::default()
         }
         .to_multiline_text();
-        let qr = ShareableQrData::generate(&payload, link).await.ok()?;
+        let qr_link = share::contact_share_url(&username, &dht_key);
+        let qr = ShareableQrData::generate(&payload, qr_link).await.ok()?;
         Some((qr, username, compact, share_text))
     });
 
@@ -70,15 +71,12 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                             QrShareCard {
                                 title: "Your Contact QR",
                                 description: "Share this QR code or link so others can add you as a contact.",
-                                svg: qr.svg,
-                                png: qr.png,
+                                webp: qr.webp,
                                 link: qr.link,
-                                image_filename: "oo-contact.svg",
-                                download_filename: "oo-contact.png",
+                                download_filename: "oo-contact.webp",
                                 share_message: None,
                                 copy_text: Some(copy_text),
                                 share_text: Some(share_text),
-                                share_title: Some("Your Contact QR".to_string()),
                                 details: rsx! {
                                     p { class: "text-center mt-2", "@{username}" }
                                 },

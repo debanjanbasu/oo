@@ -16,13 +16,7 @@ pub fn QrAcquireButtons(
 ) -> Element {
     let mut show_scanner = use_signal(|| false);
     let can_scan = qr_scanner::can_scan();
-    let can_upload = qr_scanner::can_decode_image_file();
 
-    if !can_scan && !can_upload {
-        return rsx! {};
-    }
-
-    let on_result_upload = on_result;
     let on_result_scan = on_result;
 
     rsx! {
@@ -38,22 +32,31 @@ pub fn QrAcquireButtons(
             }
         }
 
-        if can_upload {
-            button {
-                class: "btn btn-sm btn-secondary btn-square join-item",
-                "aria-label": "{upload_aria_label}",
-                onclick: move |_| {
+        label {
+            class: "btn btn-sm btn-secondary btn-square join-item",
+            "aria-label": "{upload_aria_label}",
+            input {
+                r#type: "file",
+                accept: "image/webp",
+                class: "hidden",
+                onchange: move |e: Event<FormData>| {
+                    let files = e.files();
                     spawn(async move {
-                        let result = qr_scanner::scan_image_file_async().await;
-                        if !result.is_empty() {
-                            on_result_upload.call(result);
+                        let Some(first) = files.first() else {
+                            return;
+                        };
+                        let Ok(bytes) = first.read_bytes().await else {
+                            return;
+                        };
+                        if let Some(content) = qr_scanner::decode_webp_bytes(&bytes) {
+                            on_result.call(content);
                         }
                     });
                 },
-                span {
-                    class: "icon-[line-md--image-twotone]",
-                    "aria-hidden": "true",
-                }
+            }
+            span {
+                class: "icon-[line-md--image-twotone]",
+                "aria-hidden": "true",
             }
         }
 

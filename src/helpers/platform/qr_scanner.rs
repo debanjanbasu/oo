@@ -2,6 +2,7 @@
 //!
 //! Platform implementations are split by target:
 //! - iOS/macOS/Android: native FFI plugins
+//! - Linux: V4L2 camera capture + `rqrr`
 //! - Windows: `MediaCapture` + `rqrr`
 //! - WASM: file-picker/camera + canvas decode + `rqrr`
 //! - Other native targets: explicit compile failure
@@ -16,6 +17,9 @@ use tokio::task::spawn_blocking;
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 #[path = "qr_scanner_mobile.rs"]
 mod mobile_impl;
+#[cfg(target_os = "linux")]
+#[path = "qr_scanner_linux.rs"]
+mod linux_impl;
 #[cfg(target_arch = "wasm32")]
 #[path = "qr_scanner_wasm.rs"]
 mod wasm_impl;
@@ -25,6 +29,8 @@ mod windows_impl;
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use mobile_impl::QRScannerPlugin;
+#[cfg(target_os = "linux")]
+use linux_impl::QRScannerPlugin;
 #[cfg(target_os = "windows")]
 use windows_impl::QRScannerPlugin;
 
@@ -32,6 +38,7 @@ use windows_impl::QRScannerPlugin;
     target_os = "ios",
     target_os = "macos",
     target_os = "android",
+    target_os = "linux",
     target_os = "windows",
     target_arch = "wasm32",
 )))]
@@ -44,6 +51,11 @@ fn plugin_can_scan(plugin: &QRScannerPlugin) -> bool {
     mobile_impl::plugin_can_scan(plugin)
 }
 
+#[cfg(target_os = "linux")]
+fn plugin_can_scan(plugin: &QRScannerPlugin) -> bool {
+    linux_impl::plugin_can_scan(plugin)
+}
+
 #[cfg(target_os = "windows")]
 fn plugin_can_scan(plugin: &QRScannerPlugin) -> bool {
     windows_impl::plugin_can_scan(plugin)
@@ -54,20 +66,16 @@ fn plugin_scan(plugin: &QRScannerPlugin) -> String {
     mobile_impl::plugin_scan(plugin)
 }
 
+#[cfg(target_os = "linux")]
+fn plugin_scan(plugin: &QRScannerPlugin) -> String {
+    linux_impl::plugin_scan(plugin)
+}
+
 #[cfg(target_os = "windows")]
 fn plugin_scan(plugin: &QRScannerPlugin) -> String {
     windows_impl::plugin_scan(plugin)
 }
 
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-fn plugin_scan_image(plugin: &QRScannerPlugin) -> String {
-    mobile_impl::plugin_scan_image(plugin)
-}
-
-#[cfg(target_os = "windows")]
-fn plugin_scan_image(plugin: &QRScannerPlugin) -> String {
-    windows_impl::plugin_scan_image(plugin)
-}
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn run_native_scan(task: fn() -> String, context: &'static str) -> String {
@@ -124,41 +132,42 @@ pub async fn scan_async() -> String {
     }
 }
 
-/// Synchronous image-file QR decode (blocking FFI call). Not used on WASM.
-#[cfg(not(target_arch = "wasm32"))]
-fn scan_image_sync() -> String {
-    let Ok(plugin) = QRScannerPlugin::new() else {
-        report_nonfatal(
-            "helpers.platform.qr_scanner",
-            "QR image decode plugin unavailable",
-            "plugin init failed",
-        );
-        return String::new();
-    };
-    plugin_scan_image(&plugin)
-}
-
-/// Async image-file QR decode.
-pub async fn scan_image_file_async() -> String {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        run_native_scan(scan_image_sync, "QR image decode failed").await
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        wasm_impl::pick_and_decode_qr(false).await
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm_impl::decode_rgba;
 
-#[cfg(any(target_arch = "wasm32", target_os = "macos"))]
-pub const fn can_decode_image_file() -> bool {
-    true
+/// Decode a QR code from raw WebP bytes. Works on all platforms.
+pub fn decode_webp_bytes(data: &[u8]) -> Option<String> {
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data)).ok()?;
+    let (w, h) = decoder.dimensions();
+    let has_alpha = decoder.has_alpha();
+    let buf_size = decoder.output_buffer_size()?;
+    let mut buf = vec![0u8; buf_size];
+    decoder.read_image(&mut buf).ok()?;
+
+    let w = w as usize;
+    let h = h as usize;
+
+    let greyscale: Vec<u8> = if has_alpha {
+        buf.chunks_exact(4)
+            .map(|px| {
+                ((u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) >> 8)
+                    as u8
+            })
+            .collect()
+    } else {
+        buf.chunks_exact(3)
+            .map(|px| {
+                ((u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) >> 8)
+                    as u8
+            })
+            .collect()
+    };
+
+    let mut img = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
+        greyscale.get(y * w + x).copied().unwrap_or(0)
+    });
+    img.detect_grids()
+        .into_iter()
+        .find_map(|g| g.decode().ok().map(|(_, content)| content))
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
-pub const fn can_decode_image_file() -> bool {
-    false
-}
