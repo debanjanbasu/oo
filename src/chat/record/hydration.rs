@@ -338,6 +338,34 @@ pub async fn hydrate_all_conversations(
         tasks.spawn(task);
     }
 
+    let (succeeded, failed, timed_out) =
+        await_hydration_results(tasks, pending_keys, on_progress).await;
+
+    // Report failures from the Dioxus-safe caller context (not from JoinSet tasks).
+    if !failed.is_empty() {
+        report_nonfatal(
+            "chat.record",
+            "Some conversations failed to hydrate after pairing",
+            format!("{} conversation(s): {}", failed.len(), failed.join(", ")),
+        );
+    }
+
+    HydrationResult {
+        failed,
+        succeeded,
+        total,
+        timed_out,
+    }
+}
+
+/// Drains a `JoinSet` of hydration tasks to completion or timeout, returning
+/// `(succeeded, failed_keys, timed_out)`. On timeout all remaining tasks are
+/// aborted and their keys are appended to `failed_keys`.
+async fn await_hydration_results(
+    mut tasks: tokio::task::JoinSet<(String, bool)>,
+    mut pending_keys: std::collections::HashSet<String>,
+    on_progress: impl Fn(bool),
+) -> (usize, Vec<String>, bool) {
     let mut succeeded = 0usize;
     let deadline = Duration::from_secs(config::chat::HYDRATION_TIMEOUT_SECS);
     let mut failed = Vec::new();
@@ -378,21 +406,7 @@ pub async fn hydrate_all_conversations(
         }
     }
 
-    // Report failures from the Dioxus-safe caller context (not from JoinSet tasks).
-    if !failed.is_empty() {
-        report_nonfatal(
-            "chat.record",
-            "Some conversations failed to hydrate after pairing",
-            format!("{} conversation(s): {}", failed.len(), failed.join(", ")),
-        );
-    }
-
-    HydrationResult {
-        failed,
-        succeeded,
-        total,
-        timed_out,
-    }
+    (succeeded, failed, timed_out)
 }
 
 // ── Failed hydration tracking (D5 fix) ──────────────────────────────────
