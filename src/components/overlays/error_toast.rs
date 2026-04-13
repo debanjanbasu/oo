@@ -11,13 +11,16 @@ const AUTO_DISMISS_MS: u64 = 8_000;
 /// Non-actionable errors auto-dismiss after 8 seconds.
 #[component]
 pub fn ErrorToast(error: ErrorContext) -> Element {
-    let dismiss_error = error.clone();
-    use_effect(move || {
-        let error = dismiss_error.clone();
-        spawn(async move {
-            sleep_ms(AUTO_DISMISS_MS).await;
-            error.clear_errors();
-        });
+    // C-S3: use a capture block so `dismiss_error` intermediate binding is not needed.
+    use_effect({
+        let auto_dismiss = error.clone();
+        move || {
+            let ctx = auto_dismiss.clone();
+            spawn(async move {
+                sleep_ms(AUTO_DISMISS_MS).await;
+                ctx.clear_errors();
+            });
+        }
     });
 
     rsx! {

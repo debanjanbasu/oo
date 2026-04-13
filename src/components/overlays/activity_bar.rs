@@ -24,7 +24,8 @@ pub(super) struct ActivitySummary {
     pub activity_icon: ActivityIcon,
     pub pending_count: u32,
     pub error_count: u32,
-    pub is_hydrating: bool,
+    /// `(completed, total)` from the hydration progress report; `None` when not hydrating.
+    pub hydration_progress: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -57,6 +58,13 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
         )
     };
     let is_hydrating = HYDRATION_STATUS.read().is_active();
+    // C-M3: read HYDRATION_STATUS once and capture progress here so ActivityBar
+    // doesn't need a second read for the banner.
+    let hydration_progress = if is_hydrating {
+        HYDRATION_STATUS.read().progress().map(|p| (p.completed, p.total))
+    } else {
+        None
+    };
     let is_upgrading = UPGRADE_STATUS.read().is_upgrading();
     let is_training = TRAINING_STATUS.read().is_training();
     // SAFETY: Background error count is a small diagnostic collection; well under u32::MAX.
@@ -99,26 +107,25 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
         activity_icon,
         pending_count,
         error_count,
-        is_hydrating,
+        hydration_progress,
+    }
+}
+
+/// C-M4: CSS class string for the network status icon.
+const fn network_icon_class(icon: NetworkIcon) -> &'static str {
+    match icon {
+        NetworkIcon::WifiStrong => "icon-[heroicons--wifi] text-secondary",
+        NetworkIcon::SignalStrong => "icon-[heroicons--signal] text-secondary",
+        NetworkIcon::SignalWeak => "icon-[heroicons--signal] text-warning",
+        NetworkIcon::SignalOffline => "icon-[heroicons--signal-slash] text-error",
     }
 }
 
 #[component]
 pub fn ActivityBar() -> Element {
     let summary = read_activity_summary();
-    let network_icon = match summary.network_icon {
-        NetworkIcon::WifiStrong => rsx! {
-            span { class: "icon-[heroicons--wifi] text-secondary" }
-        },
-        NetworkIcon::SignalStrong => rsx! {
-            span { class: "icon-[heroicons--signal] text-secondary" }
-        },
-        NetworkIcon::SignalWeak => rsx! {
-            span { class: "icon-[heroicons--signal] text-warning" }
-        },
-        NetworkIcon::SignalOffline => rsx! {
-            span { class: "icon-[heroicons--signal-slash] text-error" }
-        },
+    let network_icon = rsx! {
+        span { class: network_icon_class(summary.network_icon) }
     };
     let activity_icon = match summary.activity_icon {
         ActivityIcon::DeadLetter => Some(rsx! {
@@ -142,28 +149,24 @@ pub fn ActivityBar() -> Element {
         ActivityIcon::None => None,
     };
 
-    let hydration_banner = if summary.is_hydrating {
-        let hs = HYDRATION_STATUS.read();
-        hs.progress().map(|p| {
-            let label = if p.total > 0 {
-                format!("Syncing history ({}/{})\u{2026}", p.completed, p.total)
-            } else {
-                "Syncing history\u{2026}".to_owned()
-            };
-            rsx! {
+    // C-M3: use pre-computed summary.hydration_progress — no second HYDRATION_STATUS read.
+    let hydration_banner = summary.hydration_progress.map(|(completed, total)| {
+        let label = if total > 0 {
+            format!("Syncing history ({completed}/{total})\u{2026}")
+        } else {
+            "Syncing history\u{2026}".to_owned()
+        };
+        rsx! {
+            div {
+                class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-50",
                 div {
-                    class: "fixed top-[max(0.5rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-50",
-                    div {
-                        class: "flex items-center gap-2 bg-secondary/90 text-secondary-content backdrop-blur-sm rounded-full px-4 py-1 shadow-md",
-                        span { class: "icon-[line-md--downloading-loop] size-4" }
-                        span { "{label}" }
-                    }
+                    class: "flex items-center gap-2 bg-secondary/90 text-secondary-content backdrop-blur-sm rounded-full px-4 py-1 shadow-md",
+                    span { class: "icon-[line-md--downloading-loop] size-4" }
+                    span { "{label}" }
                 }
             }
-        })
-    } else {
-        None
-    };
+        }
+    });
 
     rsx! {
         if let Some(banner) = hydration_banner {

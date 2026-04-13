@@ -154,18 +154,23 @@ fn CompleteSetupButton(
                         return;
                     }
                     submitting.set(true);
-                    let (name, dob_val, pin_val, terms, bio) = {
+                    // C-S6: read USER once before draft.read() to avoid nested signal reads.
+                    let (name, existing_keypair) = {
+                        let user_guard = USER.read();
+                        let u_opt = user_guard.as_ref();
+                        let n = u_opt.map(|u| u.username().to_owned()).unwrap_or_default();
+                        let kp = u_opt.and_then(|u| u.runtime.keypair.clone());
+                        (n, kp)
+                    };
+                    let (dob_val, pin_val, terms, bio) = {
                         let d = draft.read();
-                        let name = USER.read().as_ref().map(|u| u.username().to_owned()).unwrap_or_default();
                         (
-                            name,
                             input_to_yyyymmdd(&d.dob).unwrap_or_default(),
                             d.pin.clone(),
                             d.terms,
                             d.biometric_verified,
                         )
                     };
-                    let existing_keypair = USER.read().as_ref().and_then(|u| u.runtime.keypair.clone());
 
                     let pin_opt = if pin_val.is_empty() { None } else { Some(pin_val.as_str()) };
                     match user::update_onboarding(&name, dob_val, pin_opt, terms, bio).await {

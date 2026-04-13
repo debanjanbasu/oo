@@ -52,10 +52,14 @@ pub fn ConversationView(conversation_key: String) -> Element {
     let identity_memo = use_memo(move || USER.read().as_ref().map(|u| u.username().to_string()));
 
     let do_send = Callback::new(move |()| {
-        let text = input_text.read().trim().to_string();
-        if text.is_empty() {
+        // C-P5: trim-check before allocating the owned String.
+        let guard = input_text.read();
+        let trimmed = guard.trim();
+        if trimmed.is_empty() {
             return;
         }
+        let text = trimmed.to_string();
+        drop(guard);
         send_internal_error.set(None);
         last_draft.set(text.clone());
         input_text.set(String::new());

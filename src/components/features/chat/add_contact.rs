@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 
 use crate::{
     USER,
-    chat::chat_helpers::{add_contact_from_input, parse_contact_input},
+    chat::chat_helpers::{ChatInputError, add_contact_from_input, parse_contact_input},
     components::shared::{QrAcquireButtons, QrShareCard},
     helpers::spawn,
     platform::{
@@ -13,6 +13,25 @@ use crate::{
     },
     storage::background_errors::report_nonfatal,
 };
+
+/// C-S1: maps a `ChatInputError` to a user-facing `&'static str` message.
+const fn contact_input_error_message(err: &ChatInputError) -> &'static str {
+    match err {
+        ChatInputError::InvalidFormat
+        | ChatInputError::InputTooLong
+        | ChatInputError::InvalidUsername => {
+            "Invalid contact format. Use username|dht_key or scan a valid QR code."
+        }
+        ChatInputError::InvalidDhtKey => "Invalid contact key format.",
+        ChatInputError::ContactExists => "This contact is already in your list.",
+        ChatInputError::SelfContact => "You cannot add yourself as a contact.",
+        ChatInputError::NoIdentity => "Finish onboarding before adding contacts.",
+        ChatInputError::NotLoggedIn => "Sign in again and retry adding the contact.",
+        ChatInputError::SaveFailed(_) => {
+            "Unable to save this contact right now. Please try again."
+        }
+    }
+}
 
 /// Dialog for exchanging contacts via QR code or manual entry.
 #[component]
@@ -125,15 +144,9 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                                     "Failed to add contact from QR",
                                                     &e,
                                                 );
-                                                scan_error.set(Some(match e {
-                                                    crate::chat::chat_helpers::ChatInputError::ContactExists => {
-                                                        "This contact is already in your list.".to_string()
-                                                    }
-                                                    crate::chat::chat_helpers::ChatInputError::SelfContact => {
-                                                        "You cannot add yourself as a contact.".to_string()
-                                                    }
-                                                    _ => "Failed to add contact. Please try again.".to_string(),
-                                                }));
+                                                scan_error.set(Some(
+                                                    contact_input_error_message(&e).to_string(),
+                                                ));
                                             } else {
                                                 on_close.call(());
                                             }
@@ -162,7 +175,21 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                             class: "btn btn-sm btn-secondary",
                             disabled: contact_input.read().trim().is_empty(),
                             onclick: move |_| {
-                                let input = contact_input.read().trim().to_string();
+                                // C-P4: validate format before allocating owned String; only
+                                // async runtime errors (ContactExists, NoIdentity, …) reach the spawn.
+                                let guard = contact_input.read();
+                                let trimmed = guard.trim();
+                                if trimmed.is_empty() {
+                                    return;
+                                }
+                                if let Err(e) = parse_contact_input(trimmed) {
+                                    scan_error.set(Some(
+                                        contact_input_error_message(&e).to_string(),
+                                    ));
+                                    return;
+                                }
+                                let input = trimmed.to_string();
+                                drop(guard);
                                 spawn(async move {
                                     if let Err(e) = add_contact_from_input(&input).await {
                                         report_nonfatal(
@@ -170,38 +197,9 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                             "Failed to add contact",
                                             &e,
                                         );
-                                        scan_error.set(Some(match e {
-                                            crate::chat::chat_helpers::ChatInputError::InvalidFormat
-                                            | crate::chat::chat_helpers::ChatInputError::InputTooLong
-                                            | crate::chat::chat_helpers::ChatInputError::InvalidUsername => {
-                                                "Invalid contact format. Use username|dht_key or scan a valid QR code."
-                                                    .to_string()
-                                            }
-                                            crate::chat::chat_helpers::ChatInputError::InvalidDhtKey => {
-                                                "Invalid contact key format."
-                                                    .to_string()
-                                            }
-                                            crate::chat::chat_helpers::ChatInputError::ContactExists => {
-                                                "This contact is already in your list."
-                                                    .to_string()
-                                            }
-                                            crate::chat::chat_helpers::ChatInputError::SelfContact => {
-                                                "You cannot add yourself as a contact."
-                                                    .to_string()
-                                            }
-                                            crate::chat::chat_helpers::ChatInputError::NoIdentity => {
-                                                "Finish onboarding before adding contacts."
-                                                    .to_string()
-                                            }
-                                            crate::chat::chat_helpers::ChatInputError::NotLoggedIn => {
-                                                "Sign in again and retry adding the contact."
-                                                    .to_string()
-                                            }
-                                            crate::chat::chat_helpers::ChatInputError::SaveFailed(_) => {
-                                                "Unable to save this contact right now. Please try again."
-                                                    .to_string()
-                                            }
-                                        }));
+                                        scan_error.set(Some(
+                                            contact_input_error_message(&e).to_string(),
+                                        ));
                                     } else {
                                         on_close.call(());
                                     }

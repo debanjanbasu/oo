@@ -32,18 +32,19 @@ pub(super) enum FormState {
 
 #[component]
 pub fn Security() -> Element {
-    if USER.read().is_none() {
-        return rsx! {};
-    }
-
-    let username = use_memo(|| {
+    // C-P2: single USER read via one memo; two derived memos avoid repeating the read.
+    let user_data = use_memo(|| {
         USER.read()
             .as_ref()
-            .map_or_else(String::new, |u| u.username().to_string())
+            .map(|u| (u.username().to_string(), User::biometrics_enabled(u)))
     });
     let is_bio_available = biometric::can_check();
+    let username = use_memo(move || user_data().map_or_else(String::new, |(u, _)| u));
+    let bio_enabled = use_memo(move || user_data().is_some_and(|(_, b)| b));
 
-    let bio_enabled = use_memo(|| USER.read().as_ref().is_some_and(User::biometrics_enabled));
+    if user_data().is_none() {
+        return rsx! {};
+    }
 
     rsx! {
         div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",

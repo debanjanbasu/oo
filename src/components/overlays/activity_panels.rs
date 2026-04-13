@@ -55,10 +55,13 @@ pub(super) fn ActivityStats(
 pub(super) fn BackgroundTasks(
     training_active: bool,
     upgrading: bool,
+    /// `(total, completed)` — total migration items and how many have finished.
     upgrade_progress: (u64, u64),
     last_trained: Option<u64>,
     hydrating: bool,
+    /// `(completed, failed, total)` — hydration progress counters.
     hydration_progress: Option<(u32, u32, u32)>,
+    /// `(completed, total)` — counts at the time hydration timed out.
     hydration_timed_out: Option<(u32, u32)>,
 ) -> Element {
     let (total, completed) = upgrade_progress;

@@ -136,33 +136,23 @@ pub fn Account() -> Element {
                         })}
                     }
                     div { class: "flex flex-wrap gap-2 pt-3",
-                        a {
-                            class: "btn btn-sm btn-ghost",
-                            href: about::VEILID_URL,
-                            target: "_blank",
-                            span { class: "icon-[line-md--external-link-rounded]" }
-                            "Veilid"
-                        }
-                        a {
-                            class: "btn btn-sm btn-ghost",
-                            href: about::AUTOMERGE_URL,
-                            target: "_blank",
-                            span { class: "icon-[line-md--external-link-rounded]" }
-                            "Automerge"
-                        }
-                        a {
-                            class: "btn btn-sm btn-ghost",
-                            href: about::DIOXUS_URL,
-                            target: "_blank",
-                            span { class: "icon-[line-md--external-link-rounded]" }
-                            "Dioxus"
-                        }
-                        a {
-                            class: "btn btn-sm btn-ghost",
-                            href: about::ZSTD_URL,
-                            target: "_blank",
-                            span { class: "icon-[line-md--external-link-rounded]" }
-                            "Zstd"
+                        // C-S5: iterate a const array instead of repeating identical link blocks.
+                        {
+                            const LINKS: &[(&str, &str)] = &[
+                                (about::VEILID_URL, "Veilid"),
+                                (about::AUTOMERGE_URL, "Automerge"),
+                                (about::DIOXUS_URL, "Dioxus"),
+                                (about::ZSTD_URL, "Zstd"),
+                            ];
+                            LINKS.iter().map(|&(href, label)| rsx! {
+                                a {
+                                    class: "btn btn-sm btn-ghost",
+                                    href,
+                                    target: "_blank",
+                                    span { class: "icon-[line-md--external-link-rounded]" }
+                                    "{label}"
+                                }
+                            })
                         }
                     }
                 }

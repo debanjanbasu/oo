@@ -211,20 +211,17 @@ pub fn Snapshots() -> Element {
 
             // ── Tabs ──
             div { class: "tabs tabs-box justify-center",
-                button {
-                    class: if active_tab() == SnapshotTab::Totp { "tab tab-active" } else { "tab" },
-                    onclick: move |_| active_tab.set(SnapshotTab::Totp),
-                    "TOTP"
-                }
-                button {
-                    class: if active_tab() == SnapshotTab::Contacts { "tab tab-active" } else { "tab" },
-                    onclick: move |_| active_tab.set(SnapshotTab::Contacts),
-                    "Contacts"
-                }
-                button {
-                    class: if active_tab() == SnapshotTab::Conversations { "tab tab-active" } else { "tab" },
-                    onclick: move |_| active_tab.set(SnapshotTab::Conversations),
-                    "Chats"
+                // C-S4: iterate array instead of repeating identical button blocks.
+                for (label, variant) in [
+                    ("TOTP", SnapshotTab::Totp),
+                    ("Contacts", SnapshotTab::Contacts),
+                    ("Chats", SnapshotTab::Conversations),
+                ] {
+                    button {
+                        class: if active_tab() == variant { "tab tab-active" } else { "tab" },
+                        onclick: move |_| active_tab.set(variant),
+                        {label}
+                    }
                 }
             }
 
@@ -239,7 +236,7 @@ pub fn Snapshots() -> Element {
                     for entry in snapshot_entries.iter().rev() {
                         li { class: "list-row",
                             div { class: "flex-1",
-                                div { "{format_timestamp(entry.timestamp)}" }
+                                div { "{format_local_ymdhm_from_millis(entry.timestamp)}" }
                                 div { class: "text-base-content/60",
                                     "{format_bytes(entry.size)} · {format_age(now, entry.timestamp)}"
                                 }
@@ -304,10 +301,6 @@ pub fn Snapshots() -> Element {
             }
         }
     }
-}
-
-fn format_timestamp(ms: u64) -> String {
-    format_local_ymdhm_from_millis(ms)
 }
 
 fn format_bytes(size: u32) -> String {

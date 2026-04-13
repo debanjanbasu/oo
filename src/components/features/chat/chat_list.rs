@@ -33,6 +33,19 @@ const fn matches_filter(contact: &ChatContact, filter: ContactFilter) -> bool {
     }
 }
 
+/// C-S2: shared avatar bubble used by both pending and active contact rows.
+#[component]
+fn ContactAvatar(display_name: String) -> Element {
+    let initial = display_name.chars().next().unwrap_or('?');
+    rsx! {
+        div { class: "avatar placeholder",
+            div { class: "bg-primary text-primary-content rounded-full w-10",
+                span { "{initial}" }
+            }
+        }
+    }
+}
+
 /// Main chat page showing contacts list.
 #[component]
 pub fn ChatList() -> Element {
@@ -141,7 +154,7 @@ pub fn ChatList() -> Element {
                         }
                     }
 
-                    if *show_add.read() {
+                    if show_add() {
                         AddContact {
                             on_close: move |()| {
                                 show_add.set(false);
@@ -250,13 +263,7 @@ pub fn ChatList() -> Element {
                                                         retry_pending_contact(&contact_clone);
                                                         reload_trigger += 1;
                                                     },
-                                                    div { class: "avatar placeholder",
-                                                        div { class: "bg-primary text-primary-content rounded-full w-10",
-                                                            span {
-                                                                "{contact.display_name.chars().next().unwrap_or('?')}"
-                                                            }
-                                                        }
-                                                    }
+                                                    ContactAvatar { display_name: contact.display_name.clone() }
                                                     div { class: "flex-1 min-w-0",
                                                         p { class: "truncate", "{contact.display_name}" }
                                                         p { class: "text-base-content/50 truncate", "@{contact.username}" }
@@ -278,13 +285,7 @@ pub fn ChatList() -> Element {
                                                 key: "{contact.dht_key}",
                                                 class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
                                                 href: "/chat/{conv_key}",
-                                                div { class: "avatar placeholder",
-                                                    div { class: "bg-primary text-primary-content rounded-full w-10",
-                                                        span {
-                                                            "{contact.display_name.chars().next().unwrap_or('?')}"
-                                                        }
-                                                    }
-                                                }
+                                                ContactAvatar { display_name: contact.display_name.clone() }
                                                 div { class: "flex-1 min-w-0",
                                                     p { class: "truncate", "{contact.display_name}" }
                                                     if let Some(ref text) = preview {
