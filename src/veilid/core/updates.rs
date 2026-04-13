@@ -7,7 +7,7 @@ use std::{
 use tokio::sync::mpsc;
 use veilid_core::VeilidUpdate;
 
-use dioxus::logger::tracing::{debug, info};
+use dioxus::logger::tracing::{debug, info, warn};
 
 use crate::{
     NETWORK_STATUS,
@@ -25,15 +25,23 @@ use crate::{
 static UPDATE_SENDER: Mutex<Option<mpsc::Sender<VeilidUpdate>>> = Mutex::new(None);
 
 pub(super) fn update_callback(update: VeilidUpdate) {
-    let guard = UPDATE_SENDER.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(ref sender) = *guard
-        && let Err(mpsc::error::TrySendError::Full(dropped)) = sender.try_send(update)
-    {
-        report_nonfatal(
-            "veilid.core.updates",
-            "Veilid update channel full and dropped event",
-            format!("{:?}", mem::discriminant(&dropped)),
-        );
+    let mut guard = UPDATE_SENDER.lock().unwrap_or_else(PoisonError::into_inner);
+    // Compute the send result while the immutable borrow of guard is live,
+    // then drop it so we can mutate guard in the Closed arm below.
+    let result = guard.as_ref().map(|sender| sender.try_send(update));
+    match result {
+        Some(Err(mpsc::error::TrySendError::Full(dropped))) => {
+            report_nonfatal(
+                "veilid.core.updates",
+                "Veilid update channel full and dropped event",
+                format!("{:?}", mem::discriminant(&dropped)),
+            );
+        }
+        Some(Err(mpsc::error::TrySendError::Closed(_))) => {
+            warn!("Veilid update channel closed, clearing sender");
+            *guard = None;
+        }
+        _ => {}
     }
 }
 

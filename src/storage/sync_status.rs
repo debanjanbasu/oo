@@ -42,6 +42,10 @@ impl SyncPhase {
 pub static SYNC_STATUS: GlobalSignal<SyncPhase> = Signal::global(SyncPhase::default);
 
 pub async fn refresh_sync_status() {
+    // count_pending / count_dead_letter are currently infallible (in-memory reads),
+    // but their Result return type is part of the public contract.
+    // If either count fails, return early to avoid writing a partially-updated or
+    // zero status — both counts succeed or neither is committed.
     let pending = match pending_ops::count_pending().await {
         Ok(n) => n,
         Err(e) => {

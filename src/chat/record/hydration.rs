@@ -291,13 +291,14 @@ pub async fn hydrate_all_conversations(
     on_start(total);
     let semaphore = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
-    let mut pending_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut pending_keys: std::collections::HashSet<String> = std::collections::HashSet::with_capacity(total);
 
     for entry in index.conversations.values() {
         let conversation_record_key = entry.conversation_record_key.clone();
         let contact_username = entry.contact_username.clone();
         let Ok(manifest_key) = parse_record_key(&conversation_record_key) else {
             warn!("Invalid conversation key during hydration: {conversation_record_key}");
+            // total includes this entry but no task is spawned — completed/total won't reach 100% if keys are malformed
             continue;
         };
         pending_keys.insert(conversation_record_key.clone());
@@ -327,6 +328,10 @@ pub async fn hydrate_all_conversations(
             }
             (conversation_record_key, true)
         };
+        // On wasm32, task types are !Send (KeyPair/SharedSecret lack Send impls
+        // in the wasm crypto backend). Dioxus's WASM executor runs in a single-
+        // threaded environment with an ambient LocalSet, so spawn_local is both
+        // required (compile) and safe (runtime).
         #[cfg(target_arch = "wasm32")]
         tasks.spawn_local(task);
         #[cfg(not(target_arch = "wasm32"))]

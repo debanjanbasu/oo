@@ -167,13 +167,17 @@ pub async fn init_indexes() -> Result<()> {
 /// Safety gap added to the persisted max sequence number on restart.
 /// Prevents duplicate sequence numbers if ops were enqueued but not
 /// fully persisted before a crash.
+///
+/// Combined with the `+1` offset in `next_sequence_number`, the first
+/// sequence number issued after restart is at least `max_persisted + 101`,
+/// providing ≥101 slots of crash safety.
 const SEQ_RESTART_GAP: u64 = 100;
 
 /// Monotonic sequence counter — seeded from `init_indexes` scan, no `TableDB` I/O.
 static SEQ_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn next_sequence_number() -> u64 {
-    SEQ_COUNTER.fetch_add(1, Ordering::AcqRel) + 1
+    SEQ_COUNTER.fetch_add(1, Ordering::Acquire) + 1
 }
 
 pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
@@ -235,14 +239,6 @@ pub async fn remove(id: u64) -> Result<()> {
         idx.remove_pending_and_dedup(id, old_op.as_ref());
     })
     .await?;
-
-    if let Err(e) = delete_dead_letter(id).await {
-        report_nonfatal(
-            "sync.pending_ops",
-            "Failed to clean stale dead-letter row on pending remove",
-            e,
-        );
-    }
 
     refresh_sync_status().await;
     Ok(())
