@@ -157,8 +157,7 @@ fn post_pairing_hydration(
             if result.timed_out {
                 // SAFETY: total/completed bounded by conversation count, well under u32::MAX.
                 #[allow(clippy::cast_possible_truncation)]
-                let completed =
-                    (result.total - result.failed.len()) as u32;
+                let completed = result.succeeded as u32;
                 #[allow(clippy::cast_possible_truncation)]
                 set_hydration_timed_out(completed, result.total as u32);
             } else {

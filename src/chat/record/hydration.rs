@@ -241,6 +241,8 @@ async fn load_archive_chain(
 pub struct HydrationResult {
     /// Conversation keys that failed to hydrate.
     pub failed: Vec<String>,
+    /// Number of conversations that hydrated successfully.
+    pub succeeded: usize,
     /// Total number of conversations attempted.
     pub total: usize,
     /// Whether the operation was cut short by timeout.
@@ -279,6 +281,7 @@ pub async fn hydrate_all_conversations(
         );
         return HydrationResult {
             failed: Vec::new(),
+            succeeded: 0,
             total: 0,
             timed_out: false,
         };
@@ -288,6 +291,7 @@ pub async fn hydrate_all_conversations(
     on_start(total);
     let semaphore = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
+    let mut pending_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for entry in index.conversations.values() {
         let conversation_record_key = entry.conversation_record_key.clone();
@@ -296,14 +300,15 @@ pub async fn hydrate_all_conversations(
             warn!("Invalid conversation key during hydration: {conversation_record_key}");
             continue;
         };
+        pending_keys.insert(conversation_record_key.clone());
         let sem = Arc::clone(&semaphore);
         let account_id = account_id.to_owned();
         let my_identity_key = my_identity_key.to_owned();
         let keypair = keypair.clone();
-        tasks.spawn(async move {
+        let task = async move {
             let Ok(_permit) = sem.acquire_owned().await else {
                 warn!("Failed to acquire hydration permit: {conversation_record_key}");
-                return Some(conversation_record_key);
+                return (conversation_record_key, false);
             };
             if let Err(e) = hydrate_conversation(
                 manifest_key,
@@ -318,12 +323,17 @@ pub async fn hydrate_all_conversations(
                     "Failed to hydrate conversation after pairing: \
                      {contact_username} ({conversation_record_key}): {e}",
                 );
-                return Some(conversation_record_key);
+                return (conversation_record_key, false);
             }
-            None
-        });
+            (conversation_record_key, true)
+        };
+        #[cfg(target_arch = "wasm32")]
+        tasks.spawn_local(task);
+        #[cfg(not(target_arch = "wasm32"))]
+        tasks.spawn(task);
     }
 
+    let mut succeeded = 0usize;
     let deadline = Duration::from_secs(config::chat::HYDRATION_TIMEOUT_SECS);
     let mut failed = Vec::new();
     let mut timed_out = false;
@@ -331,14 +341,22 @@ pub async fn hydrate_all_conversations(
     if let Err(_timeout) = crate::helpers::async_utils::timeout(deadline, async {
         while let Some(result) = tasks.join_next().await {
             match result {
-                Ok(Some(key)) => {
+                Ok((key, true)) => {
+                    on_progress(true);
+                    pending_keys.remove(&key);
+                    succeeded += 1;
+                }
+                Ok((key, false)) => {
                     on_progress(false);
+                    pending_keys.remove(&key);
                     failed.push(key);
                 }
-                Ok(None) => on_progress(true),
                 Err(e) => {
                     warn!("Hydration task panicked: {e}");
                     on_progress(false);
+                    // NOTE: The panicked task's key cannot be recovered from JoinError.
+                    // If a timeout also fires, that key may trigger a second on_progress(false).
+                    // Panics are bugs; panic + timeout is doubly exceptional.
                 }
             }
         }
@@ -348,6 +366,11 @@ pub async fn hydrate_all_conversations(
         warn!("Conversation hydration timed out after {deadline:?}");
         timed_out = true;
         tasks.abort_all();
+        // Keys still in pending_keys were aborted mid-flight — treat as failed for retry.
+        for key in pending_keys {
+            on_progress(false);
+            failed.push(key);
+        }
     }
 
     // Report failures from the Dioxus-safe caller context (not from JoinSet tasks).
@@ -361,6 +384,7 @@ pub async fn hydrate_all_conversations(
 
     HydrationResult {
         failed,
+        succeeded,
         total,
         timed_out,
     }
