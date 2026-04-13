@@ -7,7 +7,7 @@ use crate::platform::ffi_boundary::{normalize_ffi_result_string, parse_ffi_bool_
 extern "Swift" {
     pub type QRScannerPlugin;
     pub fn canScan(this: &QRScannerPlugin) -> String;
-    pub async fn scan(this: &QRScannerPlugin) -> String;
+    pub fn scanSync(this: &QRScannerPlugin) -> String;
 }
 
 #[cfg(target_os = "android")]
@@ -23,5 +23,12 @@ pub(super) fn plugin_can_scan(plugin: &QRScannerPlugin) -> bool {
 }
 
 pub(super) fn plugin_scan(plugin: &QRScannerPlugin) -> String {
-    normalize_ffi_result_string(scan(plugin))
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    {
+        normalize_ffi_result_string(scanSync(plugin))
+    }
+    #[cfg(target_os = "android")]
+    {
+        normalize_ffi_result_string(scan(plugin))
+    }
 }

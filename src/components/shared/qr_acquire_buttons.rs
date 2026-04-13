@@ -21,6 +21,10 @@ pub fn QrAcquireButtons(
 
     let on_result_scan = on_result;
 
+    // File upload via <input type="file"> works on web and desktop webviews but
+    // not on mobile (iOS/Android) where the Dioxus file bridge cannot deliver bytes.
+    let show_upload = cfg!(target_arch = "wasm32") || cfg!(target_os = "macos") || cfg!(target_os = "linux") || cfg!(target_os = "windows");
+
     rsx! {
         if can_scan {
             button {
@@ -34,36 +38,38 @@ pub fn QrAcquireButtons(
             }
         }
 
-        label {
-            class: "btn btn-sm btn-secondary btn-square join-item",
-            "aria-label": "{upload_aria_label}",
-            input {
-                r#type: "file",
-                accept: "image/png,image/jpeg,image/webp,image/gif",
-                class: "hidden",
-                onchange: move |e: Event<FormData>| {
-                    let files = e.files();
-                    spawn(async move {
-                        let Some(first) = files.first() else {
-                            return;
-                        };
-                        let Ok(bytes) = first.read_bytes().await else {
-                            if let Some(handler) = &on_error {
-                                handler.call("Failed to read the uploaded image".to_string());
+        if show_upload {
+            label {
+                class: "btn btn-sm btn-secondary btn-square join-item",
+                "aria-label": "{upload_aria_label}",
+                input {
+                    r#type: "file",
+                    accept: "image/png,image/jpeg,image/webp,image/gif",
+                    class: "hidden",
+                    onchange: move |e: Event<FormData>| {
+                        let files = e.files();
+                        spawn(async move {
+                            let Some(first) = files.first() else {
+                                return;
+                            };
+                            let Ok(bytes) = first.read_bytes().await else {
+                                if let Some(handler) = &on_error {
+                                    handler.call("Failed to read the uploaded image".to_string());
+                                }
+                                return;
+                            };
+                            if let Some(content) = qr_scanner::decode_image_bytes(&bytes) {
+                                on_result.call(content);
+                            } else if let Some(handler) = &on_error {
+                                handler.call("No QR code found in the uploaded image".to_string());
                             }
-                            return;
-                        };
-                        if let Some(content) = qr_scanner::decode_image_bytes(&bytes) {
-                            on_result.call(content);
-                        } else if let Some(handler) = &on_error {
-                            handler.call("No QR code found in the uploaded image".to_string());
-                        }
-                    });
-                },
-            }
-            span {
-                class: "icon-[line-md--image-twotone]",
-                "aria-hidden": "true",
+                        });
+                    },
+                }
+                span {
+                    class: "icon-[line-md--image-twotone]",
+                    "aria-hidden": "true",
+                }
             }
         }
 

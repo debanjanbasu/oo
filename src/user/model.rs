@@ -19,8 +19,6 @@ pub struct UserIdentity {
     pub(crate) username: Arc<str>,
     pub(crate) dht_key: Arc<str>,
     pub(crate) account_id: Arc<str>,
-    /// Per-user Argon2 salt (24 bytes).
-    pub(crate) salt: Vec<u8>,
 }
 
 /// Encrypted keypair blob (password-AEAD-encrypted).
@@ -173,14 +171,12 @@ impl User {
         account_id: impl Into<Arc<str>>,
         encrypted_keypair: EncryptedKeypair,
         keypair: KeyPair,
-        salt: Vec<u8>,
     ) -> Self {
         Self {
             identity: UserIdentity {
                 username: username.into(),
                 dht_key: dht_key.into(),
                 account_id: account_id.into(),
-                salt,
             },
             encrypted_keypair,
             profile: UserProfile::default(),
@@ -197,7 +193,7 @@ impl User {
     /// Returns `true` if the user still needs to complete post-registration steps.
     #[must_use]
     pub const fn needs_onboarding(&self) -> bool {
-        !self.profile.terms_accepted || self.security.pin_hash.is_empty() || self.profile.dob == 0
+        !self.profile.terms_accepted || !self.has_pin() || self.profile.dob == 0
     }
 
     pub fn to_packed_capnp(&self) -> Result<Vec<u8>> {

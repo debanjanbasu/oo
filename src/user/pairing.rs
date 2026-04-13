@@ -51,7 +51,6 @@ async fn build_local_user(
         generate_account_id(&*crypto),
         encrypted_keypair,
         keypair.clone(),
-        Vec::new(),
     );
     user.profile.dob = profile.dob;
     user.profile.terms_accepted = profile.terms_accepted;
@@ -222,7 +221,7 @@ pub async fn new_device_login(
 
     store_user(&user).await?;
     if remember_me {
-        let password_hash = Zeroizing::new(super::auth::hash_for_user(password).await?);
+        let password_hash = Zeroizing::new(crate::helpers::encryption::hash_password_with_pepper(password).await?);
         store::store_password_hash(&user.identity.username, password_hash.as_bytes()).await?;
     }
     store::store_last_active(&user.identity.username).await?;

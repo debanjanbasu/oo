@@ -29,7 +29,6 @@ pub(super) fn pack_user(user: &User) -> Result<Vec<u8>> {
         root.biometrics_enabled()
             .set(user.security.biometrics_enabled);
         root.account_id().set_str(&user.identity.account_id);
-        root.salt().set_slice(&user.identity.salt);
     })
 }
 
@@ -52,7 +51,6 @@ pub(super) fn unpack_user(bytes: &[u8]) -> Result<(User, u32)> {
                     username: root.username().get().as_str()?.into(),
                     dht_key: Arc::from(root.dht_key().get().as_str()?),
                     account_id: Arc::from(account_id),
-                    salt: root.salt().get().as_slice().to_vec(),
                 },
                 encrypted_keypair: EncryptedKeypair {
                     ciphertext: Bytes::copy_from_slice(key_pair.ciphertext().get().as_slice()),

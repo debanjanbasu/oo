@@ -76,16 +76,15 @@ pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
 
 /// Get only the DHT secret for a username, without cloning the keypair.
 pub fn get_session_dht_secret(username: &str) -> Option<SharedSecret> {
-    let secret = {
-        let map = match session_crypto_map().read() {
-            Ok(m) => m,
-            Err(e) => {
-                warn!("session_crypto read lock poisoned, recovering");
-                e.into_inner()
-            }
-        };
-        map.get(username)?.dht_secret.clone()
+    let map = match session_crypto_map().read() {
+        Ok(m) => m,
+        Err(e) => {
+            warn!("session_crypto read lock poisoned, recovering");
+            e.into_inner()
+        }
     };
+    let secret = map.get(username)?.dht_secret.clone();
+    drop(map);
     Some(secret)
 }
 

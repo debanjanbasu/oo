@@ -9,7 +9,7 @@ use crate::{
     user,
     user::crypto::{
         PairingError, admit_user, decrypt_pairing_payload, extract_pairing_payload,
-        generate_pairing_payload, parse_pairing_url,
+        generate_pairing_payload,
     },
     veilid::core::parse_record_key,
 };
@@ -85,7 +85,7 @@ pub(super) fn should_auto_pair(
 }
 
 pub(super) fn normalize_pairing_input(input: &str) -> String {
-    parse_pairing_url(input).unwrap_or(input).to_owned()
+    extract_pairing_payload(input).unwrap_or(input).to_owned()
 }
 
 pub(super) async fn generate_share(password: &str) -> Result<ShareGenerationResult> {

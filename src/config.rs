@@ -54,8 +54,6 @@ pub mod pairing {
     pub const MAX_BASE64_PAYLOAD_LEN: usize = 1024;
     /// Minimum decoded pairing payload length.
     pub const MIN_PAYLOAD_LEN: usize = 32;
-    /// Pairing PIN length (always 6 digits).
-    pub const PIN_LEN: usize = 6;
     /// V1 plaintext layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32).
     pub const V1_PLAINTEXT_LEN: usize = 1 + 8 + 4 + 32 + 32 + 32;
     /// Payload length after stripping the version byte.

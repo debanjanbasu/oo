@@ -19,41 +19,44 @@ mod session_admission {
         veilid::{core::parse_record_key, store::close_record},
     };
 
-    /// Attempts biometric verification if enabled and available.
-    /// Returns `true` (user verified) or `false` (needs PIN gate).
-    /// Users without security fields or still onboarding skip second-factor entirely.
-    async fn try_biometric(user: &User) -> bool {
+    /// Determines the second-factor path for a user.
+    enum SecondFactor {
+        /// No second-factor needed (no PIN/biometrics or still onboarding).
+        None,
+        /// Biometrics enabled and hardware available — attempt Face ID / Touch ID.
+        Biometric,
+        /// Fall through to PIN gate.
+        Pin,
+    }
+
+    fn classify_second_factor(user: &User) -> SecondFactor {
         let has_pin = user.has_pin();
         let has_bio = user.biometrics_enabled();
 
         if (!has_pin && !has_bio) || user.needs_onboarding() {
-            return true;
+            return SecondFactor::None;
         }
-
-        if !has_bio || !biometric::can_check() {
-            return false;
+        if has_bio && biometric::can_check() {
+            return SecondFactor::Biometric;
         }
-        biometric::authenticate_async("Verify your identity").await
+        SecondFactor::Pin
     }
 
     /// Routes a credential-verified user through second-factor (biometric or PIN gate).
     /// Also triggers processing of any pending sync operations.
     pub async fn admit_user(user: User) {
-        if try_biometric(&user).await {
-            finalize_admission(user);
-        } else {
-            session_phase::enter_second_factor(user);
+        match classify_second_factor(&user) {
+            SecondFactor::None => session_phase::complete_admission(user),
+            SecondFactor::Pin => session_phase::enter_second_factor(user),
+            SecondFactor::Biometric => {
+                session_phase::enter_biometric(user.clone());
+                if biometric::authenticate_async("Verify your identity").await {
+                    session_phase::complete_admission(user);
+                } else {
+                    session_phase::enter_second_factor(user);
+                }
+            }
         }
-    }
-
-    /// Completes admission after second-factor verification (biometric or PIN).
-    ///
-    /// Called by `admit_user` on biometric success and by `PinGate` after PIN
-    /// verification. Delegates to `session_phase::complete_admission` which
-    /// advances the session epoch, installs session crypto, sets `USER`,
-    /// transitions `SESSION`, and wakes the sync queue.
-    pub fn finalize_admission(user: User) {
-        session_phase::complete_admission(user);
     }
 
     /// Extracts the username from whichever auth phase is populated.
@@ -113,7 +116,8 @@ mod session_admission {
     }
 }
 
-pub use session_admission::{admit_user, delete_current_account, finalize_admission, log_out};
+pub use session_admission::{admit_user, delete_current_account, log_out};
+pub use crate::session::phase::complete_admission as finalize_admission;
 
 // ── Biometric ────────────────────────────────────────────────────────
 
@@ -328,5 +332,5 @@ mod pairing_crypto;
 
 pub use pairing_crypto::{
     PAIRING_TTL_SECS, PairingError, decrypt_pairing_payload, extract_pairing_payload,
-    generate_pairing_payload, parse_pairing_url,
+    generate_pairing_payload,
 };

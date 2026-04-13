@@ -37,6 +37,7 @@ public final class SharePlugin: NSObject {
             items.append(input)
         }
 
+        @MainActor
         func presentShareSheet() -> Bool {
             guard let presenter = Self.topViewController() else {
                 return false
@@ -60,7 +61,7 @@ public final class SharePlugin: NSObject {
         }
 
         if Thread.isMainThread {
-            return presentShareSheet() ? "true" : "false"
+            return MainActor.assumeIsolated { presentShareSheet() ? "true" : "false" }
         }
 
         let semaphore = DispatchSemaphore(value: 0)

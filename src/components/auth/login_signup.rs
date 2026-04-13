@@ -3,18 +3,14 @@
 
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
-    helpers::async_utils::sleep_ms,
     session::phase::{SESSION, SessionPhase},
     storage::background_errors::report_nonfatal,
     user::crypto::admit_user,
-    user::store,
     user::validation::{validate_password, validate_username},
     user::{self, AuthOutcome},
 };
 use dioxus::prelude::*;
 use std::borrow::Cow;
-
-const AUTH_CHECK_DEBOUNCE_MS: u64 = 120;
 
 /// Result of a credential check against the local Veilid store.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,11 +26,10 @@ enum AuthStatus {
 type AuthAttempt = (String, String, bool);
 
 fn should_skip_auth_attempt(
-    is_checking: bool,
     last_attempt: Option<&AuthAttempt>,
     current_attempt: &AuthAttempt,
 ) -> bool {
-    is_checking && last_attempt == Some(current_attempt)
+    last_attempt == Some(current_attempt)
 }
 
 /// Combined login / signup form.
@@ -45,25 +40,11 @@ fn should_skip_auth_attempt(
 pub fn LoginSignup() -> Element {
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
-    // Default to true for returning devices (existing last_active session), false for first launch.
-    let mut remember_me = use_signal(|| false);
-    let mut remember_me_initialized = use_signal(|| false);
-    let has_existing_session =
-        use_resource(|| async { store::load_last_active().await.ok().flatten().is_some() });
-    use_effect(move || {
-        if remember_me_initialized() {
-            return;
-        }
-        if let Some(&is_returning) = has_existing_session.read().as_ref() {
-            remember_me_initialized.set(true);
-            remember_me.set(is_returning);
-        }
-    });
+    let mut remember_me = use_signal(|| true);
     let mut status = use_signal(|| None::<AuthStatus>);
     let mut submitting = use_signal(|| false);
     let mut signup_error = use_signal(|| None::<String>);
     let mut auth_generation = use_signal(|| 0u64);
-    let mut is_checking = use_signal(|| false);
     let mut last_auth_attempt = use_signal(|| None::<AuthAttempt>);
 
     let is_valid = use_memo(move || {
@@ -80,7 +61,6 @@ pub fn LoginSignup() -> Element {
         }
         if !is_valid() || submitting() {
             status.set(None);
-            is_checking.set(false);
             last_auth_attempt.set(None);
             return;
         }
@@ -88,7 +68,7 @@ pub fn LoginSignup() -> Element {
         let p = password();
         let remember = remember_me();
         let attempt: AuthAttempt = (u.clone(), p.clone(), remember);
-        if should_skip_auth_attempt(is_checking(), last_auth_attempt.read().as_ref(), &attempt) {
+        if should_skip_auth_attempt(last_auth_attempt.read().as_ref(), &attempt) {
             return;
         }
         auth_generation.set(auth_generation().wrapping_add(1));
@@ -96,11 +76,8 @@ pub fn LoginSignup() -> Element {
         let remember = attempt.2;
         last_auth_attempt.set(Some(attempt));
         status.set(None);
-        is_checking.set(true);
         spawn(async move {
-            sleep_ms(AUTH_CHECK_DEBOUNCE_MS).await;
             if auth_generation() != generation {
-                is_checking.set(false);
                 return;
             }
             match user::check_credentials(&u, &p, remember).await {
@@ -119,9 +96,6 @@ pub fn LoginSignup() -> Element {
                         "Unable to check credentials right now. Please try again.".into(),
                     )));
                 }
-            }
-            if auth_generation() == generation {
-                is_checking.set(false);
             }
         });
     });

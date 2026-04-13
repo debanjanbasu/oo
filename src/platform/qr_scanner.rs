@@ -76,7 +76,6 @@ fn plugin_scan(plugin: &QRScannerPlugin) -> String {
     windows_impl::plugin_scan(plugin)
 }
 
-
 #[cfg(not(target_arch = "wasm32"))]
 async fn run_native_scan(task: fn() -> String, context: &'static str) -> String {
     match spawn_blocking(task).await {

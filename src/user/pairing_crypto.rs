@@ -66,7 +66,7 @@ fn pairing_key_material(password_hash: &[u8], pin: &str) -> Vec<u8> {
 }
 
 fn validate_pairing_pin(pin: &str) -> bool {
-    pin.len() == config::pairing::PIN_LEN && pin.bytes().all(|byte| byte.is_ascii_digit())
+    crate::user::validation::validate_pairing_pin(pin)
 }
 
 /// V1 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
@@ -134,6 +134,8 @@ pub async fn generate_pairing_payload(
             nonce_bytes[2],
             nonce_bytes[3],
         ]);
+        // Modulo bias: u32::MAX % 900_000 = 767_295, so PINs 100_000..167_294 appear
+        // with ~0.015% higher probability. Acceptable given the 5-minute TTL.
         random % 900_000 + 100_000
     };
     let pin_str = format!("{pin:06}");
@@ -259,9 +261,4 @@ pub fn extract_pairing_payload(input: &str) -> Option<&str> {
             fragment.strip_prefix("p/").map(trim_extracted_payload)
         })
         .or_else(|| (!input.contains("://") && !input.contains('\n')).then_some(input))
-}
-
-#[must_use]
-pub fn parse_pairing_url(url: &str) -> Option<&str> {
-    extract_pairing_payload(url)
 }

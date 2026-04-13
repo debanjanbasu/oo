@@ -28,18 +28,14 @@ async fn session_table() -> Result<Table> {
     Table::open(SESSION_TABLE, 1).await
 }
 
-const fn key(username: &str) -> &[u8] {
-    username.as_bytes()
-}
-
 pub async fn load_user_bytes_opt(username: &str) -> Result<Option<Vec<u8>>> {
-    users_table().await?.load_opt(COL_USER, key(username)).await
+    users_table().await?.load_opt(COL_USER, username.as_bytes()).await
 }
 
 pub async fn store_user_bytes(username: &str, bytes: &[u8]) -> Result<()> {
     users_table()
         .await?
-        .store(COL_USER, key(username), bytes)
+        .store(COL_USER, username.as_bytes(), bytes)
         .await
 }
 
@@ -51,7 +47,7 @@ pub async fn store_user(user: &super::User) -> Result<()> {
 pub async fn load_password_hash_opt(username: &str) -> Result<Option<Vec<u8>>> {
     let Some(stored) = users_table()
         .await?
-        .load_opt(COL_PASSWORD_HASH, key(username))
+        .load_opt(COL_PASSWORD_HASH, username.as_bytes())
         .await?
     else {
         return Ok(None);
@@ -63,21 +59,21 @@ pub async fn store_password_hash(username: &str, password_hash: &[u8]) -> Result
     let wrapped = wrap_password_hash(password_hash).await?;
     users_table()
         .await?
-        .store(COL_PASSWORD_HASH, key(username), &wrapped)
+        .store(COL_PASSWORD_HASH, username.as_bytes(), &wrapped)
         .await
 }
 
 pub async fn delete_password_hash(username: &str) -> Result<()> {
     users_table()
         .await?
-        .delete(COL_PASSWORD_HASH, key(username))
+        .delete(COL_PASSWORD_HASH, username.as_bytes())
         .await
 }
 
 pub async fn store_last_active(username: &str) -> Result<()> {
     session_table()
         .await?
-        .store(SESSION_COL, LAST_ACTIVE_KEY, key(username))
+        .store(SESSION_COL, LAST_ACTIVE_KEY, username.as_bytes())
         .await
 }
 

@@ -14,7 +14,7 @@ mod flow;
 use crate::{
     USER,
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
-    helpers::{async_utils::sleep_ms, hooks::use_countdown},
+    helpers::hooks::use_countdown,
     storage::background_errors::report_nonfatal,
     platform::{deep_link, share_urls},
     user::crypto::PAIRING_TTL_SECS,
@@ -95,7 +95,6 @@ fn ShareModeSection() -> Element {
         last_share_attempt.set(Some(pw.clone()));
 
         spawn(async move {
-            sleep_ms(250).await;
             if share_password.peek().as_str() != pw || share_data.peek().is_some() {
                 is_generating.set(false);
                 return;
@@ -253,7 +252,6 @@ fn PairModeSection() -> Element {
         is_pairing.set(true);
         last_pair_attempt.set(Some(attempt.clone()));
         spawn(async move {
-            sleep_ms(250).await;
             if attempt.payload != *payload_input.peek()
                 || attempt.pin != *pin_input.peek()
                 || attempt.password != *password_input.peek()

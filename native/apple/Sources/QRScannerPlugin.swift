@@ -9,6 +9,11 @@ import AppKit
 import UIKit
 #endif
 
+/// Thread-safe box for passing a result across isolation boundaries.
+private final class ResultBox: @unchecked Sendable {
+    var value: String = ""
+}
+
 @objc(QRScannerPlugin)
 public final class QRScannerPlugin: NSObject {
     private static let lock = NSLock()
@@ -21,28 +26,39 @@ public final class QRScannerPlugin: NSObject {
     }
 
     /// Returns "true" if the device has a camera that supports video.
+    /// Also returns true when permission is not yet determined, since we
+    /// request access at scan time.
     @objc(canScan)
     public func canScan() -> String {
-        AVCaptureDevice.default(for: .video) != nil ? "true" : "false"
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        if status == .notDetermined {
+            return "true"
+        }
+        return AVCaptureDevice.default(for: .video) != nil ? "true" : "false"
     }
 
-    /// Performs a QR scan.
-    /// This is an async method that returns the result string when finished.
-    @objc(scanWithCompletionHandler:)
-    public func scan() async -> String {
-        await withCheckedContinuation { continuation in
+    /// Synchronous QR scan callable from any thread.
+    /// Dispatches to the main thread for camera UI and blocks until complete.
+    @objc(scanSync)
+    public func scanSync() -> String {
+        let resultBox = ResultBox()
+        let semaphore = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async {
+            let scanner = QRCaptureController { code in
+                Self.setActiveScanner(nil)
+                resultBox.value = code
+                semaphore.signal()
+            } onCancel: {
+                Self.setActiveScanner(nil)
+                semaphore.signal()
+            }
+            Self.setActiveScanner(scanner)
             Task { @MainActor in
-                let scanner = QRCaptureController { code in
-                    Self.setActiveScanner(nil)
-                    continuation.resume(returning: code)
-                } onCancel: {
-                    Self.setActiveScanner(nil)
-                    continuation.resume(returning: "")
-                }
-                Self.setActiveScanner(scanner)
                 await scanner.present()
             }
         }
+        semaphore.wait()
+        return resultBox.value
     }
 
     @objc(scanImageWithCompletionHandler:)

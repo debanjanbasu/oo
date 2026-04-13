@@ -92,6 +92,21 @@ macro_rules! crypto_system {
 
 pub(crate) use crypto_system;
 
+/// Derives a `SharedSecret` from an already-computed Argon2 hash.
+///
+/// Use this when you already have `hash_password_with_pepper` output to avoid
+/// running Argon2 a second time.
+pub async fn derive_dht_secret_from_hash(hash: &str) -> Result<veilid_core::SharedSecret> {
+    drop(get_cached_crypto_system().await?);
+    let pepper = Zeroizing::new(app_pepper()?.to_vec());
+    let hash = Zeroizing::new(hash.as_bytes().to_vec());
+    crate::helpers::async_utils::spawn_blocking(move || {
+        let cs = crypto_system_sync()?;
+        Ok(cs.derive_shared_secret(hash.as_slice(), pepper.as_slice())?)
+    })
+    .await?
+}
+
 /// Derives a `SharedSecret` directly from a plaintext password.
 ///
 /// Convenience wrapper combining `hash_password_with_pepper` + `derive_shared_secret`.

@@ -2,7 +2,7 @@ use super::{
     User, generate_account_id, load_user, session_crypto::set_session_crypto, store, store_user,
 };
 use crate::{
-    helpers::encryption::{app_pepper, derive_dht_secret_from_password, hash_password_with_pepper},
+    helpers::encryption::{app_pepper, derive_dht_secret_from_hash, hash_password_with_pepper},
     storage::background_errors::report_nonfatal,
     user::validation::{validate_password, validate_username},
 };
@@ -12,7 +12,7 @@ use veilid_core::{KeyPair, Nonce, SharedSecret};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Outcome of a credential check against the local store.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum AuthOutcome {
     /// Credentials valid; keypair decrypted successfully.
     Authenticated(Box<User>),
@@ -35,10 +35,9 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         bail!("User already exists");
     }
     crypto!(crypto);
-    let salt: Vec<u8> = crypto.random_nonce().bytes().as_ref().to_vec();
     let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
     let keypair = crypto.generate_keypair();
-    let dht_secret = derive_dht_secret_from_password(password).await?;
+    let dht_secret = derive_dht_secret_from_hash(&password_hash).await?;
     let encrypted_keypair = encrypt_keypair(&keypair, &dht_secret).await?;
     let mut user = User::new(
         username,
@@ -46,7 +45,6 @@ pub async fn signup(username: &str, password: &str, remember_me: bool) -> Result
         generate_account_id(&*crypto),
         encrypted_keypair,
         keypair.clone(),
-        salt,
     );
     match crate::platform::device_id::device_id().await {
         Ok(dev_id) => user.runtime.device_id = Some(dev_id),
@@ -75,7 +73,7 @@ pub async fn verify_password(username: &str, password: &str) -> Result<bool> {
     let Some(user) = load_user(username).await? else {
         return Ok(false);
     };
-    let password_hash = Zeroizing::new(hash_for_user(password).await?);
+    let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
     let result = decrypt_keypair(
         password_hash.as_bytes(),
         &user.encrypted_keypair.ciphertext,
@@ -203,13 +201,7 @@ pub(super) async fn encrypt_keypair(
     })
 }
 
-/// Hash password using app-level pepper (matches DHT secret derivation material).
-pub(super) async fn hash_for_user(password: &str) -> Result<String> {
-    hash_password_with_pepper(password).await
-}
-
-/// Decrypts a keypair from encrypted AEAD data using a password hash.
-///
+/// Decrypts a keypair from encrypted AEAD data using a password hash.///
 /// Shared helper used by login, password change, and pairing flows.
 pub(super) async fn decrypt_keypair(
     password_hash: &[u8],
@@ -235,7 +227,7 @@ async fn try_login(
     remember_me: Option<bool>,
 ) -> std::result::Result<User, LoginResult> {
     let user = load_user(username).await?.ok_or(LoginResult::NotFound)?;
-    let password_hash = Zeroizing::new(hash_for_user(password).await?);
+    let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
     do_login(user, username, password_hash.as_bytes(), remember_me).await
 }
 
@@ -272,8 +264,8 @@ async fn do_login(
     }
 
     user.runtime.dht_secret = Some(shared_secret);
-    if let Some(remember_me) = remember_me {
-        if remember_me {
+    match remember_me {
+        Some(true) => {
             if let Err(e) = store::store_password_hash(username, password_hash).await {
                 report_nonfatal(
                     "user.auth",
@@ -281,12 +273,19 @@ async fn do_login(
                     e,
                 );
             }
-        } else if let Err(e) = store::delete_password_hash(username).await {
-            report_nonfatal("user.auth", "Failed to delete password hash", e);
+            if let Err(e) = store::store_last_active(username).await {
+                report_nonfatal("user.auth", "Failed to store last active", e);
+            }
         }
-        if let Err(e) = store::store_last_active(username).await {
-            report_nonfatal("user.auth", "Failed to store last active", e);
+        Some(false) => {
+            if let Err(e) = store::delete_password_hash(username).await {
+                report_nonfatal("user.auth", "Failed to delete password hash", e);
+            }
+            if let Err(e) = store::store_last_active(username).await {
+                report_nonfatal("user.auth", "Failed to store last active", e);
+            }
         }
+        None => {}
     }
     user.runtime.keypair = Some(keypair);
     match crate::platform::device_id::device_id().await {
