@@ -13,7 +13,7 @@
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::debug;
+use dioxus::logger::tracing::{debug, warn};
 
 use crate::{helpers::async_utils::now_epoch_millis, veilid::table_store};
 
@@ -107,7 +107,10 @@ fn deserialize_index(bytes: &[u8]) -> Vec<SnapshotEntry> {
     if bytes.len() < 4 {
         return Vec::new();
     }
-    let count = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let declared_count =
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    // Clamp to guard against a corrupt/crafted index triggering huge allocation.
+    let count = declared_count.min(config::storage::MAX_SNAPSHOTS);
     let mut entries = Vec::with_capacity(count);
     let mut offset = 4;
     for _ in 0..count {
@@ -123,6 +126,22 @@ fn deserialize_index(bytes: &[u8]) -> Vec<SnapshotEntry> {
         );
         entries.push(SnapshotEntry { timestamp, size });
         offset += 12;
+    }
+    if declared_count > config::storage::MAX_SNAPSHOTS {
+        warn!(
+            "Snapshot index declared {} entries, clamped to MAX_SNAPSHOTS={}. \
+             Blob may be crafted or from a build with a higher cap. {} entries loaded.",
+            declared_count,
+            config::storage::MAX_SNAPSHOTS,
+            entries.len(),
+        );
+    } else if entries.len() < declared_count {
+        warn!(
+            "Snapshot index truncated: read {} of {} declared entries \
+             (partial write or corruption).",
+            entries.len(),
+            declared_count,
+        );
     }
     entries
 }
