@@ -53,7 +53,7 @@ pub(super) fn serialize_chat_patterns(patterns: &AggregatedPatterns) -> Result<V
             entry.count().set(**count);
         }
 
-        root.type_freq().init(0);
+        root.type_freq().init(0); // Reserved field — always empty; see typeFreq in learned_samples.capnp.
     })
 }
 

@@ -142,12 +142,11 @@ async fn load_binary_samples(path: &Path) -> Result<Vec<Vec<u8>>> {
     let mut offset = 0;
 
     while offset + 4 <= data.len() {
-        let len = u32::from_le_bytes([
-            data[offset],
-            data[offset + 1],
-            data[offset + 2],
-            data[offset + 3],
-        ]) as usize;
+        let len = u32::from_le_bytes(
+            data[offset..offset + 4]
+                .try_into()
+                .context("invalid sample length in binary samples file")?,
+        ) as usize;
         offset += 4;
 
         if offset + len > data.len() {

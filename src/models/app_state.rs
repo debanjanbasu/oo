@@ -7,7 +7,6 @@ use crate::{
     user::sync_models::FeatureId,
     models::{generated::app_state_capnp, pending_operation::OpType},
     router::nav_item::{NavItemData, NavItemId},
-    user::ctx::UserCtx,
 };
 
 use anyhow::Result;
@@ -30,11 +29,6 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Save locally and enqueue for background DHT sync.
-    pub async fn persist_and_sync(self, ctx: &UserCtx) -> Result<()> {
-        <Self as CrdtModel>::persist_and_sync(&self, ctx).await
-    }
-
     /// Reconcile stored nav order with canonical items.
     ///
     /// Preserves the user's saved order while ensuring newly added canonical
@@ -58,22 +52,6 @@ impl AppState {
     }
 }
 
-const fn retention_to_u8(p: RetentionPolicy) -> u8 {
-    match p {
-        RetentionPolicy::Days30 => 0,
-        RetentionPolicy::Days90 => 1,
-        RetentionPolicy::Forever => 2,
-    }
-}
-
-const fn u8_to_retention(v: u8) -> RetentionPolicy {
-    match v {
-        1 => RetentionPolicy::Days90,
-        2 => RetentionPolicy::Forever,
-        _ => RetentionPolicy::Days30,
-    }
-}
-
 fn pack_app_state(state: &AppState) -> Result<Vec<u8>> {
     pack::<app_state_capnp::AppState>(|mut root| {
         root.schema_version().set(APP_STATE_SCHEMA_VERSION);
@@ -89,7 +67,7 @@ fn pack_app_state(state: &AppState) -> Result<Vec<u8>> {
         }
         root.last_active_route().set_str(&state.last_active_route);
         root.theme().set_str(&state.theme);
-        root.retention_policy().set(retention_to_u8(state.retention_policy));
+        root.retention_policy().set(state.retention_policy.to_u8());
     })
 }
 
@@ -113,7 +91,7 @@ fn unpack_app_state(bytes: &[u8]) -> Result<(AppState, u32)> {
                 nav_order,
                 last_active_route,
                 theme,
-                retention_policy: u8_to_retention(root.retention_policy()),
+                retention_policy: RetentionPolicy::from_u8(root.retention_policy()),
             },
             root.schema_version(),
         ))

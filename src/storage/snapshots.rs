@@ -56,6 +56,24 @@ impl RetentionPolicy {
             Self::Forever => None,
         }
     }
+
+    /// Encode as a `u8` for Cap'n Proto serialization.
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Days30 => 0,
+            Self::Days90 => 1,
+            Self::Forever => 2,
+        }
+    }
+
+    /// Decode from a `u8` produced by [`to_u8`], defaulting to `Days30`.
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Days90,
+            2 => Self::Forever,
+            _ => Self::Days30,
+        }
+    }
 }
 
 // ── Snapshot entry ──────────────────────────────────────────────────────

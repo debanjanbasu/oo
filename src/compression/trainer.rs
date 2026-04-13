@@ -6,9 +6,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use anyhow::Context;
 use dioxus::prelude::ReadableExt;
 use tokio::sync::Notify;
 use zstd::bulk::Compressor;
+use zstd::dict::from_samples;
 
 use crate::{
     NETWORK_STATUS,
@@ -27,7 +29,7 @@ use crate::{
 };
 
 use super::{
-    codec::{self, train_dictionary},
+    codec,
     samples, training_queue,
 };
 use crate::config;
@@ -140,7 +142,8 @@ async fn train_and_swap(
         all_samples.extend(learned_structured);
 
         let refs: Vec<&[u8]> = all_samples.iter().map(Vec::as_slice).collect();
-        let dict = train_dictionary(&refs, config::compression::DICT_SIZE)?;
+        let dict = from_samples(&refs, config::compression::DICT_SIZE)
+            .context("dictionary training failed")?;
         let improvement = compare_improvement(&dict)?;
 
         Ok::<_, anyhow::Error>((dict, improvement))
@@ -189,17 +192,15 @@ fn compare_improvement(new_dict: &[u8]) -> anyhow::Result<f64> {
 
     let version = codec::current_version();
 
-    let Some(current) = codec::get_dict_bytes(version) else {
+    let Some(current) = codec::get_dict_arc(version) else {
         // No existing dictionary — treat new dict as significant improvement
         return Ok(config::compression::MIN_IMPROVEMENT_PERCENT + 1.0);
     };
 
     let (total, count) = measure_improvement(&current, new_dict, &test_data)?;
-    Ok(if count > 0 {
-        total / count as f64
-    } else {
-        config::compression::MIN_IMPROVEMENT_PERCENT + 1.0
-    })
+    // count is always > 0: test_data has 15 non-empty items and zstd never
+    // produces empty output for non-empty input.
+    Ok(total / count as f64)
 }
 
 /// Measure compression improvement for a set of test data.

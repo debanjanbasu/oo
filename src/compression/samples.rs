@@ -88,13 +88,9 @@ impl<K: Clone + Eq + std::hash::Hash, V> LruCache<K, V> {
     }
 
     fn upsert(&mut self, key: K, value: V) {
-        if self.move_existing_to_mru(&key) {
-            self.order.push_back(key.clone());
-            self.entries.insert(key, value);
-            return;
+        if !self.move_existing_to_mru(&key) {
+            self.evict_oldest_if_full();
         }
-
-        self.evict_oldest_if_full();
         self.order.push_back(key.clone());
         self.entries.insert(key, value);
     }

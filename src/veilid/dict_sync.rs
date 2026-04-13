@@ -39,14 +39,14 @@ pub async fn publish_to_dht(
 ) -> anyhow::Result<()> {
     let version = compression::current_version();
 
-    let Some(dict) = compression::get_dict_bytes(version) else {
+    let Some(dict) = compression::get_dict_arc(version) else {
         anyhow::bail!("dictionary v{version} not found");
     };
 
     sync_manager::with_record(identity_key, Some(keypair), |key| async move {
         // Write blob FIRST so peers always see it when the version pointer updates.
         // Encrypted-only (no dictionary compression) to avoid circular dependency.
-        store::store_encrypted_no_dict(&key, SUBKEY_DICT_BLOB, dict, secret).await?;
+        store::store_encrypted_no_dict(&key, SUBKEY_DICT_BLOB, dict.to_vec(), secret).await?;
 
         // Now update metadata with the new dict_version
         let existing = store::load_opt(

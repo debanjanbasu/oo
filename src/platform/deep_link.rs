@@ -144,10 +144,9 @@ pub fn take_pair_action() -> Option<String> {
         }
     };
     if matches!(slot.as_ref(), Some(DeepLinkAction::Pair(_))) {
-        match slot.take() {
-            Some(DeepLinkAction::Pair(data)) => Some(data),
-            _ => None,
-        }
+        slot.take().and_then(|action| {
+            if let DeepLinkAction::Pair(data) = action { Some(data) } else { None }
+        })
     } else {
         None
     }
@@ -163,10 +162,9 @@ pub fn take_add_contact_action() -> Option<String> {
         }
     };
     if matches!(slot.as_ref(), Some(DeepLinkAction::AddContact(_))) {
-        match slot.take() {
-            Some(DeepLinkAction::AddContact(data)) => Some(data),
-            _ => None,
-        }
+        slot.take().and_then(|action| {
+            if let DeepLinkAction::AddContact(data) = action { Some(data) } else { None }
+        })
     } else {
         None
     }

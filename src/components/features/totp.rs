@@ -7,7 +7,7 @@ use crate::{
     helpers::{
         async_utils::sleep_ms, spawn, validation::totp::validate_totp_uri_full,
     },
-    storage::{background_errors::report_nonfatal, store_trait::load_local},
+    storage::{background_errors::report_nonfatal, store_trait::{load_local, CrdtModel}},
     platform::share,
     models::totp::{TotpTokenData, TotpTokenList},
     user::ctx::UserCtx,

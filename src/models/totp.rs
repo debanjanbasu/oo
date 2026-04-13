@@ -15,7 +15,6 @@ use crate::{
     storage::store_trait::CrdtModel,
     user::sync_models::FeatureId,
     models::{generated::totp_capnp, pending_operation::OpType},
-    user::ctx::UserCtx,
 };
 
 /// Hash algorithm for TOTP token generation.
@@ -197,11 +196,6 @@ impl TotpTokenList {
     pub fn remove_token(&mut self, issuer: &str, account_name: &str) -> bool {
         let key = format!("{issuer}\0{account_name}");
         self.tokens.remove(&key).is_some()
-    }
-
-    /// Persists changes locally and enqueues for DHT sync.
-    pub async fn persist_and_sync(&self, ctx: &UserCtx) -> Result<()> {
-        <Self as CrdtModel>::persist_and_sync(self, ctx).await
     }
 }
 

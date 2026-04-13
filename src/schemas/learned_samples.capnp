@@ -25,7 +25,9 @@ struct ChatPatterns {
 	# Emoji frequency map.
 	emojiFreq @3 :List(FreqEntry);
 	
-	# Message type frequency (text, system, stream_chunk, etc.).
+	# Reserved: message type frequency (text, system, stream_chunk, etc.).
+	# Always serialized as a zero-length list; not yet used for training.
+	# Do not reuse this field number.
 	typeFreq @4 :List(FreqEntry);
 	
 	# Timestamp of last sample collection.

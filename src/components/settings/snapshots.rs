@@ -13,7 +13,7 @@ use crate::{
     storage::{
         background_errors::report_nonfatal,
         snapshots::{self, RetentionPolicy},
-        store_trait::load_local,
+        store_trait::{load_local, CrdtModel},
     },
     models::{app_state::AppState, totp::TotpTokenList},
     user::ctx::UserCtx,

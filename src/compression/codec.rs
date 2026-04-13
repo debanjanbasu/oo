@@ -17,10 +17,7 @@ use std::{
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use dioxus::logger::tracing::warn;
-use zstd::{
-    bulk::{Compressor, Decompressor},
-    dict::from_samples,
-};
+use zstd::bulk::{Compressor, Decompressor};
 
 use crate::{compression::recompression, helpers::spawn_blocking, veilid::table_store};
 
@@ -274,9 +271,9 @@ fn decode_framed_payload(data: &[u8]) -> Result<(u64, &[u8])> {
 }
 
 fn parse_frame_version(data: &[u8]) -> u64 {
-    let mut header = [0_u8; VERSION_HEADER_BYTES];
-    header.copy_from_slice(&data[..VERSION_HEADER_BYTES]);
-    u64::from_le_bytes(header)
+    data[..VERSION_HEADER_BYTES]
+        .try_into()
+        .map_or(1, u64::from_le_bytes)
 }
 
 fn decompress_for_domain_blocking(
@@ -344,10 +341,9 @@ pub async fn add_dict_version(version: u64, dict: Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-pub fn get_dict_bytes(version: u64) -> Option<Vec<u8>> {
-    read_registry()
-        .get_dict(CompressionDomain::Structured, version)
-        .map(|arc| arc.to_vec())
+/// Returns the dictionary for the given version as a cheap `Arc` clone — no byte copying.
+pub fn get_dict_arc(version: u64) -> Option<Arc<[u8]>> {
+    read_registry().get_dict(CompressionDomain::Structured, version)
 }
 
 pub fn has_version(domain: CompressionDomain, version: u64) -> bool {
@@ -361,6 +357,4 @@ pub async fn set_current_version(version: u64) -> Result<()> {
     Ok(())
 }
 
-pub fn train_dictionary(samples: &[&[u8]], dict_size: usize) -> Result<Vec<u8>> {
-    from_samples(samples, dict_size).context("dictionary training failed")
-}
+
