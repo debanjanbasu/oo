@@ -1,6 +1,7 @@
 //! Sync status tracking for offline-first UI feedback.
 
 use dioxus::prelude::*;
+use dioxus::logger::tracing::warn;
 
 use crate::storage::signal_mutation::{mutate_signal_state, set_signal_state};
 use crate::sync::pending_ops;
@@ -41,8 +42,20 @@ impl SyncPhase {
 pub static SYNC_STATUS: GlobalSignal<SyncPhase> = Signal::global(SyncPhase::default);
 
 pub async fn refresh_sync_status() {
-    let pending = pending_ops::count_pending().await.unwrap_or(0);
-    let dead = pending_ops::count_dead_letter().await.unwrap_or(0);
+    let pending = match pending_ops::count_pending().await {
+        Ok(n) => n,
+        Err(e) => {
+            warn!("refresh_sync_status: failed to count pending ops, preserving current status: {e}");
+            return;
+        }
+    };
+    let dead = match pending_ops::count_dead_letter().await {
+        Ok(n) => n,
+        Err(e) => {
+            warn!("refresh_sync_status: failed to count dead-letter ops, preserving current status: {e}");
+            return;
+        }
+    };
     set_signal_state!(
         SYNC_STATUS,
         match (pending, dead) {
