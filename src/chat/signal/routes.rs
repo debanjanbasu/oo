@@ -299,6 +299,7 @@ async fn resolve_peer_routes(identity_key: &str) -> Vec<RouteId> {
 
     let mut routes = Vec::with_capacity(entries.len());
     let mut cache = route_cache().write().await;
+    cache.retain(|_, v| now.saturating_sub(v.fetched_at) < config::route::CACHE_TTL_MS);
 
     for entry in &entries {
         let ck = cache_key(identity_key, &entry.device_id);
