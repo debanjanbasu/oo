@@ -3,6 +3,7 @@ use std::{
     hint::black_box,
     sync::{Arc, OnceLock, RwLock},
 };
+use dioxus::logger::tracing::warn;
 use veilid_core::{BareKeyPair, BareSharedSecret, KeyPair, SharedSecret, VALID_CRYPTO_KINDS};
 
 /// In-memory crypto context for a user session.
@@ -45,7 +46,10 @@ fn session_crypto_map() -> &'static RwLock<HashMap<Arc<str>, SessionCrypto>> {
 pub fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSecret) {
     let mut map = match session_crypto_map().write() {
         Ok(m) => m,
-        Err(e) => e.into_inner(),
+        Err(e) => {
+            warn!("session_crypto write lock poisoned, recovering");
+            e.into_inner()
+        }
     };
     map.insert(
         Arc::from(username),
@@ -60,7 +64,10 @@ pub fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSe
 pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
     let map = match session_crypto_map().read() {
         Ok(m) => m,
-        Err(e) => e.into_inner(),
+        Err(e) => {
+            warn!("session_crypto read lock poisoned, recovering");
+            e.into_inner()
+        }
     };
     let snapshot = map.get(username)?.snapshot();
     drop(map);
@@ -72,7 +79,10 @@ pub fn get_session_dht_secret(username: &str) -> Option<SharedSecret> {
     let secret = {
         let map = match session_crypto_map().read() {
             Ok(m) => m,
-            Err(e) => e.into_inner(),
+            Err(e) => {
+                warn!("session_crypto read lock poisoned, recovering");
+                e.into_inner()
+            }
         };
         map.get(username)?.dht_secret.clone()
     };
@@ -80,18 +90,28 @@ pub fn get_session_dht_secret(username: &str) -> Option<SharedSecret> {
 }
 
 pub(super) fn clear_session_crypto(username: &str) {
+    // Recover from poison: even if a thread panicked holding this lock,
+    // we must still clear key material to prevent leaking it past logout.
     let mut map = match session_crypto_map().write() {
         Ok(m) => m,
-        Err(e) => e.into_inner(),
+        Err(e) => {
+            warn!("session_crypto write lock poisoned, recovering");
+            e.into_inner()
+        }
     };
     map.remove(username);
 }
 
 /// Clear all session crypto entries. Used during account deletion.
 pub(super) fn clear_all_sessions() {
+    // Recover from poison: even if a thread panicked holding this lock,
+    // we must still clear key material to prevent leaking it past logout.
     let mut map = match session_crypto_map().write() {
         Ok(m) => m,
-        Err(e) => e.into_inner(),
+        Err(e) => {
+            warn!("session_crypto write lock poisoned, recovering");
+            e.into_inner()
+        }
     };
     // Each entry is dropped as HashMap clears
     map.clear();

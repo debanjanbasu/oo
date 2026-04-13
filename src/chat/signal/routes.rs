@@ -142,6 +142,13 @@ fn decode_route_entries(data: &[u8]) -> Vec<RouteEntry> {
         });
         pos += blob_len;
     }
+    if entries.len() < count {
+        warn!(
+            "Route entries truncated: declared {} but only decoded {}",
+            count,
+            entries.len()
+        );
+    }
     entries
 }
 
