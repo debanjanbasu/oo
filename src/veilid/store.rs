@@ -119,9 +119,9 @@ pub async fn create_record_with_keypair(schema: DHTSchema, keypair: KeyPair) -> 
 }
 
 /// Opens an existing DHT record for reading (or writing if `writer` is provided).
-pub async fn open_record(key: RecordKey, writer: Option<KeyPair>) -> Result<DHTRecordDescriptor> {
+pub async fn open_record(key: &RecordKey, writer: Option<KeyPair>) -> Result<DHTRecordDescriptor> {
     let rc = routing_context().await?;
-    rc.open_dht_record(key, writer)
+    rc.open_dht_record(key.clone(), writer)
         .await
         .context("failed to open DHT record")
 }
@@ -272,13 +272,9 @@ pub async fn reconcile_write_open<T: autosurgeon::Reconcile>(
         force_refresh,
         CompressionDomain::Structured,
     )
-    .await
-    .map_err(ReconcileWriteError::from)?;
-    let bytes =
-        reconcile_to_automerge(existing.as_deref(), value).map_err(ReconcileWriteError::from)?;
-    store(key, subkey, &bytes, secret)
-        .await
-        .map_err(ReconcileWriteError::from)?;
+    .await?;
+    let bytes = reconcile_to_automerge(existing.as_deref(), value)?;
+    store(key, subkey, &bytes, secret).await?;
     Ok(())
 }
 

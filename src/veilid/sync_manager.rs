@@ -33,7 +33,7 @@ where
     F: FnOnce(RecordKey) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
-    let _descriptor = store::open_record(key.clone(), keypair).await?;
+    let _descriptor = store::open_record(&key, keypair).await?;
 
     // Ensure close happens regardless of outcome
     let result = timeout(duration, f(key.clone())).await;

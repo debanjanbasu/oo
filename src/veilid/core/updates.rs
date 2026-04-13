@@ -79,6 +79,7 @@ pub(super) async fn process_updates(
                     peers = net.peers.len(),
                     "Network state update"
                 );
+                // TODO: update NETWORK_STATUS signal here when network metrics are available
             }
             _ => {}
         }

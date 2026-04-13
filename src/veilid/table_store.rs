@@ -189,7 +189,7 @@ pub async fn load_opt(
 
 /// Open the dictionaries table.
 async fn open_dicts() -> Result<Arc<TableDB>> {
-    Ok(Table::open(DICTS_TABLE, DICTS_COLS).await?.raw())
+    open_table(DICTS_TABLE, DICTS_COLS).await
 }
 
 fn wrap_dict_payload(mode: u8, payload: &[u8]) -> Vec<u8> {
