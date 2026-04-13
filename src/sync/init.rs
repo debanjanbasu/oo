@@ -189,20 +189,13 @@ fn register_conv_handlers() -> Result<()> {
                         .find(|m| m.identity_key != my_dht_key);
                     if let Some(member) = other {
                         let user_ctx = UserCtx::from_user(&id.user);
-                        if let Err(e) = chat_helpers::finalize_conversation_bootstrap(
+                        chat_helpers::finalize_conversation_bootstrap(
                             &user_ctx,
                             &manifest_key_str,
                             &member.username,
                             &member.identity_key,
                         )
-                        .await
-                        {
-                            crate::storage::background_errors::report_nonfatal(
-                                "sync.init",
-                                "Failed to finalize conversation bootstrap",
-                                e,
-                            );
-                        }
+                        .await?;
                     }
                     Ok(())
                 })

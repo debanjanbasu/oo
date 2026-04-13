@@ -201,6 +201,7 @@ fn PairModeSection() -> Element {
     let mut last_pair_attempt = use_signal(|| None::<flow::PairAttempt>);
 
     use_resource(move || async move {
+        deep_link::refresh_pending_action_if_empty();
         if let Some(payload) = deep_link::take_pair_action() {
             payload_input.set(flow::normalize_pairing_input(&payload));
         }
@@ -256,6 +257,7 @@ fn PairModeSection() -> Element {
             if attempt.payload != *payload_input.peek()
                 || attempt.pin != *pin_input.peek()
                 || attempt.password != *password_input.peek()
+                || attempt.remember_me != *remember_me.peek()
             {
                 is_pairing.set(false);
                 return;

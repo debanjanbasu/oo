@@ -139,7 +139,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/invite.rs` | Conversation invite/join handlers |
 | `chat/signal/` | `PeerSignal` enum + wire format, route lifecycle, `send_signal()`, `publish_local_route()`, `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
 | `chat/record/mod.rs` | Public facade, shared constants (`OWNER_SUBKEY_COUNT`, etc.), subkey math |
-| `chat/record/bootstrap.rs` | `build_local_conversation` (local-only), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
+| `chat/record/bootstrap.rs` | `build_local_conversation` (local-only; caller-supplied keypair), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
 | `chat/record/feed_sync.rs` | `sync_conv_feed` with archive rotation, `split_for_rotation`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring` |
 | `chat/record/hydration.rs` | `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, `collect_sorted_messages`, failed hydration tracking |
 | `chat/record/sync_ctx.rs` | `ConvSyncCtx`, `conv_sync_preamble`, `conv_target_and_local`, `with_conv_sync_ctx` |
@@ -202,12 +202,13 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `platform/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
-| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); type-specific take functions (`take_pair_action`, `take_add_contact_action`, `has_pair_action`) |
+| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup consume + lazy refresh helper + type-specific take functions (`take_pair_action`, `take_add_contact_action`, `has_pair_action`) |
 | `platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
 | `platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |
 | `platform/qr_scanner_linux.rs` | Linux V4L2 camera capture + rqrr QR decode |
 | `platform/share.rs` | Platform I/O: clipboard, download, share sheet |
 | `platform/share_urls.rs` | Pure URL/deep-link builders (`contact_share_url`, `pairing_share_url`, `ShareBundle`, `json_escape`) |
+| `platform/theme.rs` | Root `<html>` theme sync helper (`sync_root_data_theme`) with typed WASM DOM path + native eval fallback |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
 | `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
 | `storage/automerge.rs` | Automerge document management (reconcile, merge, hydrate) |
@@ -225,8 +226,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `helpers/async_utils.rs` | Cross-platform time + sleep helpers (`now_epoch_millis`, `now_epoch_secs`) — WASM-safe |
 | `helpers/time.rs` | Chrono-backed calendar/date helpers (DOB parsing/age math, local timestamp formatting) |
 | `components/settings/snapshots.rs` | Data & Backups UI (snapshot browser, retention settings) |
-| `components/settings/modal.rs` | Shared settings dialog open helper (`use_modal_opener`) |
-| `components/settings/account.rs` | Account management page (delete account) |
+| `components/settings/account.rs` | Account management page (delete account + declarative confirmation modal) |
 | `components/settings/profile.rs` | Profile editing page (date of birth) |
 | `components/settings/security/` | Security settings sub-components: `pin_change.rs`, `password_change.rs`, `biometric_toggle.rs` |
 

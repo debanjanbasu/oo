@@ -37,14 +37,9 @@ public final class SharePlugin: NSObject {
             items.append(input)
         }
 
-        let semaphore = DispatchSemaphore(value: 0)
-        let started = SendableStringBox()
-
-        DispatchQueue.main.async { @MainActor in
+        func presentShareSheet() -> Bool {
             guard let presenter = Self.topViewController() else {
-                started.value = "false"
-                semaphore.signal()
-                return
+                return false
             }
 
             let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
@@ -61,10 +56,19 @@ public final class SharePlugin: NSObject {
             }
 
             presenter.present(sheet, animated: true)
-            started.value = "true"
-            semaphore.signal()
+            return true
         }
 
+        if Thread.isMainThread {
+            return presentShareSheet() ? "true" : "false"
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        let started = SendableStringBox()
+        DispatchQueue.main.async { @MainActor in
+            started.value = presentShareSheet() ? "true" : "false"
+            semaphore.signal()
+        }
         _ = semaphore.wait(timeout: .now() + 2.0)
         return started.value
 #else
@@ -97,10 +101,20 @@ public final class SharePlugin: NSObject {
     @objc(copyText:)
     public func copyText(_ text: String) -> String {
 #if os(iOS)
+        if Thread.isMainThread {
+            UIPasteboard.general.string = text
+            return "true"
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        let copied = SendableStringBox()
         DispatchQueue.main.async {
             UIPasteboard.general.string = text
+            copied.value = "true"
+            semaphore.signal()
         }
-        return "true"
+        _ = semaphore.wait(timeout: .now() + 2.0)
+        return copied.value
 #elseif os(macOS)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()

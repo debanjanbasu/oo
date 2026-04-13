@@ -27,6 +27,7 @@ static OLD_VERSION_COUNT: AtomicU64 = AtomicU64::new(0);
 
 /// Notify to wake recompression when dictionaries are swapped.
 pub static RECOMPRESS_NOTIFY: Notify = Notify::const_new();
+static RECOMPRESSOR_EPOCH_STARTED: AtomicU64 = AtomicU64::new(u64::MAX);
 
 // ── Tracking ─────────────────────────────────────────────────────────────────
 
@@ -65,6 +66,10 @@ pub fn notify_recompress() {
 /// Spawn the background recompression task.
 /// Wakes reactively when dictionaries are swapped, with a 1-hour fallback timer.
 pub fn spawn_recompressor() {
+    let epoch = crate::session::epoch::current_epoch();
+    if RECOMPRESSOR_EPOCH_STARTED.swap(epoch, Ordering::SeqCst) == epoch {
+        return;
+    }
     spawn_session_scoped(async move {
         loop {
             tokio::select! {

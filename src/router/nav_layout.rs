@@ -319,6 +319,7 @@ pub fn NavLayout() -> Element {
     // oo://pair links to the pairing screen. Type-specific takes prevent
     // one consumer from stealing an action meant for another.
     use_resource(move || async move {
+        deep_link::refresh_pending_action_if_empty();
         if let Some(input) = deep_link::take_add_contact_action() {
             if let Err(e) = add_contact_from_input(&input).await {
                 report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", &e);

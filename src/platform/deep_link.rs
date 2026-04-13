@@ -12,9 +12,9 @@
 
 use std::sync::Mutex;
 
+use crate::config;
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use crate::platform::ffi_boundary::normalize_ffi_result_string;
-use crate::config;
 use crate::storage::background_errors::report_nonfatal;
 use dioxus::logger::tracing::warn;
 
@@ -117,6 +117,21 @@ pub fn consume_pending_action() {
         e.into_inner()
     });
     *slot = parse_action(&url);
+}
+
+/// Refreshes pending deep-link action from the platform only when no parsed
+/// action is currently queued.
+pub fn refresh_pending_action_if_empty() {
+    let has_action = {
+        let slot = PENDING_ACTION.lock().unwrap_or_else(|e| {
+            warn!("PENDING_ACTION lock poisoned, recovering: {e}");
+            e.into_inner()
+        });
+        slot.is_some()
+    };
+    if !has_action {
+        consume_pending_action();
+    }
 }
 
 /// Takes a [`DeepLinkAction::Pair`] if one is pending, leaving other types.

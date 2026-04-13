@@ -1,5 +1,6 @@
 //! Chat helper utilities.
 
+use anyhow::Context;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 use crate::{
@@ -203,6 +204,10 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     Ok(())
 }
 
+fn provisional_conversation_key(ctx: &UserCtx, dht_key_str: &str) -> String {
+    format!("provisional:{}:{}", ctx.account_id, dht_key_str)
+}
+
 /// Undoes a recently added contact by removing it from the local contact list.
 pub async fn undo_add_contact(input: &str) -> anyhow::Result<()> {
     let (_, dht_key_str) = parse_contact_input(input)
@@ -257,27 +262,32 @@ async fn setup_conversation_local(
     username: &str,
     dht_key_str: &str,
 ) -> Result<(), anyhow::Error> {
-    let conv = record::build_local_conversation(
-        ctx.username.as_ref(),
-        ctx.dht_key.as_ref(),
-        username,
-        dht_key_str,
-    )
-    .await?;
+    let keypair = ctx
+        .keypair
+        .as_ref()
+        .context("No keypair available for conversation setup")?;
 
-    let provisional_key = format!(
-        "provisional:{}:{}:{}",
-        ctx.username,
-        username,
-        now_epoch_millis()
-    );
+    let provisional_key = provisional_conversation_key(ctx, dht_key_str);
+    let existing = crate::chat::local_store::load_for_account(ctx.account_id.as_ref(), &provisional_key)
+        .await?;
 
-    crate::chat::local_store::save_for_account(
-        ctx.account_id.as_ref(),
-        &provisional_key,
-        &conv,
-    )
-    .await?;
+    if !existing.has_conv_key() {
+        let conv = record::build_local_conversation(
+            ctx.username.as_ref(),
+            ctx.dht_key.as_ref(),
+            username,
+            dht_key_str,
+            keypair,
+        )
+        .await?;
+
+        crate::chat::local_store::save_for_account(
+            ctx.account_id.as_ref(),
+            &provisional_key,
+            &conv,
+        )
+        .await?;
+    }
 
     ctx.enqueue_for_target(OpType::ConvRecordCreate, &provisional_key)
         .await?;

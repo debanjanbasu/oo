@@ -1,7 +1,15 @@
 //! Conversation view with `DaisyUI` chat bubbles.
 
-use std::cell::Cell;
+use std::{
+    cell::Cell,
+    rc::Rc,
+};
 
+use dioxus::html::{
+    MountedData,
+    ScrollBehavior,
+    geometry::PixelsVector2D,
+};
 use dioxus::prelude::*;
 
 use crate::{
@@ -12,11 +20,26 @@ use crate::{
 };
 
 /// Conversation view showing messages with `DaisyUI` chat bubbles.
+fn scroll_messages_to_bottom(element: Option<Rc<MountedData>>) {
+    let Some(element) = element else {
+        return;
+    };
+    spawn(async move {
+        let Ok(size) = element.get_scroll_size().await else {
+            return;
+        };
+        let _ = element
+            .scroll(PixelsVector2D::new(0.0, size.height), ScrollBehavior::Instant)
+            .await;
+    });
+}
+
 #[component]
 pub fn ConversationView(conversation_key: String) -> Element {
     let mut input_text = use_signal(String::new);
     let mut last_draft = use_signal(String::new);
     let last_typing_sent = use_hook(|| Cell::new(0u64));
+    let mut messages_element: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
 
     // Initialize chat store
     let chat_store = use_chat_store(conversation_key);
@@ -53,9 +76,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
     let msg_count = use_memo(move || messages.read().len());
     use_effect(move || {
         let _count = msg_count();
-        document::eval(
-            "let el = document.getElementById('chat-messages'); if (el) el.scrollTop = el.scrollHeight;",
-        );
+        scroll_messages_to_bottom(messages_element.cloned());
     });
 
     rsx! {
@@ -75,6 +96,10 @@ pub fn ConversationView(conversation_key: String) -> Element {
                 div {
                     id: "chat-messages",
                     class: "flex-1 overflow-y-auto flex flex-col space-y-2 p-2",
+                    onmounted: move |event| {
+                        messages_element.set(Some(event.data()));
+                        scroll_messages_to_bottom(messages_element.cloned());
+                    },
                     {
                         let my_username = identity_memo();
                         let message_list = messages.read();

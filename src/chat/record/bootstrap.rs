@@ -4,11 +4,9 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
 use dioxus::logger::tracing::warn;
-use dioxus::prelude::ReadableExt;
-use veilid_core::{DHTSchema, DHTSchemaSMPLMember, bytes::Bytes};
+use veilid_core::{DHTSchema, DHTSchemaSMPLMember, KeyPair, bytes::Bytes};
 
 use crate::{
-    USER,
     chat::{
         feed::ParticipantFeedMeta,
         manifest::{
@@ -20,10 +18,7 @@ use crate::{
         async_utils::now_epoch_millis,
         encryption::{generate_conversation_key, wrap_conversation_key},
     },
-    storage::{
-        automerge::reconcile_to_automerge,
-        background_errors::report_nonfatal,
-    },
+    storage::automerge::reconcile_to_automerge,
     models::pending_operation::PendingOperation,
     sync::pending_ops,
     user::identity_context::IdentityContext,
@@ -41,13 +36,8 @@ pub async fn build_local_conversation(
     my_identity_key: &str,
     other_username: &str,
     other_identity_key: &str,
+    keypair: &KeyPair,
 ) -> Result<super::super::storage::LocalConversation> {
-    let keypair = USER
-        .read()
-        .as_ref()
-        .and_then(|u| u.runtime.keypair.clone())
-        .context("No keypair available for conversation creation")?;
-
     let conv_key = generate_conversation_key().await?;
 
     let key_ring = ConversationKeyRing {
@@ -56,7 +46,7 @@ pub async fn build_local_conversation(
                 my_identity_key.to_owned(),
                 KeyRingEntry {
                     identity_key: my_identity_key.to_owned(),
-                    wrapped_key: wrap_conversation_key(&conv_key, &keypair, my_identity_key)
+                    wrapped_key: wrap_conversation_key(&conv_key, keypair, my_identity_key)
                         .await?,
                 },
             ),
@@ -64,7 +54,7 @@ pub async fn build_local_conversation(
                 other_identity_key.to_owned(),
                 KeyRingEntry {
                     identity_key: other_identity_key.to_owned(),
-                    wrapped_key: wrap_conversation_key(&conv_key, &keypair, other_identity_key)
+                    wrapped_key: wrap_conversation_key(&conv_key, keypair, other_identity_key)
                         .await?,
                 },
             ),
@@ -145,13 +135,9 @@ pub async fn bootstrap_conversation_dht(
         // Persist the created key into the op so retries are idempotent.
         let mut updated_op = op.clone();
         updated_op.payload = Bytes::copy_from_slice(key.to_string().as_bytes());
-        if let Err(e) = pending_ops::update_op(updated_op).await {
-            report_nonfatal(
-                "chat.record",
-                "Failed to persist DHT key into ConvRecordCreate op payload",
-                e,
-            );
-        }
+        pending_ops::update_op(updated_op)
+            .await
+            .context("Failed to persist DHT key into ConvRecordCreate op payload")?;
 
         // Close the freshly created record — with_record below will re-open it.
         if let Err(e) = store::close_record(key.clone()).await {

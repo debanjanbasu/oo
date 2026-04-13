@@ -34,7 +34,7 @@ fn should_skip_auth_attempt(
     last_attempt: Option<&AuthAttempt>,
     current_attempt: &AuthAttempt,
 ) -> bool {
-    is_checking || last_attempt == Some(current_attempt)
+    is_checking && last_attempt == Some(current_attempt)
 }
 
 /// Combined login / signup form.

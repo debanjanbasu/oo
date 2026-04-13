@@ -388,7 +388,7 @@ src/
 │   ├── manager.rs             # Conversation manager + DHT watch lifecycle
 │   ├── record/                # SMPL conversation record operations
 │   │   ├── mod.rs             # Public facade, shared constants, subkey math
-│   │   ├── bootstrap.rs       # build_local_conversation, bootstrap_conversation_dht
+│   │   ├── bootstrap.rs       # build_local_conversation (caller keypair), bootstrap_conversation_dht
 │   │   ├── feed_sync.rs       # sync_conv_feed, archive rotation, manifest/roster/key-ring sync
 │   │   ├── hydration.rs       # hydrate_conversation, hydrate_all_conversations, archive chain
 │   │   └── sync_ctx.rs        # ConvSyncCtx, conv_sync_preamble, with_conv_sync_ctx
@@ -439,7 +439,7 @@ src/
 │   ├── signal_mutation.rs     # Shared macros for status-signal mutation patterns
 │   └── migration.rs           # Versioned schema migration registry
 ├── platform/                  # Platform-specific bridges
-│   ├── deep_link.rs           # Deep link / universal link handling; type-specific take functions
+│   ├── deep_link.rs           # Deep link / universal link handling; startup consume + lazy refresh + type-specific takes
 │   ├── ffi_boundary.rs        # Shared FFI boundary parsing/normalization helpers
 │   ├── qr.rs                  # ShareableQrData and rendering bundle (SVG/WebP + links)
 │   ├── qr_scanner.rs          # Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode)
@@ -448,7 +448,8 @@ src/
 │   ├── qr_scanner_wasm.rs     # WASM file-picker/camera + canvas decode + rqrr
 │   ├── qr_scanner_windows.rs  # Windows MediaCapture + rqrr
 │   ├── share.rs               # Platform I/O: clipboard, download, share sheet
-│   └── share_urls.rs          # Pure URL/deep-link builders, ShareBundle, json_escape
+│   ├── share_urls.rs          # Pure URL/deep-link builders, ShareBundle, json_escape
+│   └── theme.rs               # Root `<html>` theme attribute sync (typed WASM, eval fallback on native webviews)
 ├── router/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
 │   ├── nav_layout.rs          # Reorderable dock navigation
@@ -460,9 +461,8 @@ src/
 │   │   ├── pairing.rs         # Pairing UI (QR/deep-link copy-share, scan/import, PIN+password verify)
 │   │   └── pin_gate.rs        # PIN verification gate for session resume
 │   ├── settings/              # Account/profile/security/snapshots + shared dialog helpers
-│   │   ├── account.rs         # Account management page (delete account)
+│   │   ├── account.rs         # Account management page + declarative delete-confirm modal
 │   │   ├── profile.rs         # Profile editing page (DOB)
-│   │   ├── modal.rs           # Shared settings dialog open helper (use_modal_opener)
 │   │   ├── snapshots.rs       # Data & Backups UI (snapshot browser, retention settings)
 │   │   └── security/          # Security sub-components
 │   │       ├── pin_change.rs      # PIN change flow

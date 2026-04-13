@@ -4,6 +4,8 @@
 //! wakes via `tokio::sync::Notify` when new samples are flushed, or when
 //! network status changes. CPU-heavy work runs in `spawn_blocking`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use dioxus::prelude::ReadableExt;
 use tokio::sync::Notify;
 use zstd::bulk::Compressor;
@@ -35,6 +37,7 @@ const BASE_SAMPLES: &str = include_str!("../../assets/dict/samples/structured.tx
 
 /// Notification signal — set by [`sample_collector`] when new samples are persisted.
 pub static TRAIN_NOTIFY: Notify = Notify::const_new();
+static TRAINER_EPOCH_STARTED: AtomicU64 = AtomicU64::new(u64::MAX);
 
 struct TrainingStatusGuard {
     completed: bool,
@@ -59,6 +62,10 @@ impl Drop for TrainingStatusGuard {
 
 /// Spawn the background training task.
 pub fn spawn_trainer() {
+    let epoch = crate::session::epoch::current_epoch();
+    if TRAINER_EPOCH_STARTED.swap(epoch, Ordering::SeqCst) == epoch {
+        return;
+    }
     spawn_session_scoped(async move {
         loop {
             tokio::select! {

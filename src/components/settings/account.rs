@@ -1,11 +1,11 @@
 //! Account page — profile overview, settings sections, logout, and account deletion.
 
 use crate::{
-    USER,
-    components::{settings::modal::use_modal_controller, shared::ThemeDropdown},
+    components::shared::ThemeDropdown,
     helpers::about,
     router::Route,
     user::crypto::{biometric, delete_current_account, log_out},
+    USER,
 };
 use dioxus::prelude::*;
 
@@ -21,8 +21,8 @@ pub fn Account() -> Element {
     };
     let mut logging_out = use_signal(|| false);
     let mut deleting = use_signal(|| false);
+    let mut delete_modal_open = use_signal(|| false);
     let busy = logging_out() || deleting();
-    let delete_modal = use_modal_controller("delete-confirm-modal");
 
     rsx! {
         div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
@@ -193,7 +193,7 @@ pub fn Account() -> Element {
                     button {
                         class: "btn btn-sm btn-error btn-outline btn-block",
                         disabled: busy,
-                        onclick: delete_modal.open_click,
+                        onclick: move |_| delete_modal_open.set(true),
                         span {
                             class: "icon-[line-md--close-circle-twotone]",
                             "aria-hidden": "true",
@@ -204,33 +204,42 @@ pub fn Account() -> Element {
             }
         }
 
-        // ── Delete confirmation modal (CSS dialog) ──
-        dialog { id: "delete-confirm-modal", class: "modal",
-            div { class: "modal-box",
-                h3 { class: "text-error", "Delete your account?" }
-                p { class: "py-4",
-                    "All local data will be permanently erased. "
-                    "Your identity on the network will remain but you will lose access to it from this device."
-                }
-                div { class: "modal-action flex gap-2",
-                    form { method: "dialog",
-                        button { class: "btn btn-sm", disabled: deleting(), "Cancel" }
+        if delete_modal_open() {
+            dialog { open: true, class: "modal modal-open",
+                div { class: "modal-box",
+                    h3 { class: "text-error", "Delete your account?" }
+                    p { class: "py-4",
+                        "All local data will be permanently erased. "
+                        "Your identity on the network will remain but you will lose access to it from this device."
                     }
-                    button {
-                        r#type: "button",
-                        class: "btn btn-sm btn-error",
-                        disabled: deleting(),
-                        onclick: move |_| async move {
-                            deleting.set(true);
-                            delete_modal.close_now.call(());
-                            delete_current_account().await;
-                        },
-                        "Delete permanently"
+                    div { class: "modal-action flex gap-2",
+                        button {
+                            class: "btn btn-sm",
+                            disabled: deleting(),
+                            onclick: move |_| delete_modal_open.set(false),
+                            "Cancel"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "btn btn-sm btn-error",
+                            disabled: deleting(),
+                            onclick: move |_| async move {
+                                delete_modal_open.set(false);
+                                deleting.set(true);
+                                delete_current_account().await;
+                            },
+                            "Delete permanently"
+                        }
                     }
                 }
-            }
-            form { method: "dialog", class: "modal-backdrop",
-                button { "close" }
+                div {
+                    class: "modal-backdrop",
+                    onclick: move |_| {
+                        if !deleting() {
+                            delete_modal_open.set(false);
+                        }
+                    },
+                }
             }
         }
     }

@@ -24,11 +24,10 @@ use crate::storage::background_errors::report_nonfatal;
 use {
     crate::storage::background_errors::report_nonfatal,
     anyhow::Result,
-    dioxus::document::eval,
     js_sys::{Array, Uint8Array},
     wasm_bindgen::JsCast,
     wasm_bindgen_futures::JsFuture,
-    web_sys::{Blob, BlobPropertyBag, ShareData, Url},
+    web_sys::{Blob, BlobPropertyBag, HtmlDocument, ShareData, Url},
 };
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -109,7 +108,9 @@ pub async fn copy_to_clipboard(text: &str) {
                 best_effort(body.append_child(el));
             }
             el.select();
-            eval("document.execCommand('copy')");
+            if let Some(html_doc) = doc.dyn_ref::<HtmlDocument>() {
+                best_effort(html_doc.exec_command("copy"));
+            }
             if let Some(body) = doc.body() {
                 best_effort(body.remove_child(el));
             }
@@ -132,7 +133,7 @@ pub async fn copy_to_clipboard(text: &str) {
 ))]
 pub async fn copy_to_clipboard(text: &str) {
     let escaped = json_string(text);
-    dioxus::document::eval(&format!("navigator.clipboard.writeText({escaped})"));
+    let _ = dioxus::document::eval(&format!("navigator.clipboard.writeText({escaped})")).await;
 }
 
 /// Downloads a blob as a file by creating a temporary object URL and clicking a link.
@@ -311,5 +312,3 @@ async fn try_share_with_image(text: &str, image_bytes: &[u8]) -> Option<ShareRes
         .ok()?;
     Some(ShareResult::TextOnly)
 }
-
-
