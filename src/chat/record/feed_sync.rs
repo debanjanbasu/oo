@@ -1,7 +1,7 @@
 //! Feed sync, archive rotation, and owner-subkey sync for conversation records.
 
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::{debug, warn};
+use dioxus::logger::tracing::warn;
 use veilid_core::{DHTSchema, RecordKey, SharedSecret};
 
 use crate::{
@@ -103,7 +103,6 @@ async fn write_archive_page(
         }
         let key_str = key.to_string();
         feed_meta.archive_key.clone_from(&key_str);
-        debug!("Created archive DFLT record: {key_str}");
         key
     } else {
         parse_record_key(&feed_meta.archive_key)
@@ -169,7 +168,6 @@ async fn write_archive_page(
         // Reset for the new archive.
         feed_meta.archive_key = new_key_str;
         index = ArchiveIndex::default();
-        debug!("Chained to new archive DFLT record: {}", feed_meta.archive_key);
     }
 
     // Write the frozen page to the next available subkey (1-based).
@@ -255,11 +253,6 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
 
             // Check for overflow → archive rotation.
             let (page, feed_meta) = if let Some(rotation) = split_for_rotation(&full_page) {
-                debug!(
-                    "Page rotation: archiving {} msgs, new head has {} msgs",
-                    rotation.archive_page.messages.len(),
-                    rotation.new_head.messages.len()
-                );
                 let mut meta = c.conv.my_feed_meta.clone();
                 write_archive_page(
                     &rotation.archive_page,

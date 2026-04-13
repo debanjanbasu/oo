@@ -72,7 +72,6 @@ pub fn report_nonfatal_with_severity(
     error: impl std::fmt::Display,
 ) {
     if matches!(severity, ErrorSeverity::Silent) {
-        dioxus::logger::tracing::debug!("{context}: {error}");
         return;
     }
     warn!("{context}: {error}");

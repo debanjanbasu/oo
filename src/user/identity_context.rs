@@ -147,10 +147,7 @@ impl IdentityContext {
         });
 
         if schema_validation {
-            warn!(
-                "Stale child record for {}, clearing pointer and persisting",
-                T::DISPLAY_NAME
-            );
+            warn!("Stale child record for {}, clearing pointer and persisting", T::DISPLAY_NAME);
             let fid = T::feature_id();
             mutate_authenticated_user(|user| {
                 if let Some(ref mut ptrs) = user.runtime.sync_pointers {

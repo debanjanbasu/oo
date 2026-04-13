@@ -164,10 +164,7 @@ async fn merge_remote_page(account_id: &str, manifest_key_str: &str, raw: &[u8])
             let mut needs_sort = false;
             for msg in &remote_page.messages {
                 if !valid_senders.contains(msg.sender_username.as_str()) {
-                    warn!(
-                        "Dropped message from sender not in roster: {} (conv {})",
-                        msg.sender_username, manifest_key_str
-                    );
+                    warn!("Dropped message from sender not in roster: {} (conv {})", msg.sender_username, manifest_key_str);
                     continue;
                 }
                 if seen.insert(dedup_key(msg)) {

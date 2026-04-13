@@ -183,10 +183,7 @@ fn intern_model_id(s: &str) -> &'static str {
             let distinct_dynamic_ids = guard.len();
             if distinct_dynamic_ids >= MAX_DYNAMIC_MODEL_IDS_SOFT {
                 if !DYNAMIC_MODEL_ID_LIMIT_WARNED.swap(true, Ordering::AcqRel) {
-                    warn!(
-                        "PendingOperation OpType::Model intern pool reached soft limit ({MAX_DYNAMIC_MODEL_IDS_SOFT}); \
-                         continuing to intern to preserve behavior. distinct_dynamic_ids={distinct_dynamic_ids}, new_id={other}"
-                    );
+                    warn!("PendingOperation OpType::Model intern pool reached soft limit ({MAX_DYNAMIC_MODEL_IDS_SOFT}); continuing to intern. distinct={distinct_dynamic_ids}, new_id={other}");
                 }
                 debug_assert!(
                     distinct_dynamic_ids < MAX_DYNAMIC_MODEL_IDS_SOFT,

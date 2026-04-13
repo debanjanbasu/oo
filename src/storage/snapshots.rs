@@ -13,7 +13,7 @@
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
-use dioxus::logger::tracing::{debug, warn};
+use dioxus::logger::tracing::warn;
 
 use crate::{helpers::async_utils::now_epoch_millis, veilid::table_store};
 
@@ -146,20 +146,9 @@ fn deserialize_index(bytes: &[u8]) -> Vec<SnapshotEntry> {
         offset += 12;
     }
     if declared_count > config::storage::MAX_SNAPSHOTS {
-        warn!(
-            "Snapshot index declared {} entries, clamped to MAX_SNAPSHOTS={}. \
-             Blob may be crafted or from a build with a higher cap. {} entries loaded.",
-            declared_count,
-            config::storage::MAX_SNAPSHOTS,
-            entries.len(),
-        );
+        warn!("Snapshot index declared {declared_count} entries, clamped to MAX_SNAPSHOTS={}. {} entries loaded.", config::storage::MAX_SNAPSHOTS, entries.len());
     } else if entries.len() < declared_count {
-        warn!(
-            "Snapshot index truncated: read {} of {} declared entries \
-             (partial write or corruption).",
-            entries.len(),
-            declared_count,
-        );
+        warn!("Snapshot index truncated: read {} of {declared_count} declared entries (partial write or corruption).", entries.len());
     }
     entries
 }
@@ -233,15 +222,6 @@ pub async fn maybe_compact<T: CrdtModel>(
         &fresh_doc,
     )
     .await?;
-
-    debug!(
-        "Compacted {} automerge doc: {}B → {}B, archived snapshot #{} ({}B)",
-        T::DISPLAY_NAME,
-        doc_bytes.len(),
-        fresh_doc.len(),
-        entries.len(),
-        snapshot_bytes.len(),
-    );
 
     Ok(true)
 }

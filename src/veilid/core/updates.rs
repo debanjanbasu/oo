@@ -7,7 +7,7 @@ use std::{
 use tokio::sync::mpsc;
 use veilid_core::VeilidUpdate;
 
-use dioxus::logger::tracing::{debug, info, warn};
+use dioxus::logger::tracing::{info, warn};
 
 use crate::{
     NETWORK_STATUS,
@@ -63,22 +63,11 @@ pub(super) async fn process_updates(
                 let dead = &change.dead_routes;
                 let dead_remote = &change.dead_remote_routes;
                 if !dead.is_empty() || !dead_remote.is_empty() {
-                    debug!(
-                        "RouteChange: {} dead local, {} dead remote",
-                        dead.len(),
-                        dead_remote.len()
-                    );
                     handle_dead_routes(dead, dead_remote).await;
                 }
             }
             VeilidUpdate::Network(net) => {
-                info!(
-                    started = net.started,
-                    bps_down = net.bps_down.as_u64(),
-                    bps_up = net.bps_up.as_u64(),
-                    peers = net.peers.len(),
-                    "Network state update"
-                );
+                info!("Network state update: started={}, bps_down={}, bps_up={}, peers={}", net.started, net.bps_down.as_u64(), net.bps_up.as_u64(), net.peers.len());
                 // TODO: update NETWORK_STATUS signal here when network metrics are available
             }
             _ => {}

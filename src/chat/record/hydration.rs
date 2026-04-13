@@ -320,10 +320,7 @@ pub async fn hydrate_all_conversations(
             )
             .await
             {
-                warn!(
-                    "Failed to hydrate conversation after pairing: \
-                     {contact_username} ({conversation_record_key}): {e}",
-                );
+                warn!("Failed to hydrate conversation after pairing: {contact_username} ({conversation_record_key}): {e}");
                 return (conversation_record_key, false);
             }
             (conversation_record_key, true)
