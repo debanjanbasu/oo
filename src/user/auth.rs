@@ -75,7 +75,7 @@ pub async fn verify_password(username: &str, password: &str) -> Result<bool> {
     let Some(user) = load_user(username).await? else {
         return Ok(false);
     };
-    let password_hash = Zeroizing::new(hash_for_user(password, &user).await?);
+    let password_hash = Zeroizing::new(hash_for_user(password).await?);
     let result = decrypt_keypair(
         password_hash.as_bytes(),
         &user.encrypted_keypair.ciphertext,
@@ -204,7 +204,7 @@ pub(super) async fn encrypt_keypair(
 }
 
 /// Hash password using app-level pepper (matches DHT secret derivation material).
-pub(super) async fn hash_for_user(password: &str, _user: &User) -> Result<String> {
+pub(super) async fn hash_for_user(password: &str) -> Result<String> {
     hash_password_with_pepper(password).await
 }
 
@@ -235,7 +235,7 @@ async fn try_login(
     remember_me: Option<bool>,
 ) -> std::result::Result<User, LoginResult> {
     let user = load_user(username).await?.ok_or(LoginResult::NotFound)?;
-    let password_hash = Zeroizing::new(hash_for_user(password, &user).await?);
+    let password_hash = Zeroizing::new(hash_for_user(password).await?);
     do_login(user, username, password_hash.as_bytes(), remember_me).await
 }
 

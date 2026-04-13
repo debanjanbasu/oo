@@ -48,7 +48,7 @@ pub async fn change_password(
     let old_dht_secret = dht_secret_for_username(username).await;
 
     // Decrypt keypair with old password (respects per-user salt)
-    let old_hash = Zeroizing::new(super::auth::hash_for_user(old_password, &user).await?);
+    let old_hash = Zeroizing::new(super::auth::hash_for_user(old_password).await?);
     let (keypair, old_secret_from_password) = decrypt_keypair(
         old_hash.as_bytes(),
         &user.encrypted_keypair.ciphertext,
@@ -70,7 +70,7 @@ pub async fn change_password(
     // will prompt for the password again)
     if let Some(hash) = store::load_password_hash_opt(username).await?
         && !hash.is_empty()
-        && let Ok(new_hash) = super::auth::hash_for_user(new_password, &user)
+        && let Ok(new_hash) = super::auth::hash_for_user(new_password)
             .await
             .map(Zeroizing::new)
         && let Err(e) = store::store_password_hash(username, new_hash.as_bytes()).await

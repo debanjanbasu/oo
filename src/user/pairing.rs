@@ -223,7 +223,7 @@ pub async fn new_device_login(
 
     store_user(&user).await?;
     if remember_me {
-        let password_hash = Zeroizing::new(super::auth::hash_for_user(password, &user).await?);
+        let password_hash = Zeroizing::new(super::auth::hash_for_user(password).await?);
         store::store_password_hash(&user.identity.username, password_hash.as_bytes()).await?;
     }
     store::store_last_active(&user.identity.username).await?;
