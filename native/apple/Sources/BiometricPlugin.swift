@@ -19,22 +19,19 @@ public class BiometricPlugin: NSObject {
 
     /// Prompts for authentication. 
     /// This function blocks the caller, so it MUST be called from a background thread in Rust.
+    /// `LAContext.evaluatePolicy` is thread-safe — the system handles UI presentation internally.
     @objc(authenticate:)
     public func authenticate(_ reason: String) -> String {
         let semaphore = DispatchSemaphore(value: 0)
         let result = SendableBox()
         
-        // Ensure UI work happens on the main thread
-        DispatchQueue.main.async {
-            let context = LAContext()
-            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
-                result.value = success
-                semaphore.signal()
-            }
+        let context = LAContext()
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+            result.value = success
+            semaphore.signal()
         }
         
-        // Wait for the main thread to signal completion (blocking the background thread)
-        _ = semaphore.wait(timeout: .now() + 60.0)
+        semaphore.wait()
         return result.value ? "true" : "false"
     }
 }

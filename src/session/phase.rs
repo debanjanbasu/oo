@@ -27,9 +27,6 @@ pub enum SessionPhase {
     /// No authenticated user.
     #[default]
     Anonymous,
-    /// Credentials verified; attempting biometric authentication.
-    /// UI should show a loading/waiting state, not the PIN gate.
-    AwaitingBiometric(User),
     /// Credentials verified; awaiting PIN / second-factor.
     PendingSecondFactor(User),
     /// Fully authenticated.
@@ -41,9 +38,7 @@ impl SessionPhase {
     pub const fn user(&self) -> Option<&User> {
         match self {
             Self::Anonymous => None,
-            Self::AwaitingBiometric(u)
-            | Self::PendingSecondFactor(u)
-            | Self::Authenticated(u) => Some(u),
+            Self::PendingSecondFactor(u) | Self::Authenticated(u) => Some(u),
         }
     }
 
@@ -59,12 +54,6 @@ impl SessionPhase {
 pub static SESSION: GlobalSignal<SessionPhase> = Signal::global(SessionPhase::default);
 
 // ── Transitions ─────────────────────────────────────────────────────────
-
-/// Move to `AwaitingBiometric`. Advances the session epoch.
-pub fn enter_biometric(user: User) {
-    session::advance_epoch();
-    SESSION.with_mut(|s| *s = SessionPhase::AwaitingBiometric(user));
-}
 
 /// Move to `PendingSecondFactor`. Advances the session epoch.
 pub fn enter_second_factor(user: User) {
