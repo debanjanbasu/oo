@@ -162,20 +162,8 @@ pub async fn save_local<T: CrdtModel>(key: &[u8], value: &T) -> Result<()> {
 
 /// Save local + enqueue for background DHT sync.
 pub async fn save_and_enqueue<T: CrdtModel>(key: &[u8], value: &T, ctx: &UserCtx) -> Result<()> {
-    run_save_and_enqueue(
-        save_local::<T>(key, value),
-        ctx.enqueue(T::OP_TYPE, Vec::<u8>::new()),
-    )
-    .await
-}
-
-async fn run_save_and_enqueue<S, E>(save: S, enqueue: E) -> Result<()>
-where
-    S: std::future::Future<Output = Result<()>>,
-    E: std::future::Future<Output = Result<()>>,
-{
-    save.await?;
-    enqueue.await
+    save_local::<T>(key, value).await?;
+    ctx.enqueue(T::OP_TYPE, veilid_core::bytes::Bytes::new()).await
 }
 
 // ── DHT operations ──────────────────────────────────────────────────────

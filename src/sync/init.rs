@@ -3,6 +3,8 @@
 //! Called once during app startup (before [`super::queue::start_background_processor`])
 //! to populate the handler registry.
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 
 use crate::{
@@ -13,7 +15,7 @@ use crate::{
     user::sync_models::{SyncProfile, SyncSecurity},
     models::{pending_operation::OpType, totp::TotpTokenList},
     sync::{
-        handler::{CtxRequirement, HandlerEntry, register_handler},
+        handler::{CtxRequirement, HandlerEntry, init_registry},
         system_ops,
     },
     user::{ctx::UserCtx, sync_ops},
@@ -21,18 +23,18 @@ use crate::{
 
 /// Register all core sync handlers.
 pub fn register_all_handlers() -> Result<()> {
-    register_identity_handlers()?;
-    register_child_handlers()?;
-    register_conv_handlers()?;
-    register_system_handlers()?;
-    Ok(())
+    let mut map = HashMap::new();
+    collect_identity_handlers(&mut map);
+    collect_child_handlers(&mut map);
+    collect_conv_handlers(&mut map);
+    collect_system_handlers(&mut map);
+    init_registry(map)
 }
 
-fn register_entries<const N: usize>(entries: [(OpType, HandlerEntry); N]) -> Result<()> {
+fn insert_entries<const N: usize>(map: &mut HashMap<OpType, HandlerEntry>, entries: [(OpType, HandlerEntry); N]) {
     for (op_type, entry) in entries {
-        register_handler(op_type, entry)?;
+        map.insert(op_type, entry);
     }
-    Ok(())
 }
 
 macro_rules! identity_sync_entry {
@@ -112,8 +114,8 @@ macro_rules! no_ctx_entry {
     };
 }
 
-fn register_identity_handlers() -> Result<()> {
-    register_entries([
+fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
+    insert_entries(map, [
         identity_sync_entry!(OpType::Profile, sync_subkey::<SyncProfile>),
         identity_sync_entry!(OpType::Security, sync_subkey::<SyncSecurity>),
         identity_op_entry!(
@@ -124,27 +126,27 @@ fn register_identity_handlers() -> Result<()> {
         identity_sync_entry!(OpType::Keypair, write_keypair),
         identity_sync_entry!(OpType::DictPublish, publish_dicts),
         conv_sync_entry!(OpType::ReencryptSubkeys, sync_ops::reencrypt_subkeys),
-    ])
+    ]);
 }
 
-fn register_child_handlers() -> Result<()> {
-    register_entries([
+fn collect_child_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
+    insert_entries(map, [
         identity_sync_entry!(OpType::Totp, sync_child_crdt::<TotpTokenList>),
         identity_sync_entry!(OpType::Chat, sync_child_crdt::<ConversationIndex>),
         identity_sync_entry!(OpType::ChatContacts, sync_child_crdt::<ContactList>),
-    ])
+    ]);
 }
 
-fn register_conv_handlers() -> Result<()> {
-    register_entries([
+fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
+    insert_entries(map, [
         conv_sync_entry!(OpType::ConvFeedSync, chat_record::sync_conv_feed),
         conv_sync_entry!(OpType::ConvManifestSync, chat_record::sync_conv_manifest),
         conv_sync_entry!(OpType::ConvRosterSync, chat_record::sync_conv_roster),
         conv_sync_entry!(OpType::ConvKeyRingSync, chat_record::sync_conv_key_ring),
         // Archive sync re-runs the feed sync which handles rotation idempotently.
         conv_sync_entry!(OpType::ConvArchiveSync, chat_record::sync_conv_feed),
-    ])?;
-    register_handler(
+    ]);
+    map.insert(
         OpType::ConvInviteSignal,
         HandlerEntry {
             ctx: CtxRequirement::None,
@@ -164,8 +166,8 @@ fn register_conv_handlers() -> Result<()> {
                 })
             },
         },
-    )?;
-    register_handler(
+    );
+    map.insert(
         OpType::ConvRecordCreate,
         HandlerEntry {
             ctx: CtxRequirement::Identity,
@@ -201,13 +203,13 @@ fn register_conv_handlers() -> Result<()> {
                 })
             },
         },
-    )
+    );
 }
 
-fn register_system_handlers() -> Result<()> {
-    register_entries([
+fn collect_system_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
+    insert_entries(map, [
         identity_op_entry!(OpType::AppState, system_ops::sync_app_state_op),
         no_ctx_entry!(OpType::Directory, system_ops::sync_directory),
         no_ctx_entry!(OpType::CreateIdentity, sync_ops::create_identity),
-    ])
+    ]);
 }

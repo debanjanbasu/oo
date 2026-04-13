@@ -8,7 +8,7 @@ use std::{
     collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{OnceLock, RwLock},
+    sync::OnceLock,
 };
 
 use anyhow::{Context, Result, anyhow};
@@ -52,38 +52,23 @@ pub struct HandlerEntry {
     pub run: HandlerFn,
 }
 
-static REGISTRY: OnceLock<RwLock<HashMap<OpType, HandlerEntry>>> = OnceLock::new();
+static REGISTRY: OnceLock<HashMap<OpType, HandlerEntry>> = OnceLock::new();
 
-fn registry() -> &'static RwLock<HashMap<OpType, HandlerEntry>> {
-    REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-/// Register a handler for an `OpType`. Called during app init.
-pub fn register_handler(op_type: OpType, entry: HandlerEntry) -> Result<()> {
-    let mut map = registry()
-        .write()
-        .map_err(|_| anyhow!("handler registry poisoned"))?;
-    if map.contains_key(&op_type) {
-        return Err(anyhow!("handler already registered for {op_type:?}"));
-    }
-    map.insert(op_type, entry);
-    drop(map);
-    Ok(())
+/// Seal the handler registry. Must be called exactly once at startup,
+/// before any calls to [`dispatch`].
+pub fn init_registry(map: HashMap<OpType, HandlerEntry>) -> Result<()> {
+    REGISTRY
+        .set(map)
+        .map_err(|_| anyhow!("handler registry already initialized"))
 }
 
 /// Execute a pending operation by looking up its handler.
 pub async fn dispatch(op: &PendingOperation) -> Result<()> {
-    let (ctx_req, run) = {
-        let map = registry()
-            .read()
-            .map_err(|_| anyhow!("handler registry poisoned"))?;
-        let entry = map
-            .get(&op.op_type)
-            .with_context(|| format!("no handler registered for {:?}", op.op_type))?;
-        let pair = (entry.ctx, entry.run);
-        drop(map);
-        pair
-    };
+    let map = REGISTRY.get().context("handler registry not initialized")?;
+    let entry = map
+        .get(&op.op_type)
+        .with_context(|| format!("no handler registered for {:?}", op.op_type))?;
+    let (ctx_req, run) = (entry.ctx, entry.run);
 
     let exec_ctx = match ctx_req {
         CtxRequirement::None => OpExecCtx { identity: None },

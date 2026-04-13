@@ -257,26 +257,12 @@ pub async fn create_manual_snapshot<T: CrdtModel>(account_key: &[u8], value: &T)
         size: snapshot_bytes.len() as u32,
     });
 
-    // Enforce hard cap
-    if entries.len() > config::storage::MAX_SNAPSHOTS {
-        let to_remove = entries.len() - config::storage::MAX_SNAPSHOTS;
-        for entry in entries.drain(..to_remove) {
-            let old_dk = data_key(T::ID, account_key, entry.timestamp);
-            if let Err(e) =
-                table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &old_dk).await
-            {
-                report_nonfatal(
-                    "sync.snapshots",
-                    "Failed to delete archived snapshot during manual hard-cap cleanup",
-                    format!(
-                        "model={} timestamp={} error={e}",
-                        T::DISPLAY_NAME,
-                        entry.timestamp,
-                    ),
-                );
-            }
-        }
-    }
+    enforce_hard_cap::<T>(
+        account_key,
+        &mut entries,
+        "Failed to delete archived snapshot during manual hard-cap cleanup",
+    )
+    .await;
 
     table_store::store(
         SNAPSHOTS_TABLE,
@@ -338,6 +324,33 @@ async fn load_index(ik: &[u8]) -> Result<Vec<SnapshotEntry>> {
     Ok(entries)
 }
 
+/// Remove the oldest entries beyond `MAX_SNAPSHOTS`, deleting their blobs.
+async fn enforce_hard_cap<T: CrdtModel>(
+    account_key: &[u8],
+    entries: &mut Vec<SnapshotEntry>,
+    context: &'static str,
+) {
+    if entries.len() > config::storage::MAX_SNAPSHOTS {
+        let to_remove = entries.len() - config::storage::MAX_SNAPSHOTS;
+        for entry in entries.drain(..to_remove) {
+            let dk = data_key(T::ID, account_key, entry.timestamp);
+            if let Err(e) =
+                table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk).await
+            {
+                report_nonfatal(
+                    "sync.snapshots",
+                    context,
+                    format!(
+                        "model={} timestamp={} error={e}",
+                        T::DISPLAY_NAME,
+                        entry.timestamp,
+                    ),
+                );
+            }
+        }
+    }
+}
+
 async fn prune_entries<T: CrdtModel>(
     account_key: &[u8],
     entries: &mut Vec<SnapshotEntry>,
@@ -373,23 +386,10 @@ async fn prune_entries<T: CrdtModel>(
     }
 
     // Hard cap
-    if entries.len() > config::storage::MAX_SNAPSHOTS {
-        let to_remove = entries.len() - config::storage::MAX_SNAPSHOTS;
-        for entry in entries.drain(..to_remove) {
-            let dk = data_key(T::ID, account_key, entry.timestamp);
-            if let Err(e) =
-                table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk).await
-            {
-                report_nonfatal(
-                    "sync.snapshots",
-                    "Failed to delete archived snapshot during hard-cap prune",
-                    format!(
-                        "model={} timestamp={} error={e}",
-                        T::DISPLAY_NAME,
-                        entry.timestamp,
-                    ),
-                );
-            }
-        }
-    }
+    enforce_hard_cap::<T>(
+        account_key,
+        entries,
+        "Failed to delete archived snapshot during hard-cap prune",
+    )
+    .await;
 }

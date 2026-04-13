@@ -38,13 +38,13 @@ pub static BACKGROUND_ERRORS: GlobalSignal<Vec<BackgroundError>> = Signal::globa
 
 use crate::config;
 
-pub fn push_background_error(domain: &'static str, message: impl Into<String>) {
+fn push_with_severity(domain: &'static str, severity: ErrorSeverity, message: impl Into<String>) {
     BACKGROUND_ERRORS.with_mut(|errors| {
         errors.push(BackgroundError {
             domain,
             message: message.into(),
             epoch_ms: now_epoch_millis(),
-            severity: ErrorSeverity::Notice,
+            severity,
             op_id: None,
             op_type: None,
             target_key: None,
@@ -56,9 +56,13 @@ pub fn push_background_error(domain: &'static str, message: impl Into<String>) {
     });
 }
 
+pub fn push_background_error(domain: &'static str, message: impl Into<String>) {
+    push_with_severity(domain, ErrorSeverity::Notice, message);
+}
+
 pub fn report_nonfatal(domain: &'static str, context: &'static str, error: impl std::fmt::Display) {
     warn!("{context}: {error}");
-    push_background_error(domain, format!("{context}: {error}"));
+    push_with_severity(domain, ErrorSeverity::Notice, format!("{context}: {error}"));
 }
 
 pub fn report_nonfatal_with_severity(
@@ -72,21 +76,7 @@ pub fn report_nonfatal_with_severity(
         return;
     }
     warn!("{context}: {error}");
-    BACKGROUND_ERRORS.with_mut(|errors| {
-        errors.push(BackgroundError {
-            domain,
-            message: format!("{context}: {error}"),
-            epoch_ms: now_epoch_millis(),
-            severity,
-            op_id: None,
-            op_type: None,
-            target_key: None,
-        });
-        if errors.len() > config::storage::MAX_BACKGROUND_ERRORS {
-            let to_remove = errors.len() - config::storage::MAX_BACKGROUND_ERRORS;
-            errors.drain(..to_remove);
-        }
-    });
+    push_with_severity(domain, severity, format!("{context}: {error}"));
 }
 
 pub fn spawn_report(

@@ -183,20 +183,20 @@ pub fn next_sequence_number() -> u64 {
 pub async fn enqueue(mut op: PendingOperation) -> Result<()> {
     let dedup_key = dedup_key_for(&op);
     let should_squash = should_squash(op.op_type);
-    let existing_id = if should_squash {
+    let existing = if should_squash {
         let idx = indexes().read().await;
-        idx.dedup.get(&dedup_key).copied()
+        idx.dedup.get(&dedup_key).and_then(|&id| {
+            idx.pending_by_id.get(&id).map(|&(_, seq, _)| (id, seq))
+        })
     } else {
         None
     };
 
     // For squashed ops, replace the existing op in-place (same ID) so we never
     // leave a stale pending row behind.
-    if let Some(old_id) = existing_id {
+    if let Some((old_id, old_seq)) = existing {
         op.id = old_id;
-        if let Some(old_op) = load_pending_opt(old_id).await? {
-            op.sequence_number = old_op.sequence_number;
-        }
+        op.sequence_number = old_seq;
     }
 
     store_pending(&op).await?;
@@ -282,9 +282,11 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
         op.attempts = 0;
         op.last_error = String::new();
         let entry = pending_entry(&op);
-        let op_type = op.op_type;
-        let username = op.username.clone();
-        let target_key = op.target_key.as_deref().map(Arc::from);
+        let dedup_key = if should_squash(op.op_type) {
+            Some(dedup_key_for(&op))
+        } else {
+            None
+        };
 
         run_transition(
             async {
@@ -295,8 +297,7 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
                 idx.dead_letter.remove(&id);
                 idx.pending.insert(entry);
                 idx.pending_by_id.insert(id, entry);
-                if should_squash(op_type) {
-                    let dk = (username, op_type, target_key);
+                if let Some(dk) = dedup_key {
                     if let Some(old_id) = idx.dedup.insert(dk.clone(), id)
                         && old_id != id
                     {
@@ -316,43 +317,9 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
 
 /// Moves ALL dead-lettered ops back to the pending queue for retry.
 /// Called on network reconnect so stale failures get a fresh chance.
-// SAFETY: ids.len() is clamped to u32::MAX before cast; practical dead-letter counts are far smaller.
-#[allow(clippy::cast_possible_truncation)]
 pub async fn retry_all_dead_letters() -> Result<u32> {
     let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
-    if ids.is_empty() {
-        return Ok(0);
-    }
-
-    let retried = Arc::new(AtomicU32::new(0));
-    let remaining = Arc::new(AtomicU32::new(ids.len().min(u32::MAX as usize) as u32));
-    let done = Arc::new(Notify::new());
-    let semaphore = Arc::new(Semaphore::new(config::sync::BULK_OP_CONCURRENCY));
-
-    for id in ids {
-        let sem = semaphore.clone();
-        let ret = retried.clone();
-        let rem = remaining.clone();
-        let done_n = done.clone();
-        helpers::spawn(async move {
-            if let Ok(_permit) = sem.acquire().await {
-                if let Err(e) = retry_from_dead_letter(id).await {
-                    report_nonfatal("sync.pending_ops", "Failed to retry dead-lettered op", e);
-                } else {
-                    ret.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            if rem.fetch_sub(1, Ordering::SeqCst) == 1 {
-                done_n.notify_one();
-            }
-        });
-    }
-
-    if remaining.load(Ordering::SeqCst) > 0 {
-        done.notified().await;
-    }
-
-    Ok(retried.load(Ordering::Relaxed))
+    Ok(bulk_dead_letter_op(ids, "Failed to retry dead-lettered op", retry_from_dead_letter).await)
 }
 
 pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
@@ -361,30 +328,44 @@ pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
     Ok(())
 }
 
-// SAFETY: ids.len() is clamped to u32::MAX before cast; practical dead-letter counts are far smaller.
-#[allow(clippy::cast_possible_truncation)]
 pub async fn dismiss_all_dead_letters() -> Result<u32> {
     let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
-    if ids.is_empty() {
-        return Ok(0);
-    }
+    Ok(bulk_dead_letter_op(ids, "Failed to dismiss dead-lettered op", dismiss_from_dead_letter).await)
+}
 
-    let dismissed = Arc::new(AtomicU32::new(0));
+/// Fans out a per-id async operation over all dead-letter ids with bounded concurrency.
+/// Returns the count of successful operations.
+// SAFETY: ids.len() is clamped to u32::MAX before cast; practical dead-letter counts are far smaller.
+#[allow(clippy::cast_possible_truncation)]
+async fn bulk_dead_letter_op<F, Fut>(
+    ids: Vec<u64>,
+    failure_context: &'static str,
+    per_id_fn: F,
+) -> u32
+where
+    F: Fn(u64) -> Fut + Clone + 'static,
+    Fut: std::future::Future<Output = Result<()>> + 'static,
+{
+    if ids.is_empty() {
+        return 0;
+    }
+    let succeeded = Arc::new(AtomicU32::new(0));
     let remaining = Arc::new(AtomicU32::new(ids.len().min(u32::MAX as usize) as u32));
     let done = Arc::new(Notify::new());
     let semaphore = Arc::new(Semaphore::new(config::sync::BULK_OP_CONCURRENCY));
 
     for id in ids {
         let sem = semaphore.clone();
-        let dis = dismissed.clone();
+        let succ = succeeded.clone();
         let rem = remaining.clone();
         let done_n = done.clone();
+        let f = per_id_fn.clone();
         helpers::spawn(async move {
             if let Ok(_permit) = sem.acquire().await {
-                if let Err(e) = dismiss_from_dead_letter(id).await {
-                    report_nonfatal("sync.pending_ops", "Failed to dismiss dead-lettered op", e);
+                if let Err(e) = f(id).await {
+                    report_nonfatal("sync.pending_ops", failure_context, e);
                 } else {
-                    dis.fetch_add(1, Ordering::Relaxed);
+                    succ.fetch_add(1, Ordering::Relaxed);
                 }
             }
             if rem.fetch_sub(1, Ordering::SeqCst) == 1 {
@@ -397,7 +378,7 @@ pub async fn dismiss_all_dead_letters() -> Result<u32> {
         done.notified().await;
     }
 
-    Ok(dismissed.load(Ordering::Relaxed))
+    succeeded.load(Ordering::Relaxed)
 }
 
 // SAFETY: Pending queue length is bounded by practical operation volume; well under u32::MAX.

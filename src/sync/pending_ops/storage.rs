@@ -157,16 +157,9 @@ pub(super) async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<Pending
 
                 with_indexes_mut(|idx| {
                     if col == COL_PENDING {
-                        if let Some(entry) = idx.pending_by_id.remove(id) {
-                            idx.pending.remove(&entry);
-                        }
+                        idx.remove_pending_and_dedup(*id, None);
                     } else {
-                        idx.dead_letter.remove(id);
-                    }
-                    if let Some(dk) = idx.dedup_by_id.remove(id)
-                        && idx.dedup.get(&dk) == Some(id)
-                    {
-                        idx.dedup.remove(&dk);
+                        idx.dismiss_dead_letter(*id);
                     }
                 })
                 .await;
