@@ -44,7 +44,7 @@ pub fn QrAcquireButtons(
                 "aria-label": "{upload_aria_label}",
                 input {
                     r#type: "file",
-                    accept: "image/png,image/jpeg,image/webp,image/gif",
+                    accept: "image/png,image/jpeg,image/webp,image/gif,image/avif",
                     class: "hidden",
                     onchange: move |e: Event<FormData>| {
                         let files = e.files();
