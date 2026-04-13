@@ -35,7 +35,6 @@ pub fn PinGate() -> Element {
     let mut attempts = use_signal(|| 0u32);
     let mut state = use_signal(PinState::default);
     let mut lock_remaining = use_countdown(0);
-    let mut generation = use_signal(|| 0u64);
     let mut verifying = use_signal(|| false);
 
     let username = SESSION
@@ -43,26 +42,25 @@ pub fn PinGate() -> Element {
         .pending_user()
         .map_or_else(String::new, |u| u.username().to_string());
 
-    use_effect(move || {
+    let should_verify = use_memo(move || {
         let attempt = pin();
-        if attempt.len() < config::validation::PIN_MIN_LEN || lock_remaining() > 0 {
-            error.set(false);
+        attempt.len() >= config::validation::PIN_MIN_LEN && lock_remaining() == 0
+    });
+
+    use_effect(move || {
+        if !should_verify() || verifying() {
             return;
         }
-        generation.set(generation().wrapping_add(1));
-        let snap = generation();
         let Some(pending) = SESSION.peek().pending_user().cloned() else {
             return;
         };
         let name = pending.username().to_string();
         let epoch = session::current_epoch();
+        let attempt = pin();
         error.set(false);
         internal_error.set(None);
+        verifying.set(true);
         spawn(async move {
-            if generation() != snap || verifying() {
-                return;
-            }
-            verifying.set(true);
             let result = user::verify_pin(&name, &attempt).await;
             verifying.set(false);
             if !session::is_current(epoch)
@@ -91,7 +89,9 @@ pub fn PinGate() -> Element {
                         session::advance_epoch();
                         state.set(PinState::Wiped);
                         abandon_second_factor();
-                    } else if count >= config::pin_gate::LOCKOUT_THRESHOLD && count % config::pin_gate::LOCKOUT_THRESHOLD == 0 {
+                    } else if count >= config::pin_gate::LOCKOUT_THRESHOLD
+                        && count % config::pin_gate::LOCKOUT_THRESHOLD == 0
+                    {
                         let until = now_epoch_secs() + config::pin_gate::COOLDOWN_SECS;
                         state.set(PinState::Locked { until });
                         lock_remaining.set(config::pin_gate::COOLDOWN_SECS);
@@ -99,7 +99,6 @@ pub fn PinGate() -> Element {
                     }
                 }
                 Err(e) => {
-                    // verify_pin returns Err when locked out (too many attempts)
                     if let Err(e) = store::clear_last_active().await {
                         report_nonfatal(
                             "auth.pin_gate",
