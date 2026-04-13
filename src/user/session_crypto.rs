@@ -43,8 +43,9 @@ fn session_crypto_map() -> &'static RwLock<HashMap<Arc<str>, SessionCrypto>> {
 }
 
 pub fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSecret) {
-    let Ok(mut map) = session_crypto_map().write() else {
-        return;
+    let mut map = match session_crypto_map().write() {
+        Ok(m) => m,
+        Err(e) => e.into_inner(),
     };
     map.insert(
         Arc::from(username),
@@ -57,7 +58,10 @@ pub fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSe
 
 /// Get an owned snapshot of session crypto for a username.
 pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
-    let map = session_crypto_map().read().ok()?;
+    let map = match session_crypto_map().read() {
+        Ok(m) => m,
+        Err(e) => e.into_inner(),
+    };
     let snapshot = map.get(username)?.snapshot();
     drop(map);
     Some(snapshot)
@@ -66,22 +70,29 @@ pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
 /// Get only the DHT secret for a username, without cloning the keypair.
 pub fn get_session_dht_secret(username: &str) -> Option<SharedSecret> {
     let secret = {
-        let map = session_crypto_map().read().ok()?;
+        let map = match session_crypto_map().read() {
+            Ok(m) => m,
+            Err(e) => e.into_inner(),
+        };
         map.get(username)?.dht_secret.clone()
     };
     Some(secret)
 }
 
 pub(super) fn clear_session_crypto(username: &str) {
-    if let Ok(mut map) = session_crypto_map().write() {
-        map.remove(username);
-    }
+    let mut map = match session_crypto_map().write() {
+        Ok(m) => m,
+        Err(e) => e.into_inner(),
+    };
+    map.remove(username);
 }
 
 /// Clear all session crypto entries. Used during account deletion.
 pub(super) fn clear_all_sessions() {
-    if let Ok(mut map) = session_crypto_map().write() {
-        // Each entry is dropped as HashMap clears
-        map.clear();
-    }
+    let mut map = match session_crypto_map().write() {
+        Ok(m) => m,
+        Err(e) => e.into_inner(),
+    };
+    // Each entry is dropped as HashMap clears
+    map.clear();
 }
