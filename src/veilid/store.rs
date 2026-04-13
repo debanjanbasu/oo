@@ -76,6 +76,11 @@ async fn compress_and_encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<
 /// The mutex guard is held across the entire check-and-init sequence to
 /// prevent a TOCTOU race where two tasks both observe `None` and both
 /// proceed to initialise concurrently.
+///
+/// NOTE: In the slow path (first call), the mutex is held across
+/// `get_veilid_api()`, which may take several seconds during Veilid
+/// startup. This is intentional — concurrent callers queue here rather
+/// than racing to initialise concurrently.
 async fn routing_context() -> Result<Arc<RoutingContext>> {
     let mut guard = ROUTING_CONTEXT.lock().await;
     if let Some(rc) = guard.as_ref() {
@@ -90,6 +95,7 @@ async fn routing_context() -> Result<Arc<RoutingContext>> {
             .context("failed to enable safety routing")?,
     );
     *guard = Some(Arc::clone(&rc));
+    drop(guard);
     Ok(rc)
 }
 

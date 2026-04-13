@@ -29,6 +29,7 @@ use crate::{
     helpers::{network::NetworkStatus, spawn},
     session::phase::{SESSION, SessionPhase},
     storage::background_errors::report_nonfatal,
+    platform::theme::sync_root_data_theme,
     models::app_state::AppState,
     router::{
         AuthRoute, OnboardingRoute, Route,
@@ -140,9 +141,10 @@ fn hydrate_app_state_signals(state: &AppState) {
     if !state.theme.is_empty() && THEME.peek().as_str() != state.theme {
         THEME.write().clone_from(&state.theme);
     }
+    // Only hydrate once: once LAST_ACTIVE_ROUTE is non-empty (set by router or
+    // prior hydration), never overwrite it with persisted state.
     if !state.last_active_route.is_empty()
         && LAST_ACTIVE_ROUTE.peek().is_empty()
-        && LAST_ACTIVE_ROUTE.peek().as_str() != state.last_active_route
     {
         LAST_ACTIVE_ROUTE.write().clone_from(&state.last_active_route);
     }
@@ -187,13 +189,7 @@ fn App() -> Element {
 
     // Sync data-theme onto <html> so fixed-position elements (modals, dialogs)
     // that escape the root div still inherit the correct DaisyUI theme.
-    use_effect(move || {
-        let js = data_theme().map_or_else(
-            || "document.documentElement.removeAttribute('data-theme')".to_string(),
-            |theme| format!("document.documentElement.setAttribute('data-theme','{theme}')"),
-        );
-        document::eval(&js);
-    });
+    use_effect(move || sync_root_data_theme(data_theme()));
 
     // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
     // and hydrate persisted UI state before rendering any router.

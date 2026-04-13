@@ -97,7 +97,7 @@ fn encode_route_entries(entries: &[RouteEntry]) -> Vec<u8> {
     buf
 }
 
-fn decode_route_entries(data: &[u8]) -> Vec<RouteEntry> {
+fn decode_route_entries(data: &[u8], source: &str) -> Vec<RouteEntry> {
     let mut entries = Vec::new();
     if data.len() < 4 {
         return try_decode_legacy(data);
@@ -143,10 +143,10 @@ fn decode_route_entries(data: &[u8]) -> Vec<RouteEntry> {
         pos += blob_len;
     }
     if entries.len() < count {
-        warn!(
-            "Route entries truncated: declared {} but only decoded {}",
-            count,
-            entries.len()
+        report_nonfatal(
+            "chat.signal",
+            "Route entries truncated",
+            format!("source={source}: declared {count} but only decoded {} (blob {} bytes)", entries.len(), data.len()),
         );
     }
     entries
@@ -299,7 +299,15 @@ async fn resolve_peer_routes(identity_key: &str) -> Vec<RouteId> {
 
     let mut routes = Vec::with_capacity(entries.len());
     let mut cache = route_cache().write().await;
-    cache.retain(|_, v| now.saturating_sub(v.fetched_at) < config::route::CACHE_TTL_MS);
+    let mut evicted_route_ids = Vec::new();
+    cache.retain(|_, v| {
+        if now.saturating_sub(v.fetched_at) < config::route::CACHE_TTL_MS {
+            true
+        } else {
+            evicted_route_ids.push(v.route_id.clone());
+            false
+        }
+    });
 
     for entry in &entries {
         let ck = cache_key(identity_key, &entry.device_id);
@@ -331,6 +339,10 @@ async fn resolve_peer_routes(identity_key: &str) -> Vec<RouteId> {
     }
     drop(cache);
 
+    for route_id in evicted_route_ids {
+        let _ = api.release_private_route(route_id);
+    }
+
     routes
 }
 
@@ -352,7 +364,7 @@ async fn publish_route_to_dht(
         // Read existing entries.
         let existing = store::load_unencrypted(&key, SUBKEY_ROUTE, true)
             .await?
-            .map_or_else(Vec::new, |data| decode_route_entries(&data));
+            .map_or_else(Vec::new, |data| decode_route_entries(&data, "self-publish"));
 
         // Build new list: keep fresh entries from other devices, replace ours.
         let mut entries: Vec<RouteEntry> = existing
@@ -399,7 +411,7 @@ async fn load_routes_from_dht(identity_key: &str) -> Vec<RouteEntry> {
         return Vec::new();
     };
 
-    decode_route_entries(&data)
+    decode_route_entries(&data, &format!("peer-load:{identity_key}"))
         .into_iter()
         .filter(|e| now.saturating_sub(e.timestamp) <= config::route::FRESHNESS_MS)
         .collect()
