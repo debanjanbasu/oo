@@ -72,12 +72,14 @@ async fn compress_and_encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<
 // ── Routing context helper ───────────────────────────────────────────
 
 /// Get cached routing context, lazily initializing on first call.
+///
+/// The mutex guard is held across the entire check-and-init sequence to
+/// prevent a TOCTOU race where two tasks both observe `None` and both
+/// proceed to initialise concurrently.
 async fn routing_context() -> Result<Arc<RoutingContext>> {
-    {
-        let guard = ROUTING_CONTEXT.lock().await;
-        if let Some(rc) = guard.as_ref() {
-            return Ok(Arc::clone(rc));
-        }
+    let mut guard = ROUTING_CONTEXT.lock().await;
+    if let Some(rc) = guard.as_ref() {
+        return Ok(Arc::clone(rc));
     }
     let rc = Arc::new(
         get_veilid_api()
@@ -87,12 +89,8 @@ async fn routing_context() -> Result<Arc<RoutingContext>> {
             .with_default_safety()
             .context("failed to enable safety routing")?,
     );
-    let cached = ROUTING_CONTEXT
-        .lock()
-        .await
-        .get_or_insert_with(|| Arc::clone(&rc))
-        .clone();
-    Ok(cached)
+    *guard = Some(Arc::clone(&rc));
+    Ok(rc)
 }
 
 /// Clear the cached routing context. Must be called on Veilid shutdown
