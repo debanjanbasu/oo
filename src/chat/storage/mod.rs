@@ -81,7 +81,7 @@ pub struct LocalConversation {
 impl Default for LocalConversation {
     fn default() -> Self {
         Self {
-            manifest: crate::chat::manifest::ConversationManifest::new_direct("", ""),
+            manifest: crate::chat::manifest::ConversationManifest::default(),
             roster: crate::chat::manifest::ConversationRoster::default(),
             key_ring: crate::chat::manifest::ConversationKeyRing::default(),
             conv_key_bytes: vec![0u8; config::crypto::KEY_LEN],

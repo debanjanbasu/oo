@@ -213,14 +213,15 @@ pub async fn handle_dead_routes(dead: &[RouteId], dead_remote: &[RouteId]) {
 
     if !dead_remote.is_empty() {
         let mut cache = route_cache().write().await;
-        let evicted: Vec<Arc<str>> = cache
-            .iter()
-            .filter(|(_, v)| dead_remote.contains(&v.route_id))
-            .map(|(k, _)| Arc::clone(k))
-            .collect();
-        for key in &evicted {
-            cache.remove(key.as_ref());
-        }
+        let mut evicted_count = 0usize;
+        cache.retain(|_, v| {
+            if dead_remote.contains(&v.route_id) {
+                evicted_count += 1;
+                false
+            } else {
+                true
+            }
+        });
         drop(cache);
 
         if let Ok(api) = get_veilid_api().await {
@@ -229,8 +230,8 @@ pub async fn handle_dead_routes(dead: &[RouteId], dead_remote: &[RouteId]) {
             }
         }
 
-        if !evicted.is_empty() {
-            info!("Evicted {} dead remote route(s) from cache", evicted.len());
+        if evicted_count > 0 {
+            info!("Evicted {evicted_count} dead remote route(s) from cache");
         }
     }
 }
@@ -277,7 +278,7 @@ impl<V> DrainFilterCompat<V> for HashMap<Arc<str>, V> {
             .cloned()
             .collect();
         keys.into_iter()
-            .filter_map(|k| self.remove_entry(k.as_ref()).map(|(k2, v)| (Arc::from(k2.as_ref()), v)))
+            .filter_map(|k| self.remove_entry(k.as_ref()))
             .collect()
     }
 }

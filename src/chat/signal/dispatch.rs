@@ -52,22 +52,14 @@ fn clear_typing_from_peer(key: &str, peer: &str) {
     });
 }
 
-fn source_typing_peer(source_identity: &str) -> Arc<str> {
-    Arc::from(source_identity)
-}
-
-fn conv_key_arc(conv_key: &RecordKey) -> Arc<str> {
-    Arc::from(conv_key.to_string())
-}
-
 fn handle_typing_signal(conv_key: &RecordKey, source_identity: &str) {
-    let key = conv_key_arc(conv_key);
+    let key = Arc::<str>::from(conv_key.to_string().as_str());
     if !is_watched_conversation(&key) {
         return;
     }
     let now = now_epoch_millis();
     let epoch = session::current_epoch();
-    let peer = source_typing_peer(source_identity);
+    let peer = Arc::from(source_identity);
     spawn(async move {
         if !session::is_current(epoch) {
             return;
@@ -77,9 +69,9 @@ fn handle_typing_signal(conv_key: &RecordKey, source_identity: &str) {
 }
 
 fn handle_stop_typing_signal(conv_key: &RecordKey, source_identity: &str) {
-    let key = conv_key_arc(conv_key);
+    let key = Arc::<str>::from(conv_key.to_string().as_str());
     let epoch = session::current_epoch();
-    let peer = source_typing_peer(source_identity);
+    let peer = Arc::from(source_identity);
     spawn(async move {
         if !session::is_current(epoch) {
             return;
@@ -119,7 +111,7 @@ pub fn handle_app_message(message: &[u8], source_key: Option<&NodeId>) {
             conv_key,
             timestamp,
         } => {
-            let key = conv_key_arc(&conv_key);
+            let key = Arc::<str>::from(conv_key.to_string().as_str());
             let epoch = session::current_epoch();
             spawn(async move {
                 if !session::is_current(epoch) {

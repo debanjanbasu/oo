@@ -128,10 +128,11 @@ pub async fn delete_for_account(account_id: &str, manifest_key: &str) -> Result<
 pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
     let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
     let raw = table.raw();
-    let prefix = format!("{account_id}\0");
-    let prefix_bytes = prefix.as_bytes();
+    let mut prefix = Vec::with_capacity(account_id.len() + 1);
+    prefix.extend_from_slice(account_id.as_bytes());
+    prefix.push(0);
     for key in raw.get_keys(0).await? {
-        if key.starts_with(prefix_bytes) {
+        if key.starts_with(&prefix) {
             if let Err(e) = raw.delete(COL_SNAPSHOT, &key).await {
                 report_nonfatal(
                     "chat.local_store",

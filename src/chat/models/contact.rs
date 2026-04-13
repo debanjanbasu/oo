@@ -65,11 +65,10 @@ pub struct ContactList {
 
 impl ContactList {
     pub fn add_contact(&mut self, contact: ChatContact) {
-        if self.contacts.contains_key(&contact.dht_key) {
-            return;
+        if let std::collections::hash_map::Entry::Vacant(v) = self.contacts.entry(contact.dht_key.clone()) {
+            self.last_updated = now_epoch_millis();
+            v.insert(contact);
         }
-        self.last_updated = now_epoch_millis();
-        self.contacts.insert(contact.dht_key.clone(), contact);
     }
 
     pub fn find_by_username(&self, username: &str) -> Option<&ChatContact> {

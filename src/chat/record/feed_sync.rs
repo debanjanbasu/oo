@@ -56,16 +56,21 @@ fn split_for_rotation(
     let archive_msgs = page.messages[..split_point].to_vec();
     let head_msgs = page.messages[split_point..].to_vec();
 
+    let arch_seq_start = archive_msgs.first().map_or(0, |m| m.seq);
+    let arch_seq_end = archive_msgs.last().map_or(0, |m| m.seq);
+    let head_seq_start = head_msgs.first().map_or(0, |m| m.seq);
+    let head_seq_end = head_msgs.last().map_or(0, |m| m.seq);
+
     let archive_page = super::super::models::feed::MessagePage {
-        messages: archive_msgs.clone(),
-        page_seq_start: archive_msgs.first().map_or(0, |m| m.seq),
-        page_seq_end: archive_msgs.last().map_or(0, |m| m.seq),
+        messages: archive_msgs,
+        page_seq_start: arch_seq_start,
+        page_seq_end: arch_seq_end,
     };
 
     let new_head = super::super::models::feed::MessagePage {
-        messages: head_msgs.clone(),
-        page_seq_start: head_msgs.first().map_or(0, |m| m.seq),
-        page_seq_end: head_msgs.last().map_or(0, |m| m.seq),
+        messages: head_msgs,
+        page_seq_start: head_seq_start,
+        page_seq_end: head_seq_end,
     };
 
     Some(RotationResult {
