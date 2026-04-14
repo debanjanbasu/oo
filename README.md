@@ -409,7 +409,8 @@ src/
 │   ├── identity_context.rs    # Identity sync context (profile, security, children, pointers)
 │   ├── ctx.rs                 # UserCtx — lightweight user identity snapshot from USER signal
 │   ├── validation.rs          # Username/password/PIN/DOB validators, pairing validation
-│   ├── crypto.rs              # Session admission, biometric check/enroll, pairing payload encode/decode
+│   ├── crypto.rs              # Session admission, biometric check/enroll; delegates to session_phase
+│   ├── pairing_crypto.rs      # Pairing payload encrypt/decrypt, PairingError enum
 │   └── codec.rs               # (private) User model serialization codec
 ├── session/                   # Session lifecycle management
 │   ├── epoch.rs               # Session epoch guard, SessionGuard, spawn_session_scoped
@@ -442,6 +443,7 @@ src/
 │   ├── deep_link.rs           # Deep link / universal link handling; startup consume + lazy refresh + type-specific takes
 │   ├── ffi_boundary.rs        # Shared FFI boundary parsing/normalization helpers
 │   ├── qr.rs                  # ShareableQrData and rendering bundle (SVG/WebP + links)
+│   ├── device_id.rs           # Persistent app-level device identity (device_id, device_label)
 │   ├── qr_scanner.rs          # Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode)
 │   ├── qr_scanner_linux.rs    # Linux V4L2 camera capture + rqrr QR decode
 │   ├── qr_scanner_mobile.rs   # iOS/macOS/Android native FFI scanner plugin
@@ -459,6 +461,7 @@ src/
 │   ├── auth/                  # Login/signup, device pairing, PIN gate
 │   │   ├── login_signup.rs    # Reactive credential checks + inline create-user action
 │   │   ├── pairing.rs         # Pairing UI (QR/deep-link copy-share, scan/import, PIN+password verify)
+│   │   ├── pairing/flow.rs    # Pairing flow logic: share generation, device pairing, error messages
 │   │   └── pin_gate.rs        # PIN verification gate for session resume
 │   ├── settings/              # Account/profile/security/snapshots + shared dialog helpers
 │   │   ├── account.rs         # Account management page + declarative delete-confirm modal
@@ -470,6 +473,9 @@ src/
 │   │       └── biometric_toggle.rs # Biometric enrollment toggle
 │   ├── features/              # TOTP, chat, AI, calendar, calls
 │   │   ├── totp.rs            # TOTP setup/management page and QR enrollment flow
+│   │   ├── ai.rs              # AI assistant page (placeholder)
+│   │   ├── calendar.rs        # Calendar page (placeholder)
+│   │   ├── calls.rs           # Voice/video calls page (placeholder)
 │   │   └── chat/              # `chat_list.rs` + `conversation_view.rs` + `add_contact.rs` (conversation view surfaces send failures inline)
 │   ├── shared/                # CenteredPage, QR widgets, glitch text, placeholder
 │   │   ├── qr_acquire_buttons.rs # Reusable camera scan + image upload controls
@@ -485,6 +491,7 @@ src/
 │       ├── activity_modal.rs  # Queue + DLQ timeline with background-task detail
 │       ├── activity_panels.rs # Activity sub-panels (stats, background tasks, errors)
 │       ├── activity_timeline_row.rs # Pending/DLQ timeline rows + retry/dismiss actions
+│       ├── deep_link_toast.rs # Auto-dismiss success toast with undo for deep-link actions
 │       ├── error_toast.rs     # Transient error toast notifications
 │       └── post_register/     # Post-registration onboarding
 │           ├── mod.rs         # Orchestrator + route handoff helpers
@@ -492,6 +499,7 @@ src/
 ├── helpers/                    # Remaining cross-domain utilities
 │   ├── about.rs               # Build metadata (version, commit hash) from `shared/about.json`
 │   ├── crypto/                # Encryption (user-specific crypto moved to `src/user/crypto.rs`)
+│   │   └── encryption.rs      # App pepper, AEAD encrypt/decrypt, password-derived DHT secret helpers
 │   ├── validation/            # Shared validation rules (user-specific validators moved to `src/user/validation.rs`)
 │   │   └── totp.rs            # TOTP URI validation (parse, decode, generate)
 │   ├── async_utils.rs         # Cross-platform time + sleep helpers (WASM-safe)
@@ -519,6 +527,7 @@ src/
 ├── veilid/
 │   ├── core/                  # API lifecycle, update callbacks
 │   │   ├── api.rs             # get_veilid_api, veilid_shutdown
+│   │   ├── keys.rs            # Record-key parsing helpers (parse_record_key)
 │   │   └── updates.rs         # Veilid update callback + attachment handler
 │   ├── config.rs              # Platform-specific Veilid data directory
 │   ├── startup.rs             # Pre-network initialization (compression + samples)
@@ -547,7 +556,7 @@ landing/                       # Astro static site → oo-app.pages.dev
 - `src/helpers/` is for remaining cross-domain utilities (`crypto/`, `validation/`, hooks, network, store lock, async utils). Platform bridges live in `src/platform/`, storage/sync infrastructure in `src/storage/`, session management in `src/session/`. If logic is specific to one domain, keep it in that domain module.
 - Avoid broad utility buckets; prefer small, purpose-specific helper modules with clear owners and call sites.
 - `src/user/` should route cross-file behavior through internal service boundaries:
-  - crypto-sensitive transforms in `crypto.rs` (admission, biometrics, pairing payload)
+  - crypto-sensitive transforms in `crypto.rs` (admission, biometrics) and `pairing_crypto.rs` (pairing payload)
   - session/auth state transitions in `auth.rs`
   - persistence and queue handoff in `store.rs`, `sync_bridge.rs`
   - identity record ops in `record.rs`, `sync_ops.rs`

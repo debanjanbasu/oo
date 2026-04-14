@@ -133,7 +133,13 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/sync_bridge.rs` | User sync bridge (local persistence, pending-op enqueue, hydration handoff) |
 | `user/ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
 | `user/validation.rs` | Shared username/password/PIN/DOB validators and pairing validation helpers |
-| `user/crypto.rs` | Session admission (`admit_user`), biometric check/enroll, pairing payload encode/decode; delegates to `session_phase` for state transitions |
+| `user/crypto.rs` | Session admission (`admit_user`, `log_out`, `delete_current_account`), biometric check/enroll; delegates to `session_phase` for state transitions |
+| `user/pairing_crypto.rs` | Pairing payload encrypt/decrypt (`generate_pairing_payload`, `decrypt_pairing_payload`), `PairingError` enum |
+| `user/pairing.rs` | Device pairing logic (`new_device_login`): DHT hydration, conversation bootstrap, cross-device sync |
+| `user/password.rs` | Password hashing, PIN hashing, password change flow |
+| `user/onboarding.rs` | Post-registration onboarding fields (DOB, PIN, terms, biometrics) + DHT identity creation |
+| `user/session_crypto.rs` | Per-user `SessionCrypto` cache (`set_session_crypto`, `get_session_crypto`, `get_session_dht_secret`) |
+| `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list) |
 | `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `chat/invite.rs` | Conversation invite/join handlers |
@@ -160,8 +166,12 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/models/contact.rs` | Contact management and resolution |
 | `components/auth/login_signup.rs` | Reactive credential check + inline account creation flow |
 | `components/auth/pairing.rs` | Device pairing UI: QR/deep-link generation, scan/import entry points, PIN+password verification flow |
+| `components/auth/pairing/flow.rs` | Pairing flow logic: share generation, device pairing, error messages, input normalization |
 | `components/auth/pin_gate.rs` | PIN verification gate for session resume |
 | `components/features/totp.rs` | TOTP setup/manage UI flow (manual secret + QR enrollment) |
+| `components/features/ai.rs` | AI assistant page (placeholder) |
+| `components/features/calendar.rs` | Calendar page (placeholder) |
+| `components/features/calls.rs` | Voice/video calls page (placeholder) |
 | `components/features/chat/add_contact.rs` | Add contact UI (input parsing + invite flow) |
 | `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index/meta |
 | `components/features/chat/conversation_view.rs` | Conversation timeline UI, typing throttle, and send interactions |
@@ -177,6 +187,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/overlays/activity_modal.rs` | Activity detail modal (queue + DLQ timeline + background task state); DLQ bulk actions (`dismiss_all_dead_letters`, `retry_all_dead_letters` — concurrent) |
 | `components/overlays/activity_panels.rs` | Activity sub-panels: `ActivityStats`, `BackgroundTasks`, `EmptyActivityState`, `BackgroundErrorsPanel` |
 | `components/overlays/activity_timeline_row.rs` | Timeline row primitives + dead-letter retry/dismiss actions |
+| `components/overlays/deep_link_toast.rs` | Auto-dismiss success toast with undo for deep-link add-contact actions |
 | `components/overlays/error_toast.rs` | Transient error toast notifications |
 | `components/overlays/post_register.rs` | Post-registration orchestrator + route handoff helpers |
 | `components/overlays/post_register/steps.rs` | Onboarding step components (TermsStep, DobStep, PinStep, BiometricsStep, CompleteSetupButton, StepCollapse) |
@@ -194,6 +205,8 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `compression/samples.rs` | Sample collection for dictionary training |
 | `compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `compression/training_queue/` | Training queue persistence + CRDT sync for cross-device dictionary learning (split: `patterns.rs`, `persistence.rs`, `serialization.rs`) |
+| `router/routes.rs` | `AuthRoute`, `OnboardingRoute`, `Route` enums with route macros |
+| `router/nav_layout.rs` | Reorderable dock navigation (`NavLayout`, `DockSection`, drag-and-drop reorder) |
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `session/epoch.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
@@ -204,8 +217,12 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `platform/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
 | `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup consume + lazy refresh helper + type-specific take functions (`take_pair_action`, `take_add_contact_action`, `has_pair_action`) |
 | `platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
+| `platform/device_id.rs` | Persistent app-level device identity (`device_id`, `device_label`, `set_device_label`) |
 | `platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |
 | `platform/qr_scanner_linux.rs` | Linux V4L2 camera capture + rqrr QR decode |
+| `platform/qr_scanner_mobile.rs` | iOS/macOS/Android native FFI scanner plugin |
+| `platform/qr_scanner_wasm.rs` | WASM file-picker/camera + canvas decode + rqrr |
+| `platform/qr_scanner_windows.rs` | Windows MediaCapture + rqrr |
 | `platform/share.rs` | Platform I/O: clipboard, download, share sheet |
 | `platform/share_urls.rs` | Pure URL/deep-link builders (`contact_share_url`, `pairing_share_url`, `ShareBundle`, `json_escape`) |
 | `platform/theme.rs` | Root `<html>` theme sync helper (`sync_root_data_theme`) with typed WASM DOM path + native eval fallback |
@@ -222,9 +239,14 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/upgrade_status.rs` | `UPGRADE_STATUS` global signal for recompression progress |
 | `storage/migration.rs` | Versioned schema migration registry |
 | `helpers/validation/totp.rs` | TOTP URI validation (parse, decode, generate) |
+| `helpers/capnp.rs` | Generic Cap'n Proto pack/unpack helpers using `recapn` with packed encoding |
+| `helpers/totp.rs` | TOTP generation/validation helpers (QR parsing, token generation, encryption) |
+| `helpers/crypto/encryption.rs` | App pepper, AEAD encrypt/decrypt, password-derived DHT secret helpers |
 | `models/app_state.rs` | Persisted UI state (nav order, theme) — dual-format `CrdtModel` (Cap'n Proto + automerge) |
+| `models/pending_operation.rs` | `PendingOperation` model + `OpType` enum for sync queue operations |
 | `helpers/async_utils.rs` | Cross-platform time + sleep helpers (`now_epoch_millis`, `now_epoch_secs`) — WASM-safe |
 | `helpers/time.rs` | Chrono-backed calendar/date helpers (DOB parsing/age math, local timestamp formatting) |
+| `veilid/core/keys.rs` | Record-key parsing helpers (`parse_record_key`) |
 | `components/settings/snapshots.rs` | Data & Backups UI (snapshot browser, retention settings) |
 | `components/settings/account.rs` | Account management page (delete account + declarative confirmation modal) |
 | `components/settings/profile.rs` | Profile editing page (date of birth) |
