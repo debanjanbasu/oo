@@ -242,7 +242,6 @@ pub fn extract_pairing_payload(input: &str) -> Option<&str> {
     if input.contains('\n') {
         for prefix in [
             "oo://pair?",
-            "oo://pair/?",
             "https://oo-app.pages.dev/#p/",
         ] {
             if let Some(token) = extract_token_from_text(input, prefix) {
@@ -253,7 +252,6 @@ pub fn extract_pairing_payload(input: &str) -> Option<&str> {
 
     input
         .strip_prefix("oo://pair?")
-        .or_else(|| input.strip_prefix("oo://pair/?"))
         .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("data=")))
         .map(trim_extracted_payload)
         .or_else(|| {

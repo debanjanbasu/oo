@@ -61,7 +61,6 @@ pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputErr
     if trimmed.contains('\n') {
         for prefix in [
             "oo://chat?data=",
-            "oo:///chat?data=",
             "https://oo-app.pages.dev/#c/",
             "oo:",
         ] {
@@ -69,6 +68,26 @@ pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputErr
                 return parse_contact_input(token);
             }
         }
+    }
+
+    // Deep link: oo://chat?data=<base64url(username|dht_key)>
+    // Must be checked before compact identity (oo:) since oo:// starts with oo:
+    if let Some(encoded) = trimmed.strip_prefix("oo://chat?data=") {
+        let decoded = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| ChatInputError::InvalidFormat)?;
+        let payload =
+            String::from_utf8(decoded).map_err(|_| ChatInputError::InvalidFormat)?;
+        let mut parts = payload.split('|');
+        let username = parts.next().ok_or(ChatInputError::InvalidFormat)?.trim().to_string();
+        let dht_key = parts.next().ok_or(ChatInputError::InvalidFormat)?.trim().to_string();
+        if parts.next().is_some() {
+            return Err(ChatInputError::InvalidFormat);
+        }
+        if !validate_username(&username) {
+            return Err(ChatInputError::InvalidUsername);
+        }
+        return Ok((username, dht_key));
     }
 
     // Compact identity: oo:username#dht_key
@@ -101,16 +120,8 @@ pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputErr
         return Ok((username, dht_key.trim().to_string()));
     }
 
-    let payload = if let Some(encoded) = trimmed.strip_prefix("oo://chat?data=") {
-        let decoded = URL_SAFE_NO_PAD
-            .decode(encoded)
-            .map_err(|_| ChatInputError::InvalidFormat)?;
-        String::from_utf8(decoded).map_err(|_| ChatInputError::InvalidFormat)?
-    } else {
-        trimmed.to_string()
-    };
-
-    let mut parts = payload.split('|');
+    // Raw username|dht_key
+    let mut parts = trimmed.split('|');
     let Some(username) = parts.next() else {
         return Err(ChatInputError::InvalidFormat);
     };

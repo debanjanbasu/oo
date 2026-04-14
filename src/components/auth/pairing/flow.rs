@@ -11,6 +11,7 @@ use crate::{
         PairingError, admit_user, decrypt_pairing_payload, extract_pairing_payload,
         generate_pairing_payload,
     },
+    user::validation::validate_password,
     veilid::core::parse_record_key,
 };
 use anyhow::{Context, Result, anyhow};
@@ -69,7 +70,7 @@ pub(super) fn should_auto_generate_share(
     last_attempt: Option<&str>,
 ) -> bool {
     is_logged_in
-        && password.len() >= 8
+        && validate_password(password)
         && !has_share_data
         && !is_generating
         && last_attempt != Some(password)
@@ -151,9 +152,8 @@ pub(super) fn pair_error_message(error: &PairDeviceError) -> Cow<'static, str> {
 }
 
 pub(super) async fn pair_device(attempt: &PairAttempt) -> std::result::Result<(), PairDeviceError> {
-    let payload_data = extract_pairing_payload(&attempt.payload).unwrap_or(&attempt.payload);
     let (dht_key, keypair) =
-        decrypt_pairing_payload(payload_data, &attempt.pin, &attempt.password).await?;
+        decrypt_pairing_payload(&attempt.payload, &attempt.pin, &attempt.password).await?;
     let user =
         user::new_device_login(dht_key, keypair, &attempt.password, attempt.remember_me).await?;
     admit_user(user).await;

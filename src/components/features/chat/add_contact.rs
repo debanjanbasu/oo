@@ -57,13 +57,17 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         let payload = format!("{username}|{dht_key}");
         let deep = contact_deep_link(&username, &dht_key);
         let compact = compact_identity(&username, &dht_key);
-        let share_text = ShareBundle {
-            title: Some("Add me on oo".to_string()),
-            username: Some(username.clone()),
-            deep_link: Some(deep),
-            ..ShareBundle::default()
-        }
-        .to_multiline_text();
+        let share_text = format!(
+            "{}\n\n{}",
+            ShareBundle {
+                title: Some("Add me on oo".to_string()),
+                username: Some(username.clone()),
+                deep_link: Some(deep),
+                ..ShareBundle::default()
+            }
+            .to_multiline_text(),
+            compact,
+        );
         let qr_link = contact_share_url(&username, &dht_key);
         match ShareableQrData::generate(&payload, qr_link).await {
             Ok(qr) => {
@@ -78,7 +82,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
     });
 
     rsx! {
-        div { class: "fixed inset-0 flex items-center justify-center z-50 p-4",
+        div { class: "fixed inset-0 flex items-center justify-center z-50 p-4 bg-black/50",
             onclick: move |_| on_close.call(()),
             div {
                 class: "card bg-base-200 shadow-xl w-full max-w-sm max-h-full",

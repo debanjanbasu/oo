@@ -150,17 +150,17 @@ pub async fn handle_conversation_invite(
     process_invite(ctx, manifest_key, manifest_key_str, inviter_key).await
 }
 
-/// Accepts a pending invite by index. Returns `Err` if the index is invalid.
-pub async fn accept_pending_invite(index: usize) -> Result<()> {
+/// Accepts a pending invite by manifest key. Safer than index-based access
+/// when the invite list can mutate between renders.
+pub async fn accept_pending_invite_by_key(manifest_key_str: &str) -> Result<()> {
     let invite = PENDING_INVITES.with_mut(|invites| {
-        if index < invites.len() {
-            Some(invites.remove(index))
-        } else {
-            None
-        }
+        invites
+            .iter()
+            .position(|p| p.manifest_key_str == *manifest_key_str)
+            .map(|i| invites.remove(i))
     });
     let Some(invite) = invite else {
-        anyhow::bail!("Invalid pending invite index {index}");
+        anyhow::bail!("Pending invite not found for key {manifest_key_str}");
     };
     let Some(ctx) = UserCtx::try_current() else {
         return Ok(());
@@ -174,12 +174,10 @@ pub async fn accept_pending_invite(index: usize) -> Result<()> {
     .await
 }
 
-/// Rejects (dismisses) a pending invite by index.
-pub fn reject_pending_invite(index: usize) {
+/// Rejects (dismisses) a pending invite by manifest key.
+pub fn reject_pending_invite_by_key(manifest_key_str: &str) {
     PENDING_INVITES.with_mut(|invites| {
-        if index < invites.len() {
-            invites.remove(index);
-        }
+        invites.retain(|p| p.manifest_key_str != *manifest_key_str);
     });
 }
 

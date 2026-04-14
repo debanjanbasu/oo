@@ -184,16 +184,12 @@ pub fn has_pair_action() -> bool {
 
 fn parse_action(url: &str) -> Option<DeepLinkAction> {
     // oo://chat?data=... — pass the full URL so parse_contact_input can decode
-    if url.starts_with(config::deep_link::CHAT_SCHEME)
-        || url.starts_with(config::deep_link::CHAT_SCHEME_SLASH)
-    {
+    if url.starts_with(config::deep_link::CHAT_SCHEME) {
         return Some(DeepLinkAction::AddContact(url.to_string()));
     }
 
     // oo://pair?data=... — pass the full URL so extract_pairing_payload can parse
-    if url.starts_with(config::deep_link::PAIR_SCHEME)
-        || url.starts_with(config::deep_link::PAIR_SCHEME_SLASH)
-    {
+    if url.starts_with(config::deep_link::PAIR_SCHEME) {
         return Some(DeepLinkAction::Pair(url.to_string()));
     }
 

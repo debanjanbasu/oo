@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
     chat::{
-        chat_helpers::{add_contact_from_input, parse_contact_input},
+        chat_helpers::{ChatInputError, add_contact_from_input, parse_contact_input},
         invite::PENDING_INVITES,
     },
     components::{ErrorToast, report_overlay_error},
@@ -321,19 +321,25 @@ pub fn NavLayout() -> Element {
     use_resource(move || async move {
         deep_link::refresh_pending_action_if_empty();
         if let Some(input) = deep_link::take_add_contact_action() {
-            if let Err(e) = add_contact_from_input(&input).await {
-                report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", &e);
-                report_overlay_error("nav_layout.deep_link", format!("Failed to add contact: {e}"));
-            } else {
-                let username = parse_contact_input(&input)
-                    .map(|(u, _)| u)
-                    .unwrap_or_default();
-                let label = if username.is_empty() { "Contact".to_string() } else { username };
-                show_deep_link_toast(
-                    format!("{label} added"),
-                    Arc::from(input.as_str()),
-                );
-                nav.replace(Route::Chat);
+            match add_contact_from_input(&input).await {
+                Err(ChatInputError::ContactExists) => {
+                    nav.replace(Route::Chat);
+                }
+                Err(e) => {
+                    report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", &e);
+                    report_overlay_error("nav_layout.deep_link", format!("Failed to add contact: {e}"));
+                }
+                Ok(()) => {
+                    let username = parse_contact_input(&input)
+                        .map(|(u, _)| u)
+                        .unwrap_or_default();
+                    let label = if username.is_empty() { "Contact".to_string() } else { username };
+                    show_deep_link_toast(
+                        format!("{label} added"),
+                        Arc::from(input.as_str()),
+                    );
+                    nav.replace(Route::Chat);
+                }
             }
         } else if deep_link::has_pair_action() {
             nav.replace(Route::Pairing);

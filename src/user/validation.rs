@@ -118,9 +118,8 @@ pub fn validate_pairing_pin(pin: &str) -> bool {
 }
 
 /// Returns `true` if `password` meets minimum requirements for pairing.
-/// Same rules as login password: 8-256 chars.
+/// Delegates to [`validate_password`] so rules stay consistent across flows.
 #[must_use]
 pub fn validate_pairing_password(password: &str) -> bool {
-    (config::validation::PASSWORD_MIN_LEN..=config::validation::PASSWORD_MAX_LEN)
-        .contains(&password.len())
+    validate_password(password)
 }

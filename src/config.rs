@@ -225,12 +225,8 @@ pub mod qr {
 pub mod deep_link {
     /// URL scheme prefix for chat deep links.
     pub const CHAT_SCHEME: &str = "oo://chat?";
-    /// URL scheme prefix for chat deep links (trailing slash variant).
-    pub const CHAT_SCHEME_SLASH: &str = "oo://chat/?";
     /// URL scheme prefix for pairing deep links.
     pub const PAIR_SCHEME: &str = "oo://pair?";
-    /// URL scheme prefix for pairing deep links (trailing slash variant).
-    pub const PAIR_SCHEME_SLASH: &str = "oo://pair/?";
     /// Fragment prefix for contact links.
     pub const CONTACT_FRAGMENT: &str = "c/";
     /// Fragment prefix for pairing links.

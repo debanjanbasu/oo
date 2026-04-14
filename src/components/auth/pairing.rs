@@ -16,7 +16,7 @@ use crate::{
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::hooks::use_countdown,
     storage::background_errors::report_nonfatal,
-    platform::{deep_link, share_urls},
+    platform::{deep_link, share, share_urls},
     user::crypto::PAIRING_TTL_SECS,
     user::validation::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
 };
@@ -73,9 +73,8 @@ fn ShareModeSection() -> Element {
     let mut generation = use_signal(|| 0u32);
 
     use_effect(move || {
-        if remaining_secs() == 0 {
+        if remaining_secs() == 0 && share_data.peek().is_some() {
             share_data.set(None);
-            share_password.set(String::new());
             last_share_attempt.set(None);
         }
     });
@@ -139,9 +138,20 @@ fn ShareModeSection() -> Element {
                     .to_multiline_text()
                 }),
                 download_filename: "oo-pairing.webp",
-                details: rsx! {
+                details: {
+                    let pin = sd.pin;
+                    rsx! {
                     div { class: "flex items-center justify-center gap-3",
-                        p { "{sd.pin}" }
+                        button {
+                            class: "badge badge-neutral gap-1 cursor-pointer",
+                            "aria-label": "Copy PIN to clipboard",
+                            onclick: move |_| {
+                                let pin = pin.clone();
+                                async move { share::copy_to_clipboard(&pin).await; }
+                            },
+                            span { class: "icon-[heroicons--key]" }
+                            "PIN: {pin}"
+                        }
                         div { class: "badge badge-outline gap-1",
                             span { class: "icon-[heroicons--clock]" }
                             div { class: "countdown font-mono",
@@ -153,7 +163,7 @@ fn ShareModeSection() -> Element {
                             }
                         }
                     }
-                },
+                }},
             }
         } else {
             div {
@@ -193,7 +203,7 @@ fn PairModeSection() -> Element {
     let mut payload_input = use_signal(String::new);
     let mut pin_input = use_signal(String::new);
     let mut password_input = use_signal(String::new);
-    let mut remember_me = use_signal(|| false);
+    let mut remember_me = use_signal(|| true);
     let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
     let mut is_pairing = use_signal(|| false);
@@ -345,23 +355,21 @@ fn PairModeSection() -> Element {
                 },
             }
             if !password_valid() && !password_input.read().is_empty() {
-                p { class: "validator-hint text-error", "Password must be at least 8 characters" }
+                p { class: "validator-hint text-error", "8-256 chars, with digit, lower, upper & special" }
             } else {
                 p { class: "validator-hint", "Your existing account password" }
             }
         }
 
-        if pair_valid() {
-            label { class: "label cursor-pointer gap-4 justify-center my-4",
-                input {
-                    r#type: "checkbox",
-                    class: "checkbox checkbox-xs",
-                    checked: remember_me,
-                    "aria-label": "Remember on this device",
-                    oninput: move |ev| remember_me.set(ev.checked()),
-                }
-                "Remember on this device"
+        label { class: "label cursor-pointer gap-4 justify-center my-4",
+            input {
+                r#type: "checkbox",
+                class: "checkbox checkbox-xs",
+                checked: remember_me,
+                "aria-label": "Remember on this device",
+                oninput: move |ev| remember_me.set(ev.checked()),
             }
+            "Remember on this device"
         }
 
         if let Some(err) = pair_error() {

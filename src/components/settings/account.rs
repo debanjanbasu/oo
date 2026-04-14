@@ -165,6 +165,7 @@ pub fn Account() -> Element {
                 onclick: move |_| async move {
                     logging_out.set(true);
                     log_out().await;
+                    logging_out.set(false);
                 },
                 span { class: "icon-[line-md--log-out]", "aria-hidden": "true" }
                 "Log out"

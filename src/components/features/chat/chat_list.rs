@@ -10,7 +10,7 @@ use crate::{
         chat_helpers::retry_pending_contact,
         contact::{ChatContact, ContactList},
         conversation::{ConversationEntry, ConversationIndex},
-        invite::{PENDING_INVITES, accept_pending_invite, reject_pending_invite},
+        invite::{PENDING_INVITES, accept_pending_invite_by_key, reject_pending_invite_by_key},
     },
     components::{features::chat::add_contact::AddContact, shared::CenteredPage},
     helpers::spawn,
@@ -166,7 +166,7 @@ pub fn ChatList() -> Element {
                     if !PENDING_INVITES.read().is_empty() {
                         div { class: "mb-4 space-y-2",
                             h3 { class: "text-sm font-semibold text-base-content/70", "Pending Invites" }
-                            for (i, invite) in PENDING_INVITES.read().iter().enumerate() {
+                            for invite in PENDING_INVITES.read().iter() {
                                 div {
                                     key: "{invite.manifest_key_str}",
                                     class: "flex items-center gap-3 p-3 rounded-btn bg-base-200",
@@ -183,18 +183,25 @@ pub fn ChatList() -> Element {
                                     }
                                     button {
                                         class: "btn btn-xs btn-success",
-                                        onclick: move |_| {
-                                            spawn(async move {
-                                                if let Err(e) = accept_pending_invite(i).await {
-                                                    report_nonfatal("chat.invite_ui", "Failed to accept invite", e);
-                                                }
-                                            });
+                                        onclick: {
+                                            let key = invite.manifest_key_str.clone();
+                                            move |_| {
+                                                let key = key.clone();
+                                                spawn(async move {
+                                                    if let Err(e) = accept_pending_invite_by_key(&key).await {
+                                                        report_nonfatal("chat.invite_ui", "Failed to accept invite", e);
+                                                    }
+                                                });
+                                            }
                                         },
                                         "Accept"
                                     }
                                     button {
                                         class: "btn btn-xs btn-ghost",
-                                        onclick: move |_| reject_pending_invite(i),
+                                        onclick: {
+                                            let key = invite.manifest_key_str.clone();
+                                            move |_| reject_pending_invite_by_key(&key)
+                                        },
                                         "Dismiss"
                                     }
                                 }

@@ -19,7 +19,6 @@ use crate::{
     user::sync_models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
     models::{app_state::AppState, totp::TotpTokenList},
     user::record as identity_record,
-    user::validation::validate_password,
     veilid::dict_sync,
 };
 use anyhow::{Result, bail};
@@ -194,9 +193,6 @@ pub async fn new_device_login(
     password: &str,
     remember_me: bool,
 ) -> Result<User> {
-    if !validate_password(password) {
-        bail!("Invalid password");
-    }
     let dht_secret = derive_dht_secret_from_password(password).await?;
     let (profile, security, app_state, pointers) =
         hydrate_identity_profile(&dht_key, &dht_secret).await?;
