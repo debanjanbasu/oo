@@ -4,7 +4,9 @@
     "target": {
       "namespace": "android_app",
       "package_name": "com.oo",
-      "sha256_cert_fingerprints": []
+      "sha256_cert_fingerprints": [
+        "RELEASE_BLOCKER_ANDROID_SHA256_CERT_FINGERPRINT"
+      ]
     }
   }
 ]

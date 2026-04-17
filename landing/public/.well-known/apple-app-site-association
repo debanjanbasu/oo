@@ -3,8 +3,8 @@
     "apps": [],
     "details": [
       {
-        "appID": "TEAMID.com.oo",
-        "paths": ["/#c/*", "/#p/*"]
+        "appID": "RELEASE_BLOCKER_APPLE_TEAM_ID.com.oo",
+        "paths": ["/c/*", "/p/*"]
       }
     ]
   }

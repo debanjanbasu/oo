@@ -50,6 +50,8 @@ Production URL: **https://oo-app.pages.dev**
 
 Fragment-based routing (`#c/`, `#p/`) means invite data never hits the server — privacy-preserving by design.
 
+Universal/App Link note: Apple and Android association files cannot match fragments, so `public/.well-known/apple-app-site-association` and `public/.well-known/assetlinks.json` must use the real path forms (`/c/*`, `/p/*`) that production universal/app-link routing will expose.
+
 ## Theme
 
 Matches the Dioxus app exactly:
@@ -103,4 +105,10 @@ The landing page attempts to open the native app via `oo://` scheme:
 
 If the app isn't installed, the page shows app store buttons as fallback.
 
-App association files in `public/.well-known/` enable iOS Universal Links and Android App Links (update `TEAMID` and `sha256_cert_fingerprints` before release).
+## Release Blockers: Universal Links / App Links
+
+App association files in `public/.well-known/` are intentionally blocked for release in this workspace because the production signing identifiers are not checked in.
+
+- `apple-app-site-association` currently uses `RELEASE_BLOCKER_APPLE_TEAM_ID.com.oo`. Replace `RELEASE_BLOCKER_APPLE_TEAM_ID` with the real 10-character Apple Team ID for bundle identifier `com.oo` before shipping.
+- `assetlinks.json` currently uses `RELEASE_BLOCKER_ANDROID_SHA256_CERT_FINGERPRINT`. Replace it with the real colon-delimited SHA-256 fingerprint(s) for the production Android signing certificate(s) used to ship package `com.oo` (for Google Play, use the Play App Signing certificate fingerprint).
+- Keep the association path rules on `/c/*` and `/p/*`; fragment patterns like `/#c/*` and `/#p/*` will never verify.
