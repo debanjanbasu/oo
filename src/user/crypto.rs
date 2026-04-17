@@ -46,11 +46,11 @@ mod session_admission {
     /// Also triggers processing of any pending sync operations.
     pub async fn admit_user(user: User) {
         match classify_second_factor(&user) {
-            SecondFactor::None => session_phase::complete_admission(user),
+            SecondFactor::None => session_phase::complete_admission(user).await,
             SecondFactor::Pin => session_phase::enter_second_factor(user),
             SecondFactor::Biometric => {
                 if biometric::authenticate_async("Verify your identity").await {
-                    session_phase::complete_admission(user);
+                    session_phase::complete_admission(user).await;
                 } else {
                     session_phase::enter_second_factor(user);
                 }
@@ -115,8 +115,8 @@ mod session_admission {
     }
 }
 
-pub use session_admission::{admit_user, delete_current_account, log_out};
 pub use crate::session::phase::complete_admission as finalize_admission;
+pub use session_admission::{admit_user, delete_current_account, log_out};
 
 // ── Biometric ────────────────────────────────────────────────────────
 
@@ -141,11 +141,11 @@ pub mod biometric {
 
     #[cfg(target_os = "windows")]
     use crate::helpers::async_utils::block_on_winrt;
+    use crate::helpers::spawn_blocking;
     #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     use crate::platform::ffi_boundary::parse_ffi_bool;
     #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
     use crate::platform::ffi_boundary::parse_ffi_bool_result;
-    use crate::helpers::spawn_blocking;
     use crate::storage::background_errors::report_nonfatal;
     #[cfg(target_os = "windows")]
     use windows::{

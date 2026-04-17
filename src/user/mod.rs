@@ -32,13 +32,22 @@
 //! hash is then used to derive a shared secret that encrypts/decrypts the
 //! user's Veilid `KeyPair` using AEAD.
 
-use std::fmt::Write;
+use std::{
+    fmt::Write,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::warn;
+use dioxus::{logger::tracing::warn, prelude::ReadableExt};
 
-use crate::storage::background_errors::{ErrorSeverity, report_nonfatal_with_severity};
-use crate::storage::migration::{enqueue_stale_rewrite, migrate_and_unpack};
+use crate::{
+    session::{
+        epoch::SessionGuard,
+        phase::{SESSION, SessionPhase},
+    },
+    storage::background_errors::{ErrorSeverity, report_nonfatal_with_severity},
+    storage::migration::{enqueue_stale_rewrite, migrate_and_unpack},
+};
 
 /// Obtains the cached sync crypto system guard.
 macro_rules! crypto {
@@ -72,13 +81,46 @@ use model::{NONCE_LEN, USER_SCHEMA_VERSION, USER_TYPE_NAME};
 // Re-export public API
 pub use auth::{
     AuthOutcome, check_credentials, delete_account, hydrate_remembered_user, logout, signup,
-    verify_password,
+    stage_local_auth, verify_password,
 };
 pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_security};
-pub use pairing::new_device_login;
+pub use pairing::{NewDeviceLoginError, new_device_login, stage_device_login};
 pub use password::verify_pin;
 pub use session_crypto::get_session_crypto;
 pub use sync_bridge::dht_secret_for_username;
+
+static NEXT_ADMISSION_ID: AtomicU64 = AtomicU64::new(1);
+
+pub fn next_admission_id() -> u64 {
+    NEXT_ADMISSION_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+pub fn clear_pending_admission_effects() {
+    auth::clear_pending_local_auth();
+    pairing::clear_pending_device_login();
+}
+
+pub fn authenticated_admission_matches(user: &User, guard: &SessionGuard) -> bool {
+    guard.is_current()
+        && matches!(
+            &*SESSION.peek(),
+            SessionPhase::Authenticated(current)
+                if current.username() == user.username()
+                    && current.runtime.admission_id == user.runtime.admission_id
+        )
+}
+
+pub async fn apply_pending_admission_effects(user: User) {
+    let guard = SessionGuard::capture();
+    if !authenticated_admission_matches(&user, &guard) {
+        return;
+    }
+    auth::apply_pending_local_auth(&user, &guard).await;
+    if !authenticated_admission_matches(&user, &guard) {
+        return;
+    }
+    pairing::apply_pending_device_login(&user, &guard).await;
+}
 
 pub async fn load_guest_theme_opt() -> Result<Option<String>> {
     store::load_guest_theme_opt().await

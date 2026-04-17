@@ -1,13 +1,18 @@
 use super::{
-    User, load_user,
-    auth::encrypt_keypair,
-    generate_account_id,
-    session_crypto::{get_session_crypto, set_session_crypto},
-    store, store_user,
+    User,
+    auth::{
+        RememberedSessionEffect, apply_remembered_session_effect, build_remembered_session_effect,
+        encrypt_keypair,
+    },
+    generate_account_id, load_user,
+    session_crypto::get_session_crypto,
+    store_user,
 };
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},
     helpers::encryption::derive_dht_secret_from_password,
+    models::{app_state::AppState, totp::TotpTokenList},
+    session::epoch::SessionGuard,
     storage::{
         background_errors::{report_nonfatal, spawn_report},
         hydration_status::{
@@ -16,16 +21,47 @@ use crate::{
         },
         store_trait::pull_and_merge,
     },
-    user::sync_models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
-    models::{app_state::AppState, totp::TotpTokenList},
     user::record as identity_record,
+    user::sync_models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
     veilid::dict_sync,
 };
-use anyhow::{Result, bail};
+use anyhow::Result;
+use dioxus::logger::tracing::warn;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
-use zeroize::Zeroizing;
 
 type HydratedIdentity = (SyncProfile, SyncSecurity, SyncAppState, SyncPointers);
+
+#[derive(Debug, thiserror::Error)]
+pub enum NewDeviceLoginError {
+    #[error(
+        "A different local account already uses username '{0}'. Remove that local account before pairing this identity on this device."
+    )]
+    ConflictingLocalUser(String),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+}
+
+struct PendingDeviceLogin {
+    username: Arc<str>,
+    admission_id: u64,
+    dht_key: RecordKey,
+    app_state: SyncAppState,
+    remember_effect: RememberedSessionEffect,
+}
+
+static PENDING_DEVICE_LOGIN: LazyLock<Mutex<Option<PendingDeviceLogin>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+fn pending_device_login_slot() -> MutexGuard<'static, Option<PendingDeviceLogin>> {
+    match PENDING_DEVICE_LOGIN.lock() {
+        Ok(slot) => slot,
+        Err(e) => {
+            warn!("pending device login lock poisoned, recovering");
+            e.into_inner()
+        }
+    }
+}
 
 async fn hydrate_identity_profile(
     dht_key: &RecordKey,
@@ -162,11 +198,8 @@ fn post_pairing_hydration(
                 clear_hydration_status();
             }
             if !result.failed.is_empty()
-                && let Err(e) = crate::chat::record::store_failed_hydrations(
-                    &account_id,
-                    &result.failed,
-                )
-                .await
+                && let Err(e) =
+                    crate::chat::record::store_failed_hydrations(&account_id, &result.failed).await
             {
                 report_nonfatal(
                     "user.pairing",
@@ -183,29 +216,38 @@ fn post_pairing_hydration(
     );
 }
 
-/// Creates a local user from a pairing payload (DHT key + keypair + password).
+/// Prepares a local user from a pairing payload (DHT key + keypair + password).
 ///
-/// Pulls identity from DHT, re-encrypts the keypair with the provided
-/// password, and stores the user locally.
+/// Pulls identity from DHT, re-encrypts the keypair with the provided password,
+/// and returns the local snapshot plus hydration context. Callers must only
+/// persist/admit the result after confirming the originating UI attempt is
+/// still current.
 pub async fn new_device_login(
     dht_key: veilid_core::RecordKey,
     keypair: KeyPair,
     password: &str,
-    remember_me: bool,
-) -> Result<User> {
-    let dht_secret = derive_dht_secret_from_password(password).await?;
-    let (profile, security, app_state, pointers) =
-        hydrate_identity_profile(&dht_key, &dht_secret).await?;
-    let mut user =
-        build_local_user(&dht_key, &keypair, &dht_secret, profile, security, pointers).await?;
+) -> std::result::Result<(User, RecordKey, SyncAppState), NewDeviceLoginError> {
+    let dht_secret = derive_dht_secret_from_password(password)
+        .await
+        .map_err(NewDeviceLoginError::from)?;
+    let (profile, security, app_state, pointers) = hydrate_identity_profile(&dht_key, &dht_secret)
+        .await
+        .map_err(NewDeviceLoginError::from)?;
+    let mut user = build_local_user(&dht_key, &keypair, &dht_secret, profile, security, pointers)
+        .await
+        .map_err(NewDeviceLoginError::from)?;
 
-    if let Some(existing) = load_user(user.username()).await?
-        && existing.dht_key() != user.dht_key()
+    if let Some(existing) = load_user(user.username())
+        .await
+        .map_err(NewDeviceLoginError::from)?
     {
-        bail!(
-            "A different account with username '{}' already exists on this device. Remove it first to pair this identity.",
-            user.username()
-        );
+        if existing.dht_key() == user.dht_key() {
+            user.identity.account_id = existing.account_id_arc();
+        } else {
+            return Err(NewDeviceLoginError::ConflictingLocalUser(
+                user.username().to_owned(),
+            ));
+        }
     }
 
     // Eagerly initialise the persistent device ID so it is available for
@@ -214,25 +256,80 @@ pub async fn new_device_login(
         Ok(dev_id) => user.runtime.device_id = Some(dev_id),
         Err(e) => report_nonfatal("user.pairing", "Failed to initialise device ID", e),
     }
+    user.runtime.dht_secret = Some(dht_secret);
 
-    store_user(&user).await?;
-    if remember_me {
-        let password_hash = Zeroizing::new(crate::helpers::encryption::hash_password_with_pepper(password).await?);
-        store::store_password_hash(&user.identity.username, password_hash.as_bytes()).await?;
+    Ok((user, dht_key, app_state))
+}
+
+/// Stages the local commit for a prepared paired user.
+///
+/// The actual `store_user` write, remember-me persistence, and post-pairing
+/// hydration kickoff are deferred until the same admission attempt reaches
+/// full authenticated state.
+pub async fn stage_device_login(
+    user: &mut User,
+    dht_key: RecordKey,
+    app_state: SyncAppState,
+    password: &str,
+    remember_me: bool,
+) {
+    let admission_id = super::next_admission_id();
+    let remember_effect = build_remembered_session_effect(password, remember_me).await;
+    user.runtime.admission_id = Some(admission_id);
+    let mut slot = pending_device_login_slot();
+    *slot = Some(PendingDeviceLogin {
+        username: user.username_arc(),
+        admission_id,
+        dht_key,
+        app_state,
+        remember_effect,
+    });
+}
+
+pub(super) fn clear_pending_device_login() {
+    let mut slot = pending_device_login_slot();
+    *slot = None;
+}
+
+pub(super) async fn apply_pending_device_login(user: &User, guard: &SessionGuard) {
+    if !super::authenticated_admission_matches(user, guard) {
+        return;
     }
-    store::store_last_active(&user.identity.username).await?;
+    let pending = {
+        let mut slot = pending_device_login_slot();
+        match slot.as_ref() {
+            Some(pending)
+                if pending.username.as_ref() == user.username()
+                    && Some(pending.admission_id) == user.runtime.admission_id =>
+            {
+                slot.take()
+            }
+            _ => None,
+        }
+    };
+    let Some(PendingDeviceLogin {
+        dht_key,
+        app_state,
+        remember_effect,
+        ..
+    }) = pending
+    else {
+        return;
+    };
 
-    set_session_crypto(&user.identity.username, keypair, dht_secret);
+    if let Err(e) = store_user(user).await {
+        report_nonfatal("user.pairing", "Failed to store paired user locally", e);
+        return;
+    }
 
-    // Background sync: pull child records, app state, and dictionaries.
-    // Runs after session crypto is set so the user can use the app immediately.
-    // Automerge CRDTs ensure concurrent local mutations merge safely.
+    apply_remembered_session_effect(user, remember_effect, guard).await;
+    if !super::authenticated_admission_matches(user, guard) {
+        return;
+    }
     post_pairing_hydration(
         user.username().to_string(),
         user.account_id().to_string(),
         dht_key,
         app_state,
     );
-
-    Ok(user)
 }

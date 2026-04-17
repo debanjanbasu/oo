@@ -136,7 +136,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/validation.rs` | Shared username/password/PIN/DOB validators and pairing validation helpers |
 | `user/crypto.rs` | Session admission (`admit_user`, `log_out`, `delete_current_account`), biometric check/enroll; delegates to `session_phase` for state transitions |
 | `user/pairing_crypto.rs` | Pairing payload encrypt/decrypt (`generate_pairing_payload`, `decrypt_pairing_payload`), `PairingError` enum |
-| `user/pairing.rs` | Device pairing logic (`new_device_login`): DHT hydration, conversation bootstrap, cross-device sync |
+| `user/pairing.rs` | Device pairing prepare flow (`new_device_login`, `stage_device_login`): DHT hydration, same-identity account-id reuse, and staged post-admission local commit/hydration bootstrap |
 | `user/password.rs` | Password hashing, PIN hashing, password change flow |
 | `user/onboarding.rs` | Post-registration onboarding fields (DOB, PIN, terms, biometrics) + DHT identity creation |
 | `user/session_crypto.rs` | Per-user `SessionCrypto` cache (`set_session_crypto`, `get_session_crypto`, `get_session_dht_secret`) |
@@ -165,9 +165,9 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/manager.rs` | Conversation manager (`HashSet<Arc<str>>`) + DHT watch lifecycle (watch/unwatch/renew/reestablish/cancel) |
 | `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper |
 | `chat/models/contact.rs` | Contact management and resolution |
-| `components/auth/login_signup.rs` | Reactive credential check + inline account creation flow |
-| `components/auth/pairing.rs` | Device pairing UI: QR/deep-link generation, scan/import entry points, PIN+password verification flow |
-| `components/auth/pairing/flow.rs` | Pairing flow logic: share generation, device pairing, error messages, input normalization |
+| `components/auth/login_signup.rs` | Reactive credential check with stale-task cancellation/discard + staged remember-me finalization for the winning admission attempt |
+| `components/auth/pairing.rs` | Device pairing UI: explicit QR generation / pair submit, scan/import entry points, PIN+password verification flow with staged post-admission local commit for the winning attempt |
+| `components/auth/pairing/flow.rs` | Pairing flow logic: share generation, device pairing preparation, error messages, input normalization |
 | `components/auth/pin_gate.rs` | PIN verification gate for session resume |
 | `components/features/totp.rs` | TOTP setup/manage UI flow (manual secret + QR enrollment) |
 | `components/features/ai.rs` | AI assistant page (placeholder) |
@@ -211,7 +211,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `session/epoch.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
-| `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes; `mutate_authenticated_user` for atomic USER+SESSION updates |
+| `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes, await staged post-admission effects inline, and keep `USER`/`SESSION` updates atomic |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
 | `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
@@ -430,7 +430,7 @@ Keep these operational invariants in mind:
 * The queue uses **lane-based parallel execution** for all local users, prioritizing the active user first. Per-lane ordering preserved, cross-lane concurrent. Retries back off and dead-letter (store-first) after max attempts.
 * Squashable queue ops keep a **fresh `id` + `sequence_number` on every enqueue**; dedup atomically points at the newest owner, the drain loop re-checks currentness before dispatch, stale DLQ retries never overwrite a newer pending owner, and failed stale-row cleanup is tombstoned durably so restart cannot silently resurrect discarded residue.
 * `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
-* Pairing flow: existing device generates QR/PIN, new device enters PIN+password, then hydrates identity + conversations from DHT.
+* Pairing flow: existing device explicitly generates QR/PIN, new device submits PIN+password, superseded pairing tasks clear any staged local commit before remember-me/store-user/hydration side effects can apply, the winning admission path awaits those staged effects inline before returning, and same-identity re-pairing reuses the existing local account ID before hydrating identity + conversations from DHT.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
 * Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring. When a member's head page overflows, `sync_conv_feed` triggers archive rotation into per-member DFLT(16) child records that chain when full; `ConvArchiveSync` is the queue `OpType` for archive writes. Hydration follows archive chains to reconstruct full history.
 

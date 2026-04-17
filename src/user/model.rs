@@ -59,9 +59,12 @@ pub struct UserRuntime {
     pub keypair: Option<KeyPair>,
     /// Cached pointers to child DHT records; `None` until fetched.
     pub sync_pointers: Option<SyncPointers>,
-    /// Transient DHT secret — set during login, consumed by `finalize_admission`.
+    /// Transient DHT secret — set during login, consumed during full admission.
     /// Never serialized to Cap'n Proto.
     pub dht_secret: Option<SharedSecret>,
+    /// Runtime-only token tying staged post-admission side effects to the
+    /// credential or pairing attempt that produced this user snapshot.
+    pub admission_id: Option<u64>,
     /// Persistent per-install device identifier for routing/trust.
     pub device_id: Option<Arc<str>>,
 }
@@ -185,6 +188,7 @@ impl User {
                 keypair: Some(keypair),
                 sync_pointers: None,
                 dht_secret: None,
+                admission_id: None,
                 device_id: None,
             },
         }

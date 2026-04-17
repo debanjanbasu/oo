@@ -6,12 +6,14 @@ use crate::{
         qr::ShareableQrData,
         share_urls::{pairing_deep_link, pairing_share_url},
     },
-    user,
-    user::crypto::{
-        PairingError, admit_user, decrypt_pairing_payload, extract_pairing_payload,
-        generate_pairing_payload,
+    user::{
+        self, NewDeviceLoginError,
+        crypto::{
+            PairingError, decrypt_pairing_payload, extract_pairing_payload,
+            generate_pairing_payload,
+        },
+        sync_models::SyncAppState,
     },
-    user::validation::validate_password,
     veilid::core::parse_record_key,
 };
 use anyhow::{Context, Result, anyhow};
@@ -49,6 +51,12 @@ impl PairAttempt {
     }
 }
 
+pub(super) struct PreparedPairing {
+    pub user: user::User,
+    pub dht_key: veilid_core::RecordKey,
+    pub app_state: SyncAppState,
+}
+
 pub(super) enum ShareGenerationResult {
     WrongPassword,
     Ready(PairingShare),
@@ -59,30 +67,7 @@ pub(super) enum PairDeviceError {
     #[error(transparent)]
     Pairing(#[from] PairingError),
     #[error(transparent)]
-    Internal(#[from] anyhow::Error),
-}
-
-pub(super) fn should_auto_generate_share(
-    is_logged_in: bool,
-    password: &str,
-    has_share_data: bool,
-    is_generating: bool,
-    last_attempt: Option<&str>,
-) -> bool {
-    is_logged_in
-        && validate_password(password)
-        && !has_share_data
-        && !is_generating
-        && last_attempt != Some(password)
-}
-
-pub(super) fn should_auto_pair(
-    is_valid: bool,
-    is_pairing: bool,
-    last_attempt: Option<&PairAttempt>,
-    current_attempt: &PairAttempt,
-) -> bool {
-    is_valid && !is_pairing && last_attempt != Some(current_attempt)
+    DeviceLogin(#[from] NewDeviceLoginError),
 }
 
 pub(super) fn normalize_pairing_input(input: &str) -> String {
@@ -144,18 +129,30 @@ pub(super) fn pair_error_message(error: &PairDeviceError) -> Cow<'static, str> {
         PairDeviceError::Pairing(PairingError::InvalidPin) => {
             "PIN must be exactly 6 digits.".into()
         }
-        PairDeviceError::Pairing(PairingError::Internal(_)) | PairDeviceError::Internal(_) => {
+        PairDeviceError::Pairing(PairingError::Internal(_))
+        | PairDeviceError::DeviceLogin(NewDeviceLoginError::Internal(_)) => {
             "Unable to pair with that data right now. Please verify the details and try again."
                 .into()
+        }
+        PairDeviceError::DeviceLogin(NewDeviceLoginError::ConflictingLocalUser(username)) => {
+            format!(
+                "This device already has a different local account named '{username}'. Remove that local account from Settings → Account, then try pairing again."
+            )
+            .into()
         }
     }
 }
 
-pub(super) async fn pair_device(attempt: &PairAttempt) -> std::result::Result<(), PairDeviceError> {
+pub(super) async fn pair_device(
+    attempt: &PairAttempt,
+) -> std::result::Result<PreparedPairing, PairDeviceError> {
     let (dht_key, keypair) =
         decrypt_pairing_payload(&attempt.payload, &attempt.pin, &attempt.password).await?;
-    let user =
-        user::new_device_login(dht_key, keypair, &attempt.password, attempt.remember_me).await?;
-    admit_user(user).await;
-    Ok(())
+    let (user, dht_key, app_state) =
+        user::new_device_login(dht_key, keypair, &attempt.password).await?;
+    Ok(PreparedPairing {
+        user,
+        dht_key,
+        app_state,
+    })
 }

@@ -13,7 +13,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
 - **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), direct peer signaling (typing, read receipts, message nudges via Veilid `app_message`), and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) and **Share** sends a richer QR + multiline bundle
-- **Device Pairing** — Scan a QR code + enter a 6-digit PIN to sync identity across devices, with eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT; each conversation batches encrypted subkey reads per record-open). **Copy** uses deep-link-only (`oo://pair?data=...`); **Share** sends QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
+- **Device Pairing** — Generate a QR code explicitly on the signed-in device, then scan/paste it and submit a 6-digit PIN + account password on the new device to sync identity across devices. Superseded pairing/share attempt tasks are cancelled when inputs change, same-identity re-pairing reuses the existing local account ID, and the paired-device local commit (store-user, remember-me, hydration kickoff) is staged until that exact admission attempt fully authenticates and its awaited admission path applies those effects inline. Eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT; each conversation batches encrypted subkey reads per record-open) only begins after that winning post-admission commit applies. **Copy** uses deep-link-only (`oo://pair?data=...`); **Share** sends QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
 - **Data & Backups** — Time-travel snapshots with auto-compaction (16 KB threshold), configurable retention policy (30/90 days or forever), snapshot browser UI
 - **Activity & Recovery** — Activity bar + modal for network quality, queue depth, dead-letter retry/dismiss actions, dictionary training, and recompression progress
@@ -184,13 +184,15 @@ Password → Argon2 hash (+ pepper) → generate keypair → save locally
 ### Login Flow
 
 ```
-Check credentials → decrypt keypair → biometric check (if enabled)
-  → PIN gate (if biometric fails/unavailable) → hydrate user + sync
+Check credentials → decrypt keypair → stage remember-me for this admission attempt
+  → biometric check (if enabled) → PIN gate (if biometric fails/unavailable)
+  → full admission (awaited) → apply staged side effects inline → hydrate user + sync
 ```
 
 ### Pairing + Contact Input Normalization
 
 - Pairing intake accepts any of: deep link (`oo://pair?data=...`), landing redirect (`https://oo-app.pages.dev/#p/...`), or raw payload.
+- Pairing share and pair actions are explicit submit steps; editing any pairing input immediately supersedes older async work before QR/error/admission state is updated, and staged paired-device local effects are discarded until the surviving admission attempt reaches `Authenticated`.
 - Add-contact intake accepts compact identity (`oo:username#dht_key`), landing redirect (`#c/{username}/{dht_key}`), encoded deep link (`oo://chat?data=...`), and raw `username|dht_key`.
 
 ---
@@ -242,7 +244,7 @@ When a member's head page exceeds the size threshold, `sync_conv_feed` triggers 
 | Password change | Re-encrypts all AEAD subkeys (0, 1, 2, 4) with new secret |
 | PIN | Argon2 hash stored locally and synced to DHT security subkey |
 | Biometrics | Platform-native (Touch ID, Face ID, Windows Hello) |
-| Device pairing | QR code with base64url-encoded `RecordKey` + 6-digit PIN verification |
+| Device pairing | QR code with base64url-encoded `RecordKey` + 6-digit PIN verification; remember-me hashes stay wrapped by a device-local key and are never transferred during pairing |
 | Deep links | `oo://pair?data=<base64url>` registered in `Info.plist` |
 
 All data at rest and in transit is encrypted. The pepper is injected at build time from `.env` via `dotenvx` and must never be committed.
@@ -415,9 +417,9 @@ src/
 │   └── watcher.rs             # DHT ValueChange watcher for conversation records
 ├── user/                      # Unified user domain (model, auth, identity record, sync, validation, crypto)
 │   ├── model.rs               # User struct + sub-structs, Packable trait
-│   ├── auth.rs                # Login state, pending user, session transitions
+│   ├── auth.rs                # Credential verification + staged remember-me / last-active application after full admission
 │   ├── onboarding.rs          # Post-registration onboarding flow
-│   ├── pairing.rs             # Device pairing logic
+│   ├── pairing.rs             # Device pairing prepare flow + staged post-admission local commit with same-identity account-ID reuse
 │   ├── password.rs            # Password hashing and verification
 │   ├── session_crypto.rs      # Per-user remembered session crypto cache
 │   ├── store.rs               # Local user persistence
@@ -434,7 +436,7 @@ src/
 │   └── codec.rs               # (private) User model serialization codec
 ├── session/                   # Session lifecycle management
 │   ├── epoch.rs               # Session epoch guard, SessionGuard, spawn_session_scoped
-│   └── phase.rs               # SessionPhase state machine + mutate_authenticated_user
+│   └── phase.rs               # SessionPhase state machine + awaited staged post-admission effect application
 ├── sync/                      # Shared sync infrastructure
 │   ├── handler.rs             # Dynamic op + model handler registries for sync dispatch
 │   ├── mutate.rs              # Unified mutation API (mutate/load)
@@ -479,9 +481,9 @@ src/
 │   └── helpers.rs             # Route persistence
 ├── components/
 │   ├── auth/                  # Login/signup, device pairing, PIN gate
-│   │   ├── login_signup.rs    # Reactive credential checks + inline create-user action
-│   │   ├── pairing.rs         # Pairing UI (QR/deep-link copy-share, scan/import, PIN+password verify)
-│   │   ├── pairing/flow.rs    # Pairing flow logic: share generation, device pairing, error messages
+│   │   ├── login_signup.rs    # Reactive credential checks with stale-task cancellation/discard + staged remember-me finalization
+│   │   ├── pairing.rs         # Pairing UI (explicit QR generate + pair submit, staged post-admission local commit)
+│   │   ├── pairing/flow.rs    # Pairing flow logic: share generation, pairing preparation, error messages
 │   │   └── pin_gate.rs        # PIN verification gate for session resume
 │   ├── settings/              # Account/profile/security/snapshots + shared dialog helpers
 │   │   ├── account.rs         # Account management page + declarative delete-confirm modal

@@ -10,7 +10,10 @@ use crate::{
     components::shared::CenteredPage,
     config,
     helpers::{async_utils::now_epoch_secs, hooks::use_countdown, spawn},
-    session::{epoch as session, phase::{abandon_second_factor, SESSION}},
+    session::{
+        epoch as session,
+        phase::{SESSION, abandon_second_factor},
+    },
     storage::background_errors::report_nonfatal,
     user::{self, crypto::finalize_admission, store},
 };
@@ -71,7 +74,7 @@ pub fn PinGate() -> Element {
             }
             match result {
                 Ok(true) => {
-                    finalize_admission(pending);
+                    finalize_admission(pending).await;
                 }
                 Ok(false) => {
                     attempts.with_mut(|a| *a += 1);

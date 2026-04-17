@@ -12,13 +12,16 @@ use crate::{
     CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, USER,
     chat::signal::publish_local_route,
     helpers::spawn,
+    session::epoch as session,
     storage::{
         sync_status::{SYNC_STATUS, SyncPhase},
         upgrade_status::clear_upgrade_status,
     },
-    session::epoch as session,
     sync::queue::get_sync_queue,
-    user::{User, session_crypto::set_session_crypto},
+    user::{
+        User, apply_pending_admission_effects, clear_pending_admission_effects,
+        session_crypto::set_session_crypto,
+    },
 };
 
 /// The phases a user session moves through.
@@ -62,18 +65,22 @@ pub fn enter_second_factor(user: User) {
 }
 
 /// Complete admission: install crypto, promote to `Authenticated`,
-/// sync `USER` convenience signal, wake the sync queue, and publish
-/// the peer signal route.
-pub fn complete_admission(user: User) {
+/// sync `USER` convenience signal, then await any staged post-admission
+/// side effects for the winning auth or pairing attempt before returning.
+pub async fn complete_admission(user: User) {
     session::advance_epoch();
 
     if let (Some(keypair), Some(secret)) = (&user.runtime.keypair, &user.runtime.dht_secret) {
         set_session_crypto(user.username(), keypair.clone(), secret.clone());
     }
 
+    let admitted = user.clone();
+
     // Set USER first (derived convenience signal), then transition phase.
     USER.with_mut(|state| *state = Some(user.clone()));
     SESSION.with_mut(|s| *s = SessionPhase::Authenticated(user));
+
+    apply_pending_admission_effects(admitted).await;
 
     let should_sync = {
         let status = NETWORK_STATUS.peek();
@@ -112,6 +119,7 @@ pub fn mutate_authenticated_user(f: impl FnOnce(&mut User)) {
 /// stays mounted until cleanup finishes.
 pub fn clear_session() -> Option<Arc<str>> {
     session::advance_epoch();
+    clear_pending_admission_effects();
 
     let username = USER.with_mut(Option::take).as_ref().map(User::username_arc);
     SESSION.with_mut(|s| *s = SessionPhase::Anonymous);
@@ -127,5 +135,6 @@ pub fn clear_session() -> Option<Arc<str>> {
 /// full logout cleanup.
 pub fn abandon_second_factor() {
     session::advance_epoch();
+    clear_pending_admission_effects();
     SESSION.with_mut(|s| *s = SessionPhase::Anonymous);
 }

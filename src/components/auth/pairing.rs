@@ -15,13 +15,54 @@ use crate::{
     USER,
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
     helpers::hooks::use_countdown,
-    storage::background_errors::report_nonfatal,
     platform::{deep_link, share, share_urls},
-    user::crypto::PAIRING_TTL_SECS,
-    user::validation::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
+    storage::background_errors::report_nonfatal,
+    user::{
+        clear_pending_admission_effects,
+        crypto::{PAIRING_TTL_SECS, admit_user},
+        stage_device_login,
+        validation::{
+            validate_pairing_password, validate_pairing_payload, validate_pairing_pin,
+            validate_password,
+        },
+    },
 };
-use dioxus::prelude::*;
+use dioxus::{dioxus_core::Task, prelude::*};
 use std::borrow::Cow;
+
+fn begin_attempt(mut counter: Signal<u64>, mut active_attempt: Signal<Option<u64>>) -> u64 {
+    let mut attempt_id = 0;
+    counter.with_mut(|current| {
+        *current = current.wrapping_add(1);
+        attempt_id = *current;
+    });
+    active_attempt.set(Some(attempt_id));
+    attempt_id
+}
+
+fn cancel_attempt(mut active_attempt: Signal<Option<u64>>) {
+    active_attempt.set(None);
+}
+
+fn cancel_task(mut task: Signal<Option<Task>>) {
+    if let Some(active_task) = task() {
+        active_task.cancel();
+        task.set(None);
+    }
+}
+
+fn pair_attempt_matches_current(
+    attempt: &flow::PairAttempt,
+    payload: &str,
+    pin: &str,
+    password: &str,
+    remember_me: bool,
+) -> bool {
+    attempt.payload == payload
+        && attempt.pin == pin
+        && attempt.password == password
+        && attempt.remember_me == remember_me
+}
 
 /// Pairing page shown in the auth flow for new-device login,
 /// or from the account page on an existing device.
@@ -69,59 +110,23 @@ fn ShareModeSection() -> Element {
     let mut share_gen_error = use_signal(|| None::<String>);
     let mut remaining_secs = use_countdown(0);
     let mut is_generating = use_signal(|| false);
-    let mut last_share_attempt = use_signal(|| None::<String>);
-    let mut generation = use_signal(|| 0u32);
+    let share_password_valid = use_memo(move || validate_password(&share_password.read()));
+    let share_attempt_counter = use_signal(|| 0_u64);
+    let active_share_attempt = use_signal(|| None::<u64>);
+    let mut qr_generation = use_signal(|| 0_u32);
 
     use_effect(move || {
         if remaining_secs() == 0 && share_data.peek().is_some() {
             share_data.set(None);
-            last_share_attempt.set(None);
-        }
-    });
-
-    use_effect(move || {
-        let pw = share_password();
-        if !flow::should_auto_generate_share(
-            USER.read().is_some(),
-            &pw,
-            share_data.read().is_some(),
-            is_generating(),
-            last_share_attempt.read().as_deref(),
-        ) {
-            return;
-        }
-        is_generating.set(true);
-        last_share_attempt.set(Some(pw.clone()));
-
-        spawn(async move {
-            if share_password.peek().as_str() != pw || share_data.peek().is_some() {
-                is_generating.set(false);
-                return;
-            }
-
-            match flow::generate_share(&pw).await {
-                Ok(flow::ShareGenerationResult::WrongPassword) => share_pw_error.set(true),
-                Ok(flow::ShareGenerationResult::Ready(data)) => {
-                    share_pw_error.set(false);
-                    share_data.set(Some(data));
-                    remaining_secs.set(PAIRING_TTL_SECS);
-                    generation.with_mut(|g| *g = g.wrapping_add(1));
-                }
-                Err(e) => {
-                    report_nonfatal("auth.pairing", "Failed to generate pairing payload", &e);
-                    share_gen_error.set(Some(
-                        "Unable to generate pairing data right now. Please try again.".to_string(),
-                    ));
-                }
-            }
+            cancel_attempt(active_share_attempt);
             is_generating.set(false);
-        });
+        }
     });
 
     rsx! {
         if let Some(sd) = share_data.read().clone() {
             QrShareCard {
-                key: "{generation}",
+                key: "{qr_generation}",
                 title: "Pairing QR",
                 description: "Share this QR with your other device to log in.",
                 webp: sd.qr.webp,
@@ -141,29 +146,30 @@ fn ShareModeSection() -> Element {
                 details: {
                     let pin = sd.pin;
                     rsx! {
-                    div { class: "flex items-center justify-center gap-3",
-                        button {
-                            class: "badge badge-neutral gap-1 cursor-pointer",
-                            "aria-label": "Copy PIN to clipboard",
-                            onclick: move |_| {
-                                let pin = pin.clone();
-                                async move { share::copy_to_clipboard(&pin).await; }
-                            },
-                            span { class: "icon-[heroicons--key]" }
-                            "PIN: {pin}"
-                        }
-                        div { class: "badge badge-outline gap-1",
-                            span { class: "icon-[heroicons--clock]" }
-                            div { class: "countdown font-mono",
-                                span { style: "--value:{remaining_secs() / 60};" }
+                        div { class: "flex items-center justify-center gap-3",
+                            button {
+                                class: "badge badge-neutral gap-1 cursor-pointer",
+                                "aria-label": "Copy PIN to clipboard",
+                                onclick: move |_| {
+                                    let pin = pin.clone();
+                                    async move { share::copy_to_clipboard(&pin).await; }
+                                },
+                                span { class: "icon-[heroicons--key]" }
+                                "PIN: {pin}"
                             }
-                            span { ":" }
-                            div { class: "countdown font-mono",
-                                span { style: "--value:{remaining_secs() % 60};" }
+                            div { class: "badge badge-outline gap-1",
+                                span { class: "icon-[heroicons--clock]" }
+                                div { class: "countdown font-mono",
+                                    span { style: "--value:{remaining_secs() / 60};" }
+                                }
+                                span { ":" }
+                                div { class: "countdown font-mono",
+                                    span { style: "--value:{remaining_secs() % 60};" }
+                                }
                             }
                         }
                     }
-                }},
+                },
             }
         } else {
             div {
@@ -179,7 +185,8 @@ fn ShareModeSection() -> Element {
                     oninput: move |ev| {
                         share_gen_error.set(None);
                         share_pw_error.set(false);
-                        last_share_attempt.set(None);
+                        cancel_attempt(active_share_attempt);
+                        is_generating.set(false);
                         share_password.set(ev.value());
                     },
                 }
@@ -190,6 +197,56 @@ fn ShareModeSection() -> Element {
                         "Required to encrypt pairing payload"
                     }
                 }
+            }
+            button {
+                class: "btn btn-primary btn-sm w-full mt-2",
+                disabled: !share_password_valid() || is_generating(),
+                onclick: move |_| {
+                    let password = share_password();
+                    if !validate_password(&password) {
+                        return;
+                    }
+                    share_gen_error.set(None);
+                    share_pw_error.set(false);
+                    let attempt_id = begin_attempt(share_attempt_counter, active_share_attempt);
+                    is_generating.set(true);
+                    spawn(async move {
+                        let is_current = || {
+                            active_share_attempt() == Some(attempt_id)
+                                && share_password.peek().as_str() == password
+                                && USER.peek().is_some()
+                        };
+                        let result = flow::generate_share(&password).await;
+                        if !is_current() {
+                            return;
+                        }
+                        match result {
+                            Ok(flow::ShareGenerationResult::WrongPassword) => share_pw_error.set(true),
+                            Ok(flow::ShareGenerationResult::Ready(data)) => {
+                                share_pw_error.set(false);
+                                share_data.set(Some(data));
+                                remaining_secs.set(PAIRING_TTL_SECS);
+                                qr_generation.with_mut(|value| *value = value.wrapping_add(1));
+                            }
+                            Err(e) => {
+                                report_nonfatal(
+                                    "auth.pairing",
+                                    "Failed to generate pairing payload",
+                                    &e,
+                                );
+                                share_gen_error.set(Some(
+                                    "Unable to generate pairing data right now. Please try again."
+                                        .to_string(),
+                                ));
+                            }
+                        }
+                        if is_current() {
+                            cancel_attempt(active_share_attempt);
+                            is_generating.set(false);
+                        }
+                    });
+                },
+                if is_generating() { "Generating…" } else { "Generate pairing QR" }
             }
             if let Some(ref err) = *share_gen_error.read() {
                 p { class: "text-error text-center", "{err}" }
@@ -207,7 +264,9 @@ fn PairModeSection() -> Element {
     let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
     let mut is_pairing = use_signal(|| false);
-    let mut last_pair_attempt = use_signal(|| None::<flow::PairAttempt>);
+    let pair_attempt_counter = use_signal(|| 0_u64);
+    let active_pair_attempt = use_signal(|| None::<u64>);
+    let mut pair_task = use_signal(|| None::<Task>);
 
     use_resource(move || async move {
         deep_link::refresh_pending_action_if_empty();
@@ -240,43 +299,11 @@ fn PairModeSection() -> Element {
     let mut reset_pair_state = move || {
         scan_error.set(None);
         pair_error.set(None);
-        last_pair_attempt.set(None);
+        cancel_task(pair_task);
+        cancel_attempt(active_pair_attempt);
+        clear_pending_admission_effects();
+        is_pairing.set(false);
     };
-
-    use_effect(move || {
-        if !pair_valid() {
-            pair_error.set(None);
-            last_pair_attempt.set(None);
-            return;
-        }
-        let attempt =
-            flow::PairAttempt::new(payload_input(), pin_input(), password_input(), remember_me());
-        if !flow::should_auto_pair(
-            pair_valid(),
-            is_pairing(),
-            last_pair_attempt.read().as_ref(),
-            &attempt,
-        ) {
-            return;
-        }
-        is_pairing.set(true);
-        last_pair_attempt.set(Some(attempt.clone()));
-        spawn(async move {
-            if attempt.payload != *payload_input.peek()
-                || attempt.pin != *pin_input.peek()
-                || attempt.password != *password_input.peek()
-                || attempt.remember_me != *remember_me.peek()
-            {
-                is_pairing.set(false);
-                return;
-            }
-            if let Err(e) = flow::pair_device(&attempt).await {
-                report_nonfatal("auth.pairing", "Pairing failed", &e);
-                pair_error.set(Some(flow::pair_error_message(&e)));
-            }
-            is_pairing.set(false);
-        });
-    });
 
     rsx! {
         div {
@@ -367,9 +394,79 @@ fn PairModeSection() -> Element {
                 class: "checkbox checkbox-xs",
                 checked: remember_me,
                 "aria-label": "Remember on this device",
-                oninput: move |ev| remember_me.set(ev.checked()),
+                oninput: move |ev| {
+                    reset_pair_state();
+                    remember_me.set(ev.checked());
+                },
             }
             "Remember on this device"
+        }
+
+        button {
+            class: "btn btn-primary btn-sm w-full",
+            disabled: !pair_valid() || is_pairing(),
+            onclick: move |_| {
+                if !pair_valid() {
+                    return;
+                }
+                let attempt =
+                    flow::PairAttempt::new(payload_input(), pin_input(), password_input(), remember_me());
+                pair_error.set(None);
+                cancel_task(pair_task);
+                clear_pending_admission_effects();
+                let attempt_id = begin_attempt(pair_attempt_counter, active_pair_attempt);
+                is_pairing.set(true);
+                pair_task.set(Some(spawn(async move {
+                    let is_current = || {
+                        active_pair_attempt() == Some(attempt_id)
+                            && pair_attempt_matches_current(
+                                &attempt,
+                                payload_input.peek().as_str(),
+                                pin_input.peek().as_str(),
+                                password_input.peek().as_str(),
+                                *remember_me.peek(),
+                            )
+                    };
+                    let result = flow::pair_device(&attempt).await;
+                    if !is_current() {
+                        return;
+                    }
+                    match result {
+                        Ok(flow::PreparedPairing {
+                            user,
+                            dht_key,
+                            app_state,
+                        }) => {
+                            let mut user = user;
+                            stage_device_login(
+                                &mut user,
+                                dht_key,
+                                app_state,
+                                &attempt.password,
+                                attempt.remember_me,
+                            )
+                            .await;
+                            if !is_current() {
+                                clear_pending_admission_effects();
+                                return;
+                            }
+                            cancel_attempt(active_pair_attempt);
+                            is_pairing.set(false);
+                            admit_user(user).await;
+                        }
+                        Err(e) => {
+                            report_nonfatal("auth.pairing", "Pairing failed", &e);
+                            if is_current() {
+                                pair_error.set(Some(flow::pair_error_message(&e)));
+                                cancel_attempt(active_pair_attempt);
+                                is_pairing.set(false);
+                            }
+                        }
+                    }
+                    pair_task.set(None);
+                })));
+            },
+            if is_pairing() { "Pairing…" } else { "Pair device" }
         }
 
         if let Some(err) = pair_error() {
