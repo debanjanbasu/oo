@@ -45,13 +45,26 @@ async fn is_cached(dict_path: &Path, expected_hash: u64) -> bool {
 }
 
 /// Train a zstd dictionary from samples, writing both the dict and hash file.
-/// Skips entirely when the cached dict matches the current sample hash.
+/// Skips entirely when no usable samples remain after filtering, or when the
+/// cached dict already matches the current sample hash.
 async fn train_dict(name: &str, samples: Vec<Vec<u8>>, dict_dir: &Path) -> Result<()> {
-    let hash = hash_samples(&samples);
     let dict_path = dict_dir.join(format!("{name}.zdict"));
     let hash_path = dict_path.with_extension("zdict.hash");
 
+    if samples.is_empty() {
+        println!(
+            "cargo:warning=Skipped {name} dictionary training: no usable samples remained after filtering blank/whitespace/comment-only entries; keeping {}",
+            dict_path.display()
+        );
+        return Ok(());
+    }
+
+    let hash = hash_samples(&samples);
     if is_cached(&dict_path, hash).await {
+        println!(
+            "cargo:warning=Skipped {name} dictionary training: cached dictionary already matches {} usable samples",
+            samples.len()
+        );
         return Ok(());
     }
 
@@ -107,12 +120,17 @@ async fn compile_schemas() -> Result<()> {
 
 // ── Training sample loading ────────────────────────────────────────────────
 
+fn usable_text_sample(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    (!trimmed.is_empty() && !trimmed.starts_with('#')).then_some(trimmed)
+}
+
 /// Load training samples from an external text file.
 /// Format:
 /// - One sample per line
-/// - Lines starting with `#` are comments (ignored)
-/// - Empty lines are ignored
-/// - Lines are converted to bytes as-is
+/// - Whitespace-only lines are ignored
+/// - Lines whose trimmed content starts with `#` are comments (ignored)
+/// - Remaining lines are trimmed before conversion to bytes
 async fn load_samples(path: &Path) -> Result<Vec<Vec<u8>>> {
     let content = fs::read_to_string(path)
         .await
@@ -120,7 +138,7 @@ async fn load_samples(path: &Path) -> Result<Vec<Vec<u8>>> {
 
     let samples: Vec<Vec<u8>> = content
         .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(usable_text_sample)
         .map(|line| line.as_bytes().to_vec())
         .collect();
 
@@ -151,6 +169,9 @@ async fn load_binary_samples(path: &Path) -> Result<Vec<Vec<u8>>> {
 
         if offset + len > data.len() {
             break;
+        }
+        if len == 0 {
+            continue;
         }
 
         samples.push(data[offset..offset + len].to_vec());

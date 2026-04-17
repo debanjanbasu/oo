@@ -117,6 +117,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | File | Purpose |
 |------|---------|
 | `config.rs` | Centralized tuning constants: app identity (`APP_ID`, `VEILID_SUBDIR`), validation limits, crypto sizes, timing, compression, sync queue, QR, deep links |
+| `build.rs` | Build-time schema compilation, about metadata generation, and embedded structured dictionary bootstrap; skips retraining with a cargo warning when filtered samples are empty or unchanged |
 | `veilid/core/api.rs` | Veilid API singleton lifecycle (`get_veilid_api`, `veilid_shutdown`) |
 | `veilid/core/updates.rs` | Veilid update callback, attachment handler |
 | `veilid/config.rs` | Platform-specific Veilid data directory |

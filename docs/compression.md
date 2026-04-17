@@ -6,6 +6,7 @@ The compression system provides versioned zstd compression with trained dictiona
 
 | File | Purpose |
 |------|---------|
+| `build.rs` | Build-time schema compilation, about metadata generation, and embedded structured dictionary bootstrap with cache/empty-corpus skip warnings |
 | `src/compression/codec.rs` | Versioned zstd with trained dictionaries, `DictionaryRegistry`, compress/decompress |
 | `src/compression/trainer.rs` | Background dictionary training (1hr min interval) |
 | `src/compression/training_queue/mod.rs` | Training queue facade (patterns + persistence + serialization) |
@@ -31,6 +32,8 @@ Every piece of data is assigned a `CompressionDomain` that determines which trai
 | `Plain` | None — raw zstd | Data where no dictionary improves compression |
 
 There is **one unified dictionary** (`assets/dict/structured.zdict`) trained from both structured field patterns and chat message patterns. `Plain` uses raw zstd at level 22 with no dictionary. `Structured` uses the trained dictionary selected from the `DictionaryRegistry`.
+
+At build time, `build.rs` filters blank/whitespace-only/comment-only text lines and zero-length binary entries before retraining the embedded dictionary. If the filtered corpus is empty, or if the current sample hash still matches the cached dictionary, the build prints a cargo warning and keeps the existing embedded dictionary instead of failing bootstrap.
 
 ## Versioned Blob Format
 
@@ -206,9 +209,9 @@ A background task spawned via `spawn_trainer()` that loops on three wake sources
 - At least 1 hour since last training (`MIN_INTERVAL_SECS`).
 
 **Training (`train_and_swap`):**
-1. Load base samples from embedded text file (`assets/dict/samples/structured.txt`) containing the unified structured + chat corpus.
+1. Load base samples from embedded text file (`assets/dict/samples/structured.txt`) containing the unified structured + chat corpus, ignoring blank/whitespace-only/comment-only lines.
 2. Convert learned `AggregatedPatterns` into training samples.
-3. Merge base + learned samples.
+3. Merge base + learned samples. If the merged corpus is empty after filtering, skip training.
 4. `spawn_blocking`: call `zstd::dict::from_samples()` with `DICT_SIZE = 16,384` bytes for the unified Structured dictionary.
 5. Validate improvement against current dictionaries using fixed test data. Must exceed **1.0%** (`MIN_IMPROVEMENT_PERCENT`).
 6. If improved: swap the dictionary for the new version.

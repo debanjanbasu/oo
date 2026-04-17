@@ -18,20 +18,17 @@ use crate::{
         async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
         spawn, spawn_blocking,
     },
+    models::pending_operation::OpType,
+    session::epoch::spawn_session_scoped,
     storage::{
         background_errors::report_nonfatal,
         training_status::{set_training_idle, set_training_in_progress},
     },
-    session::epoch::spawn_session_scoped,
-    models::pending_operation::OpType,
     sync::orchestrator,
     user::ctx::UserCtx,
 };
 
-use super::{
-    codec,
-    samples, training_queue,
-};
+use super::{codec, samples, training_queue};
 use crate::config;
 
 /// Base training samples embedded at compile time (unified structured + chat).
@@ -132,7 +129,7 @@ async fn train_and_swap(
     let chat_patterns = chat_patterns.clone();
     let structured_patterns = structured_patterns.clone();
 
-    let (dict, improvement) = spawn_blocking(move || {
+    let Some((dict, improvement)) = spawn_blocking(move || {
         let mut all_samples = load_base_samples(BASE_SAMPLES);
 
         let learned_chat = training_queue::patterns_to_training_samples(&chat_patterns);
@@ -141,14 +138,21 @@ async fn train_and_swap(
         all_samples.extend(learned_chat);
         all_samples.extend(learned_structured);
 
+        if all_samples.is_empty() {
+            return Ok::<_, anyhow::Error>(None);
+        }
+
         let refs: Vec<&[u8]> = all_samples.iter().map(Vec::as_slice).collect();
         let dict = from_samples(&refs, config::compression::DICT_SIZE)
             .context("dictionary training failed")?;
         let improvement = compare_improvement(&dict)?;
 
-        Ok::<_, anyhow::Error>((dict, improvement))
+        Ok(Some((dict, improvement)))
     })
-    .await??;
+    .await??
+    else {
+        return Ok(());
+    };
 
     if improvement < config::compression::MIN_IMPROVEMENT_PERCENT {
         return Ok(());
@@ -163,8 +167,10 @@ async fn train_and_swap(
 fn load_base_samples(content: &str) -> Vec<Vec<u8>> {
     content
         .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| line.as_bytes().to_vec())
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            (!trimmed.is_empty() && !trimmed.starts_with('#')).then(|| trimmed.as_bytes().to_vec())
+        })
         .collect()
 }
 

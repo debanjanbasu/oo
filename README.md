@@ -284,7 +284,7 @@ Two compression domains, both at zstd level 22:
 | Structured | 0, 1, 2, 4, TOTP children, feed messages, manifests, rosters | All application data — profile, security, app state, pointers, chat |
 | Plain | 3 (keypair blob) | No trained dictionary, raw zstd |
 
-A single trained dictionary serves all structured data (subkey 6). Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkey 6, and versioned for cross-device compatibility. A background trainer (`trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals. The recompression manager migrates data compressed with older dictionary versions.
+A single trained dictionary serves all structured data (subkey 6). Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkey 6, and versioned for cross-device compatibility. At build time, `build.rs` filters blank/whitespace-only/comment-only sample lines before retraining the embedded dictionary; if no usable samples remain or the sample hash is unchanged, it keeps the existing embedded dictionary and prints a cargo warning instead of failing bootstrap. A background trainer (`trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals and also skips if its merged corpus resolves to no usable samples. The recompression manager migrates data compressed with older dictionary versions.
 
 Structured decompression now requires a version header and an exact dictionary-version match (no legacy/frame/plain compatibility fallback). `CrdtModel` and `LocalConversation` local reads now use snapshot-only fast path and no longer fall back to column-1 automerge bytes when snapshots are missing.
 
