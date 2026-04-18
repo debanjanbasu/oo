@@ -24,10 +24,44 @@ use super::{
     hide_activity_modal,
 };
 
+#[derive(Debug, Default)]
+struct ActivityQueueData {
+    pending: Vec<PendingOperation>,
+    dead_letter: Vec<PendingOperation>,
+}
+
+#[derive(Debug)]
+enum ActivityQueueState {
+    Ready(ActivityQueueData),
+    Error(String),
+}
+
+#[derive(Clone, Copy)]
+enum ActivityQueueView<'a> {
+    Loading,
+    Ready {
+        pending: &'a [PendingOperation],
+        dead_letter: &'a [PendingOperation],
+    },
+    Error(&'a str),
+}
+
+impl<'a> From<Option<&'a ActivityQueueState>> for ActivityQueueView<'a> {
+    fn from(state: Option<&'a ActivityQueueState>) -> Self {
+        match state {
+            Some(ActivityQueueState::Ready(data)) => Self::Ready {
+                pending: data.pending.as_slice(),
+                dead_letter: data.dead_letter.as_slice(),
+            },
+            Some(ActivityQueueState::Error(message)) => Self::Error(message),
+            None => Self::Loading,
+        }
+    }
+}
+
 #[component]
 pub fn ActivityModal() -> Element {
     let dialog_id = use_modal_dialog_id("activity-modal");
-    let mut queue_load_error = use_signal(|| None::<String>);
     let activity_data = use_resource(move || async move {
         if !activity_modal_visible() {
             return None;
@@ -35,10 +69,12 @@ pub fn ActivityModal() -> Element {
         let _phase = SYNC_STATUS();
         let (pending, dead_letter) =
             tokio::join!(pending_ops::list_pending(), pending_ops::list_dead_letter(),);
-        match (pending, dead_letter) {
+        Some(match (pending, dead_letter) {
             (Ok(pending_items), Ok(dead_letter_items)) => {
-                queue_load_error.set(None);
-                Some((pending_items, dead_letter_items))
+                ActivityQueueState::Ready(ActivityQueueData {
+                    pending: pending_items,
+                    dead_letter: dead_letter_items,
+                })
             }
             (pending_res, dead_letter_res) => {
                 let pending_msg = pending_res
@@ -52,12 +88,11 @@ pub fn ActivityModal() -> Element {
                 } else {
                     ""
                 };
-                let message =
-                    format!("Failed to load queue data ({pending_msg}{separator}{dead_msg})");
-                queue_load_error.set(Some(message));
-                Some((Vec::new(), Vec::new()))
+                ActivityQueueState::Error(format!(
+                    "Failed to load queue data ({pending_msg}{separator}{dead_msg})"
+                ))
             }
-        }
+        })
     });
 
     if !activity_modal_visible() {
@@ -65,11 +100,15 @@ pub fn ActivityModal() -> Element {
     }
 
     let data = activity_data.read();
-    let loaded = data.as_ref().is_some();
-    let (pending_items, dl_items): (&[PendingOperation], &[PendingOperation]) = data
-        .as_ref()
-        .and_then(Option::as_ref)
-        .map_or((&[], &[]), |(p, d)| (p.as_slice(), d.as_slice()));
+    let queue_state = ActivityQueueView::from(data.as_ref().and_then(Option::as_ref));
+    let loaded = !matches!(queue_state, ActivityQueueView::Loading);
+    let (pending_items, dl_items): (&[PendingOperation], &[PendingOperation]) = match queue_state {
+        ActivityQueueView::Ready {
+            pending,
+            dead_letter,
+        } => (pending, dead_letter),
+        ActivityQueueView::Loading | ActivityQueueView::Error(_) => (&[], &[]),
+    };
 
     let sync_processing = {
         let sync = SYNC_STATUS.read();
@@ -122,7 +161,14 @@ pub fn ActivityModal() -> Element {
                 dead_letter_count,
             }
 
-            if let Some(err) = queue_load_error() {
+            if matches!(queue_state, ActivityQueueView::Loading) {
+                div { class: "mb-4 flex items-center gap-2 text-sm text-base-content/60",
+                    span { class: "loading loading-spinner loading-xs" }
+                    span { "Loading queue activity…" }
+                }
+            }
+
+            if let ActivityQueueView::Error(err) = queue_state {
                 div { class: "alert alert-error mb-4",
                     span { class: "icon-[line-md--alert-circle-twotone-loop]" }
                     span { "{err}" }

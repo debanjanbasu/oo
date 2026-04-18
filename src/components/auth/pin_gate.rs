@@ -34,6 +34,107 @@ fn pending_user_matches(expected: &str) -> bool {
         .is_some_and(|user| user.username() == expected)
 }
 
+const PIN_INTERNAL_ERROR_MESSAGE: &str = "Unable to verify PIN right now. Please try again.";
+
+#[derive(Clone, Copy)]
+struct PinGateViewState {
+    attempts: u32,
+    lock_remaining: u64,
+    show_incorrect: bool,
+    clear_pin: bool,
+    exhausted: bool,
+}
+
+impl PinGateViewState {
+    const fn ready(attempts: u32) -> Self {
+        Self {
+            attempts,
+            lock_remaining: 0,
+            show_incorrect: false,
+            clear_pin: false,
+            exhausted: false,
+        }
+    }
+
+    const fn exhausted() -> Self {
+        Self {
+            attempts: config::pin_gate::MAX_PIN_ATTEMPTS,
+            lock_remaining: 0,
+            show_incorrect: false,
+            clear_pin: true,
+            exhausted: true,
+        }
+    }
+
+    fn from_status(status: PinStatus) -> Self {
+        match status {
+            PinStatus::Ready { attempts } => Self::ready(attempts),
+            PinStatus::Cooldown { attempts, until } => Self {
+                attempts,
+                lock_remaining: cooldown_remaining(until),
+                show_incorrect: false,
+                clear_pin: true,
+                exhausted: false,
+            },
+            PinStatus::Exhausted => Self::exhausted(),
+        }
+    }
+
+    fn from_verify_result(result: PinVerifyResult) -> Option<Self> {
+        match result {
+            PinVerifyResult::Verified => None,
+            PinVerifyResult::Incorrect { attempts } => Some(Self {
+                attempts,
+                lock_remaining: 0,
+                show_incorrect: true,
+                clear_pin: true,
+                exhausted: false,
+            }),
+            PinVerifyResult::Cooldown { attempts, until } => Some(Self {
+                attempts,
+                lock_remaining: cooldown_remaining(until),
+                show_incorrect: false,
+                clear_pin: true,
+                exhausted: false,
+            }),
+            PinVerifyResult::Exhausted => Some(Self::exhausted()),
+        }
+    }
+}
+
+fn apply_pin_gate_view_state(
+    state: PinGateViewState,
+    mut pin: Signal<String>,
+    mut error: Signal<bool>,
+    mut internal_error: Signal<Option<String>>,
+    mut attempts: Signal<u32>,
+    mut lock_remaining: Signal<u64>,
+) -> bool {
+    attempts.set(state.attempts);
+    error.set(state.show_incorrect);
+    internal_error.set(None);
+    lock_remaining.set(state.lock_remaining);
+    if state.clear_pin {
+        pin.set(String::new());
+    }
+    state.exhausted
+}
+
+fn set_pin_internal_error(
+    clear_pin: bool,
+    mut pin: Signal<String>,
+    mut error: Signal<bool>,
+    mut internal_error: Signal<Option<String>>,
+    mut lock_remaining: Signal<u64>,
+) {
+    error.set(false);
+    internal_error.set(Some(PIN_INTERNAL_ERROR_MESSAGE.to_string()));
+    lock_remaining.set(0);
+    if clear_pin {
+        pin.set(String::new());
+    }
+}
+
 async fn wipe_pending_session() {
     if let Err(e) = store::clear_last_active().await {
         report_nonfatal(
@@ -51,8 +152,8 @@ pub fn PinGate() -> Element {
     let mut pin = use_signal(String::new);
     let mut error = use_signal(|| false);
     let mut internal_error = use_signal(|| None::<String>);
-    let mut attempts = use_signal(|| 0u32);
-    let mut lock_remaining = use_countdown(0);
+    let attempts = use_signal(|| 0u32);
+    let lock_remaining = use_countdown(0);
     let mut verifying = use_signal(|| false);
 
     let pending_username = use_memo(|| SESSION.read().pending_user().map(User::username_arc));
@@ -69,38 +170,28 @@ pub fn PinGate() -> Element {
                 return;
             }
             match status {
-                Ok(PinStatus::Ready { attempts: count }) => {
-                    attempts.set(count);
-                    error.set(false);
-                    internal_error.set(None);
-                    lock_remaining.set(0);
-                }
-                Ok(PinStatus::Cooldown {
-                    attempts: count,
-                    until,
-                }) => {
-                    attempts.set(count);
-                    error.set(false);
-                    internal_error.set(None);
-                    pin.set(String::new());
-                    lock_remaining.set(cooldown_remaining(until));
-                }
-                Ok(PinStatus::Exhausted) => {
-                    warn!(
-                        "PIN attempts already exhausted for pending session {}",
-                        name.as_ref()
-                    );
-                    wipe_pending_session().await;
+                Ok(status) => {
+                    if apply_pin_gate_view_state(
+                        PinGateViewState::from_status(status),
+                        pin,
+                        error,
+                        internal_error,
+                        attempts,
+                        lock_remaining,
+                    ) {
+                        warn!(
+                            "PIN attempts already exhausted for pending session {}",
+                            name.as_ref()
+                        );
+                        wipe_pending_session().await;
+                    }
                 }
                 Err(e) => {
                     warn!(
                         "Failed to load PIN attempt state for {}: {e:#}",
                         name.as_ref()
                     );
-                    internal_error.set(Some(
-                        "Unable to verify PIN right now. Please try again.".to_string(),
-                    ));
-                    lock_remaining.set(0);
+                    set_pin_internal_error(false, pin, error, internal_error, lock_remaining);
                 }
             }
         });
@@ -137,32 +228,24 @@ pub fn PinGate() -> Element {
                 Ok(PinVerifyResult::Verified) => {
                     finalize_admission(pending).await;
                 }
-                Ok(PinVerifyResult::Incorrect { attempts: count }) => {
-                    attempts.set(count);
-                    error.set(true);
-                    pin.set(String::new());
-                }
-                Ok(PinVerifyResult::Cooldown {
-                    attempts: count,
-                    until,
-                }) => {
-                    attempts.set(count);
-                    error.set(false);
-                    pin.set(String::new());
-                    lock_remaining.set(cooldown_remaining(until));
-                }
-                Ok(PinVerifyResult::Exhausted) => {
-                    attempts.set(config::pin_gate::MAX_PIN_ATTEMPTS);
-                    warn!("PIN attempts exhausted for pending session {name}");
-                    wipe_pending_session().await;
+                Ok(result) => {
+                    if let Some(view_state) = PinGateViewState::from_verify_result(result)
+                        && apply_pin_gate_view_state(
+                            view_state,
+                            pin,
+                            error,
+                            internal_error,
+                            attempts,
+                            lock_remaining,
+                        )
+                    {
+                        warn!("PIN attempts exhausted for pending session {name}");
+                        wipe_pending_session().await;
+                    }
                 }
                 Err(e) => {
                     warn!("Failed to verify PIN for {name}: {e:#}");
-                    error.set(false);
-                    pin.set(String::new());
-                    internal_error.set(Some(
-                        "Unable to verify PIN right now. Please try again.".to_string(),
-                    ));
+                    set_pin_internal_error(true, pin, error, internal_error, lock_remaining);
                 }
             }
         });

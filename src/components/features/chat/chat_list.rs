@@ -2,14 +2,14 @@
 
 use dioxus::prelude::*;
 
-use std::{cmp::Reverse, collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     USER,
     chat::{
         chat_helpers::retry_pending_contact,
         contact::{ChatContact, ContactList},
-        conversation::{self, ConversationEntry, ConversationIndex},
+        conversation::{self, ConversationIndex},
         invite::{PENDING_INVITES, accept_pending_invite_by_key, reject_pending_invite_by_key},
     },
     components::{features::chat::add_contact::AddContact, shared::CenteredPage},
@@ -34,6 +34,8 @@ const fn matches_filter(contact: &ChatContact, filter: ContactFilter) -> bool {
     }
 }
 
+type ConversationMetaLookup = Arc<HashMap<String, (Option<String>, u32)>>;
+
 /// C-S2: shared avatar bubble used by both pending and active contact rows.
 #[component]
 fn ContactAvatar(display_name: String) -> Element {
@@ -51,7 +53,7 @@ fn ContactAvatar(display_name: String) -> Element {
 #[component]
 pub fn ChatList() -> Element {
     let mut contacts = use_signal(Vec::<ChatContact>::new);
-    let mut conv_entries = use_signal(Vec::<ConversationEntry>::new);
+    let mut conv_meta_lookup = use_signal(ConversationMetaLookup::default);
     let mut show_add = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut filter = use_signal(ContactFilter::default);
@@ -90,10 +92,21 @@ pub fn ChatList() -> Element {
         }
         match conversations_result {
             Ok(index) => {
-                let mut entries: Vec<ConversationEntry> =
-                    index.conversations.into_values().collect();
-                entries.sort_by_key(|c| Reverse(c.last_message_at));
-                conv_entries.set(entries);
+                let lookup = index
+                    .conversations
+                    .into_values()
+                    .map(|entry| {
+                        (
+                            entry.conversation_record_key,
+                            (
+                                (!entry.last_message_preview.is_empty())
+                                    .then_some(entry.last_message_preview),
+                                entry.unread_count,
+                            ),
+                        )
+                    })
+                    .collect();
+                conv_meta_lookup.set(Arc::new(lookup));
             }
             Err(e) => {
                 report_nonfatal("chat.chat_list", "Failed to load conversations", &e);
@@ -114,19 +127,6 @@ pub fn ChatList() -> Element {
             .read()
             .iter()
             .any(|contact| matches_filter(contact, active_filter))
-    });
-
-    let conv_meta_lookup = use_memo(move || {
-        let mut lookup = HashMap::new();
-        for entry in conv_entries.read().iter() {
-            let preview = (!entry.last_message_preview.is_empty())
-                .then(|| entry.last_message_preview.clone());
-            lookup.insert(
-                entry.conversation_record_key.clone(),
-                (preview, entry.unread_count),
-            );
-        }
-        Arc::new(lookup)
     });
 
     let conv_meta = conv_meta_lookup();
