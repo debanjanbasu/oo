@@ -56,10 +56,15 @@ struct QueuedRow {
 struct RebuildState {
     pending: HashMap<u64, PendingOperation>,
     dead_letter: HashMap<u64, PendingOperation>,
-    stale_rows: HashMap<(u32, u64), &'static str>,
+    stale_rows: HashMap<(u32, u64), StaleRow>,
     completion_marker_ids: BTreeSet<u64>,
     max_id: u64,
     max_seq: u64,
+}
+
+struct StaleRow {
+    op: PendingOperation,
+    context: &'static str,
 }
 
 impl RebuildState {
@@ -79,8 +84,14 @@ impl RebuildState {
         self.max_seq = self.max_seq.max(op.sequence_number);
     }
 
-    fn mark_stale(&mut self, column: u32, id: u64, reason: &'static str) {
-        self.stale_rows.insert((column, id), reason);
+    fn mark_stale(&mut self, column: u32, op: PendingOperation, reason: &'static str) {
+        self.stale_rows.insert(
+            (column, op.id),
+            StaleRow {
+                op,
+                context: reason,
+            },
+        );
     }
 }
 
@@ -288,13 +299,13 @@ async fn scan_pending_rows(table: &Arc<TableDB>, state: &mut RebuildState) -> Re
                     state.completion_marker_ids.insert(id);
                     state.mark_stale(
                         COL_PENDING,
-                        id,
+                        op,
                         "Removing completed-op marker from pending column during rebuild",
                     );
                 } else if is_row_cleanup_marker(&op) {
                     state.mark_stale(
                         COL_PENDING,
-                        id,
+                        op,
                         "Removing row-cleanup marker from pending column during rebuild",
                     );
                 } else {
@@ -334,13 +345,13 @@ async fn scan_dead_letter_rows(table: &Arc<TableDB>, state: &mut RebuildState) -
                     state.completion_marker_ids.insert(id);
                     state.mark_stale(
                         COL_DEAD_LETTER,
-                        id,
+                        op,
                         "Removing completed-op marker from dead-letter column during rebuild",
                     );
                 } else if is_row_cleanup_marker(&op) {
                     state.mark_stale(
                         COL_DEAD_LETTER,
-                        id,
+                        op,
                         "Removing row-cleanup marker from dead-letter column during rebuild",
                     );
                 } else {
@@ -362,27 +373,27 @@ async fn scan_dead_letter_rows(table: &Arc<TableDB>, state: &mut RebuildState) -
 
 fn prune_shadowed_rebuild_rows(state: &mut RebuildState) {
     for id in state.completion_marker_ids.clone() {
-        if state.pending.remove(&id).is_some() {
+        if let Some(op) = state.pending.remove(&id) {
             state.mark_stale(
                 COL_PENDING,
-                id,
+                op,
                 "Removing pending row shadowed by completed-op marker during rebuild",
             );
         }
-        if state.dead_letter.remove(&id).is_some() {
+        if let Some(op) = state.dead_letter.remove(&id) {
             state.mark_stale(
                 COL_DEAD_LETTER,
-                id,
+                op,
                 "Removing dead-letter row shadowed by completed-op marker during rebuild",
             );
         }
     }
 
     for id in state.dead_letter.clone().into_keys() {
-        if state.pending.remove(&id).is_some() {
+        if let Some(op) = state.pending.remove(&id) {
             state.mark_stale(
                 COL_PENDING,
-                id,
+                op,
                 "Removing pending row shadowed by dead-letter row during rebuild",
             );
         }
@@ -433,7 +444,7 @@ fn prune_dedup_rebuild_rows(state: &mut RebuildState) {
             }
             state.mark_stale(
                 row.column,
-                row.op.id,
+                row.op,
                 "Removing stale dedup duplicate during rebuild",
             );
         }
@@ -470,11 +481,22 @@ fn build_rebuilt_indexes(state: &RebuildState) -> RebuiltIndexes {
     }
 }
 
-async fn cleanup_rebuild_rows(table: &Arc<TableDB>, stale_rows: HashMap<(u32, u64), &'static str>) {
-    for ((column, id), context) in stale_rows {
+async fn cleanup_rebuild_rows(table: &Arc<TableDB>, stale_rows: HashMap<(u32, u64), StaleRow>) {
+    for ((column, id), stale) in stale_rows {
         let key = id_to_key(id);
-        if let Err(error) = table.delete(column, &key).await {
-            report_nonfatal("sync.pending_ops", context, format!("id={id}: {error:#}"));
+        if let Err(delete_error) = table.delete(column, &key).await {
+            match persist_row_cleanup_marker(column, &stale.op).await {
+                Ok(()) => report_nonfatal(
+                    "sync.pending_ops",
+                    "Stored durable cleanup marker after rebuild stale-row delete failed",
+                    format!("id={id}: original={}, delete={delete_error:#}", stale.context),
+                ),
+                Err(marker_error) => report_nonfatal(
+                    "sync.pending_ops",
+                    stale.context,
+                    format!("id={id}: delete={delete_error:#}; marker={marker_error:#}"),
+                ),
+            }
         }
     }
 }
