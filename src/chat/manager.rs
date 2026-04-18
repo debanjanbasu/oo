@@ -10,6 +10,7 @@ use anyhow::Result;
 use veilid_core::{RecordKey, RoutingContext};
 
 use crate::{
+    session::epoch as session,
     storage::background_errors::report_nonfatal,
     veilid::core::{get_veilid_api, parse_record_key},
 };
@@ -113,8 +114,11 @@ async fn routing_context_opt() -> Option<RoutingContext> {
 
 // ── Watch lifecycle ─────────────────────────────────────────────────
 
-/// Watch a conversation SMPL record for `ValueChange` notifications.
-pub async fn watch_conversation(key: &str) {
+async fn watch_conversation_inner(key: &str, guard: Option<&session::SessionGuard>) {
+    if guard.is_some_and(|guard| !guard.is_current()) {
+        return;
+    }
+
     {
         let mut mgr = lock_manager();
         if mgr.state(key).is_some() {
@@ -127,6 +131,11 @@ pub async fn watch_conversation(key: &str) {
         lock_manager().remove(key);
         return;
     };
+    if guard.is_some_and(|guard| !guard.is_current()) {
+        lock_manager().remove(key);
+        return;
+    }
+
     let Ok(record_key) = parse_record_key(key) else {
         lock_manager().remove(key);
         return;
@@ -135,6 +144,14 @@ pub async fn watch_conversation(key: &str) {
     if let Err(e) = open_and_watch(&ctx, record_key).await {
         report_nonfatal("chat.manager", "Failed to open/watch DHT values", e);
         lock_manager().remove(key);
+        return;
+    }
+
+    if guard.is_some_and(|guard| !guard.is_current()) {
+        lock_manager().remove(key);
+        if let Ok(record_key) = parse_record_key(key) {
+            cancel_and_close(&ctx, record_key).await;
+        }
         return;
     }
 
@@ -150,11 +167,14 @@ pub async fn watch_conversation(key: &str) {
             true
         }
     };
-    if should_cancel
-        && let Ok(rk) = parse_record_key(key)
-    {
+    if should_cancel && let Ok(rk) = parse_record_key(key) {
         cancel_and_close(&ctx, rk).await;
     }
+}
+
+/// Watch a conversation only if the caller's captured session is still current.
+pub async fn watch_conversation_if_current(key: &str, guard: &session::SessionGuard) {
+    watch_conversation_inner(key, Some(guard)).await;
 }
 
 /// Check if a record key string is an active watched conversation.
@@ -162,8 +182,11 @@ pub fn is_watched_conversation(key: &str) -> bool {
     lock_manager().is_active(key)
 }
 
-/// Stop watching a conversation record.
-pub async fn unwatch_conversation(key: &str) {
+async fn unwatch_conversation_inner(key: &str, guard: Option<&session::SessionGuard>) {
+    if guard.is_some_and(|guard| !guard.is_current()) {
+        return;
+    }
+
     let should_cancel = {
         let mut mgr = lock_manager();
         match mgr.state(key) {
@@ -186,23 +209,38 @@ pub async fn unwatch_conversation(key: &str) {
         && let Some(ctx) = routing_context_opt().await
         && let Ok(record_key) = parse_record_key(key)
     {
+        if guard.is_some_and(|guard| !guard.is_current()) {
+            return;
+        }
         cancel_and_close(&ctx, record_key).await;
     }
 }
 
+/// Stop watching a conversation only if the caller's captured session is still current.
+pub async fn unwatch_conversation_if_current(key: &str, guard: &session::SessionGuard) {
+    unwatch_conversation_inner(key, Some(guard)).await;
+}
+
 /// Re-establish DHT watches for all tracked conversations after network reattach.
 pub async fn reestablish_watches() {
+    let guard = session::SessionGuard::capture();
     let keys = lock_manager().active_keys();
 
-    if keys.is_empty() {
+    if keys.is_empty() || !guard.is_current() {
         return;
     }
 
     let Some(ctx) = routing_context_opt().await else {
         return;
     };
+    if !guard.is_current() {
+        return;
+    }
 
     for key_str in &keys {
+        if !guard.is_current() {
+            return;
+        }
         if let Ok(record_key) = parse_record_key(key_str)
             && let Err(e) = open_and_watch(&ctx, record_key).await
         {
@@ -217,13 +255,19 @@ pub async fn reestablish_watches() {
 
 /// Renews an expired watch for a conversation record.
 pub async fn renew_watch(key: &str) {
+    let guard = session::SessionGuard::capture();
     let Some(ctx) = routing_context_opt().await else {
         return;
     };
+    if !guard.is_current() {
+        return;
+    }
     let Ok(record_key) = parse_record_key(key) else {
         return;
     };
-    if let Err(e) = ctx.watch_dht_values(record_key, None, None, None).await {
+    if let Err(e) = ctx.watch_dht_values(record_key, None, None, None).await
+        && guard.is_current()
+    {
         report_nonfatal(
             "chat.manager",
             "Failed to renew DHT watch",

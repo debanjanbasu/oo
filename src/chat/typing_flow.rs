@@ -2,7 +2,9 @@ use dioxus::prelude::*;
 use veilid_core::RecordKey;
 
 use crate::{
-    CONVERSATION_META, USER, chat::signal::PeerSignal, config,
+    CONVERSATION_META, USER,
+    chat::signal::PeerSignal,
+    config,
     helpers::async_utils::{now_epoch_millis, sleep_ms},
     veilid::core::parse_record_key,
 };
@@ -35,6 +37,7 @@ fn do_send_typing(ck: &str, peers: &[String]) {
         &PeerSignal::Typing {
             conv_key: conv_dht_key,
             sender_identity,
+            proof: None,
         },
     );
 }
@@ -51,6 +54,7 @@ fn send_stop_typing(ck: &str, peers: &[String]) {
         &PeerSignal::StopTyping {
             conv_key: conv_dht_key,
             sender_identity,
+            proof: None,
         },
     );
 }

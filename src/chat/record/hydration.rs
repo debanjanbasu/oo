@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use dioxus::logger::tracing::warn;
 use tokio::sync::Semaphore;
 use veilid_core::{RecordKey, SharedSecret};
@@ -10,23 +10,19 @@ use veilid_core::{RecordKey, SharedSecret};
 use crate::{
     chat::{
         feed::{ArchiveIndex, FeedMessage, MessagePage, ParticipantFeedMeta},
-        manifest::{
-            ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster,
-        },
+        manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster},
     },
     compression::codec::CompressionDomain,
     config,
     helpers::encryption::unwrap_conversation_key,
-    storage::{
-        automerge::from_automerge,
-        background_errors::report_nonfatal,
-    },
+    session::epoch as session,
+    storage::{automerge::from_automerge, background_errors::report_nonfatal},
     veilid::core::parse_record_key,
     veilid::{store, sync_manager},
 };
 
-use super::member_page_subkey;
 use super::member_feed_subkey;
+use super::member_page_subkey;
 
 /// Collects and sorts messages from raw page bytes.
 pub(super) fn collect_sorted_messages(pages: Vec<Option<Vec<u8>>>) -> Vec<FeedMessage> {
@@ -53,6 +49,7 @@ pub async fn hydrate_conversation(
     my_identity_key: &str,
     keypair: &veilid_core::KeyPair,
 ) -> Result<super::super::storage::LocalConversation> {
+    let guard = session::SessionGuard::capture();
     // 1. Load key ring (unencrypted) and unwrap conversation key
     let key_ring_bytes = sync_manager::with_record(manifest_key.clone(), None, |key| async move {
         store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
@@ -162,6 +159,10 @@ pub async fn hydrate_conversation(
     // Re-sort after merging archive pages.
     all_messages.sort_by_key(|m| m.timestamp);
 
+    if !guard.is_current() {
+        bail!("session changed during conversation hydration");
+    }
+
     // 5. Build and save LocalConversation
     let mut conv = super::super::storage::LocalConversation::with_conv_key(&secret);
     conv.manifest = manifest;
@@ -178,7 +179,7 @@ pub async fn hydrate_conversation(
 
 /// Loads all archive pages from a chain of DFLT records, following
 /// `ArchiveIndex.next_archive_key` links. Returns all messages sorted by timestamp.
-async fn load_archive_chain(
+pub async fn load_archive_chain(
     first_archive_key: &str,
     secret: &SharedSecret,
 ) -> Result<Vec<FeedMessage>> {
@@ -196,33 +197,22 @@ async fn load_archive_chain(
             let secret = secret.clone();
             async move {
                 // Load index from subkey 0.
-                let index: ArchiveIndex = store::load_opt(
-                    &key,
-                    0,
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                )
-                .await?
-                .map_or_else(ArchiveIndex::default, |b| {
-                    from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
-                        warn!("Corrupt ArchiveIndex in archive chain, using default: {e}");
-                        ArchiveIndex::default()
-                    })
-                });
+                let index: ArchiveIndex =
+                    store::load_opt(&key, 0, &secret, true, CompressionDomain::Structured)
+                        .await?
+                        .map_or_else(ArchiveIndex::default, |b| {
+                            from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
+                                warn!("Corrupt ArchiveIndex in archive chain, using default: {e}");
+                                ArchiveIndex::default()
+                            })
+                        });
 
                 // Load all data pages (subkeys 1..=page_count).
                 let mut pages = Vec::with_capacity(index.page_count as usize);
                 for subkey in 1..=index.page_count {
                     pages.push(
-                        store::load_opt(
-                            &key,
-                            subkey,
-                            &secret,
-                            true,
-                            CompressionDomain::Structured,
-                        )
-                        .await?,
+                        store::load_opt(&key, subkey, &secret, true, CompressionDomain::Structured)
+                            .await?,
                     );
                 }
                 Ok((index, pages))
@@ -291,14 +281,17 @@ pub async fn hydrate_all_conversations(
     on_start(total);
     let semaphore = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
-    let mut pending_keys: std::collections::HashSet<String> = std::collections::HashSet::with_capacity(total);
+    let mut invalid_keys = Vec::new();
+    let mut pending_keys: std::collections::HashSet<String> =
+        std::collections::HashSet::with_capacity(total);
 
     for entry in index.conversations.values() {
         let conversation_record_key = entry.conversation_record_key.clone();
         let contact_username = entry.contact_username.clone();
         let Ok(manifest_key) = parse_record_key(&conversation_record_key) else {
             warn!("Invalid conversation key during hydration: {conversation_record_key}");
-            // total includes this entry but no task is spawned — completed/total won't reach 100% if keys are malformed
+            on_progress(false);
+            invalid_keys.push(conversation_record_key);
             continue;
         };
         pending_keys.insert(conversation_record_key.clone());
@@ -320,7 +313,9 @@ pub async fn hydrate_all_conversations(
             )
             .await
             {
-                warn!("Failed to hydrate conversation after pairing: {contact_username} ({conversation_record_key}): {e}");
+                warn!(
+                    "Failed to hydrate conversation after pairing: {contact_username} ({conversation_record_key}): {e}"
+                );
                 return (conversation_record_key, false);
             }
             (conversation_record_key, true)
@@ -335,8 +330,9 @@ pub async fn hydrate_all_conversations(
         tasks.spawn(task);
     }
 
-    let (succeeded, failed, timed_out) =
+    let (succeeded, mut failed, timed_out) =
         await_hydration_results(tasks, pending_keys, on_progress).await;
+    failed.extend(invalid_keys);
 
     // Report failures from the Dioxus-safe caller context (not from JoinSet tasks).
     if !failed.is_empty() {
@@ -456,13 +452,8 @@ async fn load_failed_hydrations(account_id: &str) -> Result<Vec<String>> {
 
 /// Clear the failed hydration list for an account.
 async fn clear_failed_hydrations(account_id: &str) -> Result<()> {
-    crate::veilid::table_store::delete(
-        FAILED_HYDRATION_TABLE,
-        1,
-        0,
-        &hydration_key(account_id),
-    )
-    .await
+    crate::veilid::table_store::delete(FAILED_HYDRATION_TABLE, 1, 0, &hydration_key(account_id))
+        .await
 }
 
 /// Retry hydrating conversations that previously failed.

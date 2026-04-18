@@ -12,7 +12,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
-- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), direct peer signaling (typing, read receipts, message nudges via Veilid `app_message`), and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) and **Share** sends a richer QR + multiline bundle
+- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), sender-signed peer signaling (typing, read receipts, message nudges via Veilid `app_message`) with DHT-watch fallback, incremental watcher refresh of manifest/roster/key-ring/feed metadata, and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) and **Share** sends a richer QR + multiline bundle
 - **Device Pairing** — Generate a QR code explicitly on the signed-in device, then scan/paste it and submit a 6-digit PIN + account password on the new device to sync identity across devices. Superseded pairing/share attempt tasks are cancelled when inputs change, same-identity re-pairing reuses the existing local account ID, and the paired-device local commit (store-user, remember-me, hydration kickoff) is staged until that exact admission attempt fully authenticates and its awaited admission path applies those effects inline. Eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT; each conversation batches encrypted subkey reads per record-open) only begins after that winning post-admission commit applies. **Copy** uses deep-link-only (`oo://pair?data=...`); **Share** sends QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
 - **Data & Backups** — Time-travel snapshots with auto-compaction (16 KB threshold), configurable retention policy (30/90 days or forever), snapshot browser UI
@@ -279,7 +279,7 @@ rows by keeping the newest owner per dedup key, pruning stale duplicates, and dr
 completion / row-cleanup markers that were written to prevent replay or stale-row resurrection
 after partial queue cleanup failures.
 
-Remote updates arrive via DHT ValueChange watches (`user/watcher.rs`, `chat/watcher.rs`) and are merged using native `doc.merge()` in `pull_and_merge` (models derive `Reconcile` + `Hydrate` via autosurgeon). Auto-compaction archives snapshots when docs exceed 16 KB.
+Remote updates arrive via DHT `ValueChange` watches (`user/watcher.rs`, `chat/watcher.rs`). Local watch ingress and the secondary change dispatcher both coalesce dirty keys with bounded concurrency; if the secondary dispatcher saturates, it schedules a forced conversation resync sweep instead of dropping events. Conversation watcher pulls now refresh manifest, roster, key ring, feed metadata, and touched head pages incrementally, while archive bodies are backfilled lazily only when feed metadata indicates a gap. Auto-compaction archives snapshots when docs exceed 16 KB.
 
 ---
 
@@ -369,7 +369,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `LOCAL_ROUTE`, `ROUTE_CACHE` | `src/chat/signal/` | `OnceLock<RwLock<...>>` | Ephemeral private-route publish/cache state for `app_message` delivery |
 | `SYNC_QUEUE`, `IS_PROCESSING` | `src/sync/queue.rs` | `OnceLock<SyncQueue>`, `AtomicBool` | Single queue runtime + processing guard for drain loop |
 | `indexes()/INSTANCE`, `SEQ_COUNTER` | `src/sync/pending_ops/mod.rs` | `OnceLock<RwLock<Indexes>>`, `AtomicU64` | In-memory dedup/index state and monotonic enqueue sequencing |
-| `VEILID_API`, `UPDATE_INGRESS`, `CHANGE_SENDER`, `ROUTING_CONTEXT` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` | Veilid API handle, update-ingress routing/coalescing state, and routing-context cache |
+| `VEILID_API`, `UPDATE_INGRESS`, `CHANGE_DISPATCHER`, `ROUTING_CONTEXT` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` | Veilid API handle, bounded dirty-key routing/coalescing state, overflow-triggered resync state, and routing-context cache |
 | `TABLE_CACHE`, `TABLE_OPEN_LOCK` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache + serialized open path |
 | `REGISTRY` (handlers), `REGISTRY` (store locks), `MIGRATION_REGISTRY`, `REWRITE_QUEUE` | `src/sync/handler.rs`, `src/helpers/store_lock.rs`, `src/storage/migration.rs` | `OnceLock` / `LazyLock` | Runtime registries for sync dispatch, per-key lock ownership, and migration rewrite pipeline |
 | `REGISTRY`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, sample collector queue pressure, and recompression metrics |
@@ -395,26 +395,26 @@ src/
 │   ├── signal/                # Peer signaling subsystem
 │   │   ├── mod.rs             # PeerSignal enum + send_signal, publish_local_route
 │   │   ├── routes.rs          # Route lifecycle management
-│   │   ├── wire.rs            # Wire format serialization
-│   │   └── dispatch.rs        # handle_app_message dispatch
+│   │   ├── wire.rs            # Mixed-version peer-signal wire serialization
+│   │   └── dispatch.rs        # Sender-proof verification + handle_app_message dispatch
 │   ├── storage/               # Local conversation storage and caching
 │   │   ├── mod.rs             # LocalConversation model, ConvKey, re-exports
 │   │   ├── codec.rs           # Cap'n Proto pack/unpack for conversation sub-models
 │   │   └── crud.rs            # Load/save/delete with account scoping
 │   ├── chat_helpers.rs        # Contact input parsing, add-contact flow, retry_pending_contact
 │   ├── hooks.rs               # use_chat_store composition layer (wires send/typing/watch flows + shared chat state)
-│   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, delivery/persist flow, inline send errors, enqueue_and_signal)
+│   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, sender-signed read/new-data hints, delivery/persist flow, inline send errors)
 │   ├── typing_flow.rs         # Typing indicators (throttle/debounce + peer signal fanout)
-│   ├── watch_lifecycle.rs     # Conversation watch lifecycle orchestration (start/renew/reestablish/stop)
-│   ├── invite.rs              # Conversation invite/join handlers
-│   ├── manager.rs             # Conversation manager + DHT watch lifecycle
+│   ├── watch_lifecycle.rs     # Session-guarded conversation watch lifecycle orchestration
+│   ├── invite.rs              # Conversation invite/join handlers + sender-signed NewData fan-out
+│   ├── manager.rs             # Conversation manager + stateful DHT watch lifecycle
 │   ├── record/                # SMPL conversation record operations
 │   │   ├── mod.rs             # Public facade, shared constants, subkey math
 │   │   ├── bootstrap.rs       # build_local_conversation (caller keypair), bootstrap_conversation_dht
 │   │   ├── feed_sync.rs       # sync_conv_feed, archive rotation, manifest/roster/key-ring sync
-│   │   ├── hydration.rs       # hydrate_conversation, hydrate_all_conversations, archive chain
+│   │   ├── hydration.rs       # hydrate_conversation, hydrate_all_conversations, archive chain, malformed-key-safe progress
 │   │   └── sync_ctx.rs        # ConvSyncCtx, conv_sync_preamble, with_conv_sync_ctx
-│   └── watcher.rs             # DHT ValueChange watcher for conversation records
+│   └── watcher.rs             # Incremental DHT ValueChange watcher for conversation records + lazy archive backfill
 ├── user/                      # Unified user domain (model, auth, identity record, sync, validation, crypto)
 │   ├── model.rs               # User struct + sub-structs, Packable trait
 │   ├── auth.rs                # Credential verification + staged remember-me / last-active application after full admission

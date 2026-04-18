@@ -126,7 +126,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `veilid/table_store.rs` | Local key-value storage with compression + column-aware handle caching (cache key includes `column_count`) |
 | `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
 | `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–6: meta + blob) |
-| `veilid/change_dispatcher.rs` | Coalescing dispatcher for DHT `ValueChange` events (dedup + concurrency limiting) |
+| `veilid/change_dispatcher.rs` | Secondary bounded dirty-key dispatcher for deferred DHT `ValueChange` events with overflow-triggered conversation resync |
 | `user/record.rs` | Identity-specific layer with automerge; child record management (`resolve_child_key_for_id`) |
 | `user/watcher.rs` | DHT ValueChange watcher for identity record updates |
 | `user/sync_ops.rs` | Identity sync operations (profile, security, children, pointers) |
@@ -143,18 +143,18 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list) |
 | `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
-| `chat/invite.rs` | Conversation invite/join handlers |
-| `chat/signal/` | `PeerSignal` enum + wire format, route lifecycle, `send_signal()`, `publish_local_route()`, `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
+| `chat/invite.rs` | Conversation invite/join handlers with session-guarded DHT pulls and sender-signed `NewData` fan-out |
+| `chat/signal/` | `PeerSignal` enum + mixed-version wire format, route lifecycle, `send_signal()`, `publish_local_route()`, sender-proof verification in `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
 | `chat/record/mod.rs` | Public facade, shared constants (`OWNER_SUBKEY_COUNT`, etc.), subkey math |
 | `chat/record/bootstrap.rs` | `build_local_conversation` (local-only; caller-supplied keypair), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
 | `chat/record/feed_sync.rs` | `sync_conv_feed` with archive rotation, `split_for_rotation`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring` |
-| `chat/record/hydration.rs` | `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, `collect_sorted_messages`, failed hydration tracking |
+| `chat/record/hydration.rs` | `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, malformed-key-safe progress tracking, failed hydration tracking |
 | `chat/record/sync_ctx.rs` | `ConvSyncCtx`, `conv_sync_preamble`, `conv_target_and_local`, `with_conv_sync_ctx` |
-| `chat/watcher.rs` | DHT ValueChange watcher for SMPL conversation record changes |
+| `chat/watcher.rs` | Incremental SMPL conversation watcher: manifest/roster/key-ring/feed-meta/head-page refresh, roster-slot sender validation, and lazy archive backfill |
 | `chat/hooks.rs` | `use_chat_store` composition hook: shared chat state + orchestration across send/typing/watch flow modules |
-| `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, peer-key usage, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
+| `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, sender-signed read/new-data hints, peer-key usage, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
 | `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, conversation-scoped typing state updates) |
-| `chat/watch_lifecycle.rs` | Chat DHT watch lifecycle flow used by hooks/manager (start, renew, reestablish, cancel) |
+| `chat/watch_lifecycle.rs` | Session-guarded chat DHT watch lifecycle flow used by hooks/manager |
 | `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, `retry_pending_contact`, `finalize_conversation_bootstrap`, durable invite retry (`ConvInviteSignal`) |
 | `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
@@ -162,7 +162,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/storage/mod.rs` | Local conversation models (`LocalConversation`, `ConvKey`) + re-exports |
 | `chat/storage/codec.rs` | Cap'n Proto pack/unpack for all conversation sub-models |
 | `chat/storage/crud.rs` | Local storage CRUD (load/save/delete with account scoping) |
-| `chat/manager.rs` | Conversation manager (`HashSet<Arc<str>>`) + DHT watch lifecycle (watch/unwatch/renew/reestablish/cancel) |
+| `chat/manager.rs` | Conversation manager (`HashMap<Arc<str>, WatchState>`) + session-aware DHT watch lifecycle |
 | `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper |
 | `chat/models/contact.rs` | Contact management and resolution |
 | `components/auth/login_signup.rs` | Reactive credential check with stale-task cancellation/discard + staged remember-me finalization for the winning admission attempt |

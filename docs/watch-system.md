@@ -2,254 +2,101 @@
 
 ## Overview
 
-The watch system subscribes to Veilid DHT `ValueChange` notifications for conversation records, enabling real-time message delivery and roster updates without polling. It uses an **O(1) per conversation** strategy: each conversation is a single SMPL record — one watch covers all subkeys (manifest, roster, key ring, and all member feeds).
+The watch system subscribes to Veilid DHT `ValueChange` notifications for conversation SMPL records so open conversations can merge remote changes without polling. A single watch still covers the whole SMPL record, but local processing is now split into two bounded stages:
+
+1. **Update ingress (`veilid/core/updates.rs`)** — coalesces local dirty keys, marks forced-resync when Veilid reports `count == 0` / empty subkeys, and dispatches with bounded concurrency.
+2. **Change dispatcher (`veilid/change_dispatcher.rs`)** — coalesces deferred keys behind a second bounded dirty-key map. When that map saturates, it does **not** drop events; it schedules one forced resync sweep across locally known conversations.
+
+The result is eventual recovery without blocking Veilid callback threads or introducing unbounded buffers.
 
 ## Tracking State
 
-A single process-level `LazyLock<Mutex<ConversationManager>>` (`CONV_MANAGER` in `main.rs`) tracks active watches:
+`CONV_MANAGER` (`main.rs`) owns a process-local `ConversationManager`:
 
-| Collection | Type | Contents |
+| Field | Type | Purpose |
 |---|---|---|
-| `ConversationManager.active` | `HashSet<Arc<str>>` | SMPL record keys for all watched conversations |
+| `active` | `HashMap<Arc<str>, WatchState>` | Per-conversation watch lifecycle state (`Opening`, `Open`, `Closing`) |
 
-## Data Flow
+`chat/watch_lifecycle.rs` drives `watch_conversation_if_current()` / `unwatch_conversation_if_current()` with a captured `SessionGuard` so stale component teardown cannot cancel or reopen watches for the next session.
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        Veilid Network                               │
-└────────────────────────────┬────────────────────────────────────────┘
-                             │ VeilidUpdate::ValueChange
-                             ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│  updates.rs :: process_updates()                                    │
-│                                                                     │
-│  1. If count == 0 && key is watched → spawn renew_watch()           │
-│  2. Forward change to change_dispatcher::enqueue()                  │
-└────────────────────────────┬────────────────────────────────────────┘
-                             │ mpsc channel (capacity 256)
-                             ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│  change_dispatcher.rs :: Coalescing Dispatcher                      │
-│                                                                     │
-│  ┌──────────────────────────────────────────────────────────┐       │
-│  │  HashMap<key, Option<VeilidValueChange>>                 │       │
-│  │                                                          │       │
-│  │  • Key in-flight? → replace pending with latest change   │       │
-│  │  • Key idle?      → spawn handler immediately            │       │
-│  │  • Handler done   → check pending, spawn if exists       │       │
-│  └──────────────────────────────────────────────────────────┘       │
-│                                                                     │
-│  Semaphore(4) — max 4 concurrent handlers                           │
-└────────────────────────────┬────────────────────────────────────────┘
-                             │ user/watcher.rs :: handle_dht_change()
-                             ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│  user/watcher.rs :: handle_dht_change()                             │
-│                                                                     │
-│  Dispatch by key lookup:                                            │
-│                                                                     │
-│  ┌─ is_watched_conversation(key) ──► handle_conversation_change()   │
-│  │                                                                  │
-│  └─ key == user's identity record ─► pull identity/child changes    │
-└─────────────────────────────────────────────────────────────────────┘
-```
+## SMPL Coverage
 
-## Watch Lifecycle
+A conversation watch always targets the full SMPL record (`watch_dht_values(key, None)`):
 
-### State Transitions
+- `0` — `ConversationManifest`
+- `1` — `ConversationRoster`
+- `2` — `ConversationKeyRing`
+- `3 + (member * 2)` — `ParticipantFeedMeta`
+- `3 + (member * 2) + 1` — member head `MessagePage`
 
-```
-                  watch_conversation(key)
-                         │
-                         ▼
-              ┌─────────────────────┐
-              │   WATCHING          │◄─── renew_watch() (count == 0)
-              │                     │◄─── reestablish_watches() (reattach)
-              │  • all subkeys      │
-              │    (None = watch    │
-              │     entire record)  │
-              └──────────┬──────────┘
-                         │
-            ┌────────────┼────────────┐
-            ▼            ▼            ▼
-   unwatch_conversation  logout    network detach
-            │            │            │
-            ▼            ▼            ▼
-        ┌────────┐  ┌──────────┐  ┌───────────────┐
-        │UNWATCHED│  │CANCELLED │  │WATCHES DROPPED│
-        │(single) │  │(all)     │  │(by Veilid)    │
-        └────────┘  └──────────┘  └───────┬───────┘
-                                          │ reattach
-                                          ▼
-                                   reestablish_watches()
-                                   (back to WATCHING)
-```
+Archive pages live in chained DFLT records, so the live watch only sees the archive pointer metadata (`ParticipantFeedMeta`). Archive bodies are backfilled lazily.
 
-### Starting Watches — `watch_conversation(key)`
+## Conversation Change Handling
 
-```
-1. Check is_active(key) → skip if already watched (idempotent)
+`chat/watcher.rs::handle_conversation_change()` now handles all conversation-relevant subkeys incrementally:
 
-2. Insert key into HashSet
-
-3. Open DHT record (read-only, no keypair)
-
-4. watch_dht_values(key, None)    ← None = all subkeys
-   └─ On failure: remove from set, close record
-```
-
-Because each conversation is a single SMPL record (3 owner subkeys + 2 per member), watching with `None` (all subkeys) covers manifest, roster, key ring, and every member's feed — **one watch per conversation**.
-
-### SMPL Record Layout
-
-```
-Subkey 0: Manifest (owner)
-Subkey 1: Roster (owner)
-Subkey 2: Key Ring (owner)
-Subkey 3+: Member feeds (2 subkeys per member: feed meta + head page)
-```
-
-### Receiving Changes — `process_updates()`
-
-The Veilid update callback (`update_callback`) forwards events through a buffered `mpsc` channel (capacity 100) to `process_updates()`, which runs in a dedicated task.
-
-For `VeilidUpdate::ValueChange`:
-
-1. **Watch renewal check**: If `change.count == 0` and the key is watched → spawn `renew_watch()` (the watch expired, re-issue it)
-2. **Dispatch**: Forward to `change_dispatcher::enqueue()` unconditionally
-
-### Change Dispatcher — Coalescing + Concurrency Limiting
-
-The dispatcher prevents unbounded task fan-out from rapid DHT changes:
-
-| Parameter | Value |
+| Change | Live action |
 |---|---|
-| Channel capacity | 256 |
-| Max concurrent handlers | 4 (Semaphore) |
-| Coalescing | Per-key: latest change replaces pending |
+| Manifest | Reload only manifest and save locally |
+| Roster | Reload roster (and manifest only if requested), save locally |
+| Key ring | Reload key ring and save locally |
+| Feed meta | Reload only that member’s `ParticipantFeedMeta`, update `my_feed_meta` when the slot is ours, and decide whether archive backfill is needed |
+| Head page | Reload only the touched member page and merge messages locally |
 
-**Algorithm:**
+### Sender validation during page merge
 
-```
-receive(change):
-  key = change.key.to_string()
-  if key already in HashMap:
-    replace pending value with this change    ← coalescing
-  else:
-    insert key with None, spawn handler       ← immediate dispatch
+Remote pages are trusted by **roster slot identity**, not by `sender_username` text inside each message:
 
-handler_done(key):
-  if pending[key] is Some(next_change):
-    take it, spawn new handler                ← drain pending
-  else:
-    remove key from HashMap                   ← idle
-```
+- the changed subkey determines the member slot
+- the roster entry for that slot provides the authoritative `identity_key`
+- legacy dedup fallback uses `seq + identity_key`
+- incoming `sender_username` is normalized to the roster member before merge
 
-This ensures at most one handler per key runs at a time, and rapid successive changes for the same key are collapsed to only the latest.
+This prevents username/display-field spoofing from affecting watcher merges.
 
-### Dispatch — `handle_dht_change()`
+### Lazy archive backfill
 
-Two-way branch based on key membership:
+A feed-meta refresh does **not** immediately load archive chains on every change. Instead, the watcher checks whether local messages show a gap relative to `head_page_start_seq` / `archive_key`. Only then does it spawn a background `load_archive_chain()` for that member and merge the recovered pages.
 
-| Key location | Handler | Action |
-|---|---|---|
-| `is_watched_conversation(key)` | `handle_conversation_change()` | Subkey-based dispatch (roster, member feeds) |
-| User's own identity key | Identity pull | Profile/security/child record sync |
+## Overflow Recovery
 
-### Conversation Change Handling — `handle_conversation_change()`
+If the secondary dispatcher’s dirty-key map reaches `config::dispatcher::CHANNEL_CAPACITY`, it sets one overflow flag and later runs a bounded recovery sweep:
 
-Dispatches by changed subkey within the single SMPL record:
+1. load local `ConversationIndex`
+2. iterate known conversations
+3. call `handle_conversation_change()` with the full local subkey range for each conversation
 
-| Subkey | Handler | Action |
-|---|---|---|
-| 1 (roster) | `handle_roster_change()` | Load manifest+roster from DHT, save locally |
-| ≥3 (member subkeys) | Inline in `handle_conversation_change()` | Message merge (deduped by member index) |
+No callback blocking, no dropped overflow event queue, and no unbounded key accumulation.
 
-### Member Feed Change (inline in `handle_conversation_change()`)
+## Session Currency Rules
 
-```
-1. Deduplicate by member index (derived from subkey)
-2. Load remote head page from DHT via sync_manager::with_record
-3. Load local page (or create empty)
-4. Merge messages by seq + sender dedup
-5. Save merged page locally
-6. Update CONVERSATION_META.last_feed_update
-```
+The watch path re-checks session currency after awaited DHT work and before local-store / signal writes:
 
-### Roster Change — `handle_roster_change()`
+- watcher owner/member updates
+- invite acceptance DHT pulls
+- cold hydration saves
+- watch start/stop orchestration
 
-```
-1. Load manifest + roster from DHT
-2. Save updated roster locally
-```
-
-### Watch Renewal — `renew_watch(key)`
-
-Triggered when `VeilidValueChange.count == 0` (Veilid's signal that the watch expired).
-
-```
-1. Re-issue watch_dht_values(key, None)    ← all subkeys (record already open)
-```
-
-### Network Reattach — `reestablish_watches()`
-
-Veilid drops all active watches on network detach. When reattachment occurs with `public_internet_ready`:
-
-```
-1. Iterate all active keys in HashSet
-2. For each key:
-   ├─ Re-open DHT record
-   └─ Re-watch all subkeys (None)
-```
-
-### Stopping Watches — `unwatch_conversation(key)`
-
-```
-1. Remove key from HashSet
-2. cancel_dht_watch(key)
-3. close_dht_record(key)
-```
-
-### Logout Cleanup — `cancel_all_watches()`
-
-```
-1. Drain HashSet → `Vec<Arc<str>>`
-2. For each key:
-   ├─ cancel_dht_watch(key)
-   └─ close_dht_record(key)
-```
-
-### Active Check — `is_watched_conversation(key)`
-
-O(1) lookup against the `HashSet<Arc<str>>`. Used by `user/watcher.rs` to route `ValueChange` events to conversation handling vs identity handling.
+`cancel_all_watches()` still performs explicit logout cleanup, but stale UI lifecycle work is filtered through `SessionGuard`.
 
 ## Direct Peer Signaling Integration
 
-`PeerSignal::NewData { conv_key, member_subkey }` provides a low-latency (~50ms) notification path via Veilid `app_message` that bypasses DHT watch latency:
+`PeerSignal::NewData` remains the low-latency accelerator for member feed pulls, but it is now sender-proved before use:
 
-```
-Sender writes to SMPL record
-  │
-  ├─► Enqueue PendingOperation (durable)
-  │
-  └─► send_signal(PeerSignal::NewData { conv_key, member_subkey })
-       │
-       ▼ app_message (private route, ~50ms)
-       │
-       Receiver: handle_app_message() in chat/signal/dispatch.rs
-       └─► dispatch through handle_conversation_change(conv_key, subkey)
-```
+- signal carries the legacy `sender_identity` prefix plus a signature proof from the sender's identity-record keypair
+- dispatch derives sender identity from that proof before roster checks
+- `member_subkey` must match the sender’s roster slot
+- only then does it trigger a targeted `handle_conversation_change()` pull
 
-The DHT watch system serves as the **durable fallback** — if the peer is offline when the `app_message` is sent, the DHT `ValueChange` notification will fire when they come online and their watch is active.
+DHT watches remain the durable fallback when `app_message` delivery is missed.
 
 ## Key Files
 
 | File | Responsibility |
 |---|---|
-| `chat/manager.rs` | Watch lifecycle: `watch_conversation`, `unwatch_conversation`, `renew_watch`, `reestablish_watches`, `cancel_all_watches`, `is_watched_conversation` |
-| `chat/watcher.rs` | Change handling: `handle_conversation_change`, `handle_roster_change`, `merge_remote_page` |
-| `chat/signal/mod.rs` | `PeerSignal` enum + signaling facade exports |
-| `chat/signal/dispatch.rs` | `handle_app_message()` dispatch |
-| `veilid/core/updates.rs` | `VeilidUpdate` processing, renewal trigger, dispatcher handoff |
-| `veilid/change_dispatcher.rs` | Coalescing dispatcher with semaphore concurrency limit |
-| `user/watcher.rs` | Two-way dispatch: conversation vs identity |
+| `src/chat/manager.rs` | Stateful watch lifecycle (`Opening/Open/Closing`) + session-guarded UI watch wrappers |
+| `src/chat/watch_lifecycle.rs` | Hook-side watch start/stop orchestration with captured `SessionGuard` |
+| `src/chat/watcher.rs` | Incremental manifest/roster/key-ring/feed-meta/page pulls, sender validation, lazy archive backfill |
+| `src/chat/record/hydration.rs` | Cold hydration, archive-chain loading, malformed-key progress handling |
+| `src/veilid/core/updates.rs` | Primary dirty-key ingress and forced-resync routing for local watched keys |
+| `src/veilid/change_dispatcher.rs` | Secondary bounded dirty-key coalescer + overflow-triggered conversation resync sweep |

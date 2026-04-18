@@ -14,15 +14,14 @@ use crate::{
         record, signal,
     },
     helpers::{async_utils::now_epoch_millis, encryption::unwrap_conversation_key},
-    storage::{
-        automerge::from_automerge,
-        background_errors::report_nonfatal,
-        store_trait::load_local,
-    },
     models::pending_operation::OpType,
+    session::epoch as session,
+    storage::{
+        automerge::from_automerge, background_errors::report_nonfatal, store_trait::load_local,
+    },
     sync::mutate::MutationResult,
     user::ctx::UserCtx,
-    veilid::{store, sync_manager},
+    veilid::{core::parse_record_key, store, sync_manager},
 };
 
 /// A conversation invite from an unknown sender, awaiting user consent.
@@ -46,6 +45,7 @@ async fn resolve_invite_secret(
     kp: &veilid_core::KeyPair,
     inviter_key: &RecordKey,
 ) -> Result<SharedSecret> {
+    let guard = session::SessionGuard::capture();
     let key_ring_bytes = sync_manager::with_record(manifest_key.clone(), None, |key| async move {
         store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
             .await?
@@ -58,6 +58,10 @@ async fn resolve_invite_secret(
         .context("No key ring entry for this member")?;
     let inviter_key_str = inviter_key.to_string();
     let secret = unwrap_conversation_key(&entry.wrapped_key, kp, &inviter_key_str).await?;
+
+    if !guard.is_current() {
+        return Ok(secret);
+    }
 
     let manifest_key_str = manifest_key.to_string();
     let mut conv = local_store::load_for_account(account_id, &manifest_key_str).await?;
@@ -119,17 +123,18 @@ pub async fn handle_conversation_invite(
     let Some(ctx) = UserCtx::try_current() else {
         return Ok(());
     };
-    if !ctx.has_identity() {
-        return Ok(());
-    }
-    if ctx.keypair.is_none() {
+    if !ctx.has_identity() || ctx.keypair.is_none() {
         return Ok(());
     }
 
+    let guard = session::SessionGuard::capture();
     let inviter_key_str = inviter_key.to_string();
 
     // Gate unknown senders — known contacts auto-accept.
     if !is_known_contact(&ctx, &inviter_key_str).await {
+        if !guard.is_current() {
+            return Ok(());
+        }
         info!("Invite from unknown sender {inviter_key_str} queued as pending");
         PENDING_INVITES.with_mut(|invites| {
             if !invites
@@ -144,6 +149,10 @@ pub async fn handle_conversation_invite(
                 });
             }
         });
+        return Ok(());
+    }
+
+    if !guard.is_current() {
         return Ok(());
     }
 
@@ -192,6 +201,7 @@ async fn process_invite(
         return Ok(());
     };
 
+    let guard = session::SessionGuard::capture();
     let secret = resolve_invite_secret(
         &ctx.account_id,
         &manifest_key,
@@ -203,6 +213,10 @@ async fn process_invite(
 
     let manifest = record::load_manifest(manifest_key.clone(), &secret).await?;
     let roster = record::load_roster(manifest_key.clone(), &secret).await?;
+
+    if !guard.is_current() {
+        return Ok(());
+    }
 
     let Some(member_index) = roster
         .members
@@ -237,6 +251,10 @@ async fn process_invite(
     )
     .await?;
 
+    if !guard.is_current() {
+        return Ok(());
+    }
+
     if let Err(e) = ctx
         .enqueue_for_target(OpType::ConvFeedSync, manifest_key_str)
         .await
@@ -248,6 +266,13 @@ async fn process_invite(
         );
     }
 
+    if !guard.is_current() {
+        return Ok(());
+    }
+
+    let Some(sender_identity) = parse_record_key(&ctx.dht_key).ok() else {
+        return Ok(());
+    };
     let my_feed_subkey = record::member_feed_subkey(member_index);
     for member in &roster.members {
         if member.identity_key == *ctx.dht_key {
@@ -257,7 +282,9 @@ async fn process_invite(
             &member.identity_key,
             &signal::PeerSignal::NewData {
                 conv_key: manifest_key.clone(),
+                sender_identity: Some(sender_identity.clone()),
                 member_subkey: my_feed_subkey,
+                proof: None,
             },
         )
         .await;

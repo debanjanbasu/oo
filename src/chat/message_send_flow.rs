@@ -5,17 +5,18 @@ use dioxus::{logger::tracing::warn, prelude::*};
 use veilid_core::RecordKey;
 
 use crate::{
-    CONVERSATION_META, config,
+    CONVERSATION_META,
     chat::{
         conversation,
         feed::{FeedMessage, MessageKind, generate_msg_id},
         local_store, record,
         signal::{self, PeerSignal},
     },
+    config,
     helpers::{async_utils::now_epoch_millis, store_lock::lock_store},
-    storage::background_errors::report_nonfatal,
-    session::epoch as session,
     models::pending_operation::OpType,
+    session::epoch as session,
+    storage::background_errors::report_nonfatal,
     user::ctx::UserCtx,
     veilid::core::parse_record_key,
 };
@@ -63,9 +64,7 @@ pub(super) fn signal_all_peers(peers: &[String], sig: &PeerSignal) {
             let mut in_flight = tokio::task::JoinSet::new();
             for peer in unique {
                 let sig = Arc::clone(&sig);
-                in_flight.spawn(async move {
-                    signal::send_signal(&peer, sig.as_ref()).await
-                });
+                in_flight.spawn(async move { signal::send_signal(&peer, sig.as_ref()).await });
                 if in_flight.len() >= config::chat::MAX_SIGNAL_FANOUT
                     && let Some(result) = in_flight.join_next().await
                 {
@@ -186,9 +185,10 @@ async fn hydrate_or_refresh_roster(
     let Some(ctx) = identity else {
         return false;
     };
-    if ctx.keypair.is_none() {
+    if ctx.keypair.is_none() || !session::is_current(epoch) {
         return false;
     }
+    let guard = session::SessionGuard::capture();
     let Ok(manifest_key) = parse_record_key(ck) else {
         return false;
     };
@@ -198,10 +198,11 @@ async fn hydrate_or_refresh_roster(
         Ok(conv) if conv.has_conv_key() => {
             let secret = conv.conv_secret();
             if let Ok(roster) = record::load_roster(manifest_key.clone(), &secret).await {
-                let resolved = resolve_peer_keys(&roster, &ctx.dht_key);
-                if session::is_current(epoch) {
-                    peer_keys.set(resolved);
+                if !guard.is_current() || !session::is_current(epoch) {
+                    return false;
                 }
+                let resolved = resolve_peer_keys(&roster, &ctx.dht_key);
+                peer_keys.set(resolved);
                 let mut updated = conv;
                 updated.roster = roster;
                 if let Err(e) = local_store::save(ck, &updated).await {
@@ -221,13 +222,18 @@ async fn hydrate_or_refresh_roster(
         }
     };
 
+    if !guard.is_current() || !session::is_current(epoch) {
+        return false;
+    }
+
     if use_hydration {
         match hydrate_conversation_from_dht(manifest_key, ck, ctx).await {
             Ok(conv) => {
-                let resolved = resolve_peer_keys(&conv.roster, &ctx.dht_key);
-                if session::is_current(epoch) {
-                    peer_keys.set(resolved);
+                if !guard.is_current() || !session::is_current(epoch) {
+                    return false;
                 }
+                let resolved = resolve_peer_keys(&conv.roster, &ctx.dht_key);
+                peer_keys.set(resolved);
             }
             Err(e) => report_nonfatal(
                 "chat.hooks",
@@ -299,11 +305,18 @@ async fn load_and_set_messages(
             && identity.is_some()
         {
             let peers = peer_keys.peek();
-            let sig = PeerSignal::ReadUpTo {
-                conv_key: conv_dht_key,
-                timestamp: last_ts,
-            };
-            signal_all_peers(peers.as_slice(), &sig);
+            if let Some(sender_identity) = identity
+                .as_ref()
+                .and_then(|ctx| parse_record_key(&ctx.dht_key).ok())
+            {
+                let sig = PeerSignal::ReadUpTo {
+                    conv_key: conv_dht_key,
+                    sender_identity: Some(sender_identity),
+                    timestamp: last_ts,
+                    proof: None,
+                };
+                signal_all_peers(peers.as_slice(), &sig);
+            }
         }
     }
 
@@ -340,20 +353,24 @@ async fn enqueue_and_signal(
 
     if enqueue_ok
         && let Ok(conv_dht_key) = parse_record_key(ck)
-        && let Some(sender_identity) = UserCtx::try_current().and_then(|c| parse_record_key(&c.dht_key).ok())
+        && let Some(sender_identity) =
+            UserCtx::try_current().and_then(|c| parse_record_key(&c.dht_key).ok())
     {
         signal_all_peers(
             peers,
             &PeerSignal::StopTyping {
                 conv_key: conv_dht_key.clone(),
-                sender_identity,
+                sender_identity: sender_identity.clone(),
+                proof: None,
             },
         );
         signal_all_peers(
             peers,
             &PeerSignal::NewData {
                 conv_key: conv_dht_key,
+                sender_identity: Some(sender_identity),
                 member_subkey: my_member_subkey,
+                proof: None,
             },
         );
     }

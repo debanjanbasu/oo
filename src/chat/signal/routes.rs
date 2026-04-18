@@ -12,11 +12,13 @@ use tokio::sync::RwLock;
 use veilid_core::{RecordKey, RouteBlob, RouteId, Target};
 
 use crate::{
-    USER, config,
+    USER,
     components::report_overlay_error,
+    config,
     helpers::async_utils::{now_epoch_millis, timeout},
     platform::device_id::device_id,
     storage::background_errors::report_nonfatal,
+    user::ctx::UserCtx,
     veilid::core::parse_record_key,
     veilid::{core::get_veilid_api, store, sync_manager},
 };
@@ -77,11 +79,10 @@ struct RouteEntry {
 
 fn encode_route_entries(entries: &[RouteEntry]) -> Vec<u8> {
     let count = entries.len();
-    let cap: usize = 4
-        + entries
-            .iter()
-            .map(|e| 2 + e.device_id.len() + 8 + 4 + e.blob.len())
-            .sum::<usize>();
+    let cap: usize = 4 + entries
+        .iter()
+        .map(|e| 2 + e.device_id.len() + 8 + 4 + e.blob.len())
+        .sum::<usize>();
     let mut buf = Vec::with_capacity(cap);
     #[expect(clippy::cast_possible_truncation)]
     buf.extend_from_slice(&(count as u32).to_le_bytes());
@@ -146,7 +147,11 @@ fn decode_route_entries(data: &[u8], source: &str) -> Vec<RouteEntry> {
         report_nonfatal(
             "chat.signal",
             "Route entries truncated",
-            format!("source={source}: declared {count} but only decoded {} (blob {} bytes)", entries.len(), data.len()),
+            format!(
+                "source={source}: declared {count} but only decoded {} (blob {} bytes)",
+                entries.len(),
+                data.len()
+            ),
         );
     }
     entries
@@ -201,9 +206,7 @@ pub async fn handle_dead_routes(dead: &[RouteId], dead_remote: &[RouteId]) {
     if !dead.is_empty() {
         let local_died = {
             let guard = local_route().read().await;
-            guard
-                .as_ref()
-                .is_some_and(|lr| dead.contains(&lr.route_id))
+            guard.as_ref().is_some_and(|lr| dead.contains(&lr.route_id))
         };
         if local_died {
             info!("Local private route died, republishing");
@@ -420,11 +423,60 @@ async fn load_routes_from_dht(identity_key: &str) -> Vec<RouteEntry> {
 
 // ── Send signal (fan-out with fast-fail timeout) ─────────────────────
 
+async fn prepare_outbound_signal(signal: &PeerSignal) -> Option<Vec<u8>> {
+    if !signal.requires_sender_proof() || signal.has_sender_proof() {
+        return Some(signal.to_bytes());
+    }
+    let Some(ctx) = UserCtx::try_current() else {
+        warn!(
+            "Cannot send {} signal without an active user context",
+            signal.kind_name(),
+        );
+        return None;
+    };
+    let Some(keypair) = ctx.keypair.as_ref() else {
+        warn!(
+            "Cannot send {} signal without a local keypair",
+            signal.kind_name(),
+        );
+        return None;
+    };
+    let Ok(sender_identity) = parse_record_key(ctx.dht_key.as_ref()) else {
+        warn!(
+            "Cannot send {} signal with an invalid local sender identity",
+            signal.kind_name(),
+        );
+        return None;
+    };
+    if signal
+        .sender_identity()
+        .is_some_and(|candidate| candidate != &sender_identity)
+    {
+        warn!(
+            "Cannot send {} signal with a mismatched sender identity",
+            signal.kind_name(),
+        );
+        return None;
+    }
+    match signal.with_sender_proof(keypair).await {
+        Ok(signal) => Some(signal.to_bytes()),
+        Err(e) => {
+            warn!(
+                "Cannot send {} signal without a valid sender proof: {e}",
+                signal.kind_name(),
+            );
+            None
+        }
+    }
+}
+
 /// Sends a signal directly to a peer via their private routes.
 /// Fans out to all known device routes with a per-route timeout.
 /// Returns `true` if delivered to at least one device.
 pub async fn send_signal(identity_key: &str, signal: &PeerSignal) -> bool {
-    let message = signal.to_bytes();
+    let Some(message) = prepare_outbound_signal(signal).await else {
+        return false;
+    };
     let routes = resolve_peer_routes(identity_key).await;
 
     if routes.is_empty() {

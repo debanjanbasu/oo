@@ -1,8 +1,11 @@
 //! Direct peer-to-peer signaling via Veilid `app_message`.
 //!
 //! Ephemeral signals (typing, read hints, data nudges) are sent directly
-//! to the peer's private route for instant delivery. DHT remains the
-//! durable fallback — signals are fire-and-forget accelerators.
+//! to the peer's private route for instant delivery. Conversation-scoped
+//! variants carry sender proofs because private-route `app_message`s do not
+//! expose a trusted sender identity under Veilid's default safety mode.
+//! DHT remains the durable fallback — signals are fire-and-forget
+//! accelerators.
 
 mod dispatch;
 mod routes;
