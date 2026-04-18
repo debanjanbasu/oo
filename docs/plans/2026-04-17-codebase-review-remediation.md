@@ -151,17 +151,17 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `SYNC-01`, `SYNC-02`, `SYNC-03`, `SYNC-04`, `SYNC-09`, `SYNC-10`
 
-- [ ] Give each enqueue a fresh op identity/version. Stale run must never delete/mutate newer row *or* execute stale DHT side effects.
-- [ ] **V4 critical addition:** Add `is_current`/version check to `handle_success` path — today `handle_success` has NO currentness check (unlike `handle_failure`), and ID reuse in squash makes stale and current ops indistinguishable by ID alone. This is the direct root cause of SYNC-01.
-- [ ] Add a pre-dispatch currentness/version gate in the drain loop (`execute_lane`) so a replaced op short-circuits before `handler::dispatch()`.
-- [ ] Make dedup reservation/update atomic per dedup key.
-- [ ] Self-heal upgraded installs during `init_indexes()`: if old buggy builds left duplicate active/DLQ rows for one dedup key, deterministically keep newest owner and clean up stale rows/index entries.
-- [ ] Reject/merge DLQ retry if newer pending row already owns same dedup key; ensure the *full* pending entry (pending row, dedup mapping, and BTreeSet entry) for the displaced op is cleaned up, not just the dedup key mapping (see `SYNC-04`: `retry_from_dead_letter` lines 300-306 only removes `dedup_by_id` for the old id, leaving `pending_by_id[old_id]` and the `pending` BTreeSet entry behind).
-- [ ] Replace `force_forget` success fallback with durable completion handling so completed rows cannot replay after restart.
-- [ ] Run baseline native checks: `cargo check`; `cargo clippy -- -D warnings`; `dotenvx run -- ~/.cargo/bin/dx build --platform macos`
-- [ ] Manual verify: enqueue same squashable op twice mid-flight; stale op never reaches handler dispatch; stale success/failure never touch replacement; restart with intentionally duplicated old-format rows and confirm self-heal; DLQ retry never overwrites newer pending state.
-- [ ] Update queue docs if identity/dedup/DLQ semantics changed.
-- [ ] Suggested commit: `fix(sync): harden pending op replacement semantics`
+- [x] Give each enqueue a fresh op identity/version. Stale run must never delete/mutate newer row *or* execute stale DHT side effects.
+- [x] **V4 critical addition:** Add `is_current`/version check to `handle_success` path — today `handle_success` has NO currentness check (unlike `handle_failure`), and ID reuse in squash makes stale and current ops indistinguishable by ID alone. This is the direct root cause of SYNC-01.
+- [x] Add a pre-dispatch currentness/version gate in the drain loop (`execute_lane`) so a replaced op short-circuits before `handler::dispatch()`.
+- [x] Make dedup reservation/update atomic per dedup key.
+- [x] Self-heal upgraded installs during `init_indexes()`: if old buggy builds left duplicate active/DLQ rows for one dedup key, deterministically keep newest owner and clean up stale rows/index entries.
+- [x] Reject/merge DLQ retry if newer pending row already owns same dedup key; ensure the *full* pending entry (pending row, dedup mapping, and BTreeSet entry) for the displaced op is cleaned up, not just the dedup key mapping (see `SYNC-04`: `retry_from_dead_letter` lines 300-306 only removes `dedup_by_id` for the old id, leaving `pending_by_id[old_id]` and the `pending` BTreeSet entry behind).
+- [x] Replace `force_forget` success fallback with durable completion handling so completed rows cannot replay after restart.
+- [x] Run baseline native checks: `cargo check`; `cargo clippy -- -D warnings`; `dotenvx run -- ~/.cargo/bin/dx build --platform macos`
+- [x] Manual verify: enqueue same squashable op twice mid-flight; stale op never reaches handler dispatch; stale success/failure never touch replacement; restart with intentionally duplicated old-format rows and confirm self-heal; DLQ retry never overwrites newer pending state.
+- [x] Update queue docs if identity/dedup/DLQ semantics changed.
+- [x] Suggested commit: `fix(sync): harden pending op replacement semantics`
 
 ### Task 2: Make DHT Change Delivery and Watchers Lossless Enough for Recovery
 
@@ -254,19 +254,19 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `AUTH-01`, `AUTH-02`, `AUTH-03`, `AUTH-06`, `AUTH-07`, `OPT-08`, `REF-01`, `REF-05`
 
-- [ ] **Preferred early refactor, not a hard prerequisite:** extract a shared auth-attempt controller/hook (`REF-01`) that owns snapshot capture, generation tokens, duplicate-attempt suppression, supersession, and post-await stale-result rejection; use this shared infrastructure in `login_signup` and pairing share/pair flows. If a smaller stale-result fix lands first in one screen, keep the contract compatible so this consolidation can follow immediately. Do **not** pull `PinGate` into this task; Task 6 owns its similar-but-distinct second-factor flow.
-- [ ] Re-check generation + current input snapshot after awaited credential checks before mutating auth state.
-- [ ] Re-check current pairing attempt after awaited pairing work before surfacing success/error.
-- [ ] Re-check current share-generation attempt after awaited `generate_share()` before surfacing wrong-password/error/QR state.
-- [ ] Move remember-me, last-active, admission side effects to explicit successful finalization only.
-- [ ] Move auto-share/auto-pair behind explicit submit or debounced attempt tokens so validation effects do not repeatedly fire heavy crypto/DHT work.
-- [ ] New attempt must supersede old attempt immediately; editing inputs should not leave the UI blocked behind an earlier in-flight validation future.
-- [ ] Reuse existing local `account_id` when pairing identity already on device, or block duplicate pairing with clear recovery UX.
-- [ ] Define device-wrap-key lifetime contract (`REF-05`): specify owner, invalidation boundary, and allowed callers here, but defer the actual low-level provider/cache implementation in `user/store.rs` to Task 13 so the contract lands before the storage rewrite.
-- [ ] Run baseline native checks.
-- [ ] Manual verify: rapid auth input changes; rapid pair payload/PIN/password changes; rapid share-password edits; edit/share pairing inputs without submit; confirm remember-me/last-active mutate only on final success; re-pair same identity without orphaning local data.
-- [ ] Update docs if pairing identity reuse behavior changed.
-- [ ] Suggested commit: `fix(auth): discard stale auth and pairing results`
+- [x] **Preferred early refactor, not a hard prerequisite:** extract a shared auth-attempt controller/hook (`REF-01`) that owns snapshot capture, generation tokens, duplicate-attempt suppression, supersession, and post-await stale-result rejection; use this shared infrastructure in `login_signup` and pairing share/pair flows. If a smaller stale-result fix lands first in one screen, keep the contract compatible so this consolidation can follow immediately. Do **not** pull `PinGate` into this task; Task 6 owns its similar-but-distinct second-factor flow.
+- [x] Re-check generation + current input snapshot after awaited credential checks before mutating auth state.
+- [x] Re-check current pairing attempt after awaited pairing work before surfacing success/error.
+- [x] Re-check current share-generation attempt after awaited `generate_share()` before surfacing wrong-password/error/QR state.
+- [x] Move remember-me, last-active, admission side effects to explicit successful finalization only.
+- [x] Move auto-share/auto-pair behind explicit submit or debounced attempt tokens so validation effects do not repeatedly fire heavy crypto/DHT work.
+- [x] New attempt must supersede old attempt immediately; editing inputs should not leave the UI blocked behind an earlier in-flight validation future.
+- [x] Reuse existing local `account_id` when pairing identity already on device, or block duplicate pairing with clear recovery UX.
+- [x] Define device-wrap-key lifetime contract (`REF-05`): specify owner, invalidation boundary, and allowed callers here, but defer the actual low-level provider/cache implementation in `user/store.rs` to Task 13 so the contract lands before the storage rewrite.
+- [x] Run baseline native checks.
+- [x] Manual verify: rapid auth input changes; rapid pair payload/PIN/password changes; rapid share-password edits; edit/share pairing inputs without submit; confirm remember-me/last-active mutate only on final success; re-pair same identity without orphaning local data.
+- [x] Update docs if pairing identity reuse behavior changed.
+- [x] Suggested commit: `fix(auth): discard stale auth and pairing results`
 
 ### Task 6: Make PIN Gate and Session Failure Paths Recoverable
 
@@ -312,13 +312,13 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `LAND-01`, `STARTUP-01`, `STARTUP-02`, `PLAT-05`
 
-- [ ] Fix `STARTUP-01`: install `UPDATE_SENDER` before `api_startup` can emit updates. `change_dispatcher::init()` already runs before `spawn(process_updates(...))` today; the real race is sender installation inside `process_updates`, so fix that ordering instead of reworking dispatcher init unnecessarily.
-- [ ] Fix `STARTUP-02`: replace one-size-fits-all lossy `UPDATE_SENDER.try_send` with a **per-event-class ingress policy** that keeps the callback path nonblocking: deliver loss-sensitive events through bounded worker paths, coalesce latest-state events only where proven safe, and route `ValueChange` through dirty-key coalescing + forced resync instead of a single global lossless queue.
-- [ ] Replace startup hard-return with rendered recovery/error state so users can see + retry init failures.
-- [ ] Use platform-appropriate app-support/documents directories for Veilid base-dir selection on iOS/Android; do not rely on `HOME` or `./.veilid` fallback (`PLAT-05`).
-- [ ] Run baseline native checks.
-- [ ] Manual verify: simulate Veilid init failure; saturate update ingress without losing route/app_message/value-change recovery.
-- [ ] Suggested commit: `fix(platform): fix startup reliability and update ingress`
+- [x] Fix `STARTUP-01`: install `UPDATE_SENDER` before `api_startup` can emit updates. `change_dispatcher::init()` already runs before `spawn(process_updates(...))` today; the real race is sender installation inside `process_updates`, so fix that ordering instead of reworking dispatcher init unnecessarily.
+- [x] Fix `STARTUP-02`: replace one-size-fits-all lossy `UPDATE_SENDER.try_send` with a **per-event-class ingress policy** that keeps the callback path nonblocking: deliver loss-sensitive events through bounded worker paths, coalesce latest-state events only where proven safe, and route `ValueChange` through dirty-key coalescing + forced resync instead of a single global lossless queue.
+- [x] Replace startup hard-return with rendered recovery/error state so users can see + retry init failures.
+- [x] Use platform-appropriate app-support/documents directories for Veilid base-dir selection on iOS/Android; do not rely on `HOME` or `./.veilid` fallback (`PLAT-05`).
+- [x] Run baseline native checks.
+- [x] Manual verify: simulate Veilid init failure; saturate update ingress without losing route/app_message/value-change recovery.
+- [x] Suggested commit: `fix(platform): fix startup reliability and update ingress`
 
 #### Task 7B: Deep-Link Ownership and URL Migration
 
@@ -358,11 +358,13 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 **Covers:** `LAND-02`, `LAND-03`, `LAND-05`
 
 > **External blocker:** These require production Apple Team ID and Android signing certificate fingerprints that may not be available in this workspace.
+>
+> **Status (2026-04-18):** Completed with clearly-marked release-blocker placeholders and docs describing the exact production values still required before ship.
 
-- [ ] Fill Android app-link fingerprints with real production signing certificate data, or if those production values are not available in this workspace, leave a clearly-marked release-blocker placeholder and document the exact external values needed before shipping.
-- [ ] Replace placeholder iOS `TEAMID.com.oo` with the real production Team ID + bundle identifier in AASA, or if those production values are not available in this workspace, leave a clearly-marked release-blocker placeholder and document the exact external values needed before shipping.
-- [ ] Fix AASA path patterns to use URL paths instead of fragments (`/#c/*` → `/c/*`).
-- [ ] Suggested commit: `fix(landing): update platform association files`
+- [x] Fill Android app-link fingerprints with real production signing certificate data, or if those production values are not available in this workspace, leave a clearly-marked release-blocker placeholder and document the exact external values needed before shipping.
+- [x] Replace placeholder iOS `TEAMID.com.oo` with the real production Team ID + bundle identifier in AASA, or if those production values are not available in this workspace, leave a clearly-marked release-blocker placeholder and document the exact external values needed before shipping.
+- [x] Fix AASA path patterns to use URL paths instead of fragments (`/#c/*` → `/c/*`).
+- [x] Suggested commit: `fix(landing): update platform association files`
 
 ### Task 8: Clean Up Misleading UI, Accessibility, and Policy Copy
 
@@ -409,12 +411,12 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `BUILD-01`
 
-- [ ] Guard dictionary training against empty/comment-only/whitespace-only sample sets and fall back to cached/default behavior instead of failing build.
-- [ ] Ensure build output says when training was skipped and why.
-- [ ] Run baseline native checks.
-- [ ] Manual verify: build with normal sample corpus; build with empty/comment-only sample corpus.
-- [ ] Update compression docs if bootstrap/training fallback behavior changed.
-- [ ] Suggested commit: `fix(build): tolerate empty compression samples`
+- [x] Guard dictionary training against empty/comment-only/whitespace-only sample sets and fall back to cached/default behavior instead of failing build.
+- [x] Ensure build output says when training was skipped and why.
+- [x] Run baseline native checks.
+- [x] Manual verify: build with normal sample corpus; build with empty/comment-only sample corpus.
+- [x] Update compression docs if bootstrap/training fallback behavior changed.
+- [x] Suggested commit: `fix(build): tolerate empty compression samples`
 
 ### Task 10: Cut Queue and Chat Hot-Path Overhead
 
