@@ -135,13 +135,7 @@ impl UpdateIngress {
                 self.attachment_tx.send_replace(Some(*attachment));
             }
             VeilidUpdate::ValueChange(change) => {
-                let change = *change;
-                let key = change.key.to_string();
-                if is_local_value_change(&key) {
-                    self.value_changes.enqueue(change);
-                } else {
-                    change_dispatcher::enqueue(change);
-                }
+                self.value_changes.enqueue(*change);
             }
             VeilidUpdate::RouteChange(change) => match self.route_change_tx.try_send(*change) {
                 Ok(()) => {}
@@ -487,15 +481,16 @@ fn report_try_send_failure(kind: &'static str, closed: bool) {
         warn!("Veilid {kind} worker closed before update was handled");
         return;
     }
-    report_nonfatal(
-        "veilid.core.updates",
-        "Veilid update ingress saturated",
-        kind,
-    );
+    warn!("Veilid update ingress saturated for {kind}");
 }
 
 async fn handle_value_change(change: VeilidValueChange, force_resync: bool) {
     let key: Arc<str> = change.key.to_string().into();
+    if !is_local_value_change(&key) {
+        change_dispatcher::enqueue(change);
+        return;
+    }
+
     if change.count == 0 && is_watched_conversation(&key) {
         let renew_key = Arc::clone(&key);
         spawn(async move {
