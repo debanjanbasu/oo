@@ -5,11 +5,11 @@ use dioxus::prelude::*;
 use std::{cmp::Reverse, collections::HashMap, sync::Arc};
 
 use crate::{
-    CONVERSATION_META, USER,
+    USER,
     chat::{
         chat_helpers::retry_pending_contact,
         contact::{ChatContact, ContactList},
-        conversation::{ConversationEntry, ConversationIndex},
+        conversation::{self, ConversationEntry, ConversationIndex},
         invite::{PENDING_INVITES, accept_pending_invite_by_key, reject_pending_invite_by_key},
     },
     components::{features::chat::add_contact::AddContact, shared::CenteredPage},
@@ -64,21 +64,15 @@ pub fn ChatList() -> Element {
     let mut reload_trigger = use_signal(|| 0u32);
     let mut retrying_key = use_signal(|| None::<String>);
 
-    // Reactive version derived from CONVERSATION_META — changes when the
-    // DHT watcher merges remote data, triggering a contact list reload
-    // without timers or polling.
-    let meta_version = use_memo(move || {
-        CONVERSATION_META
-            .read()
-            .values()
-            .fold(0u64, |acc, snap| acc.wrapping_add(snap.last_feed_update))
-    });
+    // Dedicated list-visible invalidation token. Bumped only when
+    // `ConversationIndex` entry fields that affect previews/unread/order change.
+    let list_version = use_memo(conversation::conversation_list_version);
 
     // Load contacts when identity changes, after add-contact dialog closes,
-    // or when the watcher merges new conversation data from DHT.
+    // or when list-visible conversation index data changes.
     use_resource(move || async move {
         reload_trigger();
-        meta_version();
+        list_version();
         let Some(account_id) = account_id_memo() else {
             return;
         };

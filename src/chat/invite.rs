@@ -14,7 +14,7 @@ use veilid_core::RecordKey;
 use crate::{
     chat::{
         contact::{ChatContact, ContactList, ContactStatus},
-        conversation::{ConversationEntry, ConversationIndex},
+        conversation::{self, ConversationEntry, ConversationIndex},
         record::{
             self,
             hydration::{hydrate_conversation_heads, spawn_archive_backfill},
@@ -196,7 +196,7 @@ async fn save_invite_local_state(
     owner_identity_key: &str,
     title: &str,
 ) -> Result<()> {
-    crate::sync::mutate::mutate::<ConversationIndex, ()>(ctx, |index| {
+    let entry_changed = crate::sync::mutate::mutate::<ConversationIndex, bool>(ctx, |index| {
         if let Some(entry) = index.conversations.get_mut(manifest_key_str) {
             let contact_changed = if entry.contact_username == owner_username {
                 false
@@ -212,9 +212,9 @@ async fn save_invite_local_state(
             };
             if contact_changed || title_changed {
                 index.last_updated = now_epoch_millis();
-                return Ok(MutationResult::modified(()));
+                return Ok(MutationResult::modified(true));
             }
-            return Ok(MutationResult::unchanged(()));
+            return Ok(MutationResult::unchanged(false));
         }
 
         index.add_entry(ConversationEntry::new(
@@ -222,11 +222,11 @@ async fn save_invite_local_state(
             owner_username,
             title,
         ));
-        Ok(MutationResult::modified(()))
+        Ok(MutationResult::modified(true))
     })
     .await?;
 
-    crate::sync::mutate::mutate::<ContactList, ()>(ctx, |list| {
+    let contact_changed = crate::sync::mutate::mutate::<ContactList, bool>(ctx, |list| {
         let now = now_epoch_millis();
         if let Some(contact) = list.contacts.values_mut().find(|contact| {
             contact.dht_key == owner_identity_key || contact.username == owner_username
@@ -246,18 +246,22 @@ async fn save_invite_local_state(
             if key_changed || status_changed {
                 contact.updated_at = now;
                 list.last_updated = now;
-                return Ok(MutationResult::modified(()));
+                return Ok(MutationResult::modified(true));
             }
-            return Ok(MutationResult::unchanged(()));
+            return Ok(MutationResult::unchanged(false));
         }
 
         let mut contact = ChatContact::new(owner_username, owner_identity_key, owner_username);
         contact.conversation_record_key = manifest_key_str.to_string();
         contact.status = ContactStatus::Active;
         list.add_contact(contact);
-        Ok(MutationResult::modified(()))
+        Ok(MutationResult::modified(true))
     })
     .await?;
+
+    if entry_changed || contact_changed {
+        conversation::bump_conversation_list_version();
+    }
 
     Ok(())
 }

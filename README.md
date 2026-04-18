@@ -312,6 +312,7 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 | `THEME` | `String` | UI theme preference (`"system"`, `"light"`, `"dark"`) — persisted in `AppState` and synced via DHT |
 | `NETWORK_STATUS` | `NetworkStatus` | Veilid attachment state |
 | `CONVERSATION_META` | `HashMap<Arc<str>, ConversationMetaSnapshot>` | DHT watcher + `app_message` updates per conversation: `read_up_to`, `read_at`, `typing_at`, `typers_count`, and `typing_peers` (ephemeral typing state from `app_message`, not persisted to DHT) |
+| `CONVERSATION_LIST_VERSION` | `u64` | Chat-list invalidation token in `chat::conversation`; bumped only when `ConversationIndex` entry fields that affect preview/unread/order change |
 | `SYNC_STATUS` | `SyncPhase` | Queue phase (`Idle`, `Processing`, `Drained`) with pending + dead-letter counts |
 | `TRAINING_STATUS` | `TrainingState` | Dictionary trainer state (`InProgress` or `Idle { last_trained_epoch_ms }`) |
 | `UPGRADE_STATUS` | `UpgradeState` | Recompression migration progress (`domain`, `total`, `completed`) |
@@ -350,7 +351,7 @@ Rule of thumb: if a caller must distinguish failure kinds, model it with `thiser
 
 - App-level UI/session globals (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) live in `src/main.rs`.
 - Operational/status globals (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) live in `src/storage/` beside their updater helpers.
-- Feature-local globals or static caches should live in their owning domain module (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) and stay out of unrelated shared modules.
+- Feature-local globals or static caches should live in their owning domain module (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) and stay out of unrelated shared modules (for example, `chat::conversation` owns the chat-list invalidation token).
 - When adding a global: prefer the narrowest owner module, define mutation helpers near the declaration, avoid writing from `tokio::spawn`, and document the new global in both `README.md` and `AGENTS.md` in the same change.
 
 ### Global State Index
@@ -360,6 +361,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | State | Owner module | Backing type | Lifecycle / ownership note |
 |---|---|---|---|
 | `USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META` | `src/main.rs` | `GlobalSignal<...>` | App-level UI/session signals; `SESSION` is the auth state machine, `USER` is a derived convenience signal; `CONVERSATION_META` writes/reset funnel through `chat::conversation` helper APIs on the Dioxus runtime (`spawn`, not `tokio::spawn`) |
+| `CONVERSATION_LIST_VERSION` | `src/chat/models/conversation.rs` | `GlobalSignal<u64>` | Domain-owned chat-list invalidation token; bump only via `chat::conversation` helpers when `ConversationIndex` preview/unread/order-visible fields change |
 | `SHOW_ACTIVITY_MODAL` | `src/components/overlays/mod.rs` | `GlobalSignal<bool>` | UI-local overlay visibility; intentionally owned by overlays module |
 | `SYNC_STATUS` | `src/storage/sync_status.rs` | `GlobalSignal<SyncPhase>` | Queue phase and counts surfaced in Activity UI |
 | `TRAINING_STATUS` | `src/storage/training_status.rs` | `GlobalSignal<TrainingState>` | Compression training lifecycle status |

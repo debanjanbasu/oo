@@ -7,6 +7,7 @@ use std::{
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
+use dioxus::prelude::{GlobalSignal, Signal};
 
 use crate::{
     CONVERSATION_META,
@@ -33,7 +34,7 @@ pub struct ConversationMetaSnapshot {
     /// Timestamp when `read_up_to` was last updated by the remote user.
     pub read_at: u64,
     /// Bumped when new messages are merged from a remote feed, so the
-    /// hooks `meta_version` memo triggers a UI refresh.
+    /// conversation-view `meta_version` memo triggers a message refresh.
     pub last_feed_update: u64,
     /// Number of peers currently typing. `StopTyping` only clears
     /// `typing_at` when this drops to zero, preventing one peer's stop
@@ -41,6 +42,21 @@ pub struct ConversationMetaSnapshot {
     pub typers_count: u32,
     /// Peer identity keys currently typing in this conversation.
     pub typing_peers: HashSet<Arc<str>>,
+}
+
+static CONVERSATION_LIST_VERSION: GlobalSignal<u64> = Signal::global(|| 0);
+
+/// Reactive token watched by `ChatList`; only list-visible entry mutations bump it.
+pub fn conversation_list_version() -> u64 {
+    CONVERSATION_LIST_VERSION()
+}
+
+/// Bumps the chat-list invalidation token for list-visible mutations only.
+/// Do not call this for typing/read-state or other metadata-only updates.
+pub fn bump_conversation_list_version() {
+    CONVERSATION_LIST_VERSION.with_mut(|version| {
+        *version = version.wrapping_add(1);
+    });
 }
 
 pub fn ensure_meta_entry(conv_key: &str) {
@@ -222,28 +238,37 @@ impl CrdtModel for ConversationIndex {
 }
 
 /// Loads the `ConversationIndex` for the current user, finds the entry matching
-/// `conv_key`, applies `f`, saves, and enqueues a sync op via the unified
-/// mutation API.
-pub async fn mutate_entry<F>(conv_key: &str, f: F)
+/// `conv_key`, applies `f`, saves, enqueues a sync op via the unified mutation
+/// API, and bumps the chat-list invalidation token when list-visible data changed.
+pub async fn mutate_entry<F>(conv_key: &str, f: F) -> bool
 where
     F: FnOnce(&mut ConversationEntry) -> bool,
 {
     let Some(ctx) = UserCtx::try_current() else {
-        return;
+        return false;
     };
-    let result = crate::sync::mutate::mutate::<ConversationIndex, ()>(&ctx, |index| {
+    match crate::sync::mutate::mutate::<ConversationIndex, bool>(&ctx, |index| {
         let Some(entry) = index.conversations.get_mut(conv_key) else {
-            return Ok(MutationResult::unchanged(()));
+            return Ok(MutationResult::unchanged(false));
         };
         if !f(entry) {
-            return Ok(MutationResult::unchanged(()));
+            return Ok(MutationResult::unchanged(false));
         }
         index.last_updated = now_epoch_millis();
-        Ok(MutationResult::modified(()))
+        Ok(MutationResult::modified(true))
     })
-    .await;
-    if let Err(e) = result {
-        report_nonfatal("chat.conversation", "Failed to mutate ConversationIndex", e);
+    .await
+    {
+        Ok(changed) => {
+            if changed {
+                bump_conversation_list_version();
+            }
+            changed
+        }
+        Err(e) => {
+            report_nonfatal("chat.conversation", "Failed to mutate ConversationIndex", e);
+            false
+        }
     }
 }
 

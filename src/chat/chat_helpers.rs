@@ -10,7 +10,7 @@ use anyhow::{Context, anyhow};
 use crate::{
     chat::{
         contact::{ChatContact, ContactList, ContactStatus},
-        conversation::{ConversationEntry, ConversationIndex},
+        conversation::{self, ConversationEntry, ConversationIndex},
         local_store, record,
         signal::{self, PeerSignal},
     },
@@ -144,16 +144,22 @@ async fn remove_conversation_entry(
     ctx: &UserCtx,
     manifest_key_str: &str,
 ) -> Result<(), anyhow::Error> {
-    mutate::<ConversationIndex, ()>(ctx, |index| {
+    let changed = mutate::<ConversationIndex, bool>(ctx, |index| {
         let changed = index.conversations.remove(manifest_key_str).is_some();
         if changed {
             index.last_updated = now_epoch_millis();
-            Ok(MutationResult::modified(()))
+            Ok(MutationResult::modified(true))
         } else {
-            Ok(MutationResult::unchanged(()))
+            Ok(MutationResult::unchanged(false))
         }
     })
-    .await
+    .await?;
+
+    if changed {
+        conversation::bump_conversation_list_version();
+    }
+
+    Ok(())
 }
 
 async fn cleanup_local_conversation_state(
@@ -320,7 +326,7 @@ pub async fn undo_add_contact(input: &str) -> anyhow::Result<()> {
     let (_, dht_key_str) = parse_contact_input(input).map_err(|e| anyhow!("parse failed: {e}"))?;
     let ctx = UserCtx::try_current().ok_or_else(|| anyhow!("not logged in"))?;
 
-    let manifest_key = {
+    let (manifest_key, removed_contact) = {
         let _guard = lock_store(ctx.storage_key()).await;
         let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
         let manifest_key = contact_list
@@ -329,12 +335,17 @@ pub async fn undo_add_contact(input: &str) -> anyhow::Result<()> {
                 (!contact.conversation_record_key.is_empty())
                     .then(|| contact.conversation_record_key.clone())
             });
-        if contact_list.remove_by_dht_key(&dht_key_str) {
+        let removed_contact = contact_list.remove_by_dht_key(&dht_key_str);
+        if removed_contact {
             contact_list.persist_and_sync(&ctx).await?;
         }
         mark_contact_work_canceled(&ctx, &dht_key_str);
-        manifest_key
+        (manifest_key, removed_contact)
     };
+
+    if removed_contact && manifest_key.is_none() {
+        conversation::bump_conversation_list_version();
+    }
 
     cancel_contact_queue_work(&ctx, &dht_key_str, manifest_key.as_deref()).await?;
     cleanup_local_conversation_state(&ctx, &dht_key_str, manifest_key.as_deref()).await?;
@@ -425,10 +436,10 @@ pub async fn finalize_conversation_bootstrap(
     other_username: &str,
     other_dht_key: &str,
 ) -> Result<(), anyhow::Error> {
-    let finalized = {
+    let (finalized, list_changed) = {
         let _guard = lock_store(ctx.storage_key()).await;
         if contact_work_canceled(ctx, other_dht_key) {
-            false
+            (false, false)
         } else {
             let mut contact_list =
                 store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
@@ -437,23 +448,41 @@ pub async fn finalize_conversation_bootstrap(
                     store_trait::load_local::<ConversationIndex>(ctx.storage_key())
                         .await
                         .unwrap_or_default();
-                conv_index.add_entry(ConversationEntry::new(
-                    manifest_key_str,
-                    other_username,
-                    other_username,
-                ));
-                conv_index.persist_and_sync(ctx).await?;
+                let index_changed = if conv_index.conversations.contains_key(manifest_key_str) {
+                    false
+                } else {
+                    conv_index.add_entry(ConversationEntry::new(
+                        manifest_key_str,
+                        other_username,
+                        other_username,
+                    ));
+                    conv_index.persist_and_sync(ctx).await?;
+                    true
+                };
 
-                contact.conversation_record_key = manifest_key_str.to_string();
-                contact.status = ContactStatus::Active;
-                contact.updated_at = now_epoch_millis();
-                contact_list.persist_and_sync(ctx).await?;
-                true
+                let key_changed = contact.conversation_record_key != manifest_key_str;
+                let status_changed = contact.status != ContactStatus::Active;
+                if key_changed {
+                    contact.conversation_record_key = manifest_key_str.to_string();
+                }
+                if status_changed {
+                    contact.status = ContactStatus::Active;
+                }
+                let contact_changed = key_changed || status_changed;
+                if contact_changed {
+                    contact.updated_at = now_epoch_millis();
+                    contact_list.persist_and_sync(ctx).await?;
+                }
+                (true, index_changed || contact_changed)
             } else {
-                false
+                (false, false)
             }
         }
     };
+
+    if list_changed {
+        conversation::bump_conversation_list_version();
+    }
 
     if !finalized || contact_work_canceled(ctx, other_dht_key) {
         cleanup_local_conversation_state(ctx, other_dht_key, Some(manifest_key_str)).await?;

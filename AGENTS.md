@@ -164,7 +164,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/storage/crud.rs` | Local conversation storage CRUD (load/save/delete with account scoping) |
 | `chat/storage/pending_invites.rs` | Account-scoped pending-invite persistence across restart/logout + account cleanup helpers |
 | `chat/manager.rs` | Conversation manager (`HashMap<Arc<str>, WatchState>`) + session-aware DHT watch lifecycle |
-| `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper, and domain-owned `CONVERSATION_META` mutation/reset helpers |
+| `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper, domain-owned `CONVERSATION_META` mutation/reset helpers, and the `CONVERSATION_LIST_VERSION` invalidation token |
 | `chat/models/contact.rs` | Contact management and resolution |
 | `components/auth/login_signup.rs` | Reactive credential check with stale-task cancellation/discard + staged remember-me finalization for the winning admission attempt |
 | `components/auth/pairing.rs` | Device pairing UI: explicit QR generation / pair submit, scan/import entry points, PIN+password verification flow with staged post-admission local commit for the winning attempt |
@@ -175,7 +175,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/features/calendar.rs` | Calendar page (placeholder) |
 | `components/features/calls.rs` | Voice/video calls page (placeholder) |
 | `components/features/chat/add_contact.rs` | Add contact UI (input parsing + invite flow) |
-| `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index/meta, using router navigation for conversation entry |
+| `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index, using router navigation for conversation entry |
 | `components/features/chat/conversation_view.rs` | Conversation timeline UI, router-aware back navigation, typing throttle, and send interactions |
 | `components/shared/modal_dialog.rs` | Shared modal shell with native `<dialog>` semantics (backdrop, Escape, focus handoff/return) |
 | `components/shared/qr_acquire_buttons.rs` | Shared camera scan + image-upload QR intake controls |
@@ -259,7 +259,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 
 - **App-level globals** (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`; `CONVERSATION_META` writes/reset should still flow through `chat::conversation` helper APIs.
 - **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/storage/` with domain-specific update helpers.
-- **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) instead of moving into shared utility modules.
+- **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) instead of moving into shared utility modules; for example, `chat::conversation` owns the chat-list invalidation token.
 - **`src/user/store.rs`** owns the process-local `DEVICE_WRAP_KEY` cache for remember-me password-hash wrapping; it mirrors `oo_device` and is cleared when final-account cleanup removes device rows.
 - **Discoverability index**: keep `README.md § Global State Index` updated whenever adding/removing/renaming statics, signals, or caches, and when ownership/lifecycle semantics change.
 - **When adding a new global/static**:
@@ -479,7 +479,7 @@ Three primary spawn patterns, designed for simplicity and safety:
 
 ### Global Signals (require Dioxus runtime)
 
-See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`, `SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, plus UI-local `SHOW_ACTIVITY_MODAL` (`components/overlays/mod.rs`). Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
+See `README.md § Global Signals` for the full signal table. All `GlobalSignal`s **cannot** be accessed from `tokio::spawn` — always use `spawn` from `crate::helpers::spawn` instead. Key signals: `USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`, `CONVERSATION_LIST_VERSION`, `SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, plus UI-local `SHOW_ACTIVITY_MODAL` (`components/overlays/mod.rs`). Use `SessionGuard::commit()` as the preferred way to guard signal writes in async tasks — it ensures writes are skipped if the session has changed.
 
 # Logging
 
