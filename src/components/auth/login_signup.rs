@@ -1,6 +1,7 @@
 //! Login and signup page. Uses a reactive auto-login pattern: credential
 //! validation triggers automatically whenever the username/password signals change.
 
+use super::attempt_controller::{LatestAttemptController, use_latest_attempt_controller};
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     session::phase::{SESSION, SessionPhase},
@@ -12,7 +13,7 @@ use crate::{
         validation::{validate_password, validate_username},
     },
 };
-use dioxus::{dioxus_core::Task, prelude::*};
+use dioxus::prelude::*;
 use std::borrow::Cow;
 
 /// Result of a credential check against the local Veilid store.
@@ -44,11 +45,14 @@ fn auth_attempt_matches_current(
     attempt.0 == username && attempt.1 == password && attempt.2 == remember_me
 }
 
-fn cancel_task(mut task: Signal<Option<Task>>) {
-    if let Some(active_task) = task() {
-        active_task.cancel();
-        task.set(None);
-    }
+fn reset_signup_state(
+    auth_attempt: LatestAttemptController,
+    signup_attempt: LatestAttemptController,
+    mut signup_error: Signal<Option<String>>,
+) {
+    auth_attempt.cancel();
+    signup_attempt.reset(clear_pending_admission_effects);
+    signup_error.set(None);
 }
 
 /// Combined login / signup form.
@@ -61,13 +65,10 @@ pub fn LoginSignup() -> Element {
     let mut password = use_signal(String::new);
     let mut remember_me = use_signal(|| true);
     let mut status = use_signal(|| None::<AuthStatus>);
-    let mut submitting = use_signal(|| false);
     let mut signup_error = use_signal(|| None::<String>);
-    let mut auth_generation = use_signal(|| 0_u64);
-    let mut signup_generation = use_signal(|| 0_u64);
     let mut last_auth_attempt = use_signal(|| None::<AuthAttempt>);
-    let mut auth_task = use_signal(|| None::<Task>);
-    let mut signup_task = use_signal(|| None::<Task>);
+    let auth_attempt = use_latest_attempt_controller();
+    let signup_attempt = use_latest_attempt_controller();
 
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
@@ -82,16 +83,13 @@ pub fn LoginSignup() -> Element {
     // before mutating auth state.
     use_effect(move || {
         if matches!(*SESSION.read(), SessionPhase::Authenticated(_)) {
-            auth_generation.with_mut(|current| *current = current.wrapping_add(1));
-            cancel_task(auth_task);
-            cancel_task(signup_task);
+            auth_attempt.cancel();
+            signup_attempt.cancel();
             last_auth_attempt.set(None);
             return;
         }
-        if !is_valid() || submitting() {
-            auth_generation.with_mut(|current| *current = current.wrapping_add(1));
-            cancel_task(auth_task);
-            clear_pending_admission_effects();
+        if !is_valid() || signup_attempt.is_busy() {
+            auth_attempt.reset(clear_pending_admission_effects);
             status.set(None);
             last_auth_attempt.set(None);
             return;
@@ -100,17 +98,15 @@ pub fn LoginSignup() -> Element {
         if should_skip_auth_attempt(last_auth_attempt.read().as_ref(), &attempt) {
             return;
         }
-        auth_generation.with_mut(|current| *current = current.wrapping_add(1));
-        let generation = auth_generation();
+        let attempt_id = auth_attempt.begin();
         let username_snapshot = attempt.0.clone();
         let password_snapshot = attempt.1.clone();
         let remember_snapshot = attempt.2;
         last_auth_attempt.set(Some(attempt.clone()));
         status.set(None);
-        cancel_task(auth_task);
-        auth_task.set(Some(spawn(async move {
+        auth_attempt.replace_task(spawn(async move {
             let is_current = || {
-                auth_generation() == generation
+                auth_attempt.is_current(attempt_id)
                     && auth_attempt_matches_current(
                         &attempt,
                         username.peek().as_str(),
@@ -146,8 +142,8 @@ pub fn LoginSignup() -> Element {
                     )));
                 }
             }
-            auth_task.set(None);
-        })));
+            auth_attempt.finish(attempt_id);
+        }));
     });
 
     rsx! {
@@ -165,12 +161,7 @@ pub fn LoginSignup() -> Element {
                         minlength: 3,
                         maxlength: 256,
                         oninput: move |ev| {
-                            cancel_task(auth_task);
-                            cancel_task(signup_task);
-                            clear_pending_admission_effects();
-                            signup_generation.with_mut(|current| *current = current.wrapping_add(1));
-                            submitting.set(false);
-                            signup_error.set(None);
+                            reset_signup_state(auth_attempt, signup_attempt, signup_error);
                             username.set(ev.value());
                         },
                     }
@@ -190,12 +181,7 @@ pub fn LoginSignup() -> Element {
                             maxlength: 256,
                             pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
                             oninput: move |ev| {
-                                cancel_task(auth_task);
-                                cancel_task(signup_task);
-                                clear_pending_admission_effects();
-                                signup_generation.with_mut(|current| *current = current.wrapping_add(1));
-                                submitting.set(false);
-                                signup_error.set(None);
+                                reset_signup_state(auth_attempt, signup_attempt, signup_error);
                                 password.set(ev.value());
                             },
                         }
@@ -207,24 +193,19 @@ pub fn LoginSignup() -> Element {
                         button {
                             class: "btn btn-secondary btn-square btn-sm join-item",
                             "aria-label": "Create local user",
-                            disabled: submitting(),
+                            disabled: signup_attempt.is_busy(),
                             onclick: move |_| {
                                 let attempt = (username(), password(), remember_me());
-                                let generation = {
-                                    signup_generation.with_mut(|current| *current = current.wrapping_add(1));
-                                    signup_generation()
-                                };
                                 let username_snapshot = attempt.0.clone();
                                 let password_snapshot = attempt.1.clone();
                                 let remember_snapshot = attempt.2;
-                                cancel_task(auth_task);
-                                cancel_task(signup_task);
+                                auth_attempt.cancel();
                                 clear_pending_admission_effects();
-                                submitting.set(true);
                                 signup_error.set(None);
-                                signup_task.set(Some(spawn(async move {
+                                let attempt_id = signup_attempt.begin();
+                                signup_attempt.replace_task(spawn(async move {
                                     let is_current = || {
-                                        signup_generation() == generation
+                                        signup_attempt.is_current(attempt_id)
                                             && auth_attempt_matches_current(
                                                 &attempt,
                                                 username.peek().as_str(),
@@ -249,7 +230,6 @@ pub fn LoginSignup() -> Element {
                                                 clear_pending_admission_effects();
                                                 return;
                                             }
-                                            submitting.set(false);
                                             admit_user(user).await;
                                         }
                                         Err(err) => {
@@ -259,7 +239,6 @@ pub fn LoginSignup() -> Element {
                                                 format!("{username_snapshot}: {err}"),
                                             );
                                             if is_current() {
-                                                submitting.set(false);
                                                 signup_error.set(Some(
                                                     "Unable to create account right now. Please try again."
                                                         .to_string(),
@@ -267,8 +246,8 @@ pub fn LoginSignup() -> Element {
                                             }
                                         }
                                     }
-                                    signup_task.set(None);
-                                })));
+                                    signup_attempt.finish(attempt_id);
+                                }));
                             },
                             span {
                                 class: "icon-[line-md--person-add-twotone]",
@@ -285,12 +264,7 @@ pub fn LoginSignup() -> Element {
                             checked: remember_me,
                             "aria-label": "Remember on this device",
                             oninput: move |ev| {
-                                cancel_task(auth_task);
-                                cancel_task(signup_task);
-                                clear_pending_admission_effects();
-                                signup_generation.with_mut(|current| *current = current.wrapping_add(1));
-                                submitting.set(false);
-                                signup_error.set(None);
+                                reset_signup_state(auth_attempt, signup_attempt, signup_error);
                                 remember_me.set(ev.checked());
                             },
                         }

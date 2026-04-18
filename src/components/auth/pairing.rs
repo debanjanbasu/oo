@@ -1,7 +1,8 @@
 // NOTE: This file is intentionally kept as a single module (~348 LOC) because
 // ShareModeSection and PairModeSection are the only two modes of a single page
-// (Pairing) with shared flow logic already extracted to pairing/flow.rs. Further
-// splitting would fragment a cohesive two-branch UI without meaningful isolation.
+// with shared latest-attempt control and pairing flow logic already extracted.
+// Further splitting would fragment a cohesive two-branch UI without meaningful
+// isolation.
 
 //! Device pairing UI.
 //!
@@ -11,6 +12,7 @@
 #[path = "pairing/flow.rs"]
 mod flow;
 
+use super::attempt_controller::{LatestAttemptController, use_latest_attempt_controller};
 use crate::{
     USER,
     components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
@@ -27,43 +29,17 @@ use crate::{
         },
     },
 };
-use dioxus::{dioxus_core::Task, prelude::*};
+use dioxus::prelude::*;
 use std::borrow::Cow;
-
-fn begin_attempt(mut counter: Signal<u64>, mut active_attempt: Signal<Option<u64>>) -> u64 {
-    let mut attempt_id = 0;
-    counter.with_mut(|current| {
-        *current = current.wrapping_add(1);
-        attempt_id = *current;
-    });
-    active_attempt.set(Some(attempt_id));
-    attempt_id
-}
-
-fn cancel_attempt(mut active_attempt: Signal<Option<u64>>) {
-    active_attempt.set(None);
-}
-
-fn cancel_task(mut task: Signal<Option<Task>>) {
-    if let Some(active_task) = task() {
-        active_task.cancel();
-        task.set(None);
-    }
-}
 
 fn reset_pair_state(
     mut scan_error: Signal<Option<Cow<'static, str>>>,
     mut pair_error: Signal<Option<Cow<'static, str>>>,
-    pair_task: Signal<Option<Task>>,
-    active_pair_attempt: Signal<Option<u64>>,
-    mut is_pairing: Signal<bool>,
+    pair_attempt: LatestAttemptController,
 ) {
     scan_error.set(None);
     pair_error.set(None);
-    cancel_task(pair_task);
-    cancel_attempt(active_pair_attempt);
-    clear_pending_admission_effects();
-    is_pairing.set(false);
+    pair_attempt.reset(clear_pending_admission_effects);
 }
 
 fn pair_attempt_matches_current(
@@ -124,17 +100,14 @@ fn ShareModeSection() -> Element {
     let mut share_pw_error = use_signal(|| false);
     let mut share_gen_error = use_signal(|| None::<String>);
     let mut remaining_secs = use_countdown(0);
-    let mut is_generating = use_signal(|| false);
     let share_password_valid = use_memo(move || validate_password(&share_password.read()));
-    let share_attempt_counter = use_signal(|| 0_u64);
-    let active_share_attempt = use_signal(|| None::<u64>);
+    let share_attempt = use_latest_attempt_controller();
     let mut qr_generation = use_signal(|| 0_u32);
 
     use_effect(move || {
         if remaining_secs() == 0 && share_data.peek().is_some() {
             share_data.set(None);
-            cancel_attempt(active_share_attempt);
-            is_generating.set(false);
+            share_attempt.cancel();
         }
     });
 
@@ -200,8 +173,7 @@ fn ShareModeSection() -> Element {
                     oninput: move |ev| {
                         share_gen_error.set(None);
                         share_pw_error.set(false);
-                        cancel_attempt(active_share_attempt);
-                        is_generating.set(false);
+                        share_attempt.cancel();
                         share_password.set(ev.value());
                     },
                 }
@@ -215,7 +187,7 @@ fn ShareModeSection() -> Element {
             }
             button {
                 class: "btn btn-primary btn-sm w-full mt-2",
-                disabled: !share_password_valid() || is_generating(),
+                disabled: !share_password_valid() || share_attempt.is_busy(),
                 onclick: move |_| {
                     let password = share_password();
                     if !validate_password(&password) {
@@ -223,11 +195,10 @@ fn ShareModeSection() -> Element {
                     }
                     share_gen_error.set(None);
                     share_pw_error.set(false);
-                    let attempt_id = begin_attempt(share_attempt_counter, active_share_attempt);
-                    is_generating.set(true);
-                    spawn(async move {
+                    let attempt_id = share_attempt.begin();
+                    share_attempt.replace_task(spawn(async move {
                         let is_current = || {
-                            active_share_attempt() == Some(attempt_id)
+                            share_attempt.is_current(attempt_id)
                                 && share_password.peek().as_str() == password
                                 && USER.peek().is_some()
                         };
@@ -255,13 +226,10 @@ fn ShareModeSection() -> Element {
                                 ));
                             }
                         }
-                        if is_current() {
-                            cancel_attempt(active_share_attempt);
-                            is_generating.set(false);
-                        }
-                    });
+                        share_attempt.finish(attempt_id);
+                    }));
                 },
-                if is_generating() { "Generating…" } else { "Generate pairing QR" }
+                if share_attempt.is_busy() { "Generating…" } else { "Generate pairing QR" }
             }
             if let Some(ref err) = *share_gen_error.read() {
                 p { class: "text-error text-center", "{err}" }
@@ -278,10 +246,7 @@ fn PairModeSection() -> Element {
     let mut remember_me = use_signal(|| true);
     let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
-    let mut is_pairing = use_signal(|| false);
-    let pair_attempt_counter = use_signal(|| 0_u64);
-    let active_pair_attempt = use_signal(|| None::<u64>);
-    let mut pair_task = use_signal(|| None::<Task>);
+    let pair_attempt = use_latest_attempt_controller();
     let mut claimed_action = deep_link::use_claimed_action(deep_link::DeepLinkOwner::Pairing);
 
     let payload_valid = use_memo(move || {
@@ -310,13 +275,7 @@ fn PairModeSection() -> Element {
             return;
         };
         claimed_action.set(None);
-        reset_pair_state(
-            scan_error,
-            pair_error,
-            pair_task,
-            active_pair_attempt,
-            is_pairing,
-        );
+        reset_pair_state(scan_error, pair_error, pair_attempt);
         payload_input.set(flow::normalize_pairing_input(payload.as_ref()));
     });
 
@@ -330,25 +289,13 @@ fn PairModeSection() -> Element {
                 required: true,
                 value: payload_input,
                 oninput: move |ev| {
-                    reset_pair_state(
-                        scan_error,
-                        pair_error,
-                        pair_task,
-                        active_pair_attempt,
-                        is_pairing,
-                    );
+                    reset_pair_state(scan_error, pair_error, pair_attempt);
                     payload_input.set(flow::normalize_pairing_input(&ev.value()));
                 },
             }
             QrAcquireButtons {
                 on_result: move |result: String| {
-                    reset_pair_state(
-                        scan_error,
-                        pair_error,
-                        pair_task,
-                        active_pair_attempt,
-                        is_pairing,
-                    );
+                    reset_pair_state(scan_error, pair_error, pair_attempt);
                     payload_input.set(flow::normalize_pairing_input(&result));
                 },
                 on_error: move |msg: String| {
@@ -380,13 +327,7 @@ fn PairModeSection() -> Element {
                 pattern: "[0-9]*",
                 value: pin_input,
                 oninput: move |ev| {
-                    reset_pair_state(
-                        scan_error,
-                        pair_error,
-                        pair_task,
-                        active_pair_attempt,
-                        is_pairing,
-                    );
+                    reset_pair_state(scan_error, pair_error, pair_attempt);
                     pin_input.set(ev.value());
                 },
             }
@@ -410,13 +351,7 @@ fn PairModeSection() -> Element {
                 maxlength: 256,
                 value: password_input,
                 oninput: move |ev| {
-                    reset_pair_state(
-                        scan_error,
-                        pair_error,
-                        pair_task,
-                        active_pair_attempt,
-                        is_pairing,
-                    );
+                    reset_pair_state(scan_error, pair_error, pair_attempt);
                     password_input.set(ev.value());
                 },
             }
@@ -434,13 +369,7 @@ fn PairModeSection() -> Element {
                 checked: remember_me,
                 "aria-label": "Remember on this device",
                 oninput: move |ev| {
-                    reset_pair_state(
-                        scan_error,
-                        pair_error,
-                        pair_task,
-                        active_pair_attempt,
-                        is_pairing,
-                    );
+                    reset_pair_state(scan_error, pair_error, pair_attempt);
                     remember_me.set(ev.checked());
                 },
             }
@@ -449,7 +378,7 @@ fn PairModeSection() -> Element {
 
         button {
             class: "btn btn-primary btn-sm w-full",
-            disabled: !pair_valid() || is_pairing(),
+            disabled: !pair_valid() || pair_attempt.is_busy(),
             onclick: move |_| {
                 if !pair_valid() {
                     return;
@@ -457,13 +386,11 @@ fn PairModeSection() -> Element {
                 let attempt =
                     flow::PairAttempt::new(payload_input(), pin_input(), password_input(), remember_me());
                 pair_error.set(None);
-                cancel_task(pair_task);
                 clear_pending_admission_effects();
-                let attempt_id = begin_attempt(pair_attempt_counter, active_pair_attempt);
-                is_pairing.set(true);
-                pair_task.set(Some(spawn(async move {
+                let attempt_id = pair_attempt.begin();
+                pair_attempt.replace_task(spawn(async move {
                     let is_current = || {
-                        active_pair_attempt() == Some(attempt_id)
+                        pair_attempt.is_current(attempt_id)
                             && pair_attempt_matches_current(
                                 &attempt,
                                 payload_input.peek().as_str(),
@@ -495,23 +422,19 @@ fn PairModeSection() -> Element {
                                 clear_pending_admission_effects();
                                 return;
                             }
-                            cancel_attempt(active_pair_attempt);
-                            is_pairing.set(false);
                             admit_user(user).await;
                         }
                         Err(e) => {
                             report_nonfatal("auth.pairing", "Pairing failed", &e);
                             if is_current() {
                                 pair_error.set(Some(flow::pair_error_message(&e)));
-                                cancel_attempt(active_pair_attempt);
-                                is_pairing.set(false);
                             }
                         }
                     }
-                    pair_task.set(None);
-                })));
+                    pair_attempt.finish(attempt_id);
+                }));
             },
-            if is_pairing() { "Pairing…" } else { "Pair device" }
+            if pair_attempt.is_busy() { "Pairing…" } else { "Pair device" }
         }
 
         if let Some(err) = pair_error() {

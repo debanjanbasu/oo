@@ -486,6 +486,7 @@ src/
 │   └── helpers.rs             # Route persistence
 ├── components/
 │   ├── auth/                  # Login/signup, device pairing, PIN gate
+│   │   ├── attempt_controller.rs # Shared latest-attempt-wins controller for login/pairing async flows
 │   │   ├── login_signup.rs    # Reactive credential checks with stale-task cancellation/discard + staged remember-me finalization
 │   │   ├── pairing.rs         # Pairing UI (explicit QR generate + pair submit, staged post-admission local commit)
 │   │   ├── pairing/flow.rs    # Pairing flow logic: share generation, pairing preparation, error messages

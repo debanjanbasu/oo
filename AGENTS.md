@@ -166,6 +166,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/manager.rs` | Conversation manager (`HashMap<Arc<str>, WatchState>`) + session-aware DHT watch lifecycle |
 | `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper, domain-owned `CONVERSATION_META` mutation/reset helpers, and the `CONVERSATION_LIST_VERSION` invalidation token |
 | `chat/models/contact.rs` | Contact management and resolution |
+| `components/auth/attempt_controller.rs` | Shared latest-attempt-wins controller for login/signup and pairing async flows (cancel/reset/currentness/task tracking) |
 | `components/auth/login_signup.rs` | Reactive credential check with stale-task cancellation/discard + staged remember-me finalization for the winning admission attempt |
 | `components/auth/pairing.rs` | Device pairing UI: explicit QR generation / pair submit, scan/import entry points, PIN+password verification flow with staged post-admission local commit for the winning attempt |
 | `components/auth/pairing/flow.rs` | Pairing flow logic: share generation, device pairing preparation, error messages, input normalization |
