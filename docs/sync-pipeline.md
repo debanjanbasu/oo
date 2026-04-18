@@ -61,11 +61,11 @@ Steps 1–2 (save) and 3–4 (enqueue) execute **sequentially** — save complet
 
 `pending_ops::enqueue()` persists the op to TableDB and inserts it into an in-memory `BTreeSet` index sorted by `(scheduled_at, sequence_number, id)` for ordered processing.
 
-**Squashing**: For most op types (all except Chat), if an op with the same `(username, OpType)` already exists, the old op is replaced — the new op inherits the old op's sequence number to preserve ordering. This prevents redundant syncs when rapid mutations happen (e.g., user edits profile name three times in a row → only the last version syncs).
+**Squashing**: For most op types (all except Chat), every enqueue keeps its freshly assigned `id` and `sequence_number`. The dedup key `(username, OpType, target_key)` atomically hands ownership to the newest pending row, so rapid local edits still collapse to one latest-write sync without reusing queue identity.
 
 Chat ops are never squashed since each message is unique.
 
-The dedup index maps `(username, OpType) → op_id`. On collision, the old op is removed from both the `BTreeSet` and TableDB.
+On collision, the previous owner is removed from the in-memory `BTreeSet` / `pending_by_id` / dedup indexes and is best-effort deleted from TableDB. If an older row survives a crash or partial transition, `init_indexes()` self-heals by keeping the newest pending-or-DLQ owner for that dedup key and pruning stale duplicates.
 
 ### 3. Notify
 
@@ -78,8 +78,9 @@ The dedup index maps `(username, OpType) → op_id`. On collision, the old op is
 1. Waits on the `Notify` signal.
 2. Checks network gating: only processes when `is_attached && public_internet_ready`.
 3. Reads pending ops, groups them by `LaneKey` (derived from `OpFamily` + target), and dispatches up to `MAX_CONCURRENT_LANES` lanes concurrently via `JoinSet`.
-4. **Per-lane ordering is preserved** (ops within a lane execute sequentially). **Cross-lane execution is concurrent** (e.g., profile sync and conversation sync run in parallel).
-5. Uses a `recheck` flag — if new work arrives during processing, another drain cycle runs immediately after.
+4. Just before `handler::dispatch()`, each op re-checks currentness/version (`id` + `sequence_number` ownership). Replaced rows short-circuit before any stale DHT side effects can run.
+5. **Per-lane ordering is preserved** (ops within a lane execute sequentially). **Cross-lane execution is concurrent** (e.g., profile sync and conversation sync run in parallel).
+6. Uses a `recheck` flag — if new work arrives during processing, another drain cycle runs immediately after.
 
 Lane assignment uses `OpFamily` (from `queue_policy.rs`): `Identity`, `Conversation`, `System`, etc. Each family + target key produces a unique `LaneKey`.
 
@@ -148,7 +149,9 @@ Failed ops (via `queue_policy::retry_decision`):
 
 ### 8. Dead Letter Queue (DLQ)
 
-After 5 failures (`MAX_RETRIES`), ops move to the dead letter queue. The transition is **store-first**: `store_dead_letter` persists the DLQ entry, then `delete_pending` removes the original op. This ensures no data loss if the process crashes mid-transition. Users can retry or dismiss dead-lettered ops from the UI (including bulk `dismiss_all` / `retry_all` actions).
+After 5 failures (`MAX_RETRIES`), ops move to the dead letter queue. The transition is **store-first**: `store_dead_letter` persists the DLQ entry, then `delete_pending` removes the original op. If the delete leg fails, the runtime still de-indexes the pending row and relies on `init_indexes()` to prune the duplicate on restart, preventing replay. Users can retry or dismiss dead-lettered ops from the UI (including bulk `dismiss_all` / `retry_all` actions).
+
+Dead-letter retry refuses to overwrite a newer pending owner for the same dedup key. In that case the stale DLQ row is discarded (and any displaced same-id pending row is cleaned up) instead of resurrecting older state over the replacement. If the stale row cannot be deleted immediately, the queue persists a row-cleanup marker in that column so restart rebuild drops the residue instead of reviving it. Likewise, successful completion deletes lingering same-id pending + dead-letter residue together, and falls back to a durable completion marker if final cleanup cannot finish atomically.
 
 ### Queue/Training/Upgrade Status Signals
 
@@ -227,7 +230,7 @@ Archived snapshots are stored in the `oo_snapshots` TableDB table (2 columns: in
 ## Important Invariants
 
 - **All writes go through `with_record`**: DHT record open/close lifecycle is managed centrally with a 30s timeout.
-- **`is_current()` check**: Prevents squashed ops from persisting stale error state — if an op was replaced while it was being processed, its error result is discarded.
+- **`is_current()` check**: Guards pre-dispatch, success, and failure paths with current `id` + `sequence_number` ownership so replaced ops neither reach handlers nor mutate newer queue state.
 - **`ProcessingGuard`**: RAII guard ensures `IS_PROCESSING` resets even on panic.
 - **`scheduled_at` field**: Enables future-scheduled retries without busy-waiting. The drain loop sleeps until the next scheduled op.
 - **Network gating**: Queue only drains when `is_attached && public_internet_ready`.
@@ -248,6 +251,6 @@ Archived snapshots are stored in the `oo_snapshots` TableDB table (2 columns: in
 1. **Add the `OpType` variant** in `models/pending_operation.rs`.
 2. **Implement the handler** — either as a method on `IdentityContext`, a standalone function under `chat/record/`, or a free function in `sync/init.rs`.
 3. **Register the handler** in `sync/init.rs` inside `register_all_handlers()`.
-4. **Decide on squashing**: Chat-like ops (each instance is unique) should be excluded from squashing. Most other ops should squash.
+4. **Decide on squashing**: Chat-like ops (each instance is unique) should be excluded from squashing. Most other ops should squash, and each new enqueue should keep its own fresh queue identity while dedup points at the latest owner.
 5. **Enqueue from your mutation site**: Call `enqueue_user_sync(username, dht_key, YourOpType, payload)`, or `enqueue_with_target` for conversation records.
 6. **Update docs**: Add to the dispatch table above and `README.md` if it uses a new subkey.

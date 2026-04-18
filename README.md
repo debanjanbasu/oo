@@ -257,12 +257,13 @@ Local mutation
   → compress (zstd level 22, trained dictionary)
   → encrypt (AEAD with SharedSecret)
   → store locally (Veilid TableDB)
-  → enqueue PendingOperation (persisted, dedup-on-enqueue via BTreeSet indexes)
+  → enqueue PendingOperation (persisted; squashable ops keep fresh ids/sequence numbers while dedup atomically hands ownership to the latest row)
   → background drain loop wakes (OnceLock<Notify> + ProcessingGuard RAII)
   → drain ops for ALL local users (active user prioritized via stable sort)
+  → pre-dispatch currentness/version gate skips replaced rows before handler dispatch
   → build DhtContext per op → dispatch by OpType
-  → success: mark done
-  → failure after 5 retries: move to Dead Letter Queue (persisted, retryable from UI)
+  → success: durable completion cleanup/remove
+  → failure after 5 retries: move to Dead Letter Queue (persisted, retryable from UI, stale retries never overwrite newer pending owners)
 ```
 
 `PendingOperation` uses dynamic `OpType::Model(model_id)` values for child-record
@@ -270,6 +271,11 @@ sync handlers. Deserialization interns dynamic IDs to `&'static str` for stable
 dispatch identity. This pool is expected to remain small and bounded by model
 types in use; a soft guardrail logs once at 256 distinct dynamic IDs and triggers
 `debug_assert!` in debug builds, while release builds preserve current behavior.
+
+Queue rebuild (`pending_ops::init_indexes`) self-heals legacy duplicate pending / dead-letter
+rows by keeping the newest owner per dedup key, pruning stale duplicates, and dropping durable
+completion / row-cleanup markers that were written to prevent replay or stale-row resurrection
+after partial queue cleanup failures.
 
 Remote updates arrive via DHT ValueChange watches (`user/watcher.rs`, `chat/watcher.rs`) and are merged using native `doc.merge()` in `pull_and_merge` (models derive `Reconcile` + `Hydrate` via autosurgeon). Auto-compaction archives snapshots when docs exceed 16 KB.
 

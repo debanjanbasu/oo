@@ -84,15 +84,6 @@ impl Indexes {
         self.dedup_by_id.insert(op.id, dk);
     }
 
-    pub(super) fn upsert_pending_with_dedup(
-        &mut self,
-        op: &PendingOperation,
-        fallback_old: Option<&PendingOperation>,
-    ) {
-        self.upsert_pending(op, fallback_old);
-        self.set_dedup(op);
-    }
-
     pub(super) fn remove_pending_and_dedup(
         &mut self,
         id: u64,

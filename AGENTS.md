@@ -192,9 +192,9 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/overlays/error_toast.rs` | Transient error toast notifications |
 | `components/overlays/post_register.rs` | Post-registration orchestrator + route handoff helpers |
 | `components/overlays/post_register/steps.rs` | Onboarding step components (TermsStep, DobStep, PinStep, BiometricsStep, CompleteSetupButton, StepCollapse) |
-| `sync/queue.rs` | Lane-based parallel drain loop (`JoinSet` + `LaneKey`); per-lane serial, cross-lane concurrent; active-user prioritization, retry, and DLQ |
+| `sync/queue.rs` | Lane-based parallel drain loop (`JoinSet` + `LaneKey`); per-lane serial, cross-lane concurrent; active-user prioritization, pre-dispatch currentness gating, retry, and DLQ |
 | `sync/queue_policy.rs` | `OpFamily` enum, `LaneKey`, `MAX_CONCURRENT_LANES`, ready window, retry/dead-letter decisions, per-op-type `retry_params` |
-| `sync/pending_ops/` | Queue persistence with dedup indexes and dead letter queue (split: `indexes.rs`, `storage.rs`) |
+| `sync/pending_ops/` | Queue persistence with per-dedup-key latest-owner semantics, self-healing dedup indexes, and dead letter queue (split: `indexes.rs`, `storage.rs`) |
 | `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
 | `sync/handler.rs` | Dynamic op + model handler registries (replace monolithic `execute_operation` / `dispatch_model` matches) |
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
@@ -428,6 +428,7 @@ Keep these operational invariants in mind:
 
 * Durable data is **always local-first**: save local → enqueue `PendingOperation` → background drain loop → DHT.
 * The queue uses **lane-based parallel execution** for all local users, prioritizing the active user first. Per-lane ordering preserved, cross-lane concurrent. Retries back off and dead-letter (store-first) after max attempts.
+* Squashable queue ops keep a **fresh `id` + `sequence_number` on every enqueue**; dedup atomically points at the newest owner, the drain loop re-checks currentness before dispatch, stale DLQ retries never overwrite a newer pending owner, and failed stale-row cleanup is tombstoned durably so restart cannot silently resurrect discarded residue.
 * `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
 * Pairing flow: existing device generates QR/PIN, new device enters PIN+password, then hydrates identity + conversations from DHT.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.

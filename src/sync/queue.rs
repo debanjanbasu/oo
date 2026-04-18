@@ -245,8 +245,7 @@ impl SyncQueue {
         op.attempts += 1;
         op.last_error = error.to_string();
 
-        let (max_retries, backoff_base, max_backoff) =
-            queue_policy::retry_params(op.op_type);
+        let (max_retries, backoff_base, max_backoff) = queue_policy::retry_params(op.op_type);
         match queue_policy::retry_decision(
             op.attempts,
             now_epoch_millis(),
@@ -274,15 +273,14 @@ impl SyncQueue {
         }
     }
 
-    async fn handle_success(&self, op_id: u64) {
-        if let Err(error) = pending_ops::remove(op_id).await {
-            report_nonfatal_with_severity(
-                "sync.queue",
-                ErrorSeverity::Silent,
-                "Failed to remove completed op",
-                error,
-            );
-            pending_ops::force_forget(op_id).await;
+    async fn handle_success(&self, op: PendingOperation) {
+        let context = if pending_ops::is_current(&op).await {
+            "Failed to finalize completed op"
+        } else {
+            "Failed to clean stale completed op"
+        };
+        if let Err(error) = pending_ops::complete(&op).await {
+            report_nonfatal_with_severity("sync.queue", ErrorSeverity::Silent, context, error);
         }
     }
 
@@ -299,11 +297,14 @@ impl SyncQueue {
 async fn execute_lane(ops: Vec<PendingOperation>) {
     let queue = get_sync_queue();
     for op in ops {
-        if let Err(e) = queue.execute_operation(&op).await {
-            queue.handle_failure(op, e).await;
+        if !pending_ops::is_current(&op).await {
             continue;
         }
-        queue.handle_success(op.id).await;
+        if let Err(error) = queue.execute_operation(&op).await {
+            queue.handle_failure(op, error).await;
+            continue;
+        }
+        queue.handle_success(op).await;
     }
 }
 
