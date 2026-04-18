@@ -212,8 +212,8 @@ Each user identity is stored as a single DFLT(16) DHT record with independently 
 | 3 | Encrypted keypair blob | Password-encrypted, zstd compressed |
 | 4 | Feature Registry (`feature_id → child record key`) | Automerge CRDT map |
 | 5 | Dictionary metadata (`dict_version`) | Automerge CRDT |
-| 6 | Trained dictionary blob | Encrypt-only (no dict-compression) |
-| 7 | Reserved (currently unused; available for future allocation) | — |
+| 6 | Current trained dictionary blob | Encrypt-only (no dict-compression) |
+| 7 | Retained dictionary bundle window | Encrypt-only (no dict-compression) |
 | 8 | Per-device route blobs (multi-entry list of private routes for `app_message` delivery) | Unencrypted, per-device timestamped |
 | 9–15 | Reserved | — |
 
@@ -280,7 +280,7 @@ rows by keeping the newest owner per dedup key, pruning stale duplicates, and dr
 completion / row-cleanup markers that were written to prevent replay or stale-row resurrection
 after partial queue cleanup failures.
 
-Remote updates arrive via DHT `ValueChange` watches (`user/watcher.rs`, `chat/watcher.rs`). Local watch ingress and the secondary change dispatcher both coalesce dirty keys with bounded concurrency; if the secondary dispatcher saturates, it schedules a forced conversation resync sweep instead of dropping events. Conversation watcher pulls now refresh manifest, roster, key ring, feed metadata, and touched head pages incrementally, while archive bodies are backfilled lazily only when feed metadata indicates a gap. Queue-owned `SYNC_STATUS` refresh is coalesced at drain start/end instead of per-op bookkeeping, while manual queue mutations still refresh immediately. Auto-compaction archives snapshots when docs exceed 16 KB. Snapshot maintenance is serialized per `(model, account)`, and retention / hard-cap cleanup only removes index entries after the backing blob delete succeeds.
+Remote updates arrive via DHT `ValueChange` watches (`user/watcher.rs`, `chat/watcher.rs`). Local watch ingress and the secondary change dispatcher both coalesce dirty keys with bounded concurrency; if the secondary dispatcher saturates, it schedules a forced conversation resync sweep instead of dropping events. Conversation watcher pulls now refresh manifest, roster, key ring, feed metadata, and touched head pages incrementally, while archive bodies are backfilled lazily only when feed metadata indicates a gap. Queue-owned `SYNC_STATUS` refresh is coalesced at drain start/end instead of per-op bookkeeping, while manual queue mutations still refresh immediately. Auto-compaction archives snapshots when docs exceed 16 KB, but now revalidates the snapshot bytes, automerge bytes, and currentness marker under the same account lock before replacing column 1 so stale background compaction cannot leave old automerge data marked current. Snapshot maintenance is serialized per `(model, account)`, and retention / hard-cap cleanup only removes index entries after the backing blob delete succeeds.
 
 ---
 
@@ -293,9 +293,9 @@ Two compression domains, both at zstd level 22:
 | Structured | 0, 1, 2, 4, TOTP children, feed messages, manifests, rosters | All application data — profile, security, app state, pointers, chat |
 | Plain | 3 (keypair blob) | No trained dictionary, raw zstd |
 
-A single trained dictionary serves all structured data (subkey 6). Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkey 6, and versioned for cross-device compatibility. At build time, `build.rs` filters blank/whitespace-only/comment-only sample lines before retraining the embedded dictionary; if no usable samples remain or the sample hash is unchanged, it keeps the existing embedded dictionary and prints a cargo warning instead of failing bootstrap. A background trainer (`trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals and also skips if its merged corpus resolves to no usable samples. The recompression manager migrates data compressed with older dictionary versions.
+A single trained dictionary serves all structured data. DHT sync now publishes both the current dictionary blob (subkey 6) and a retained recent-version bundle window (subkey 7) so fresh devices can decode older structured payloads before every row has been rewritten. Dictionaries are generated from samples in `src/bin/sample_generator.rs`, versioned for cross-device compatibility, and activated through the same swap path whether they were trained locally or received from another device. At build time, `build.rs` filters blank/whitespace-only/comment-only sample lines before retraining the embedded dictionary; if no usable samples remain or the sample hash is unchanged, it keeps the existing embedded dictionary and prints a cargo warning instead of failing bootstrap. A background trainer (`trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals and also skips if its merged corpus resolves to no usable samples. The recompression manager now recounts remaining old-version rows from local structured tables before each cycle, performs best-effort in-place rewrites under row-level local write locks, and intentionally keeps historical dictionary blobs in local `oo_dicts` storage until end-to-end cleanup is proven safe.
 
-Structured compression now snapshots `(dict_version, dict_bytes)` atomically per write, uses pooled zstd contexts keyed by domain + dictionary version, and still requires a version header plus an exact dictionary-version match at decode time (no structured legacy/frame/plain compatibility fallback). Plain compression writes raw zstd frames without a version header, while plain decoders still accept older version-prefixed plain blobs during migration. `CrdtModel` and `LocalConversation` local reads now use snapshot-only fast path and no longer fall back to column-1 automerge bytes when snapshots are missing. Dual-format CRDT tables keep the authoritative snapshot in column 0 and persist a reserved NUL-prefixed column-1 currentness hash derived from those snapshot bytes so `pull_and_merge()` can skip rebuilding column 1 when it already matches the current snapshot.
+Structured compression now snapshots `(dict_version, dict_bytes)` atomically per write, uses pooled zstd contexts keyed by domain + dictionary version, and still requires a version header plus an exact dictionary-version match at decode time (no structured legacy/frame/plain compatibility fallback). The in-memory registry keeps a hot `MAX_DICT_VERSIONS` window, while older persisted dictionaries are lazy-loaded from `oo_dicts` on demand when older structured payloads are read. Plain compression writes raw zstd frames without a version header, while plain decoders still accept older version-prefixed plain blobs during migration. `CrdtModel` and `LocalConversation` local reads now use snapshot-only fast path and no longer fall back to column-1 automerge bytes when snapshots are missing. Dual-format CRDT tables keep the authoritative snapshot in column 0 and persist a reserved NUL-prefixed column-1 currentness hash derived from those snapshot bytes so `pull_and_merge()` can skip rebuilding column 1 when it already matches the current snapshot.
 
 ---
 
@@ -373,9 +373,9 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `SYNC_QUEUE`, `IS_PROCESSING`, `DELETED_ACCOUNT_TOMBSTONES` | `src/sync/queue.rs` | `OnceLock<SyncQueue>`, `AtomicBool`, `OnceLock<Mutex<HashSet<String>>>` | Single queue runtime, processing guard, and per-account delete tombstones that block stale dispatch after local wipe |
 | `indexes()/INSTANCE`, `SEQ_COUNTER` | `src/sync/pending_ops/mod.rs` | `OnceLock<RwLock<Indexes>>`, `AtomicU64` | In-memory pending/dead-letter dedup + username-cleanup indexes and monotonic enqueue sequencing |
 | `VEILID_API`, `UPDATE_INGRESS`, `CHANGE_DISPATCHER`, `ROUTING_CONTEXT`, `ROUTING_CONTEXT_INIT_LOCK` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` / `RwLock<Option<...>>` | Veilid API handle, bounded dirty-key routing/coalescing state, overflow-triggered resync state, and read-fast routing-context cache/init gate |
-| `TABLE_CACHE`, `TABLE_OPEN_LOCKS` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache + per-table/per-column-count open serialization |
+| `TABLE_CACHE`, `TABLE_OPEN_LOCKS` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache, per-table/per-column-count open serialization, and row-level write-lock coordination via `store_lock` |
 | `REGISTRY` (handlers), `REGISTRY` (store locks), `MIGRATION_REGISTRY`, `REWRITE_QUEUE` | `src/sync/handler.rs`, `src/helpers/store_lock.rs`, `src/storage/migration.rs` | `OnceLock` / `LazyLock` | Runtime registries for sync dispatch, per-key lock ownership, and migration rewrite pipeline |
-| `REGISTRY`, `CODEC_POOLS`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, pooled zstd contexts, sample collector queue pressure, and recompression metrics |
+| `REGISTRY`, `CODEC_POOLS`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, pooled zstd contexts, sample collector queue pressure, and exact remaining-old-row recompression metrics |
 | `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
 | `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/session/epoch.rs`, `src/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
 | `DEVICE_WRAP_KEY` | `src/user/store.rs` | `OnceLock<Mutex<Option<SharedSecret>>>` | Process-local remember-me wrap-key cache; double-checked around `oo_device` I/O on first use and cleared when final-account cleanup removes device rows |
@@ -459,7 +459,7 @@ src/
 │   ├── store_trait.rs         # CrdtModel + DhtSubkey traits for dual-format sync + snapshot-hash currentness markers
 │   ├── background_errors.rs   # BACKGROUND_ERRORS signal + report helpers
 │   ├── merge_under_lock.rs    # Shared lock/load/merge/save helper for watcher-side local merges
-│   ├── snapshots.rs           # Snapshot archive, serialized index maintenance, auto-compaction, retention policy, time-travel API
+│   ├── snapshots.rs           # Snapshot archive, serialized index maintenance, stale-safe auto-compaction, retention policy, time-travel API
 │   ├── sync_status.rs         # SYNC_STATUS signal + queue phase tracking
 │   ├── training_status.rs     # TRAINING_STATUS signal for dictionary trainer lifecycle
 │   ├── hydration_status.rs     # HYDRATION_STATUS signal for post-pairing hydration progress + reset helper
@@ -545,7 +545,7 @@ src/
 ├── compression/
 │   ├── codec.rs               # Structured-versioned/plain-raw zstd + pooled contexts
 │   ├── patterns.rs            # Pattern extraction for dictionary training
-│   ├── recompression.rs       # Migrate old-version compressed data
+│   ├── recompression.rs       # Recount + migrate old-version structured rows while retaining historical dict blobs locally
 │   ├── samples.rs             # Sample collection for dictionary training
 │   ├── trainer.rs             # Background dictionary training (1hr min)
 │   └── training_queue/        # Training queue persistence + CRDT sync
@@ -562,9 +562,9 @@ src/
 │   ├── startup.rs             # Pre-network initialization (compression + samples)
 │   ├── store.rs               # Generic DHT CRUD (compress + encrypt)
 │   ├── change_dispatcher.rs   # DHT ValueChange routing
-│   ├── dict_sync.rs           # Dictionary synchronization (subkeys 5–6: meta + blob)
+│   ├── dict_sync.rs           # Dictionary synchronization (subkeys 5–7: meta + current blob + retained bundle)
 │   ├── sync_manager.rs        # DHT record open/close lifecycle
-│   └── table_store.rs         # Local key-value storage with handle caching + per-table init locks
+│   └── table_store.rs         # Local key-value storage with handle caching, per-table init locks, and row-level write locks
 └── schemas/                   # Cap'n Proto schema files
     ├── user.capnp
     ├── chat.capnp

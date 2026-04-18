@@ -5,11 +5,12 @@ use std::{collections::HashMap, sync::Arc};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use tokio::sync::{Mutex, OnceCell, RwLock};
+use tokio::sync::{Mutex, OnceCell, OwnedMutexGuard, RwLock};
 use veilid_core::TableDB;
 
 use crate::{
     compression::{codec as compression, recompression},
+    helpers::{spawn_blocking, store_lock::lock_store},
     veilid::core::get_veilid_api,
 };
 
@@ -25,6 +26,8 @@ const DICTS_TABLE: &str = "oo_dicts";
 
 /// Column count for the dictionaries table.
 const DICTS_COLS: u32 = 1;
+
+const TABLE_ROW_LOCK_PREFIX: &[u8] = b"\0oo.table-row\0";
 
 /// Tiny dictionary payloads are stored raw to avoid async compression overhead.
 const DICT_TINY_BYPASS_BYTES: usize = 64;
@@ -43,6 +46,21 @@ pub struct Table {
     db: Arc<TableDB>,
 }
 
+fn table_row_lock_key(table_name: &str, column: u32, key: &[u8]) -> Vec<u8> {
+    let mut lock_key =
+        Vec::with_capacity(TABLE_ROW_LOCK_PREFIX.len() + table_name.len() + 1 + 4 + key.len());
+    lock_key.extend_from_slice(TABLE_ROW_LOCK_PREFIX);
+    lock_key.extend_from_slice(table_name.as_bytes());
+    lock_key.push(0);
+    lock_key.extend_from_slice(&column.to_le_bytes());
+    lock_key.extend_from_slice(key);
+    lock_key
+}
+
+pub async fn lock_row(table_name: &str, column: u32, key: &[u8]) -> OwnedMutexGuard<()> {
+    lock_store(&table_row_lock_key(table_name, column, key)).await
+}
+
 impl Table {
     /// Open a table and cache the handle.
     pub async fn open(table_name: &str, column_count: u32) -> Result<Self> {
@@ -57,6 +75,7 @@ impl Table {
     /// Write a compressed value under `key` in the specified column.
     pub async fn store(&self, column: u32, key: &[u8], value: &[u8]) -> Result<()> {
         let compressed = compression::compress_structured(Bytes::copy_from_slice(value)).await?;
+        let _guard = lock_row(&self.name, column, key).await;
         self.db
             .store(column, key, &compressed)
             .await
@@ -80,6 +99,7 @@ impl Table {
 
     /// Delete a value in the specified column.
     pub async fn delete(&self, column: u32, key: &[u8]) -> Result<()> {
+        let _guard = lock_row(&self.name, column, key).await;
         self.db
             .delete(column, key)
             .await
@@ -216,8 +236,8 @@ fn parse_dict_payload(bytes: &[u8]) -> Option<(u8, &[u8])> {
     ))
 }
 
-async fn decode_dict_payload(stored: Vec<u8>) -> Result<Vec<u8>> {
-    let Some((mode, payload)) = parse_dict_payload(&stored) else {
+fn decode_dict_payload_blocking(stored: &[u8]) -> Result<Vec<u8>> {
+    let Some((mode, payload)) = parse_dict_payload(stored) else {
         return Err(anyhow::anyhow!(
             "missing dict payload envelope: expected OOD1 + mode byte"
         ));
@@ -225,11 +245,9 @@ async fn decode_dict_payload(stored: Vec<u8>) -> Result<Vec<u8>> {
 
     match mode {
         DICT_MODE_RAW => Ok(payload.to_vec()),
-        DICT_MODE_COMPRESSED => Ok(
-            compression::decompress_plain(Bytes::copy_from_slice(payload))
-                .await?
-                .to_vec(),
-        ),
+        DICT_MODE_COMPRESSED => {
+            compression::decompress_blocking(payload, compression::CompressionDomain::Plain)
+        }
         _ => Err(anyhow::anyhow!("unknown dict payload mode: {mode}")),
     }
 }
@@ -261,15 +279,6 @@ pub async fn load_dict_opt(key: &[u8]) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     };
 
-    Ok(Some(decode_dict_payload(stored).await?))
-}
-
-/// Delete a dictionary blob.
-pub async fn delete_dict(key: &[u8]) -> Result<()> {
-    open_dicts()
-        .await?
-        .delete(0, key)
-        .await
-        .context("failed to delete dict")?;
-    Ok(())
+    let decoded = spawn_blocking(move || decode_dict_payload_blocking(&stored)).await??;
+    Ok(Some(decoded))
 }

@@ -20,7 +20,13 @@ use crate::{
     veilid::table_store::{self, Table},
 };
 
-use super::{background_errors::report_nonfatal, store_trait::CrdtModel};
+use super::{
+    background_errors::report_nonfatal,
+    store_trait::{
+        COL_AUTOMERGE, COL_SNAPSHOT, CrdtModel, DUAL_FORMAT_TABLE_COLS,
+        load_automerge_current_marker,
+    },
+};
 
 /// Table storing archived snapshots for all `CrdtModel` types.
 const SNAPSHOTS_TABLE: &str = "oo_snapshots";
@@ -196,6 +202,7 @@ pub async fn maybe_compact<T: CrdtModel>(
     doc_bytes: &[u8],
     snapshot_bytes: &[u8],
     fresh_doc: &[u8],
+    expected_marker: &[u8],
     threshold: usize,
     policy: RetentionPolicy,
 ) -> Result<bool> {
@@ -205,6 +212,44 @@ pub async fn maybe_compact<T: CrdtModel>(
 
     let model_table = format!("oo_{}", T::ID);
     let ik = index_key(T::ID, account_key);
+    let _account_guard = lock_store(account_key).await;
+
+    let Some(current_snapshot) = table_store::load_opt(
+        &model_table,
+        DUAL_FORMAT_TABLE_COLS,
+        COL_SNAPSHOT,
+        account_key,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    if current_snapshot != snapshot_bytes {
+        return Ok(false);
+    }
+
+    let Some(current_doc) = table_store::load_opt(
+        &model_table,
+        DUAL_FORMAT_TABLE_COLS,
+        COL_AUTOMERGE,
+        account_key,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    if current_doc != doc_bytes {
+        return Ok(false);
+    }
+
+    if load_automerge_current_marker(&model_table, account_key)
+        .await?
+        .as_deref()
+        != Some(expected_marker)
+    {
+        return Ok(false);
+    }
+
     {
         let _guard = lock_store(&snapshot_index_lock_key(T::ID, account_key)).await;
         let mut entries = load_index(&ik).await?;
@@ -216,7 +261,7 @@ pub async fn maybe_compact<T: CrdtModel>(
             SNAPSHOTS_COLS,
             COL_DATA,
             &dk,
-            snapshot_bytes,
+            &current_snapshot,
         )
         .await?;
 
@@ -224,7 +269,7 @@ pub async fn maybe_compact<T: CrdtModel>(
         #[allow(clippy::cast_possible_truncation)]
         entries.push(SnapshotEntry {
             timestamp,
-            size: snapshot_bytes.len() as u32,
+            size: current_snapshot.len() as u32,
         });
 
         prune_entries::<T>(account_key, &mut entries, policy).await;
@@ -240,8 +285,8 @@ pub async fn maybe_compact<T: CrdtModel>(
 
     table_store::store(
         &model_table,
-        2,
-        super::store_trait::COL_AUTOMERGE,
+        DUAL_FORMAT_TABLE_COLS,
+        COL_AUTOMERGE,
         account_key,
         fresh_doc,
     )

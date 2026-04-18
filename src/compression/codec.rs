@@ -245,7 +245,13 @@ impl DictionaryRegistry {
     fn add_version(&mut self, version: u64, dict: Arc<[u8]>) {
         self.dicts.insert(version, dict);
         while self.dicts.len() > config::compression::MAX_DICT_VERSIONS {
-            let Some(oldest) = self.dicts.keys().min().copied() else {
+            let Some(oldest) = self
+                .dicts
+                .keys()
+                .filter(|&&candidate| candidate != version)
+                .min()
+                .copied()
+            else {
                 break;
             };
             warn!(
@@ -271,11 +277,6 @@ fn structured_snapshot() -> Result<StructuredCompressionSnapshot> {
 fn structured_dict_for_version(version: u64) -> Result<Arc<[u8]>> {
     let registry = read_registry();
     let current_version = registry.current_version;
-    if version > current_version {
-        return Err(anyhow::anyhow!(
-            "missing dictionary for structured payload version={version} current_version={current_version}",
-        ));
-    }
 
     registry.get_dict(CompressionDomain::Structured, version).ok_or_else(|| {
         anyhow::anyhow!(
@@ -296,10 +297,47 @@ pub fn init() {
     codec_pools().clear();
 }
 
-fn retained_version_start(version: u64) -> u64 {
+pub fn retained_version_start(version: u64) -> u64 {
     version
         .saturating_sub(config::compression::MAX_DICT_VERSIONS as u64 - 1)
         .max(1)
+}
+
+pub async fn ensure_structured_version_loaded(version: u64) -> Result<bool> {
+    if has_version(CompressionDomain::Structured, version) {
+        return Ok(true);
+    }
+
+    let key = format!("structured.v{version}");
+    let Some(dict) = table_store::load_dict_opt(key.as_bytes()).await? else {
+        return Ok(false);
+    };
+
+    if !has_version(CompressionDomain::Structured, version) {
+        write_registry().add_version(version, Arc::from(dict.into_boxed_slice()));
+        prune_pool_versions_from_registry();
+    }
+
+    Ok(true)
+}
+
+pub async fn current_structured_dict_window() -> Result<Vec<(u64, Vec<u8>)>> {
+    let current = current_version();
+    let mut out = Vec::new();
+
+    for version in retained_version_start(current)..=current {
+        if !ensure_structured_version_loaded(version).await? {
+            warn!(
+                "Missing dictionary v{version} while building retained sync window (current v{current})"
+            );
+            continue;
+        }
+        if let Some(dict) = get_dict_arc(version) {
+            out.push((version, dict.as_ref().to_vec()));
+        }
+    }
+
+    Ok(out)
 }
 
 /// Reload dictionary versions from `TableDB` after Veilid is available.
@@ -379,6 +417,23 @@ async fn compress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Bytes>
 async fn decompress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Bytes> {
     if data.is_empty() {
         return Ok(Bytes::new());
+    }
+
+    if matches!(domain, CompressionDomain::Structured) {
+        if data.len() < VERSION_HEADER_BYTES {
+            return Err(anyhow::anyhow!(
+                "missing compression version header (len={} < {})",
+                data.len(),
+                VERSION_HEADER_BYTES
+            ));
+        }
+        let version = parse_frame_version(data.as_ref());
+        if !ensure_structured_version_loaded(version).await? {
+            return Err(anyhow::anyhow!(
+                "missing dictionary for structured payload version={version} current_version={}",
+                current_version(),
+            ));
+        }
     }
 
     let decompressed = spawn_blocking(move || decompress_blocking(&data, domain)).await??;
@@ -529,9 +584,7 @@ pub fn current_version() -> u64 {
 
 pub async fn swap_dict(version: u64, dict: Vec<u8>) -> Result<()> {
     add_dict_version(version, dict).await?;
-    set_current_version(version).await?;
-    recompression::notify_recompress();
-    Ok(())
+    activate_dict_version(version).await
 }
 
 pub async fn add_dict_version(version: u64, dict: Vec<u8>) -> Result<()> {
@@ -554,6 +607,18 @@ pub fn get_dict_arc(version: u64) -> Option<Arc<[u8]>> {
 
 pub fn has_version(domain: CompressionDomain, version: u64) -> bool {
     read_registry().get_dict(domain, version).is_some()
+}
+
+pub async fn activate_dict_version(version: u64) -> Result<()> {
+    if current_version() == version {
+        return Ok(());
+    }
+    if !ensure_structured_version_loaded(version).await? {
+        anyhow::bail!("dictionary v{version} not found");
+    }
+    set_current_version(version).await?;
+    recompression::notify_recompress();
+    Ok(())
 }
 
 pub async fn set_current_version(version: u64) -> Result<()> {

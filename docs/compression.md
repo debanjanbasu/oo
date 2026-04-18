@@ -16,7 +16,7 @@ The compression system provides versioned zstd compression with trained dictiona
 | `src/compression/samples.rs` | LRU sample collection with auto-flush |
 | `src/compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `src/compression/recompression.rs` | Migrates old data to current dictionary version |
-| `src/veilid/dict_sync.rs` | Cross-device dictionary sync via DHT subkeys 5–6 |
+| `src/veilid/dict_sync.rs` | Cross-device dictionary sync via DHT subkeys 5–7 |
 | `src/storage/training_status.rs` | `TRAINING_STATUS` global signal (trainer lifecycle) |
 | `src/storage/upgrade_status.rs` | `UPGRADE_STATUS` global signal (recompression progress) |
 | `src/components/overlays/activity_bar.rs` | Compact status surface for training/recompression indicators |
@@ -71,9 +71,9 @@ pub struct DictionaryRegistry {
 
 **Key behaviors:**
 
-- Holds up to **8 dictionary versions** per domain (`MAX_DICT_VERSIONS`). When exceeded, the oldest version is evicted.
+- Holds up to **8 hot dictionary versions** in memory (`MAX_DICT_VERSIONS`). When exceeded, the oldest in-memory version is evicted from the registry/pools, but historical blobs remain persisted in `oo_dicts`.
 - On startup, embedded dictionary (`assets/dict/structured.zdict`) loads as **v1**.
-- After Veilid is available, `reload_from_tablestore()` loads trained versions from TableDB, scanning from `max(1, current - 7)` to `current`.
+- After Veilid is available, `reload_from_tablestore()` eagerly loads the retained recent window from TableDB (`max(1, current - 7)` to `current`); older persisted versions are lazy-loaded on demand before structured decompression.
 - Thread-safe reads via `read_registry()`, writes via `write_registry()`.
 - Compressor/decompressor contexts are pooled separately by domain + dictionary version (`CODEC_POOLS`) so hot paths reuse zstd contexts without a single global contention lock.
 
@@ -111,7 +111,8 @@ decompress(data, domain)
         └── domain = Structured
                 │
                 ├── require 8-byte version header
-                ├── require registry.get_dict(domain, version)
+                ├── ensure that version is loaded in-memory
+                │   (lazy-load from `oo_dicts` if needed)
                 └── acquire pooled Decompressor for Structured(version)
                      and decode with the exact-version dictionary
 ```
@@ -169,8 +170,9 @@ Training is a multi-stage pipeline that runs entirely in the background without 
           ▼
  ┌─────────────────┐
  │ DHT Publish      │  dict_sync.rs
- │                  │  Publishes dict to identity record
- │                  │  subkeys 5 (meta) and 6 (blob).
+ │                  │  Publishes dict metadata plus
+ │                  │  subkeys 6 (current blob)
+ │                  │  and 7 (retained bundle).
  └─────────────────┘
 ```
 
@@ -235,29 +237,27 @@ A background task spawned via `spawn_trainer()` that loops on three wake sources
 Swaps the trained dictionary to a new version:
 
 1. Persists the dictionary to TableDB under key `structured.v{version}`.
-2. Updates the `DictionaryRegistry` in-memory (adds new version, evicts oldest if >8).
+2. Updates the `DictionaryRegistry` in-memory (adds the new hot version, evicting only the oldest in-memory entry if needed).
 3. Writes `current_version` to TableDB.
 4. Fires `RECOMPRESS_NOTIFY` to wake the recompressor.
 
-All subsequent `compress()` calls immediately use the new dictionary.
+All subsequent `compress()` calls immediately use the new dictionary, whether it was trained locally or activated from a synced remote version.
 
 ## Recompression (`recompression.rs`)
 
 When dictionaries are swapped, data compressed with old versions should be migrated.
 
-**Tracking:** An atomic counter `OLD_VERSION_COUNT` increments whenever decompressed data has a version below `current_version` (via `track_version()` or `queue_version_track()`).
+**Tracking:** `track_version()` / `queue_version_track()` now only mark that some old data was observed. Before each recompression cycle, `run_recompression_cycle()` rescans the local structured tables and replaces `OLD_VERSION_COUNT` with the exact remaining old-row count instead of inflating it on repeated reads of the same blob.
 
 **Background task (`spawn_recompressor`):** Wakes on `RECOMPRESS_NOTIFY` or 1-hour fallback. Runs `run_recompression_cycle()`:
 
-1. Check `OLD_VERSION_COUNT ≥ 50` (`MIN_OLD_ITEMS`). Skip if below threshold.
-2. Set upgrade status UI indicator (`UpgradeDomain`).
-3. Iterate TableDB tables to migrate:
-   - `oo_learned_samples` (training queue) — `Structured` domain
-   - `oo_user_store` (user data) — `Structured` domain
-   - **Excludes** `pending_ops` — recompressing in-flight operations could corrupt the read-modify-write cycle.
-4. For each record: read version header → if older than current → decompress with old dict → recompress with current dict → store back.
-5. Decrement `OLD_VERSION_COUNT` by migrated count.
-6. **Cleanup:** Delete old dictionary blobs from TableDB, keeping current and one previous version.
+1. Rescan wrapper-backed structured tables and compute the exact number of rows still using an older structured dictionary version.
+2. Skip if the exact count is below `MIN_OLD_ITEMS` (`50`).
+3. Set the upgrade-status UI indicator (`UpgradeDomain`) using that exact row count.
+4. Iterate the structured local tables (`oo_learned_samples`, user/session/device storage, CRDT/local-conversation tables, pending-op/invite/archive trackers, snapshot archive, failed-hydration tracker, etc.).
+5. For each row: hold the row-level local write lock, re-read the raw row, decompress with the old dict, recompress with the current dict, and store the rewritten bytes back if the row is still unchanged.
+6. Recount exact remaining old-version rows and replace `OLD_VERSION_COUNT` with the new value.
+7. **Cleanup:** Historical dictionary-blob cleanup is currently deferred. Old dict blobs remain in local `oo_dicts` storage and are lazy-loaded on demand until end-to-end cleanup is proven safe for both local history and remote DHT history.
 
 `UPGRADE_STATUS` is set/advanced/cleared during migration so UI surfaces can show live progress (`total`, `completed`, domain).
 
@@ -268,7 +268,8 @@ Dictionaries sync across devices via DHT identity record subkeys:
 | Subkey | Content | Encryption |
 |--------|---------|------------|
 | 5 | Dictionary metadata (`dict_version`) | AEAD + zstd (structured dict) |
-| 6 | Trained dictionary blob | AEAD + plain zstd (no dict) |
+| 6 | Current trained dictionary blob | AEAD + plain zstd (no dict) |
+| 7 | Retained dictionary bundle window | AEAD + plain zstd (no dict) |
 
 Dictionary blobs use `store_encrypted_no_dict()` / `load_opt_no_dict()` to avoid the circular dependency of needing a dictionary to decompress a dictionary.
 
@@ -276,22 +277,24 @@ Dictionary blobs use `store_encrypted_no_dict()` / `load_opt_no_dict()` to avoid
 
 Triggered by `OpType::DictPublish` after training. Batches into a single `with_record` call:
 
-1. Write dict blob to subkey 6 first (encrypted, no dict compression).
-2. Read current metadata from subkey 5.
-3. Update `dict_version` field, reconcile via automerge.
-4. Write updated metadata to subkey 5.
+1. Write the current dict blob to subkey 6 first (encrypted, no dict compression).
+2. Write the retained recent-version bundle to subkey 7.
+3. Read current metadata from subkey 5.
+4. Update `dict_version` field, reconcile via automerge.
+5. Write updated metadata to subkey 5.
 
-**Ordering rationale:** Blob writes before meta so a remote device that sees the new version in meta can immediately fetch the blob. If meta wrote first, there'd be a window where a watcher sees a version but the blob isn't available yet.
+**Ordering rationale:** Blob writes happen before metadata so a remote device that sees the new version in meta can immediately fetch both the current dict and the retained bundle. If meta wrote first, there'd be a window where a watcher sees a version but the blobs are not yet available.
 
 ### Syncing (`check_and_sync`)
 
 Called by the DHT watcher when identity record changes. Batches into a single `with_record` call:
 
 1. Read remote metadata from subkey 5.
-2. Compare `remote.dict_version` vs `local current_version`.
-3. If remote is newer:
-   - Download dict from subkey 6 → `add_dict_version(Structured, remote_version, dict)`.
-   - `set_current_version(remote_version)`.
+2. Compare `remote.dict_version` vs `local current_version`, and also check whether the locally retained recent window is missing any versions that the remote bundle should provide.
+3. If the remote window is newer or the local retained window is incomplete:
+   - Download the retained bundle from subkey 7 and add any missing versions.
+   - Fall back to subkey 6 for the current dict if the bundle is absent or does not contain the advertised current version.
+   - Activate the remote current version through the same `activate_dict_version()` path used by local swaps so recompression wakes normally.
 
 ## How to Add a New Compression Domain
 
@@ -327,7 +330,7 @@ If you still need a new dictionary-trained domain (e.g., `Media` for media metad
 
 9. **Update the dictionary swap** to include the new domain.
 
-10. **Claim a DHT subkey** for the new dictionary blob in `dict_sync.rs` and update both `publish_to_dht` and `check_and_sync`.
+10. **Claim DHT subkeys** for the new domain's current blob / retained-bundle sync in `dict_sync.rs` and update both `publish_to_dht` and `check_and_sync`.
 
 11. **Add the new table** to `recompression.rs` `tables_to_migrate` array if the domain has its own TableDB table.
 
@@ -339,7 +342,7 @@ If you still need a new dictionary-trained domain (e.g., `Media` for media metad
 |----------|-------|----------|---------|
 | `ZSTD_LEVEL` | 22 | `codec.rs` | Maximum compression level |
 | `VERSION_HEADER_BYTES` | 8 | `codec.rs` | Size of the structured-dictionary version prefix |
-| `MAX_DICT_VERSIONS` | 8 | `codec.rs` | Max dictionary versions kept in memory |
+| `MAX_DICT_VERSIONS` | 8 | `codec.rs` | Max hot dictionary versions kept in memory |
 | `MAX_DECOMPRESSED_BYTES` | 10 MB | `codec.rs` | Safety limit for decompression output |
 | `LRU_CAPACITY` | 10,000 | `samples.rs` | Max entries per domain in sample collector |
 | `FLUSH_THRESHOLD` | 100 | `samples.rs` | Pending samples before auto-flush |
@@ -349,4 +352,5 @@ If you still need a new dictionary-trained domain (e.g., `Media` for media metad
 | `MIN_IMPROVEMENT_PERCENT` | 1.0% | `trainer.rs` | Minimum improvement to swap dictionaries |
 | `MIN_OLD_ITEMS` | 50 | `recompression.rs` | Old-version items before recompression triggers |
 | `SUBKEY_DICT_META` | 5 | `dict_sync.rs` | DHT subkey for dictionary version metadata |
-| `SUBKEY_DICT_BLOB` | 6 | `dict_sync.rs` | DHT subkey for dictionary blob |
+| `SUBKEY_DICT_BLOB` | 6 | `dict_sync.rs` | DHT subkey for the current dictionary blob |
+| `SUBKEY_DICT_BUNDLE` | 7 | `dict_sync.rs` | DHT subkey for the retained dictionary bundle |

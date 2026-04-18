@@ -69,7 +69,7 @@ async fn store_currentness_marker(
     table_store::store(table, DUAL_FORMAT_TABLE_COLS, column, &meta_key, marker).await
 }
 
-async fn load_automerge_current_marker(table: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
+pub async fn load_automerge_current_marker(table: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
     load_currentness_marker(table, COL_AUTOMERGE, key, AUTOMERGE_CURRENT_KIND).await
 }
 
@@ -280,6 +280,7 @@ async fn ensure_automerge_current<T: CrdtModel>(name: &str, key: &[u8]) -> Resul
                     &doc,
                     &snapshot,
                     &fresh_doc,
+                    &snapshot_marker,
                     DEFAULT_COMPACTION_THRESHOLD,
                     policy,
                 )

@@ -102,6 +102,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 * **Security**: End-to-end AEAD encryption. Identity records use password-derived secrets (Argon2 with `OO_APP_PEPPER`). Conversation records use a per-conversation symmetric key distributed via DH-wrapped key ring (manifest subkey 2).
 * **Pipeline**: All data → ZSTD compression (level 22, trained dictionary) → AEAD encryption → storage. Automerge CRDTs for conflict-free sync.
 * **Compression framing policy**: Structured payloads use a version header plus an atomic `(dict_version, dict_bytes)` snapshot and decode with an exact dictionary version (no structured legacy frame fallback or plain-compat fallback). Plain payloads are raw zstd frames without a version header; the plain decoder still accepts legacy version-prefixed plain blobs during migration.
+* **Dictionary retention policy**: The in-memory registry keeps only the hot `MAX_DICT_VERSIONS` window, but historical structured dictionaries remain persisted in `oo_dicts`, older versions are lazy-loaded on demand, and DHT sync publishes both the current blob and a retained recent-version bundle so fresh devices can decode older structured payloads.
 * **Local dual-format policy**: Snapshot column is authoritative for local reads; automerge column is maintained for CRDT merge/sync workflows, not migration fallback reads. Dual-format tables keep the authoritative snapshot in column 0 and reserve a NUL-prefixed column-1 currentness hash derived from that snapshot so `pull_and_merge()` can skip rebuilding column 1 when it is already current.
 
 ## DHT Record Structure
@@ -123,9 +124,9 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `veilid/config.rs` | Platform-specific Veilid data directory selection (desktop app data, iOS Application Support, Android app files) |
 | `veilid/startup.rs` | Pre-network initialization (compression + samples) |
 | `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs); `reconcile_write` / `reconcile_write_open` for CRDT DHT writes (load existing → reconcile → store) |
-| `veilid/table_store.rs` | Local key-value storage with compression, column-aware handle caching, and per-table/per-column-count init locks |
+| `veilid/table_store.rs` | Local key-value storage with compression, column-aware handle caching, per-table/per-column-count init locks, and row-level write locks |
 | `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
-| `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–6: meta + blob) |
+| `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–7: meta + current blob + retained bundle) |
 | `veilid/change_dispatcher.rs` | Secondary bounded dirty-key dispatcher for deferred DHT `ValueChange` events with overflow-triggered conversation resync |
 | `user/record.rs` | Identity-specific layer with automerge; child record management (`resolve_child_key_for_id`) |
 | `user/watcher.rs` | DHT ValueChange watcher for identity record updates |
@@ -203,9 +204,9 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
 | `sync/init.rs` | Table-driven handler registration at startup (identity/child/conversation/system groups) |
 | `sync/system_ops.rs` | System-level sync handlers extracted from init (AppState + directory sync) |
-| `compression/codec.rs` | Structured-versioned/plain-raw zstd with atomic dictionary snapshots + pooled contexts |
+| `compression/codec.rs` | Structured-versioned/plain-raw zstd with atomic dictionary snapshots, lazy-loaded historical dicts, and pooled contexts |
 | `compression/trainer.rs` | Background dictionary training (1hr min interval) |
-| `compression/recompression.rs` | Migrate old-version compressed data |
+| `compression/recompression.rs` | Recount + migrate old-version structured rows while retaining historical dict blobs locally |
 | `compression/samples.rs` | Sample collection for dictionary training |
 | `compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `compression/training_queue/` | Training queue persistence + CRDT sync for cross-device dictionary learning (split: `patterns.rs`, `persistence.rs`, `serialization.rs`) |
@@ -236,7 +237,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/background_errors.rs` | Global `BACKGROUND_ERRORS` signal with `ErrorSeverity` + `op_id`/`op_type`/`target_key` fields; non-fatal reporting helpers (`spawn_report`, `report_nonfatal`) |
 | `storage/merge_under_lock.rs` | Shared watcher mutation helper for lock -> load -> merge -> save local storage flows |
 | `storage/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits for dual-format sync + snapshot-hash automerge currentness markers |
-| `storage/snapshots.rs` | Snapshot archive, serialized per-model/account index maintenance, auto-compaction (16 KB threshold), retention policy, time-travel API |
+| `storage/snapshots.rs` | Snapshot archive, serialized per-model/account index maintenance, stale-safe auto-compaction (16 KB threshold), retention policy, time-travel API |
 | `storage/sync_status.rs` | `SYNC_STATUS` global signal + queue phase tracking |
 | `storage/training_status.rs` | `TRAINING_STATUS` global signal for dictionary trainer lifecycle |
 | `storage/hydration_status.rs` | `HYDRATION_STATUS` global signal for post-pairing conversation hydration progress + timeout; reset via `clear_hydration_status()` during session cleanup |
