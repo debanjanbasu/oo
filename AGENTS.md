@@ -155,7 +155,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, sender-signed read/new-data hints, peer-key usage, roster validation before optimistic append, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
 | `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, conversation-scoped typing state updates) |
 | `chat/watch_lifecycle.rs` | Session-guarded chat DHT watch lifecycle flow used by hooks/manager |
-| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, undo cleanup/cancellation for provisional conversations + queued bootstrap/invite work, `retry_pending_contact`, `finalize_conversation_bootstrap`, durable invite retry (`ConvInviteSignal`) |
+| `chat/chat_helpers.rs` | Contact input parsing, structured add-contact flow + `add_contact_from_input` wrapper, undo cleanup/cancellation for provisional conversations + queued bootstrap/invite work, `retry_pending_contact`, `finalize_conversation_bootstrap`, durable invite retry (`ConvInviteSignal`) |
 | `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
 | `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) + archive pagination models (ArchiveIndex, SeqRange) |
@@ -219,7 +219,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `platform/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
-| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup capture, pending-action/route peeks, and single-owner typed claims for nav vs pairing consumers |
+| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup capture, pending-action/route peeks, and single-owner typed claims for nav vs pairing consumers with structured add-contact payloads |
 | `platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
 | `platform/device_id.rs` | Persistent app-level device identity (`device_id`, `device_label`, `set_device_label`) |
 | `platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |
@@ -228,7 +228,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `platform/qr_scanner_wasm.rs` | WASM file-picker/camera + canvas decode + rqrr |
 | `platform/qr_scanner_windows.rs` | Windows MediaCapture + rqrr |
 | `platform/share.rs` | Platform I/O: clipboard, download, share sheet |
-| `platform/share_urls.rs` | Share URL builders/parsers (`contact_share_url`, `pairing_share_url`, `ShareBundle`, token extraction, canonical universal-link formatting, `json_escape`) |
+| `platform/share_urls.rs` | Share URL builders/parsers (`contact_share_url`, `pairing_share_url`, borrowed-or-owned `ShareUrl<'_>` parsing, `ShareBundle`, token extraction, canonical universal-link formatting, `json_escape`) |
 | `platform/theme.rs` | Root `<html>` theme sync helper (`sync_root_data_theme`) with typed WASM DOM path + native eval fallback |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
 | `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
@@ -290,7 +290,7 @@ Key directories for coding context:
 | `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression, `training_queue/` |
 | `src/veilid/` | Veilid DHT layer: API lifecycle (`core/`), DHT store, table store, sync manager, dict sync |
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
-| `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing, and `/c/*` `/p/*` universal-link fallback rendering (legacy fragments still readable during rollout) |
+| `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing, and `/c/*` `/p/*` universal-link fallback rendering via `src/lib/share-route.ts` (legacy fragments still readable during rollout) |
 | `src/bin/` | Sample generator binary (`sample_generator.rs`) for dictionary training data |
 
 ## Import Paths

@@ -50,7 +50,7 @@ Production URL: **https://oo-app.pages.dev**
 | `/privacy/` | Privacy policy |
 | `/terms/` | Terms of service |
 
-Canonical share URLs now use path-based universal/app-link routes (`/c/*`, `/p/*`). `public/_redirects` rewrites those paths to `/` with a `200` response so the client-side handler in `src/pages/index.astro` can render the correct fallback view while preserving the original browser URL. Legacy fragment links remain readable during the rollout window.
+Canonical share URLs now use path-based universal/app-link routes (`/c/*`, `/p/*`). `public/_redirects` rewrites those paths to `/` with a `200` response so the landing fallback can preserve the original browser URL while `src/lib/share-route.ts` owns the route/deep-link parsing/building logic used by `src/pages/index.astro`. Legacy fragment links remain readable during the rollout window.
 
 ## Theme
 
@@ -76,8 +76,9 @@ landing/
 │   └── _redirects                     # `/c/*` + `/p/*` rewrites to the root page
 ├── src/
 │   ├── layouts/Base.astro             # HTML shell with theme setup
+│   ├── lib/share-route.ts             # Shared `/c/*` + `/p/*` parsing/building helpers
 │   ├── pages/
-│   │   ├── index.astro                # Home + invite/pairing JS handler
+│   │   ├── index.astro                # Render-focused home + invite/pairing fallback UI
 │   │   ├── privacy/index.astro        # Privacy policy
 │   │   └── terms/index.astro          # Terms of service
 │   └── styles/global.css              # Tailwind + DaisyUI + font config
@@ -100,7 +101,7 @@ The `SHARE_BASE_URL` constant lives in `src/platform/share_urls.rs`.
 
 ## Deep Links
 
-The landing page attempts to open the native app via `oo://` scheme after a path-based share URL is opened in the browser:
+The landing page attempts to open the native app via `oo://` scheme after a path-based share URL is opened in the browser. Route parsing plus deep-link/identity builders live in `src/lib/share-route.ts` so landing route spec changes stay in one place:
 
 - `oo://chat?data=<base64url(username|dht_key)>` — contact invite
 - `oo://pair?data={payload}` — device pairing

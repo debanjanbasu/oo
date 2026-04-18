@@ -406,7 +406,7 @@ src/
 │   │   ├── codec.rs           # Cap'n Proto pack/unpack for conversation sub-models
 │   │   ├── crud.rs            # Load/save/delete conversations with account scoping
 │   │   └── pending_invites.rs # Account-scoped pending invite persistence across restart/logout
-│   ├── chat_helpers.rs        # Contact input parsing, add-contact flow, retry_pending_contact
+│   ├── chat_helpers.rs        # Contact input parsing, structured add-contact flow + input wrapper, retry_pending_contact
 │   ├── hooks.rs               # use_chat_store composition layer (wires send/typing/watch flows + shared chat state)
 │   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, sender-signed read/new-data hints, delivery/persist flow, inline send errors)
 │   ├── typing_flow.rs         # Typing indicators (throttle/debounce + peer signal fanout)
@@ -467,7 +467,7 @@ src/
 │   ├── signal_mutation.rs     # Shared macros for status-signal mutation patterns
 │   └── migration.rs           # Versioned schema migration registry
 ├── platform/                  # Platform-specific bridges
-│   ├── deep_link.rs           # Deep link / universal link handling; startup capture + pending-route peeks + single-owner typed claims
+│   ├── deep_link.rs           # Deep link / universal link handling; startup capture + pending-route peeks + single-owner typed claims with structured add-contact payloads
 │   ├── ffi_boundary.rs        # Shared FFI boundary parsing/normalization helpers
 │   ├── qr.rs                  # ShareableQrData and rendering bundle (SVG/WebP + links)
 │   ├── device_id.rs           # Persistent app-level device identity (device_id, device_label)
@@ -477,7 +477,7 @@ src/
 │   ├── qr_scanner_wasm.rs     # WASM file-picker/camera + canvas decode + rqrr
 │   ├── qr_scanner_windows.rs  # Windows MediaCapture + rqrr
 │   ├── share.rs               # Platform I/O: clipboard, download, share sheet
-│   ├── share_urls.rs          # Share URL builders/parsers, multiline share canonicalization, token extraction, json_escape
+│   ├── share_urls.rs          # Share URL builders/parsers, borrowed-or-owned share parsing, multiline canonicalization, token extraction, json_escape
 │   └── theme.rs               # Root `<html>` theme attribute sync (typed WASM, eval fallback on native webviews)
 ├── router/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
@@ -575,6 +575,7 @@ src/
     ├── local_conversation.capnp
     └── learned_samples.capnp
 landing/                       # Astro static site → oo-app.pages.dev
+├── src/lib/share-route.ts     # Shared landing `/c/*` `/p/*` parsing + deep-link builders
 ├── src/pages/                 # /, /privacy/, /terms/ + client-side `/c/*` `/p/*` fallback rendering (legacy `#c/` `#p/` still readable)
 ├── public/.well-known/        # Apple/Android app association files
 └── dist/                      # Build output (deployed to Cloudflare Pages)

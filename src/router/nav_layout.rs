@@ -9,13 +9,13 @@
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
     chat::{
-        chat_helpers::{ChatInputError, add_contact_from_input},
+        chat_helpers::{ChatInputError, add_contact},
         invite::PENDING_INVITES,
     },
     components::overlays::deep_link_toast::{DeepLinkToast, show_deep_link_toast},
     components::{ErrorToast, report_overlay_error},
     helpers::spawn,
-    platform::deep_link,
+    platform::{deep_link, share_urls},
     router::{
         Route,
         helpers::persist_nav_order,
@@ -328,13 +328,13 @@ pub fn NavLayout() -> Element {
             nav.replace(Route::Pairing);
             return;
         }
-        let Some(deep_link::DeepLinkAction::AddContact { input, username }) = claimed_action()
+        let Some(deep_link::DeepLinkAction::AddContact { username, dht_key }) = claimed_action()
         else {
             return;
         };
         claimed_action.set(None);
         spawn(async move {
-            match add_contact_from_input(input.as_ref()).await {
+            match add_contact(username.as_ref(), dht_key.as_ref()).await {
                 Err(ChatInputError::ContactExists) => {
                     nav.replace(Route::Chat);
                 }
@@ -350,7 +350,10 @@ pub fn NavLayout() -> Element {
                     );
                 }
                 Ok(()) => {
-                    show_deep_link_toast(format!("{username} added"), input);
+                    show_deep_link_toast(
+                        format!("{} added", username.as_ref()),
+                        share_urls::compact_identity(username.as_ref(), dht_key.as_ref()).into(),
+                    );
                     nav.replace(Route::Chat);
                 }
             }

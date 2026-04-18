@@ -6,6 +6,8 @@
 //! transported via QR code, `oo://pair?...` deep links, or path-based landing
 //! URLs (`https://oo-app.pages.dev/p/<base64url>`).
 
+use std::borrow::Cow;
+
 use crate::{
     config,
     helpers::{
@@ -220,17 +222,15 @@ pub async fn decrypt_pairing_payload(
     Ok((dht_key, keypair))
 }
 
-/// Extracts the base64 payload from a pairing URL.
+/// Extracts the base64 payload from pairing input.
 ///
-/// Accepts `oo://pair?data=...`, canonical universal/app-link paths
-/// (`https://oo-app.pages.dev/p/...`), and legacy fragment links during the
-/// rollout window.
-fn trim_extracted_payload(payload: &str) -> &str {
-    payload.split(['?', '&', '#']).next().unwrap_or(payload)
-}
-
+/// Accepts multiline share bundles, `oo://pair?data=...`, canonical
+/// universal/app-link paths (`https://oo-app.pages.dev/p/...`), legacy
+/// fragment links during the rollout window, and raw payloads. URL parsing is
+/// delegated to [`share_urls::parse_share_url`] so pairing intake and share
+/// generation stay in sync.
 #[must_use]
-pub fn extract_pairing_payload(input: &str) -> Option<&str> {
+pub fn extract_pairing_payload(input: &str) -> Option<Cow<'_, str>> {
     let input = input.trim();
 
     // Multi-line paste: extract a known pairing URL from a share message block.
@@ -240,18 +240,9 @@ pub fn extract_pairing_payload(input: &str) -> Option<&str> {
         return extract_pairing_payload(token);
     }
 
-    input
-        .strip_prefix("oo://pair?")
-        .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("data=")))
-        .map(trim_extracted_payload)
-        .or_else(|| {
-            let rest = input.strip_prefix(share_urls::SHARE_BASE_URL)?;
-            rest.strip_prefix("/p/").map(trim_extracted_payload)
-        })
-        .or_else(|| {
-            let rest = input.strip_prefix(share_urls::SHARE_BASE_URL)?;
-            let (_, fragment) = rest.split_once('#')?;
-            fragment.strip_prefix("p/").map(trim_extracted_payload)
-        })
-        .or_else(|| (!input.contains("://") && !input.contains('\n')).then_some(input))
+    if let Some(share_urls::ShareUrl::Pairing { payload }) = share_urls::parse_share_url(input) {
+        return Some(payload);
+    }
+
+    (!input.contains("://") && !input.contains('\n')).then_some(Cow::Borrowed(input))
 }

@@ -79,13 +79,20 @@ import about from '../../../shared/about.json';
   </div>
 
   <script>
+    import {
+      buildContactDeepLink,
+      buildContactIdentity,
+      buildPairingDeepLink,
+      parseShareRoute,
+    } from '../lib/share-route';
+
     (function () {
       const contactEl = document.getElementById('contact');
       const pairingEl = document.getElementById('pairing');
       const homeEl = document.getElementById('home');
       const statusEl = document.getElementById('status');
 
-      const route = parseShareRoute();
+      const route = parseShareRoute(window.location);
       if (route?.kind === 'contact') {
         showContact(route.username, route.dhtKey, route.legacy);
       } else if (route?.kind === 'pairing') {
@@ -99,15 +106,13 @@ import about from '../../../shared/about.json';
       }
 
       function showContact(username: string, dhtKey: string, legacy: boolean) {
-        const identity = 'oo:' + username + '#' + dhtKey;
-        const payload = btoa(username + '|' + dhtKey)
-          .replace(/\+/g, '-')
-          .replace(/\//g, '_')
-          .replace(/=+$/, '');
-        const deepLink = 'oo://chat?data=' + payload;
+        const deepLink = buildContactDeepLink(username, dhtKey);
 
         document.getElementById('display-name')!.textContent = '@' + username;
-        document.getElementById('identity-str')!.textContent = identity;
+        document.getElementById('identity-str')!.textContent = buildContactIdentity(
+          username,
+          dhtKey,
+        );
         (document.getElementById('open-app') as HTMLAnchorElement).href = deepLink;
         contactEl!.classList.remove('hidden');
         statusEl!.textContent = legacy
@@ -121,7 +126,7 @@ import about from '../../../shared/about.json';
       }
 
       function showPairing(payload: string, legacy: boolean) {
-        const deepLink = 'oo://pair?data=' + encodeURIComponent(payload);
+        const deepLink = buildPairingDeepLink(payload);
         (document.getElementById('pair-app') as HTMLAnchorElement).href = deepLink;
         pairingEl!.classList.remove('hidden');
         statusEl!.textContent = legacy
@@ -141,56 +146,6 @@ import about from '../../../shared/about.json';
           statusEl!.textContent =
             "oo isn't installed here yet. Native app-store listings and signed downloads are not public yet — use the GitHub link above for project updates.";
         }, 2000);
-      }
-
-      function parseShareRoute() {
-        const pathParts = location.pathname.split('/').filter(Boolean);
-        if (pathParts[0] === 'c' && pathParts.length >= 3) {
-          return {
-            kind: 'contact',
-            username: safeDecode(pathParts[1]),
-            dhtKey: safeDecode(pathParts[2]),
-            legacy: false,
-          };
-        }
-        if (pathParts[0] === 'p' && pathParts.length >= 2) {
-          return {
-            kind: 'pairing',
-            payload: safeDecode(pathParts[1]),
-            legacy: false,
-          };
-        }
-        const fragment = location.hash.startsWith('#') ? location.hash.slice(1) : '';
-        if (fragment.startsWith('c/')) {
-          const parts = fragment.split('/');
-          if (parts.length >= 3) {
-            return {
-              kind: 'contact',
-              username: safeDecode(parts[1]),
-              dhtKey: safeDecode(parts[2]),
-              legacy: true,
-            };
-          }
-        }
-        if (fragment.startsWith('p/')) {
-          const parts = fragment.split('/');
-          if (parts.length >= 2) {
-            return {
-              kind: 'pairing',
-              payload: safeDecode(parts[1]),
-              legacy: true,
-            };
-          }
-        }
-        return null;
-      }
-
-      function safeDecode(segment: string) {
-        try {
-          return decodeURIComponent(segment);
-        } catch {
-          return segment;
-        }
       }
 
       document.getElementById('copy-btn')!.addEventListener('click', function () {

@@ -188,6 +188,21 @@ fn contact_ready_for_bootstrap(contact_list: &ContactList, dht_key_str: &str) ->
         })
 }
 
+fn normalize_contact_parts<'a>(
+    username: &'a str,
+    dht_key: &'a str,
+) -> Result<(&'a str, &'a str), ChatInputError> {
+    let username = username.trim();
+    let dht_key = dht_key.trim();
+    if username.is_empty() || dht_key.is_empty() {
+        return Err(ChatInputError::InvalidFormat);
+    }
+    if !validate_username(username) {
+        return Err(ChatInputError::InvalidUsername);
+    }
+    Ok((username, dht_key))
+}
+
 pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> {
     let trimmed = input.trim();
 
@@ -203,10 +218,8 @@ pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputErr
     }
 
     if let Some(ShareUrl::Contact { username, dht_key }) = share_urls::parse_share_url(trimmed) {
-        if !validate_username(&username) {
-            return Err(ChatInputError::InvalidUsername);
-        }
-        return Ok((username, dht_key));
+        let (username, dht_key) = normalize_contact_parts(username.as_ref(), dht_key.as_ref())?;
+        return Ok((username.to_string(), dht_key.to_string()));
     }
 
     // Compact identity: oo:username#dht_key
@@ -214,11 +227,8 @@ pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputErr
         let Some((username, dht_key)) = rest.split_once('#') else {
             return Err(ChatInputError::InvalidFormat);
         };
-        let username = username.trim().to_string();
-        if !validate_username(&username) {
-            return Err(ChatInputError::InvalidUsername);
-        }
-        return Ok((username, dht_key.trim().to_string()));
+        let (username, dht_key) = normalize_contact_parts(username, dht_key)?;
+        return Ok((username.to_string(), dht_key.to_string()));
     }
 
     // Raw username|dht_key
@@ -234,29 +244,19 @@ pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputErr
         return Err(ChatInputError::InvalidFormat);
     }
 
-    let username = username.trim().to_string();
-    let dht_key = dht_key.trim().to_string();
-
-    if !validate_username(&username) {
-        return Err(ChatInputError::InvalidUsername);
-    }
-
-    Ok((username, dht_key))
+    let (username, dht_key) = normalize_contact_parts(username, dht_key)?;
+    Ok((username.to_string(), dht_key.to_string()))
 }
 
-/// Adds a contact from a `"username|dht_key"` input string.
+/// Adds a contact from structured username + DHT key input.
 /// Creates a conversation DHT record, adds the contact to the local list,
 /// and enqueues sync operations.
 /// Uses store locks to prevent concurrent mutation races.
-pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
-    let (username, dht_key_str) = parse_contact_input(input)?;
-
-    if username.is_empty() || dht_key_str.is_empty() {
-        return Err(ChatInputError::InvalidFormat);
-    }
+pub async fn add_contact(username: &str, dht_key_str: &str) -> Result<(), ChatInputError> {
+    let (username, dht_key_str) = normalize_contact_parts(username, dht_key_str)?;
 
     // Validate DHT key format early before any expensive operations
-    if parse_record_key(&dht_key_str).is_err() {
+    if parse_record_key(dht_key_str).is_err() {
         return Err(ChatInputError::InvalidDhtKey);
     }
 
@@ -281,30 +281,28 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         .map_err(ChatInputError::SaveFailed)?;
 
     // Check if contact already exists by username or DHT key
-    if contact_list.find_by_username(&username).is_some()
-        || contact_list.find_by_dht_key(&dht_key_str).is_some()
+    if contact_list.find_by_username(username).is_some()
+        || contact_list.find_by_dht_key(dht_key_str).is_some()
     {
         return Err(ChatInputError::ContactExists);
     }
 
     // Save contact in Pending state first — ensures local consistency even if DHT fails
-    let contact = ChatContact::new(&username, &dht_key_str, &username);
+    let contact = ChatContact::new(username, dht_key_str, username);
     contact_list.add_contact(contact);
     contact_list
         .persist_and_sync(&ctx)
         .await
         .map_err(ChatInputError::SaveFailed)?;
-    clear_contact_work_cancellation(&ctx, &dht_key_str);
+    clear_contact_work_cancellation(&ctx, dht_key_str);
 
     // Build conversation locally and enqueue DHT bootstrap in background.
     if ctx.keypair.is_some() {
         let ctx_clone = ctx.clone();
-        let username_clone = username.clone();
-        let dht_key_clone = dht_key_str.clone();
+        let username = username.to_string();
+        let dht_key_str = dht_key_str.to_string();
         spawn(async move {
-            if let Err(e) =
-                setup_conversation_local(&ctx_clone, &username_clone, &dht_key_clone).await
-            {
+            if let Err(e) = setup_conversation_local(&ctx_clone, &username, &dht_key_str).await {
                 report_nonfatal(
                     "chat.chat_helpers",
                     "Failed to set up local conversation",
@@ -315,6 +313,12 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
     }
 
     Ok(())
+}
+
+/// Adds a contact from a text input string.
+pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
+    let (username, dht_key_str) = parse_contact_input(input)?;
+    add_contact(&username, &dht_key_str).await
 }
 
 fn provisional_conversation_key(ctx: &UserCtx, dht_key_str: &str) -> String {

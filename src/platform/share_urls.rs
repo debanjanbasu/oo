@@ -2,7 +2,7 @@
 //!
 //! No platform dependencies — only string manipulation.
 
-use std::fmt::Write;
+use std::{borrow::Cow, fmt::Write};
 
 use crate::config;
 use base64::engine::{Engine, general_purpose::URL_SAFE_NO_PAD};
@@ -23,10 +23,20 @@ const PAIRING_SHARE_TOKEN_PREFIXES: &[&str] = &[
     "https://oo-app.pages.dev/#p/",
 ];
 
+/// Parsed share URL/deep-link payload.
+///
+/// Simple path/query parses borrow from the source input; decode-heavy paths
+/// (for example percent-decoded segments or contact deep links that unpack a
+/// base64url payload) return owned strings instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShareUrl {
-    Contact { username: String, dht_key: String },
-    Pairing { payload: String },
+pub enum ShareUrl<'a> {
+    Contact {
+        username: Cow<'a, str>,
+        dht_key: Cow<'a, str>,
+    },
+    Pairing {
+        payload: Cow<'a, str>,
+    },
 }
 
 /// Escapes a string value for embedding inside a JSON string (RFC 8259).
@@ -114,8 +124,10 @@ impl ShareBundle {
 
 fn canonical_share_url(link: &str) -> Option<String> {
     match parse_share_url(link)? {
-        ShareUrl::Contact { username, dht_key } => Some(contact_share_url(&username, &dht_key)),
-        ShareUrl::Pairing { payload } => Some(pairing_share_url(&payload)),
+        ShareUrl::Contact { username, dht_key } => {
+            Some(contact_share_url(username.as_ref(), dht_key.as_ref()))
+        }
+        ShareUrl::Pairing { payload } => Some(pairing_share_url(payload.as_ref())),
     }
 }
 
@@ -186,6 +198,14 @@ fn percent_decode_path_segment(segment: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
+fn maybe_percent_decode(segment: &str) -> Option<Cow<'_, str>> {
+    if segment.contains('%') {
+        percent_decode_path_segment(segment).map(Cow::Owned)
+    } else {
+        Some(Cow::Borrowed(segment))
+    }
+}
+
 fn split_query_fragment(input: &str) -> &str {
     input
         .split('?')
@@ -196,21 +216,21 @@ fn split_query_fragment(input: &str) -> &str {
         .unwrap_or(input)
 }
 
-fn parse_contact_path(path: &str) -> Option<(String, String)> {
+fn parse_contact_path(path: &str) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
     let mut parts = split_query_fragment(path)
         .split('/')
         .filter(|segment| !segment.is_empty());
-    let username = percent_decode_path_segment(parts.next()?)?;
-    let dht_key = percent_decode_path_segment(parts.next()?)?;
+    let username = maybe_percent_decode(parts.next()?)?;
+    let dht_key = maybe_percent_decode(parts.next()?)?;
     parts.next().is_none().then_some((username, dht_key))
 }
 
-fn parse_pairing_path(path: &str) -> Option<String> {
+fn parse_pairing_path(path: &str) -> Option<Cow<'_, str>> {
     let mut parts = split_query_fragment(path)
         .split('/')
         .filter(|segment| !segment.is_empty());
-    let payload = parts.next()?;
-    parts.next().is_none().then_some(payload.to_string())
+    let payload = maybe_percent_decode(parts.next()?)?;
+    parts.next().is_none().then_some(payload)
 }
 
 fn parse_contact_deep_link(input: &str) -> Option<(String, String)> {
@@ -224,24 +244,27 @@ fn parse_contact_deep_link(input: &str) -> Option<(String, String)> {
     Some((username.trim().to_string(), dht_key.trim().to_string()))
 }
 
-fn parse_pairing_deep_link(input: &str) -> Option<String> {
+fn parse_pairing_deep_link(input: &str) -> Option<Cow<'_, str>> {
     input
         .strip_prefix(config::deep_link::PAIR_SCHEME)?
         .split('&')
         .find_map(|part| part.strip_prefix("data="))
         .map(trim_token)
-        .map(str::to_string)
+        .and_then(maybe_percent_decode)
 }
 
 /// Parses a contact or pairing share URL/deep link.
 ///
 /// Accepts canonical universal/app-link paths, legacy fragment links during
 /// rollout, and the existing `oo://` scheme URLs.
-pub fn parse_share_url(input: &str) -> Option<ShareUrl> {
-    let trimmed = input.trim();
+pub fn parse_share_url(input: &str) -> Option<ShareUrl<'_>> {
+    let trimmed = trim_token(input.trim());
 
     if let Some((username, dht_key)) = parse_contact_deep_link(trimmed) {
-        return Some(ShareUrl::Contact { username, dht_key });
+        return Some(ShareUrl::Contact {
+            username: Cow::Owned(username),
+            dht_key: Cow::Owned(dht_key),
+        });
     }
     if let Some(payload) = parse_pairing_deep_link(trimmed) {
         return Some(ShareUrl::Pairing { payload });
@@ -300,7 +323,11 @@ pub fn pairing_deep_link(payload: &str) -> String {
 #[must_use]
 pub fn contact_deep_link(username: &str, dht_key: &str) -> String {
     let payload = format!("{username}|{dht_key}");
-    format!("{}data={}", config::deep_link::CHAT_SCHEME, URL_SAFE_NO_PAD.encode(payload))
+    format!(
+        "{}data={}",
+        config::deep_link::CHAT_SCHEME,
+        URL_SAFE_NO_PAD.encode(payload)
+    )
 }
 
 /// Builds the compact identity format: `oo:username#dht_key`

@@ -97,8 +97,13 @@ pub enum DeepLinkRoute {
 /// Parsed deep-link action retained until the owning screen consumes it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeepLinkAction {
-    AddContact { input: Arc<str>, username: Arc<str> },
-    Pair { payload: Arc<str> },
+    AddContact {
+        username: Arc<str>,
+        dht_key: Arc<str>,
+    },
+    Pair {
+        payload: Arc<str>,
+    },
 }
 
 impl DeepLinkAction {
@@ -198,11 +203,11 @@ pub fn has_pair_action() -> bool {
 fn parse_action(url: &str) -> Option<DeepLinkAction> {
     match share_urls::parse_share_url(url)? {
         ShareUrl::Contact { username, dht_key } => Some(DeepLinkAction::AddContact {
-            input: Arc::<str>::from(format!("{username}|{dht_key}")),
-            username: Arc::<str>::from(username),
+            username: Arc::<str>::from(username.as_ref()),
+            dht_key: Arc::<str>::from(dht_key.as_ref()),
         }),
         ShareUrl::Pairing { payload } => Some(DeepLinkAction::Pair {
-            payload: Arc::<str>::from(payload),
+            payload: Arc::<str>::from(payload.as_ref()),
         }),
     }
 }

@@ -5,7 +5,7 @@ use crate::helpers::time::{
     age_years, date_to_input, date_to_yyyymmdd, input_to_date, today_local_date, yyyymmdd_to_date,
 };
 use crate::user::crypto::extract_pairing_payload;
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 // ── Credentials ──────────────────────────────────────────────────────
 
@@ -107,7 +107,7 @@ pub fn validate_pairing_payload(payload: &str) -> bool {
     }
 
     // Must be able to decode as base64url (no padding)
-    URL_SAFE_NO_PAD.decode(payload_only).is_ok()
+    URL_SAFE_NO_PAD.decode(payload_only.as_ref()).is_ok()
 }
 
 /// Returns `true` if `pin` is exactly 6 digits.

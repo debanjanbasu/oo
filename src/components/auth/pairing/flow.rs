@@ -71,7 +71,9 @@ pub(super) enum PairDeviceError {
 }
 
 pub(super) fn normalize_pairing_input(input: &str) -> String {
-    extract_pairing_payload(input).unwrap_or(input).to_owned()
+    extract_pairing_payload(input)
+        .unwrap_or(Cow::Borrowed(input))
+        .into_owned()
 }
 
 pub(super) async fn generate_share(password: &str) -> Result<ShareGenerationResult> {
