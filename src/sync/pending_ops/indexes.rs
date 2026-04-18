@@ -36,7 +36,15 @@ pub(super) struct Indexes {
     pub(super) pending: BTreeSet<(u64, u64, u64)>,
     /// O(1) lookup from op id -> pending index entry.
     pub(super) pending_by_id: HashMap<u64, (u64, u64, u64)>,
+    /// Username -> pending op ids for account cleanup without full-table scans.
+    pending_by_username: HashMap<Arc<str>, BTreeSet<u64>>,
+    /// Reverse username lookup for O(1) pending cleanup.
+    pending_username_by_id: HashMap<u64, Arc<str>>,
     pub(super) dead_letter: BTreeSet<u64>,
+    /// Username -> dead-letter op ids for account cleanup without full-table scans.
+    dead_letter_by_username: HashMap<Arc<str>, BTreeSet<u64>>,
+    /// Reverse username lookup for O(1) dead-letter cleanup.
+    dead_letter_username_by_id: HashMap<u64, Arc<str>>,
     /// Maps `(username, OpType, target_key)` → id for dedup on enqueue.
     pub(super) dedup: HashMap<DedupKey, u64>,
     /// Reverse index for O(1) dedup cleanup on remove/retry/dead-letter transitions.
@@ -44,6 +52,50 @@ pub(super) struct Indexes {
 }
 
 impl Indexes {
+    pub(super) fn new() -> Self {
+        Self {
+            pending: BTreeSet::new(),
+            pending_by_id: HashMap::new(),
+            pending_by_username: HashMap::new(),
+            pending_username_by_id: HashMap::new(),
+            dead_letter: BTreeSet::new(),
+            dead_letter_by_username: HashMap::new(),
+            dead_letter_username_by_id: HashMap::new(),
+            dedup: HashMap::new(),
+            dedup_by_id: HashMap::new(),
+        }
+    }
+
+    fn insert_username_id(
+        index: &mut HashMap<Arc<str>, BTreeSet<u64>>,
+        username: &Arc<str>,
+        id: u64,
+    ) {
+        index.entry(username.clone()).or_default().insert(id);
+    }
+
+    fn remove_username_id(index: &mut HashMap<Arc<str>, BTreeSet<u64>>, username: &str, id: u64) {
+        let empty = index.get_mut(username).is_some_and(|ids| {
+            ids.remove(&id);
+            ids.is_empty()
+        });
+        if empty {
+            index.remove(username);
+        }
+    }
+
+    pub(super) fn pending_ids_for_user(&self, username: &str) -> Vec<u64> {
+        self.pending_by_username
+            .get(username)
+            .map_or_else(Vec::new, |ids| ids.iter().copied().collect())
+    }
+
+    pub(super) fn dead_letter_ids_for_user(&self, username: &str) -> Vec<u64> {
+        self.dead_letter_by_username
+            .get(username)
+            .map_or_else(Vec::new, |ids| ids.iter().copied().collect())
+    }
+
     pub(super) fn remove_dedup(&mut self, id: u64) {
         if let Some(dk) = self.dedup_by_id.remove(&id)
             && self.dedup.get(&dk) == Some(&id)
@@ -58,6 +110,12 @@ impl Indexes {
         } else if let Some(old) = fallback_old {
             self.pending.remove(&pending_entry(old));
         }
+
+        if let Some(username) = self.pending_username_by_id.remove(&id) {
+            Self::remove_username_id(&mut self.pending_by_username, username.as_ref(), id);
+        } else if let Some(old) = fallback_old {
+            Self::remove_username_id(&mut self.pending_by_username, old.username.as_ref(), id);
+        }
     }
 
     pub(super) fn upsert_pending(
@@ -69,6 +127,25 @@ impl Indexes {
         let entry = pending_entry(op);
         self.pending.insert(entry);
         self.pending_by_id.insert(op.id, entry);
+        self.pending_username_by_id
+            .insert(op.id, op.username.clone());
+        Self::insert_username_id(&mut self.pending_by_username, &op.username, op.id);
+    }
+
+    pub(super) fn insert_dead_letter(&mut self, op: &PendingOperation) {
+        self.dead_letter.insert(op.id);
+        self.dead_letter_username_by_id
+            .insert(op.id, op.username.clone());
+        Self::insert_username_id(&mut self.dead_letter_by_username, &op.username, op.id);
+    }
+
+    pub(super) fn remove_dead_letter(&mut self, id: u64, fallback_old: Option<&PendingOperation>) {
+        self.dead_letter.remove(&id);
+        if let Some(username) = self.dead_letter_username_by_id.remove(&id) {
+            Self::remove_username_id(&mut self.dead_letter_by_username, username.as_ref(), id);
+        } else if let Some(old) = fallback_old {
+            Self::remove_username_id(&mut self.dead_letter_by_username, old.username.as_ref(), id);
+        }
     }
 
     pub(super) fn set_dedup(&mut self, op: &PendingOperation) {
@@ -94,22 +171,14 @@ impl Indexes {
     }
 
     pub(super) fn dismiss_dead_letter(&mut self, id: u64) {
-        self.dead_letter.remove(&id);
+        self.remove_dead_letter(id, None);
         self.remove_dedup(id);
     }
 }
 
 pub(super) fn indexes() -> &'static RwLock<Indexes> {
     static INSTANCE: OnceLock<RwLock<Indexes>> = OnceLock::new();
-    INSTANCE.get_or_init(|| {
-        RwLock::new(Indexes {
-            pending: BTreeSet::new(),
-            pending_by_id: HashMap::new(),
-            dead_letter: BTreeSet::new(),
-            dedup: HashMap::new(),
-            dedup_by_id: HashMap::new(),
-        })
-    })
+    INSTANCE.get_or_init(|| RwLock::new(Indexes::new()))
 }
 
 pub(super) async fn with_indexes_mut<R>(f: impl FnOnce(&mut Indexes) -> R) -> R {

@@ -253,21 +253,16 @@ async fn ensure_automerge_current<T: CrdtModel>(name: &str, key: &[u8]) -> Resul
     }
 
     let (current_value, _version) = load_snapshot_with_migration::<T>(name, key, &snapshot_bytes)?;
-    let (doc_bytes, fresh_doc) = spawn_blocking(move || {
+    let (doc_bytes, current_value) = spawn_blocking(move || {
         let doc_bytes = reconcile_to_automerge(existing_doc.as_deref(), &current_value)?;
-        let fresh_doc = if doc_bytes.len() > DEFAULT_COMPACTION_THRESHOLD {
-            Some(reconcile_to_automerge(None, &current_value)?)
-        } else {
-            None
-        };
-        Ok::<_, Error>((doc_bytes, fresh_doc))
+        Ok::<_, Error>((doc_bytes, current_value))
     })
     .await??;
 
     table_store::store(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key, &doc_bytes).await?;
     store_automerge_current_marker(name, key, &snapshot_marker).await?;
 
-    if let Some(fresh_doc) = fresh_doc {
+    if doc_bytes.len() > DEFAULT_COMPACTION_THRESHOLD {
         let key = key.to_vec();
         let snapshot = snapshot_bytes;
         let doc = doc_bytes.clone();
@@ -275,6 +270,10 @@ async fn ensure_automerge_current<T: CrdtModel>(name: &str, key: &[u8]) -> Resul
             "sync.store_trait",
             "Failed to compact CRDT snapshot/doc pair",
             async move {
+                let fresh_doc = spawn_blocking(move || {
+                    reconcile_to_automerge(None, &current_value).map_err(Error::from)
+                })
+                .await??;
                 let policy = load_user_retention_policy().await;
                 snapshots::maybe_compact::<T>(
                     &key,

@@ -3,7 +3,10 @@ use std::sync::OnceLock;
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex},
     config,
-    helpers::encryption::{decrypt_with_nonce, encrypt_with_nonce},
+    helpers::{
+        encryption::{decrypt_with_nonce, encrypt_with_nonce},
+        store_lock::lock_store,
+    },
     models::{app_state::AppState, totp::TotpTokenList},
     storage::{
         background_errors::report_nonfatal,
@@ -388,6 +391,7 @@ async fn cleanup_device_rows_if_no_users_remain() {
                 }
                 match Table::open(DEVICE_TABLE, 1).await {
                     Ok(device_table) => {
+                        let _guard = lock_store(DEVICE_WRAP_KEY_LOCK_KEY).await;
                         for key in [
                             DEVICE_KEY_KEY,
                             DEVICE_KEY_KIND_KEY,
@@ -459,6 +463,7 @@ const DEVICE_KEY_KEY: &[u8] = b"device_key";
 const DEVICE_KEY_KIND_KEY: &[u8] = b"device_key_kind";
 const DEVICE_ID_KEY: &[u8] = b"device_id";
 const DEVICE_LABEL_KEY: &[u8] = b"device_label";
+const DEVICE_WRAP_KEY_LOCK_KEY: &[u8] = b"user.store.device_wrap_key";
 
 /// Process-local cache for the persistent remember-me device wrap key.
 ///
@@ -471,14 +476,22 @@ fn cached_device_wrap_key() -> &'static Mutex<Option<SharedSecret>> {
     DEVICE_WRAP_KEY.get_or_init(|| Mutex::new(None))
 }
 
+async fn load_cached_device_wrap_key() -> Option<SharedSecret> {
+    cached_device_wrap_key().lock().await.clone()
+}
+
 async fn clear_cached_device_wrap_key() {
     *cached_device_wrap_key().lock().await = None;
 }
 
 /// Gets or creates a per-device random 32-byte key for wrapping stored password hashes.
 async fn get_or_create_device_key() -> Result<SharedSecret> {
-    let mut cached = cached_device_wrap_key().lock().await;
-    if let Some(secret) = cached.clone() {
+    if let Some(secret) = load_cached_device_wrap_key().await {
+        return Ok(secret);
+    }
+
+    let _guard = lock_store(DEVICE_WRAP_KEY_LOCK_KEY).await;
+    if let Some(secret) = load_cached_device_wrap_key().await {
         return Ok(secret);
     }
 
@@ -509,6 +522,10 @@ async fn get_or_create_device_key() -> Result<SharedSecret> {
         secret
     };
 
+    let mut cached = cached_device_wrap_key().lock().await;
+    if let Some(secret) = cached.clone() {
+        return Ok(secret);
+    }
     *cached = Some(secret.clone());
     drop(cached);
     Ok(secret)

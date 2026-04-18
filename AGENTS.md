@@ -140,7 +140,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/password.rs` | Password hashing, PIN hashing, password change flow |
 | `user/onboarding.rs` | Post-registration onboarding fields (DOB, PIN, terms, biometrics) + DHT identity creation |
 | `user/session_crypto.rs` | Per-user `SessionCrypto` cache (`set_session_crypto`, `get_session_crypto`, `get_session_dht_secret`) |
-| `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list), process-local remember-me wrap-key caching, and deleted-account cleanup for queue/snapshot/device rows |
+| `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list), double-checked process-local remember-me wrap-key caching, and deleted-account cleanup for queue/snapshot/device rows |
 | `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `chat/invite.rs` | Durable conversation invite persistence/accept handlers: account-scoped pending-invite restore, head-first accept hydration, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
@@ -197,7 +197,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/overlays/post_register/steps.rs` | Onboarding step components (TermsStep, DobStep, PinStep, BiometricsStep, CompleteSetupButton, StepCollapse) |
 | `sync/queue.rs` | Lane-based parallel drain loop (`JoinSet` + `LaneKey`); per-lane serial, cross-lane concurrent; active-user prioritization, pre-dispatch currentness + deleted-account tombstone gating, retry, and DLQ |
 | `sync/queue_policy.rs` | `OpFamily` enum, `LaneKey`, `MAX_CONCURRENT_LANES`, ready window, retry/dead-letter decisions, per-op-type `retry_params` |
-| `sync/pending_ops/` | Queue persistence with per-dedup-key latest-owner semantics, self-healing dedup indexes, and dead letter queue (split: `indexes.rs`, `storage.rs`) |
+| `sync/pending_ops/` | Queue persistence with per-dedup-key latest-owner semantics, self-healing dedup + username-cleanup indexes, and dead letter queue (split: `indexes.rs`, `storage.rs`) |
 | `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
 | `sync/handler.rs` | Dynamic op + model handler registries (replace monolithic `execute_operation` / `dispatch_model` matches) |
 | `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
@@ -261,7 +261,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 - **App-level globals** (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`; `CONVERSATION_META` writes/reset should still flow through `chat::conversation` helper APIs.
 - **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/storage/` with domain-specific update helpers.
 - **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) instead of moving into shared utility modules; for example, `chat::conversation` owns the chat-list invalidation token.
-- **`src/user/store.rs`** owns the process-local `DEVICE_WRAP_KEY` cache for remember-me password-hash wrapping; it mirrors `oo_device` and is cleared when final-account cleanup removes device rows.
+- **`src/user/store.rs`** owns the process-local `DEVICE_WRAP_KEY` cache for remember-me password-hash wrapping; it mirrors `oo_device`, uses a double-checked cache around device-table I/O, and is cleared when final-account cleanup removes device rows.
 - **Discoverability index**: keep `README.md § Global State Index` updated whenever adding/removing/renaming statics, signals, or caches, and when ownership/lifecycle semantics change.
 - **When adding a new global/static**:
   - declare it in the narrowest owning module

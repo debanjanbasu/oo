@@ -27,9 +27,7 @@ use crate::{
     veilid::table_store,
 };
 
-use indexes::{
-    DedupKey, Indexes, dedup_key_for, indexes, pending_entry, should_squash, with_indexes_mut,
-};
+use indexes::{DedupKey, Indexes, dedup_key_for, indexes, should_squash, with_indexes_mut};
 use storage::{
     delete_dead_letter, delete_pending, load_dead_letter_opt, load_ops_by_ids, load_pending_opt,
     open_table, queue_stale_pending_rewrite, run_transition, store_dead_letter, store_pending,
@@ -93,14 +91,6 @@ impl RebuildState {
             },
         );
     }
-}
-
-struct RebuiltIndexes {
-    pending: BTreeSet<(u64, u64, u64)>,
-    pending_by_id: HashMap<u64, (u64, u64, u64)>,
-    dead_letter: BTreeSet<u64>,
-    dedup: HashMap<DedupKey, u64>,
-    dedup_by_id: HashMap<u64, DedupKey>,
 }
 
 // ---------------------------------------------------------------------------
@@ -451,34 +441,20 @@ fn prune_dedup_rebuild_rows(state: &mut RebuildState) {
     }
 }
 
-fn build_rebuilt_indexes(state: &RebuildState) -> RebuiltIndexes {
-    let mut pending = BTreeSet::new();
-    let mut pending_by_id = HashMap::new();
-    let mut dead_letter = BTreeSet::new();
-    let mut dedup = HashMap::new();
-    let mut dedup_by_id = HashMap::new();
+fn build_rebuilt_indexes(state: &RebuildState) -> Indexes {
+    let mut rebuilt = Indexes::new();
 
-    for (id, op) in &state.pending {
-        let entry = pending_entry(op);
-        pending.insert(entry);
-        pending_by_id.insert(*id, entry);
+    for op in state.pending.values() {
+        rebuilt.upsert_pending(op, None);
         if should_squash(op.op_type) {
-            let dedup_key = dedup_key_for(op);
-            dedup.insert(dedup_key.clone(), *id);
-            dedup_by_id.insert(*id, dedup_key);
+            rebuilt.set_dedup(op);
         }
     }
-    for id in state.dead_letter.keys().copied() {
-        dead_letter.insert(id);
+    for op in state.dead_letter.values() {
+        rebuilt.insert_dead_letter(op);
     }
 
-    RebuiltIndexes {
-        pending,
-        pending_by_id,
-        dead_letter,
-        dedup,
-        dedup_by_id,
-    }
+    rebuilt
 }
 
 async fn cleanup_rebuild_rows(table: &Arc<TableDB>, stale_rows: HashMap<(u32, u64), StaleRow>) {
@@ -522,14 +498,7 @@ pub async fn init_indexes() -> Result<()> {
     cleanup_rebuild_rows(&table, state.stale_rows).await;
     drop(table);
 
-    {
-        let mut idx = indexes().write().await;
-        idx.pending = rebuilt.pending;
-        idx.pending_by_id = rebuilt.pending_by_id;
-        idx.dead_letter = rebuilt.dead_letter;
-        idx.dedup = rebuilt.dedup;
-        idx.dedup_by_id = rebuilt.dedup_by_id;
-    }
+    *indexes().write().await = rebuilt;
     seed_next_id(state.max_id.saturating_add(1));
     SEQ_COUNTER.store(
         state.max_seq.saturating_add(SEQ_RESTART_GAP),
@@ -633,26 +602,11 @@ pub async fn update_op(op: PendingOperation) -> Result<()> {
 pub async fn complete(op: &PendingOperation) -> Result<()> {
     let _guards = lock_related_dedup_keys(op, None).await;
 
-    let pending_row = load_pending_opt(op.id).await?;
-    let dead_letter_row = load_dead_letter_opt(op.id).await?;
-    if pending_row.is_none() && dead_letter_row.is_none() {
-        with_indexes_mut(|idx| {
-            idx.remove_pending_and_dedup(op.id, Some(op));
-            idx.dead_letter.remove(&op.id);
-        })
-        .await;
-        return Ok(());
-    }
-
     let mut cleanup_failures = Vec::new();
-    if pending_row.is_some()
-        && let Err(error) = delete_pending(op.id).await
-    {
+    if let Err(error) = delete_pending(op.id).await {
         cleanup_failures.push(format!("pending delete failed: {error:#}"));
     }
-    if dead_letter_row.is_some()
-        && let Err(error) = delete_dead_letter(op.id).await
-    {
+    if let Err(error) = delete_dead_letter(op.id).await {
         cleanup_failures.push(format!("dead-letter delete failed: {error:#}"));
     }
     if !cleanup_failures.is_empty() {
@@ -672,7 +626,7 @@ pub async fn complete(op: &PendingOperation) -> Result<()> {
 
     with_indexes_mut(|idx| {
         idx.remove_pending_and_dedup(op.id, Some(op));
-        idx.dead_letter.remove(&op.id);
+        idx.remove_dead_letter(op.id, Some(op));
     })
     .await;
 
@@ -701,7 +655,7 @@ pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
 
     with_indexes_mut(|idx| {
         idx.remove_pending_and_dedup(op.id, Some(&op));
-        idx.dead_letter.insert(op.id);
+        idx.insert_dead_letter(&op);
     })
     .await;
 
@@ -750,7 +704,7 @@ async fn retry_from_dead_letter_inner(
                 };
                 with_indexes_mut(|idx| {
                     if dead_letter_cleared {
-                        idx.dead_letter.remove(&id);
+                        idx.remove_dead_letter(id, Some(&op));
                     }
                     if displaced_pending && owner_id != Some(id) && pending_cleared {
                         idx.remove_pending_and_dedup(id, stored_pending.as_ref());
@@ -777,7 +731,7 @@ async fn retry_from_dead_letter_inner(
         with_indexes_mut(|idx| {
             idx.remove_pending_and_dedup(id, Some(&op));
             if dead_letter_cleared {
-                idx.dead_letter.remove(&id);
+                idx.remove_dead_letter(id, Some(&op));
             }
             idx.upsert_pending(&op, Some(&op));
             if should_squash(op.op_type) {
@@ -841,32 +795,39 @@ pub async fn dismiss_all_dead_letters() -> Result<u32> {
     Ok(dismissed)
 }
 
-async fn load_rows_for_user(
-    table: &Arc<TableDB>,
-    column: u32,
-    username: &str,
-) -> Result<Vec<PendingOperation>> {
-    let mut rows = Vec::new();
-    for key in table.get_keys(column).await? {
-        let Some(id) = key_to_id(&key) else {
-            continue;
-        };
-        let row = if column == COL_PENDING {
-            load_pending_opt(id).await?
-        } else {
-            load_dead_letter_opt(id).await?
-        };
-        if let Some(op) = row.filter(|op| op.username.as_ref() == username) {
-            rows.push(op);
+pub async fn delete_all_for_user(username: &str) -> Result<()> {
+    let (mut pending_ids, mut dead_letter_ids) = {
+        let idx = indexes().read().await;
+        (
+            idx.pending_ids_for_user(username).into_iter().collect::<BTreeSet<_>>(),
+            idx.dead_letter_ids_for_user(username)
+                .into_iter()
+                .collect::<BTreeSet<_>>(),
+        )
+    };
+    let table = open_table().await?;
+    for key in table.get_keys(COL_PENDING).await? {
+        if let Some(id) = key_to_id(&key) {
+            pending_ids.insert(id);
         }
     }
-    Ok(rows)
-}
+    for key in table.get_keys(COL_DEAD_LETTER).await? {
+        if let Some(id) = key_to_id(&key) {
+            dead_letter_ids.insert(id);
+        }
+    }
 
-pub async fn delete_all_for_user(username: &str) -> Result<()> {
-    let table = open_table().await?;
-    let pending_rows = load_rows_for_user(&table, COL_PENDING, username).await?;
-    let dead_letter_rows = load_rows_for_user(&table, COL_DEAD_LETTER, username).await?;
+    let pending_rows = load_ops_by_ids(&pending_ids.into_iter().collect::<Vec<_>>(), COL_PENDING)
+        .await?
+        .into_iter()
+        .filter(|op| op.username.as_ref() == username)
+        .collect::<Vec<_>>();
+    let dead_letter_rows =
+        load_ops_by_ids(&dead_letter_ids.into_iter().collect::<Vec<_>>(), COL_DEAD_LETTER)
+            .await?
+            .into_iter()
+            .filter(|op| op.username.as_ref() == username)
+            .collect::<Vec<_>>();
     let mut removed_any = false;
 
     for op in pending_rows {
@@ -894,10 +855,7 @@ pub async fn delete_all_for_user(username: &str) -> Result<()> {
         )
         .await;
         if cleared {
-            with_indexes_mut(|idx| {
-                idx.dead_letter.remove(&op.id);
-            })
-            .await;
+            with_indexes_mut(|idx| idx.remove_dead_letter(op.id, Some(&op))).await;
             removed_any = true;
         }
     }
