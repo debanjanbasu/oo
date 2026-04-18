@@ -244,7 +244,7 @@ When a member's head page exceeds the size threshold, `sync_conv_feed` triggers 
 | Password change | Re-encrypts all AEAD subkeys (0, 1, 2, 4) with new secret |
 | PIN | Argon2 hash stored locally and synced to DHT security subkey |
 | Biometrics | Platform-native (Touch ID, Face ID, Windows Hello) |
-| Device pairing | QR code with base64url-encoded `RecordKey` + 6-digit PIN verification; remember-me hashes stay wrapped by a device-local key and are never transferred during pairing |
+| Device pairing | QR code with base64url-encoded `RecordKey` + 6-digit PIN verification; remember-me hashes stay wrapped by a device-local key, that key is cached for the current app session after first use, and the wrapped blob is never transferred during pairing |
 | Deep links | `oo://pair?data=<base64url>` custom-scheme support plus universal/app-link landing URLs under `https://oo-app.pages.dev/p/*` and `https://oo-app.pages.dev/c/*` |
 
 All data at rest and in transit is encrypted. The pepper is injected at build time from `.env` via `dotenvx` and must never be committed.
@@ -349,7 +349,7 @@ Rule of thumb: if a caller must distinguish failure kinds, model it with `thiser
 
 - App-level UI/session globals (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) live in `src/main.rs`.
 - Operational/status globals (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) live in `src/storage/` beside their updater helpers.
-- Feature-local globals or static caches should live in their owning domain module (`src/chat/*`, `src/veilid/*`, `src/compression/*`) and stay out of unrelated shared modules.
+- Feature-local globals or static caches should live in their owning domain module (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) and stay out of unrelated shared modules.
 - When adding a global: prefer the narrowest owner module, define mutation helpers near the declaration, avoid writing from `tokio::spawn`, and document the new global in both `README.md` and `AGENTS.md` in the same change.
 
 ### Global State Index
@@ -375,6 +375,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `REGISTRY`, `CODEC_POOLS`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, pooled zstd contexts, sample collector queue pressure, and recompression metrics |
 | `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
 | `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/session/epoch.rs`, `src/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
+| `DEVICE_WRAP_KEY` | `src/user/store.rs` | `OnceLock<Mutex<Option<SharedSecret>>>` | Process-local remember-me wrap-key cache; populated from `oo_device` on first use and cleared when final-account cleanup removes device rows |
 | `SESSION` | `src/session/phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor`, `mutate_authenticated_user`; logout/account-switch cleanup funnels through `clear_user_scoped_ui_state()` to drop pending invites, deep-link toast state, and hydration UI |
 | `ID_COUNTER`, `INTERNED_IDS`, `DYNAMIC_MODEL_ID_LIMIT_WARNED` | `src/models/pending_operation.rs` | `AtomicU64`, `OnceLock<Mutex<HashSet<&'static str>>>`, `AtomicBool` | Pending-op IDs and interned model-id pool guardrails |
 

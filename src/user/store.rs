@@ -1,11 +1,20 @@
+use std::sync::OnceLock;
+
 use crate::{
+    chat::{contact::ContactList, conversation::ConversationIndex},
     config,
     helpers::encryption::{decrypt_with_nonce, encrypt_with_nonce},
-    storage::{background_errors::report_nonfatal, snapshots},
+    models::{app_state::AppState, totp::TotpTokenList},
+    storage::{
+        background_errors::report_nonfatal,
+        snapshots,
+        store_trait::{CrdtModel, DUAL_FORMAT_TABLE_COLS},
+    },
     sync::pending_ops,
     veilid::table_store::{self, Table},
 };
 use anyhow::{Result, bail};
+use tokio::sync::Mutex;
 use veilid_core::{BareSharedSecret, SharedSecret, VALID_CRYPTO_KINDS};
 
 pub const USER_TABLE: &str = "oo_users";
@@ -191,12 +200,16 @@ pub async fn clear_pin_attempt_state(username: &str) -> Result<()> {
         .await
 }
 
-/// `CrdtModel` IDs whose tables are account-ID-keyed.
-/// Table name = `oo_{id}`. Keep in sync with `CrdtModel` implementations.
-const CRDT_MODEL_IDS: &[&str] = &["app_state", "totp", "contacts", "conversations"];
-
-/// Number of columns per `CrdtModel` table (snapshot + automerge).
-const CRDT_TABLE_COLS: u32 = 2;
+/// Account-ID-keyed `CrdtModel` tables.
+///
+/// IDs derive from the canonical `CrdtModel::ID` impls so account cleanup does
+/// not maintain a second string registry.
+const ACCOUNT_SCOPED_CRDT_MODEL_IDS: [&str; 4] = [
+    AppState::ID,
+    TotpTokenList::ID,
+    ContactList::ID,
+    ConversationIndex::ID,
+];
 
 const STORE_CTX: &str = "models.user.store";
 
@@ -292,11 +305,11 @@ async fn cleanup_username_tables(username: &str, ukey: &[u8]) {
 }
 
 async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
-    for id in CRDT_MODEL_IDS {
+    for id in ACCOUNT_SCOPED_CRDT_MODEL_IDS {
         let table = format!("oo_{id}");
         delete_table_store_row_nonfatal(
             &table,
-            CRDT_TABLE_COLS,
+            DUAL_FORMAT_TABLE_COLS,
             0,
             akey,
             "Failed to delete CRDT snapshot column during account cleanup",
@@ -305,7 +318,7 @@ async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
         .await;
         delete_table_store_row_nonfatal(
             &table,
-            CRDT_TABLE_COLS,
+            DUAL_FORMAT_TABLE_COLS,
             1,
             akey,
             "Failed to delete CRDT automerge column during account cleanup",
@@ -384,6 +397,7 @@ async fn cleanup_device_rows_if_no_users_remain() {
                             )
                             .await;
                         }
+                        clear_cached_device_wrap_key().await;
                     }
                     Err(e) => report_cleanup_error(
                         "Failed to open device table during final account cleanup",
@@ -440,10 +454,30 @@ const DEVICE_KEY_KIND_KEY: &[u8] = b"device_key_kind";
 const DEVICE_ID_KEY: &[u8] = b"device_id";
 const DEVICE_LABEL_KEY: &[u8] = b"device_label";
 
+/// Process-local cache for the persistent remember-me device wrap key.
+///
+/// The underlying key still lives in `oo_device`, but wrap/unwrap callers only
+/// re-enter `TableDB` on the first use of the current app session. Final-account
+/// cleanup clears the cache when it removes the device rows.
+static DEVICE_WRAP_KEY: OnceLock<Mutex<Option<SharedSecret>>> = OnceLock::new();
+
+fn cached_device_wrap_key() -> &'static Mutex<Option<SharedSecret>> {
+    DEVICE_WRAP_KEY.get_or_init(|| Mutex::new(None))
+}
+
+async fn clear_cached_device_wrap_key() {
+    *cached_device_wrap_key().lock().await = None;
+}
+
 /// Gets or creates a per-device random 32-byte key for wrapping stored password hashes.
 async fn get_or_create_device_key() -> Result<SharedSecret> {
+    let mut cached = cached_device_wrap_key().lock().await;
+    if let Some(secret) = cached.clone() {
+        return Ok(secret);
+    }
+
     let table = Table::open(DEVICE_TABLE, 1).await?;
-    if let Some(raw) = table.load_opt(0, DEVICE_KEY_KEY).await?
+    let secret = if let Some(raw) = table.load_opt(0, DEVICE_KEY_KEY).await?
         && raw.len() == config::crypto::KEY_LEN
     {
         let kind = match table.load_opt(0, DEVICE_KEY_KIND_KEY).await? {
@@ -456,16 +490,21 @@ async fn get_or_create_device_key() -> Result<SharedSecret> {
             }
             _ => VALID_CRYPTO_KINDS[0],
         };
-        return Ok(SharedSecret::new(kind, BareSharedSecret::new(&raw)));
-    }
-    let cs = crate::helpers::encryption::get_cached_crypto_system().await?;
-    let secret = cs.random_shared_secret();
-    table
-        .store(0, DEVICE_KEY_KEY, &secret.value().bytes())
-        .await?;
-    table
-        .store(0, DEVICE_KEY_KIND_KEY, secret.kind().bytes())
-        .await?;
+        SharedSecret::new(kind, BareSharedSecret::new(&raw))
+    } else {
+        let cs = crate::helpers::encryption::get_cached_crypto_system().await?;
+        let secret = cs.random_shared_secret();
+        table
+            .store(0, DEVICE_KEY_KEY, &secret.value().bytes())
+            .await?;
+        table
+            .store(0, DEVICE_KEY_KIND_KEY, secret.kind().bytes())
+            .await?;
+        secret
+    };
+
+    *cached = Some(secret.clone());
+    drop(cached);
     Ok(secret)
 }
 

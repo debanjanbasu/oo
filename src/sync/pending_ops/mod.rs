@@ -934,14 +934,14 @@ where
 
 // SAFETY: Pending queue length is bounded by practical operation volume; well under u32::MAX.
 #[allow(clippy::cast_possible_truncation)]
-pub async fn count_pending() -> Result<u32> {
-    Ok(indexes().read().await.pending.len() as u32)
+pub async fn count_pending() -> u32 {
+    indexes().read().await.pending.len() as u32
 }
 
 // SAFETY: Dead-letter queue length is bounded by practical operation volume; well under u32::MAX.
 #[allow(clippy::cast_possible_truncation)]
-pub async fn count_dead_letter() -> Result<u32> {
-    Ok(indexes().read().await.dead_letter.len() as u32)
+pub async fn count_dead_letter() -> u32 {
+    indexes().read().await.dead_letter.len() as u32
 }
 
 pub async fn list_dead_letter() -> Result<Vec<PendingOperation>> {

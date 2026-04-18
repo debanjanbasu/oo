@@ -140,7 +140,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/password.rs` | Password hashing, PIN hashing, password change flow |
 | `user/onboarding.rs` | Post-registration onboarding fields (DOB, PIN, terms, biometrics) + DHT identity creation |
 | `user/session_crypto.rs` | Per-user `SessionCrypto` cache (`set_session_crypto`, `get_session_crypto`, `get_session_dht_secret`) |
-| `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list) plus PIN-attempt metadata and deleted-account cleanup for queue/snapshot/device rows |
+| `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list), process-local remember-me wrap-key caching, and deleted-account cleanup for queue/snapshot/device rows |
 | `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `chat/invite.rs` | Conversation invite/join handlers with session-guarded DHT pulls, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
@@ -258,7 +258,8 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 
 - **App-level globals** (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`.
 - **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/storage/` with domain-specific update helpers.
-- **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`) instead of moving into shared utility modules.
+- **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) instead of moving into shared utility modules.
+- **`src/user/store.rs`** owns the process-local `DEVICE_WRAP_KEY` cache for remember-me password-hash wrapping; it mirrors `oo_device` and is cleared when final-account cleanup removes device rows.
 - **Discoverability index**: keep `README.md § Global State Index` updated whenever adding/removing/renaming statics, signals, or caches, and when ownership/lifecycle semantics change.
 - **When adding a new global/static**:
   - declare it in the narrowest owning module
