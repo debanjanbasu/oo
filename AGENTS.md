@@ -118,9 +118,9 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 |------|---------|
 | `config.rs` | Centralized tuning constants: app identity (`APP_ID`, `VEILID_SUBDIR`), validation limits, crypto sizes, timing, compression, sync queue, QR, deep links |
 | `build.rs` | Build-time schema compilation, about metadata generation, and embedded structured dictionary bootstrap; skips retraining with a cargo warning when filtered samples are empty or unchanged |
-| `veilid/core/api.rs` | Veilid API singleton lifecycle (`get_veilid_api`, `veilid_shutdown`) |
-| `veilid/core/updates.rs` | Veilid update callback, attachment handler |
-| `veilid/config.rs` | Platform-specific Veilid data directory |
+| `veilid/core/api.rs` | Veilid API singleton lifecycle (`get_veilid_api`, `veilid_shutdown`), update-ingress install/cleanup, startup recovery |
+| `veilid/core/updates.rs` | Veilid update ingress: bounded app/route workers, latest-state attachment/network coalescing, dirty-key `ValueChange` resync |
+| `veilid/config.rs` | Platform-specific Veilid data directory selection (desktop app data, iOS Application Support, Android app files) |
 | `veilid/startup.rs` | Pre-network initialization (compression + samples) |
 | `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs); `reconcile_write` / `reconcile_write_open` for CRDT DHT writes (load existing → reconcile → store) |
 | `veilid/table_store.rs` | Local key-value storage with compression + column-aware handle caching (cache key includes `column_count`) |

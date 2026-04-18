@@ -20,37 +20,35 @@ mod user;
 mod veilid;
 use std::{
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
 };
 
 use crate::{
     chat::conversation::ConversationMetaSnapshot,
     components::{ActivityBar, ActivityModal, CenteredPage, ErrorToast, GlitchText, PinGate},
     helpers::{network::NetworkStatus, spawn},
-    session::phase::{SESSION, SessionPhase},
-    storage::background_errors::report_nonfatal,
-    platform::theme::sync_root_data_theme,
     models::app_state::AppState,
+    platform::{deep_link, device_id, theme::sync_root_data_theme},
     router::{
         AuthRoute, OnboardingRoute, Route,
         helpers::route_update_config,
         nav_item::{NAV_ITEMS, NavItemData},
     },
-    sync::pending_ops,
-    user::User,
-    user::crypto::admit_user,
-    veilid::core::{get_veilid_api, veilid_shutdown},
+    session::phase::{SESSION, SessionPhase},
+    storage::background_errors::report_nonfatal,
+    sync::{init::register_all_handlers, pending_ops},
+    user::{User, crypto::admit_user},
+    veilid::{
+        core::{get_veilid_api, veilid_shutdown},
+        startup::init as init_veilid_startup,
+    },
 };
-use dioxus::{
-    core::use_drop,
-    logger,
-    logger::tracing::{self, Level},
-    prelude::*,
-};
+use dioxus::{core::use_drop, logger, logger::tracing::Level, prelude::*};
 use dioxus_router::RouterConfig;
+use veilid_core::VeilidAPIError::NotInitialized;
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
-const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
+const TAILWIND_CSS: Asset = asset!("/tailwind.css");
 const FONT_WOFF2: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 
 /// The currently authenticated user, or `None` if no session is active.
@@ -74,22 +72,53 @@ static CONV_MANAGER: LazyLock<Mutex<chat::manager::ConversationManager>> =
 static CONVERSATION_META: GlobalSignal<HashMap<Arc<str>, ConversationMetaSnapshot>> =
     Signal::global(HashMap::new);
 
+#[derive(Default)]
+struct AppBootstrapState {
+    veilid_ready: bool,
+    handlers_ready: bool,
+}
+
+static APP_BOOTSTRAP: LazyLock<Mutex<AppBootstrapState>> =
+    LazyLock::new(|| Mutex::new(AppBootstrapState::default()));
+
 fn main() {
     if logger::init(Level::INFO).is_err() {
         // Logger may already be initialized by host/runtime.
     }
 
-    // Initialize core subsystems
-    if let Err(e) = veilid::startup::init() {
-        tracing::error!("Failed to initialize Veilid: {:?}", e);
-        return;
-    }
-    if let Err(e) = sync::init::register_all_handlers() {
-        tracing::error!("Failed to register sync handlers: {:?}", e);
-        return;
-    }
-
     launch(App);
+}
+
+fn bootstrap_app() -> anyhow::Result<()> {
+    let mut state = APP_BOOTSTRAP.lock().unwrap_or_else(PoisonError::into_inner);
+    if !state.veilid_ready {
+        init_veilid_startup()?;
+        state.veilid_ready = true;
+    }
+    if !state.handlers_ready {
+        register_all_handlers()?;
+        state.handlers_ready = true;
+    }
+    drop(state);
+    Ok(())
+}
+
+async fn run_app_init() -> anyhow::Result<()> {
+    bootstrap_app()?;
+    drop(get_veilid_api().await?);
+    deep_link::consume_pending_action();
+    device_id::device_id().await?;
+    device_id::ensure_device_label().await?;
+    compression::codec::reload_from_tablestore().await?;
+    pending_ops::init_indexes().await?;
+    if let Some(theme) = user::load_guest_theme_opt().await? {
+        *THEME.write() = theme;
+    }
+    if let Some(user) = user::hydrate_remembered_user().await? {
+        hydrate_app_state(user.account_id()).await;
+        admit_user(user).await;
+    }
+    Ok(())
 }
 
 #[component]
@@ -108,9 +137,7 @@ fn ActiveRouter() -> Element {
                 config: |()| {
                     RouterConfig::default().on_update(|state| {
                         // Auto-route to /pair when a pair deep link is pending
-                        if platform::deep_link::has_pair_action()
-                            && state.current() != AuthRoute::Pairing
-                        {
+                        if deep_link::has_pair_action() && state.current() != AuthRoute::Pairing {
                             return NavigationTarget::Internal(AuthRoute::Pairing).into();
                         }
                         None
@@ -143,10 +170,10 @@ fn hydrate_app_state_signals(state: &AppState) {
     }
     // Only hydrate once: once LAST_ACTIVE_ROUTE is non-empty (set by router or
     // prior hydration), never overwrite it with persisted state.
-    if !state.last_active_route.is_empty()
-        && LAST_ACTIVE_ROUTE.peek().is_empty()
-    {
-        LAST_ACTIVE_ROUTE.write().clone_from(&state.last_active_route);
+    if !state.last_active_route.is_empty() && LAST_ACTIVE_ROUTE.peek().is_empty() {
+        LAST_ACTIVE_ROUTE
+            .write()
+            .clone_from(&state.last_active_route);
     }
 }
 
@@ -191,37 +218,26 @@ fn App() -> Element {
     // that escape the root div still inherit the correct DaisyUI theme.
     use_effect(move || sync_root_data_theme(data_theme()));
 
-    // Auto-login: start Veilid, try to decrypt a remembered user's keypair,
+    // Startup + auto-login: run synchronous bootstrap steps, start Veilid,
     // and hydrate persisted UI state before rendering any router.
     //
     // AppState is loaded inline (before returning Ok) so that THEME,
     // NAV_BAR_ITEMS, and LAST_ACTIVE_ROUTE are populated before
     // ActiveRouter mounts — eliminating the race where route persistence
     // snapshots default signal values during startup.
-    let hydration = use_resource(|| async {
-        drop(get_veilid_api().await?);
-        platform::deep_link::consume_pending_action();
-        platform::device_id::device_id().await?;
-        platform::device_id::ensure_device_label().await?;
-        compression::codec::reload_from_tablestore().await?;
-        pending_ops::init_indexes().await?;
-        if let Some(theme) = user::load_guest_theme_opt().await? {
-            *THEME.write() = theme;
-        }
-        if let Some(user) = user::hydrate_remembered_user().await? {
-            hydrate_app_state(user.account_id()).await;
-            admit_user(user).await;
-        }
-        Ok::<(), anyhow::Error>(())
+    let mut init_generation = use_signal(|| 0_u64);
+    let app_init = use_resource(move || {
+        let _ = init_generation();
+        async move { run_app_init().await }
     });
 
-    let hydration_ready = use_memo(move || hydration.read().is_some());
+    let init_succeeded = use_memo(move || matches!(app_init.read().as_ref(), Some(Ok(()))));
 
     // Persist theme globally so it survives refresh before login/registration.
-    // Gate writes until startup hydration has completed to avoid clobbering
-    // persisted theme with the default "system" value during boot.
+    // Gate writes until startup initialization has succeeded to avoid
+    // clobbering persisted theme with the default "system" value during boot.
     use_effect(move || {
-        if !hydration_ready() {
+        if !init_succeeded() {
             return;
         }
         let theme = THEME.read().clone();
@@ -261,8 +277,9 @@ fn App() -> Element {
 
     use_drop(|| {
         spawn(async {
-            if let Err(e) = veilid_shutdown().await {
-                report_nonfatal("main", "Veilid shutdown failed", e);
+            match veilid_shutdown().await {
+                Ok(()) | Err(NotInitialized) => {}
+                Err(e) => report_nonfatal("main", "Veilid shutdown failed", e),
             }
         });
     });
@@ -282,7 +299,7 @@ fn App() -> Element {
                 handle_error: move |error: ErrorContext| rsx! {
                     ErrorToast { error }
                 },
-                match hydration.read().as_ref() {
+                match app_init.read().as_ref() {
                     None => rsx! {
                         CenteredPage {
                             p { class: "text-base-content/40",
@@ -294,12 +311,21 @@ fn App() -> Element {
                         let msg = err.to_string();
                         rsx! {
                             CenteredPage {
-                                div { class: "alert alert-error max-w-sm shadow-lg",
-                                    span {
-                                        class: "icon-[line-md--alert-circle-twotone-loop]",
-                                        "aria-hidden": "true",
+                                div { class: "w-full max-w-sm space-y-4",
+                                    div { class: "alert alert-error shadow-lg",
+                                        span {
+                                            class: "icon-[line-md--alert-circle-twotone-loop]",
+                                            "aria-hidden": "true",
+                                        }
+                                        span { "{msg}" }
                                     }
-                                    span { "{msg}" }
+                                    button {
+                                        class: "btn btn-outline btn-sm w-full",
+                                        onclick: move |_| {
+                                            init_generation.set(init_generation().wrapping_add(1));
+                                        },
+                                        "Retry startup"
+                                    }
                                 }
                             }
                         }

@@ -1,7 +1,8 @@
 //! Veilid API singleton initialisation, platform-branched config, and shutdown.
 
 use std::sync::Arc;
-use tokio::sync::{Mutex, mpsc};
+
+use tokio::sync::Mutex;
 use veilid_core::{
     VeilidAPI, VeilidAPIError::NotInitialized, VeilidAPIResult, VeilidConfig,
     VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, api_startup,
@@ -9,12 +10,11 @@ use veilid_core::{
 
 use crate::{
     config::app::APP_ID,
-    helpers::spawn,
     sync::queue as sync_queue,
     veilid::{change_dispatcher, config},
 };
 
-use super::updates::{process_updates, update_callback};
+use super::updates::{clear_update_ingress, install_update_ingress, update_callback};
 
 /// Clearable API singleton — reset on shutdown so Veilid can restart.
 static VEILID_API: Mutex<Option<VeilidAPI>> = Mutex::const_new(None);
@@ -48,13 +48,23 @@ pub async fn get_veilid_api() -> VeilidAPIResult<VeilidAPI> {
         return Ok(api.clone());
     }
 
-    let (sender, receiver) = mpsc::channel(1024);
-
     change_dispatcher::init();
-    spawn(process_updates(receiver, sender.clone()));
+    install_update_ingress();
 
-    let api = api_startup(Arc::new(update_callback), create_config()).await?;
-    api.attach().await?;
+    let api = match api_startup(Arc::new(update_callback), create_config()).await {
+        Ok(api) => api,
+        Err(e) => {
+            clear_update_ingress();
+            return Err(e);
+        }
+    };
+
+    if let Err(e) = api.attach().await {
+        clear_update_ingress();
+        api.shutdown().await;
+        return Err(e);
+    }
+
     sync_queue::get_sync_queue();
     sync_queue::start_background_processor();
 
@@ -68,6 +78,9 @@ pub async fn veilid_shutdown() -> VeilidAPIResult<()> {
         let mut guard = VEILID_API.lock().await;
         guard.take()
     };
+
+    clear_update_ingress();
+
     if let Some(api) = api {
         crate::veilid::store::clear_routing_context().await;
         api.shutdown().await;

@@ -361,7 +361,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `LOCAL_ROUTE`, `ROUTE_CACHE` | `src/chat/signal/` | `OnceLock<RwLock<...>>` | Ephemeral private-route publish/cache state for `app_message` delivery |
 | `SYNC_QUEUE`, `IS_PROCESSING` | `src/sync/queue.rs` | `OnceLock<SyncQueue>`, `AtomicBool` | Single queue runtime + processing guard for drain loop |
 | `indexes()/INSTANCE`, `SEQ_COUNTER` | `src/sync/pending_ops/mod.rs` | `OnceLock<RwLock<Indexes>>`, `AtomicU64` | In-memory dedup/index state and monotonic enqueue sequencing |
-| `VEILID_API`, `UPDATE_SENDER`, `CHANGE_SENDER`, `ROUTING_CONTEXT` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` | Veilid API handle, update dispatcher wiring, and routing-context cache |
+| `VEILID_API`, `UPDATE_INGRESS`, `CHANGE_SENDER`, `ROUTING_CONTEXT` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` | Veilid API handle, update-ingress routing/coalescing state, and routing-context cache |
 | `TABLE_CACHE`, `TABLE_OPEN_LOCK` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache + serialized open path |
 | `REGISTRY` (handlers), `REGISTRY` (store locks), `MIGRATION_REGISTRY`, `REWRITE_QUEUE` | `src/sync/handler.rs`, `src/helpers/store_lock.rs`, `src/storage/migration.rs` | `OnceLock` / `LazyLock` | Runtime registries for sync dispatch, per-key lock ownership, and migration rewrite pipeline |
 | `REGISTRY`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, sample collector queue pressure, and recompression metrics |
@@ -376,7 +376,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 
 ```
 src/
-├── main.rs                    # App entry, global signals, router selection
+├── main.rs                    # App entry, recoverable startup hydration, global signals, router selection
 ├── config.rs                  # Centralized tuning constants (validation, crypto, timing, compression, sync, QR, deep links)
 ├── chat/                      # ALL conversation logic (models, records, watchers, hooks, signals)
 │   ├── models/                # Chat data models
@@ -542,8 +542,8 @@ src/
 │   ├── core/                  # API lifecycle, update callbacks
 │   │   ├── api.rs             # get_veilid_api, veilid_shutdown
 │   │   ├── keys.rs            # Record-key parsing helpers (parse_record_key)
-│   │   └── updates.rs         # Veilid update callback + attachment handler
-│   ├── config.rs              # Platform-specific Veilid data directory
+│   │   └── updates.rs         # Veilid update ingress + attachment/network handling
+│   ├── config.rs              # Platform-specific Veilid data directory selection
 │   ├── startup.rs             # Pre-network initialization (compression + samples)
 │   ├── store.rs               # Generic DHT CRUD (compress + encrypt)
 │   ├── change_dispatcher.rs   # DHT ValueChange routing
