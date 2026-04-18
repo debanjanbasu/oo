@@ -1,6 +1,9 @@
 //! Auto-dismiss success toast with undo for deep-link add-contact actions.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use dioxus::prelude::*;
 
@@ -14,9 +17,11 @@ const AUTO_DISMISS_MS: u64 = 5000;
 pub struct DeepLinkToastData {
     pub message: String,
     pub undo_input: Arc<str>,
+    generation: u64,
 }
 
 pub static DEEP_LINK_TOAST: GlobalSignal<Option<DeepLinkToastData>> = Signal::global(|| None);
+static DEEP_LINK_TOAST_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn clear_deep_link_toast() {
     *DEEP_LINK_TOAST.write() = None;
@@ -24,13 +29,23 @@ pub fn clear_deep_link_toast() {
 
 /// Show a deep-link success toast with auto-dismiss.
 pub fn show_deep_link_toast(message: String, undo_input: Arc<str>) {
+    let generation = DEEP_LINK_TOAST_GENERATION
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1);
     *DEEP_LINK_TOAST.write() = Some(DeepLinkToastData {
         message,
         undo_input,
+        generation,
     });
     spawn(async move {
         sleep_ms(AUTO_DISMISS_MS).await;
-        clear_deep_link_toast();
+        let should_clear = DEEP_LINK_TOAST
+            .read()
+            .as_ref()
+            .is_some_and(|toast| toast.generation == generation);
+        if should_clear {
+            clear_deep_link_toast();
+        }
     });
 }
 

@@ -3,12 +3,16 @@
 //! A pairing payload contains everything a new device needs to join an
 //! existing identity: the DHT record key and the Veilid keypair, encrypted
 //! with a one-time pairing PIN plus the account password. The payload is
-//! transported via QR code or deep link URL (`oo://pair?data=<base64url>`).
+//! transported via QR code, `oo://pair?...` deep links, or path-based landing
+//! URLs (`https://oo-app.pages.dev/p/<base64url>`).
 
-use crate::config;
-use crate::helpers::{
-    async_utils::now_epoch_secs,
-    encryption::{app_pepper, crypto_system, hash_password_with_pepper},
+use crate::{
+    config,
+    helpers::{
+        async_utils::now_epoch_secs,
+        encryption::{app_pepper, crypto_system, hash_password_with_pepper},
+    },
+    platform::share_urls,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use thiserror::Error;
@@ -218,36 +222,22 @@ pub async fn decrypt_pairing_payload(
 
 /// Extracts the base64 payload from a pairing URL.
 ///
-/// Accepts both `oo://pair?data=...` deep links and
-/// `https://oo-app.pages.dev/#p/...` landing page URLs.
+/// Accepts `oo://pair?data=...`, canonical universal/app-link paths
+/// (`https://oo-app.pages.dev/p/...`), and legacy fragment links during the
+/// rollout window.
 fn trim_extracted_payload(payload: &str) -> &str {
-    payload.split(['?', '&']).next().unwrap_or(payload)
-}
-
-/// Finds the first occurrence of a URL/token starting with `prefix` in a
-/// multi-line text block (e.g. a pasted share message). Returns the token
-/// up to the next whitespace boundary.
-fn extract_token_from_text<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| line.contains(prefix))
-        .find_map(|line| line.split_whitespace().find(|word| word.contains(prefix)))
+    payload.split(['?', '&', '#']).next().unwrap_or(payload)
 }
 
 #[must_use]
 pub fn extract_pairing_payload(input: &str) -> Option<&str> {
     let input = input.trim();
 
-    // Multi-line paste: extract a known pairing URL from a share message block
-    if input.contains('\n') {
-        for prefix in [
-            "oo://pair?",
-            "https://oo-app.pages.dev/#p/",
-        ] {
-            if let Some(token) = extract_token_from_text(input, prefix) {
-                return extract_pairing_payload(token);
-            }
-        }
+    // Multi-line paste: extract a known pairing URL from a share message block.
+    if input.contains('\n')
+        && let Some(token) = share_urls::extract_pairing_share_token(input)
+    {
+        return extract_pairing_payload(token);
     }
 
     input
@@ -255,7 +245,12 @@ pub fn extract_pairing_payload(input: &str) -> Option<&str> {
         .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("data=")))
         .map(trim_extracted_payload)
         .or_else(|| {
-            let (_, fragment) = input.split_once('#')?;
+            let rest = input.strip_prefix(share_urls::SHARE_BASE_URL)?;
+            rest.strip_prefix("/p/").map(trim_extracted_payload)
+        })
+        .or_else(|| {
+            let rest = input.strip_prefix(share_urls::SHARE_BASE_URL)?;
+            let (_, fragment) = rest.split_once('#')?;
             fragment.strip_prefix("p/").map(trim_extracted_payload)
         })
         .or_else(|| (!input.contains("://") && !input.contains('\n')).then_some(input))

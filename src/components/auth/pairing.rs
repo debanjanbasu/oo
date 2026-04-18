@@ -51,6 +51,21 @@ fn cancel_task(mut task: Signal<Option<Task>>) {
     }
 }
 
+fn reset_pair_state(
+    mut scan_error: Signal<Option<Cow<'static, str>>>,
+    mut pair_error: Signal<Option<Cow<'static, str>>>,
+    pair_task: Signal<Option<Task>>,
+    active_pair_attempt: Signal<Option<u64>>,
+    mut is_pairing: Signal<bool>,
+) {
+    scan_error.set(None);
+    pair_error.set(None);
+    cancel_task(pair_task);
+    cancel_attempt(active_pair_attempt);
+    clear_pending_admission_effects();
+    is_pairing.set(false);
+}
+
 fn pair_attempt_matches_current(
     attempt: &flow::PairAttempt,
     payload: &str,
@@ -267,13 +282,7 @@ fn PairModeSection() -> Element {
     let pair_attempt_counter = use_signal(|| 0_u64);
     let active_pair_attempt = use_signal(|| None::<u64>);
     let mut pair_task = use_signal(|| None::<Task>);
-
-    use_resource(move || async move {
-        deep_link::refresh_pending_action_if_empty();
-        if let Some(payload) = deep_link::take_pair_action() {
-            payload_input.set(flow::normalize_pairing_input(&payload));
-        }
-    });
+    let mut claimed_action = deep_link::use_claimed_action(deep_link::DeepLinkOwner::Pairing);
 
     let payload_valid = use_memo(move || {
         let payload = payload_input.read();
@@ -296,14 +305,20 @@ fn PairModeSection() -> Element {
             && validate_pairing_password(&password_input.read())
     });
 
-    let mut reset_pair_state = move || {
-        scan_error.set(None);
-        pair_error.set(None);
-        cancel_task(pair_task);
-        cancel_attempt(active_pair_attempt);
-        clear_pending_admission_effects();
-        is_pairing.set(false);
-    };
+    use_effect(move || {
+        let Some(deep_link::DeepLinkAction::Pair { payload }) = claimed_action() else {
+            return;
+        };
+        claimed_action.set(None);
+        reset_pair_state(
+            scan_error,
+            pair_error,
+            pair_task,
+            active_pair_attempt,
+            is_pairing,
+        );
+        payload_input.set(flow::normalize_pairing_input(payload.as_ref()));
+    });
 
     rsx! {
         div {
@@ -311,17 +326,29 @@ fn PairModeSection() -> Element {
             input {
                 r#type: "text",
                 class: "input input-sm validator join-item w-full",
-                placeholder: "Paste pairing code, deep link (oo://pair?…), or shared message",
+                placeholder: "Paste pairing code, universal link, deep link, or shared message",
                 required: true,
                 value: payload_input,
                 oninput: move |ev| {
-                    reset_pair_state();
+                    reset_pair_state(
+                        scan_error,
+                        pair_error,
+                        pair_task,
+                        active_pair_attempt,
+                        is_pairing,
+                    );
                     payload_input.set(flow::normalize_pairing_input(&ev.value()));
                 },
             }
             QrAcquireButtons {
                 on_result: move |result: String| {
-                    reset_pair_state();
+                    reset_pair_state(
+                        scan_error,
+                        pair_error,
+                        pair_task,
+                        active_pair_attempt,
+                        is_pairing,
+                    );
                     payload_input.set(flow::normalize_pairing_input(&result));
                 },
                 on_error: move |msg: String| {
@@ -335,7 +362,7 @@ fn PairModeSection() -> Element {
             div { class: "text-error", "aria-live": "polite", "{err}" }
         } else if !payload_valid() && !payload_input.read().is_empty() {
             p { class: "validator-hint text-error",
-                "Invalid pairing data format. Must be a valid oo:// link or base64-encoded payload."
+                "Invalid pairing data format. Must be a valid oo:// link, oo-app.pages.dev link, or base64-encoded payload."
             }
         } else {
             p { class: "validator-hint", "Paste a link, scan a QR code, or upload a QR image" }
@@ -353,7 +380,13 @@ fn PairModeSection() -> Element {
                 pattern: "[0-9]*",
                 value: pin_input,
                 oninput: move |ev| {
-                    reset_pair_state();
+                    reset_pair_state(
+                        scan_error,
+                        pair_error,
+                        pair_task,
+                        active_pair_attempt,
+                        is_pairing,
+                    );
                     pin_input.set(ev.value());
                 },
             }
@@ -377,7 +410,13 @@ fn PairModeSection() -> Element {
                 maxlength: 256,
                 value: password_input,
                 oninput: move |ev| {
-                    reset_pair_state();
+                    reset_pair_state(
+                        scan_error,
+                        pair_error,
+                        pair_task,
+                        active_pair_attempt,
+                        is_pairing,
+                    );
                     password_input.set(ev.value());
                 },
             }
@@ -395,7 +434,13 @@ fn PairModeSection() -> Element {
                 checked: remember_me,
                 "aria-label": "Remember on this device",
                 oninput: move |ev| {
-                    reset_pair_state();
+                    reset_pair_state(
+                        scan_error,
+                        pair_error,
+                        pair_task,
+                        active_pair_attempt,
+                        is_pairing,
+                    );
                     remember_me.set(ev.checked());
                 },
             }

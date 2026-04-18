@@ -1,7 +1,6 @@
 //! Chat helper utilities.
 
 use anyhow::Context;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 use crate::{
     chat::{
@@ -11,8 +10,9 @@ use crate::{
     },
     config,
     helpers::{async_utils::now_epoch_millis, spawn, store_lock::lock_store},
-    storage::{background_errors::report_nonfatal, store_trait},
     models::pending_operation::OpType,
+    platform::share_urls::{self, ShareUrl},
+    storage::{background_errors::report_nonfatal, store_trait},
     user::{ctx::UserCtx, validation::validate_username},
     veilid::core::parse_record_key,
 };
@@ -40,16 +40,6 @@ pub enum ChatInputError {
     SaveFailed(#[from] anyhow::Error),
 }
 
-/// Finds the first occurrence of a URL/token starting with `prefix` in a
-/// multi-line text block (e.g. a pasted share message). Returns the token
-/// up to the next whitespace boundary.
-fn extract_token_from_text<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| line.contains(prefix))
-        .find_map(|line| line.split_whitespace().find(|word| word.contains(prefix)))
-}
-
 pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> {
     let trimmed = input.trim();
 
@@ -57,33 +47,14 @@ pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputErr
         return Err(ChatInputError::InputTooLong);
     }
 
-    // Multi-line paste: extract a known URL/token from a share message block
-    if trimmed.contains('\n') {
-        for prefix in [
-            "oo://chat?data=",
-            "https://oo-app.pages.dev/#c/",
-            "oo:",
-        ] {
-            if let Some(token) = extract_token_from_text(trimmed, prefix) {
-                return parse_contact_input(token);
-            }
-        }
+    // Multi-line paste: extract a known URL/token from a share message block.
+    if trimmed.contains('\n')
+        && let Some(token) = share_urls::extract_contact_share_token(trimmed)
+    {
+        return parse_contact_input(token);
     }
 
-    // Deep link: oo://chat?data=<base64url(username|dht_key)>
-    // Must be checked before compact identity (oo:) since oo:// starts with oo:
-    if let Some(encoded) = trimmed.strip_prefix("oo://chat?data=") {
-        let decoded = URL_SAFE_NO_PAD
-            .decode(encoded)
-            .map_err(|_| ChatInputError::InvalidFormat)?;
-        let payload =
-            String::from_utf8(decoded).map_err(|_| ChatInputError::InvalidFormat)?;
-        let mut parts = payload.split('|');
-        let username = parts.next().ok_or(ChatInputError::InvalidFormat)?.trim().to_string();
-        let dht_key = parts.next().ok_or(ChatInputError::InvalidFormat)?.trim().to_string();
-        if parts.next().is_some() {
-            return Err(ChatInputError::InvalidFormat);
-        }
+    if let Some(ShareUrl::Contact { username, dht_key }) = share_urls::parse_share_url(trimmed) {
         if !validate_username(&username) {
             return Err(ChatInputError::InvalidUsername);
         }
@@ -93,24 +64,6 @@ pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputErr
     // Compact identity: oo:username#dht_key
     if let Some(rest) = trimmed.strip_prefix("oo:") {
         let Some((username, dht_key)) = rest.split_once('#') else {
-            return Err(ChatInputError::InvalidFormat);
-        };
-        let username = username.trim().to_string();
-        if !validate_username(&username) {
-            return Err(ChatInputError::InvalidUsername);
-        }
-        return Ok((username, dht_key.trim().to_string()));
-    }
-
-    // Landing page URL: https://oo-app.pages.dev/#c/{username}/{dht_key}
-    if let Some(fragment) = trimmed.split_once('#').map(|(_, f)| f)
-        && let Some(rest) = fragment.strip_prefix("c/")
-    {
-        let mut parts = rest.split('/');
-        let Some(username) = parts.next() else {
-            return Err(ChatInputError::InvalidFormat);
-        };
-        let Some(dht_key) = parts.next() else {
             return Err(ChatInputError::InvalidFormat);
         };
         let username = username.trim().to_string();
@@ -221,11 +174,10 @@ fn provisional_conversation_key(ctx: &UserCtx, dht_key_str: &str) -> String {
 
 /// Undoes a recently added contact by removing it from the local contact list.
 pub async fn undo_add_contact(input: &str) -> anyhow::Result<()> {
-    let (_, dht_key_str) = parse_contact_input(input)
-        .map_err(|e| anyhow::anyhow!("parse failed: {e}"))?;
+    let (_, dht_key_str) =
+        parse_contact_input(input).map_err(|e| anyhow::anyhow!("parse failed: {e}"))?;
 
-    let ctx = UserCtx::try_current()
-        .ok_or_else(|| anyhow::anyhow!("not logged in"))?;
+    let ctx = UserCtx::try_current().ok_or_else(|| anyhow::anyhow!("not logged in"))?;
     let _guard = lock_store(ctx.storage_key()).await;
 
     let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
@@ -279,8 +231,9 @@ async fn setup_conversation_local(
         .context("No keypair available for conversation setup")?;
 
     let provisional_key = provisional_conversation_key(ctx, dht_key_str);
-    let existing = crate::chat::local_store::load_for_account(ctx.account_id.as_ref(), &provisional_key)
-        .await?;
+    let existing =
+        crate::chat::local_store::load_for_account(ctx.account_id.as_ref(), &provisional_key)
+            .await?;
 
     if !existing.has_conv_key() {
         let conv = record::build_local_conversation(
@@ -315,10 +268,9 @@ pub async fn finalize_conversation_bootstrap(
     other_username: &str,
     other_dht_key: &str,
 ) -> Result<(), anyhow::Error> {
-    let mut conv_index =
-        store_trait::load_local::<ConversationIndex>(ctx.storage_key())
-            .await
-            .unwrap_or_default();
+    let mut conv_index = store_trait::load_local::<ConversationIndex>(ctx.storage_key())
+        .await
+        .unwrap_or_default();
     conv_index.add_entry(ConversationEntry::new(
         manifest_key_str,
         other_username,
@@ -349,11 +301,7 @@ pub async fn finalize_conversation_bootstrap(
         if !crate::chat::signal::send_signal(other_dht_key, &signal).await
             && let Err(e) = enqueue_invite_retry(ctx, other_dht_key, &signal).await
         {
-            report_nonfatal(
-                "chat.chat_helpers",
-                "Failed to enqueue invite retry",
-                e,
-            );
+            report_nonfatal("chat.chat_helpers", "Failed to enqueue invite retry", e);
         }
     }
     Ok(())

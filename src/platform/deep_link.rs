@@ -1,22 +1,20 @@
 //! Deep link URL interception and dispatch.
 //!
-//! On iOS/macOS and Android, uses native FFI to retrieve the URL that opened
-//! the app (via `oo://pair?data=...` or `oo://chat?data=...` scheme).
-//! On other platforms, always returns an empty string.
-//!
-//! [`consume_pending_action`] is called once at startup to capture the deep
-//! link before any component reads it. The result is stored and dispatched
-//! by [`NavLayout`] (authenticated) or [`ActiveRouter`] (pre-auth pairing).
+//! On iOS/macOS and Android, native FFI surfaces the URL that opened the app
+//! (either `oo://...` or `https://oo-app.pages.dev/...`). Startup captures at
+//! most one pending launch URL, route-level consumers may peek at the pending
+//! route target, and only the designated screen owner may consume the typed
+//! action payload.
 
 #![allow(non_snake_case)]
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::config;
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use crate::platform::ffi_boundary::normalize_ffi_result_string;
+use crate::platform::share_urls::{self, ShareUrl};
 use crate::storage::background_errors::report_nonfatal;
-use dioxus::logger::tracing::warn;
+use dioxus::{logger::tracing::warn, prelude::*};
 
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
@@ -85,123 +83,117 @@ fn pending_url() -> String {
     plugin_pending_url(&plugin)
 }
 
-// ── Deep link action dispatch ───────────────────────────────────────────
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeepLinkOwner {
+    NavLayout,
+    Pairing,
+}
 
-/// Parsed deep link action (internal to this module).
-#[derive(Clone, Debug)]
-enum DeepLinkAction {
-    /// `oo://chat?data=...` or `#c/username/dht_key` — add as contact.
-    AddContact(String),
-    /// `oo://pair?data=...` or `#p/payload` — open pairing flow.
-    Pair(String),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeepLinkRoute {
+    Pairing,
+}
+
+/// Parsed deep-link action retained until the owning screen consumes it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DeepLinkAction {
+    AddContact { input: Arc<str>, username: Arc<str> },
+    Pair { payload: Arc<str> },
+}
+
+impl DeepLinkAction {
+    const fn owner(&self) -> DeepLinkOwner {
+        match self {
+            Self::AddContact { .. } => DeepLinkOwner::NavLayout,
+            Self::Pair { .. } => DeepLinkOwner::Pairing,
+        }
+    }
+
+    const fn route(&self) -> Option<DeepLinkRoute> {
+        match self {
+            Self::Pair { .. } => Some(DeepLinkRoute::Pairing),
+            Self::AddContact { .. } => None,
+        }
+    }
 }
 
 static PENDING_ACTION: Mutex<Option<DeepLinkAction>> = Mutex::new(None);
 
-/// Reads `pending_url()` once, parses it into a [`DeepLinkAction`], and
-/// stores the result. Call this during startup hydration before any
-/// component can consume the URL.
-///
-/// The action is retained until explicitly consumed by [`take_pair_action`]
-/// or [`take_add_contact_action`]. The non-consuming [`has_pair_action`]
-/// check allows router `on_update` hooks to auto-route to the pairing
-/// screen before the component mounts and calls `take_pair_action`,
-/// preventing early-consume races.
+fn pending_action_guard() -> MutexGuard<'static, Option<DeepLinkAction>> {
+    match PENDING_ACTION.lock() {
+        Ok(guard) => guard,
+        Err(error) => {
+            warn!("PENDING_ACTION lock poisoned, recovering: {error}");
+            error.into_inner()
+        }
+    }
+}
+
+/// Reads `pending_url()` once, parses it into a [`DeepLinkAction`], and stores
+/// the result. Call this during startup hydration before any component can
+/// consume the URL.
 pub fn consume_pending_action() {
     let url = pending_url();
     if url.is_empty() {
         return;
     }
-    let mut slot = PENDING_ACTION.lock().unwrap_or_else(|e| {
-        warn!("PENDING_ACTION lock poisoned, recovering: {e}");
-        e.into_inner()
-    });
-    *slot = parse_action(&url);
+    *pending_action_guard() = parse_action(&url);
 }
 
 /// Refreshes pending deep-link action from the platform only when no parsed
 /// action is currently queued.
 pub fn refresh_pending_action_if_empty() {
-    let has_action = {
-        let slot = PENDING_ACTION.lock().unwrap_or_else(|e| {
-            warn!("PENDING_ACTION lock poisoned, recovering: {e}");
-            e.into_inner()
-        });
-        slot.is_some()
-    };
-    if !has_action {
-        consume_pending_action();
+    if pending_action_guard().is_some() {
+        return;
     }
+    consume_pending_action();
 }
 
-/// Takes a [`DeepLinkAction::Pair`] if one is pending, leaving other types.
-pub fn take_pair_action() -> Option<String> {
-    let mut slot = match PENDING_ACTION.lock() {
-        Ok(guard) => guard,
-        Err(e) => {
-            warn!("PENDING_ACTION lock poisoned, recovering: {e}");
-            e.into_inner()
-        }
-    };
-    if matches!(slot.as_ref(), Some(DeepLinkAction::Pair(_))) {
-        slot.take().and_then(|action| {
-            if let DeepLinkAction::Pair(data) = action { Some(data) } else { None }
-        })
+/// Returns the route that should win over default/startup navigation while the
+/// pending deep link waits for its owning screen to consume it.
+pub fn pending_route() -> Option<DeepLinkRoute> {
+    pending_action_guard()
+        .as_ref()
+        .and_then(DeepLinkAction::route)
+}
+
+/// Consumes the queued deep-link action only if `owner` is its designated
+/// screen owner. Mismatched owners leave the action pending.
+pub fn take_pending_action(owner: DeepLinkOwner) -> Option<DeepLinkAction> {
+    let mut slot = pending_action_guard();
+    if slot.as_ref().is_some_and(|action| action.owner() == owner) {
+        slot.take()
     } else {
         None
     }
 }
 
-/// Takes a [`DeepLinkAction::AddContact`] if one is pending, leaving other types.
-pub fn take_add_contact_action() -> Option<String> {
-    let mut slot = match PENDING_ACTION.lock() {
-        Ok(guard) => guard,
-        Err(e) => {
-            warn!("PENDING_ACTION lock poisoned, recovering: {e}");
-            e.into_inner()
-        }
-    };
-    if matches!(slot.as_ref(), Some(DeepLinkAction::AddContact(_))) {
-        slot.take().and_then(|action| {
-            if let DeepLinkAction::AddContact(data) = action { Some(data) } else { None }
-        })
-    } else {
-        None
-    }
+/// Dioxus hook that claims the queued deep link for exactly one screen owner.
+///
+/// The hook refreshes from the platform once on mount, then consumes the
+/// action only when `owner` matches the action's designated owner.
+pub fn use_claimed_action(owner: DeepLinkOwner) -> Signal<Option<DeepLinkAction>> {
+    let mut claimed_action = use_signal(|| None::<DeepLinkAction>);
+    use_effect(move || {
+        refresh_pending_action_if_empty();
+        claimed_action.set(take_pending_action(owner));
+    });
+    claimed_action
 }
 
-/// Returns `true` if a [`DeepLinkAction::Pair`] action is pending.
+/// Compatibility wrapper for older pair-route checks.
 pub fn has_pair_action() -> bool {
-    let guard = match PENDING_ACTION.lock() {
-        Ok(guard) => guard,
-        Err(e) => {
-            warn!("PENDING_ACTION lock poisoned, recovering: {e}");
-            e.into_inner()
-        }
-    };
-    matches!(guard.as_ref(), Some(DeepLinkAction::Pair(_)))
+    pending_route() == Some(DeepLinkRoute::Pairing)
 }
 
 fn parse_action(url: &str) -> Option<DeepLinkAction> {
-    // oo://chat?data=... — pass the full URL so parse_contact_input can decode
-    if url.starts_with(config::deep_link::CHAT_SCHEME) {
-        return Some(DeepLinkAction::AddContact(url.to_string()));
+    match share_urls::parse_share_url(url)? {
+        ShareUrl::Contact { username, dht_key } => Some(DeepLinkAction::AddContact {
+            input: Arc::<str>::from(format!("{username}|{dht_key}")),
+            username: Arc::<str>::from(username),
+        }),
+        ShareUrl::Pairing { payload } => Some(DeepLinkAction::Pair {
+            payload: Arc::<str>::from(payload),
+        }),
     }
-
-    // oo://pair?data=... — pass the full URL so extract_pairing_payload can parse
-    if url.starts_with(config::deep_link::PAIR_SCHEME) {
-        return Some(DeepLinkAction::Pair(url.to_string()));
-    }
-
-    // Landing page URLs: ...#c/username/dht_key or ...#p/payload
-    if let Some((_, fragment)) = url.split_once('#') {
-        if fragment.starts_with(config::deep_link::CONTACT_FRAGMENT) {
-            return Some(DeepLinkAction::AddContact(url.to_string()));
-        }
-        if fragment.starts_with(config::deep_link::PAIR_FRAGMENT) {
-            return Some(DeepLinkAction::Pair(url.to_string()));
-        }
-    }
-
-    None
 }

@@ -42,15 +42,15 @@ Production URL: **https://oo-app.pages.dev**
 
 | Route | Purpose |
 |-------|---------|
-| `/` | Marketing home + client-side fragment handler |
-| `/#c/{username}/{dht_key}` | Contact invite — shows "Connect with @user", deep link to app, copyable identity |
-| `/#p/{payload}` | Device pairing — deep link redirect to `oo://pair?data=...` |
+| `/` | Marketing home + client-side invite/pairing handler |
+| `/c/{username}/{dht_key}` | Canonical contact invite — shows "Connect with @user", opens the app, copyable identity |
+| `/p/{payload}` | Canonical device pairing link — opens the app with `oo://pair?data=...` fallback |
+| `/#c/{username}/{dht_key}` | Legacy contact fragment link kept readable during rollout |
+| `/#p/{payload}` | Legacy pairing fragment link kept readable during rollout |
 | `/privacy/` | Privacy policy |
 | `/terms/` | Terms of service |
 
-Fragment-based routing (`#c/`, `#p/`) means invite data never hits the server — privacy-preserving by design.
-
-Universal/App Link note: Apple and Android association files cannot match fragments, so `public/.well-known/apple-app-site-association` and `public/.well-known/assetlinks.json` must use the real path forms (`/c/*`, `/p/*`) that production universal/app-link routing will expose.
+Canonical share URLs now use path-based universal/app-link routes (`/c/*`, `/p/*`). `public/_redirects` rewrites those paths to `/` with a `200` response so the client-side handler in `src/pages/index.astro` can render the correct fallback view while preserving the original browser URL. Legacy fragment links remain readable during the rollout window.
 
 ## Theme
 
@@ -72,7 +72,8 @@ landing/
 │   ├── .well-known/
 │   │   ├── apple-app-site-association # iOS Universal Links
 │   │   └── assetlinks.json            # Android App Links
-│   └── _headers                       # Cloudflare Pages headers
+│   ├── _headers                       # Cloudflare Pages headers
+│   └── _redirects                     # `/c/*` + `/p/*` rewrites to the root page
 ├── src/
 │   ├── layouts/Base.astro             # HTML shell with theme setup
 │   ├── pages/
@@ -90,20 +91,21 @@ landing/
 
 The Dioxus app generates share URLs pointing here:
 
-- **Contact**: `https://oo-app.pages.dev/#c/{username}/{dht_key}` via `share::contact_share_url()`
-- **Pairing**: `https://oo-app.pages.dev/#p/{payload}` via `share::pairing_share_url()`
+- **Contact**: `https://oo-app.pages.dev/c/{username}/{dht_key}` via `share::contact_share_url()`
+- **Pairing**: `https://oo-app.pages.dev/p/{payload}` via `share::pairing_share_url()`
 - **Compact identity**: `oo:{username}#{dht_key}` via `share::compact_identity()` (offline sharing)
+- **Legacy compatibility**: `/#c/...` and `/#p/...` remain readable during rollout, but new shares should use the canonical path forms above
 
-The `SHARE_BASE_URL` constant lives in `src/helpers/platform/share.rs`.
+The `SHARE_BASE_URL` constant lives in `src/platform/share_urls.rs`.
 
 ## Deep Links
 
-The landing page attempts to open the native app via `oo://` scheme:
+The landing page attempts to open the native app via `oo://` scheme after a path-based share URL is opened in the browser:
 
-- `oo://chat?user={username}&dht={dht_key}` — contact invite
+- `oo://chat?data=<base64url(username|dht_key)>` — contact invite
 - `oo://pair?data={payload}` — device pairing
 
-If the app isn't installed, the page shows app store buttons as fallback.
+If the app isn't installed, the page shows accurate "not publicly available yet" messaging plus a real GitHub project link instead of disabled store buttons.
 
 ## Release Blockers: Universal Links / App Links
 

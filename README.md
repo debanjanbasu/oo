@@ -12,8 +12,8 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
-- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), sender-signed peer signaling (typing, read receipts, message nudges via Veilid `app_message`) with DHT-watch fallback, incremental watcher refresh of manifest/roster/key-ring/feed metadata, and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) and **Share** sends a richer QR + multiline bundle
-- **Device Pairing** — Generate a QR code explicitly on the signed-in device, then scan/paste it and submit a 6-digit PIN + account password on the new device to sync identity across devices. Superseded pairing/share attempt tasks are cancelled when inputs change, same-identity re-pairing reuses the existing local account ID, and the paired-device local commit (store-user, remember-me, hydration kickoff) is staged until that exact admission attempt fully authenticates and its awaited admission path applies those effects inline. Eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT; each conversation batches encrypted subkey reads per record-open) only begins after that winning post-admission commit applies. **Copy** uses deep-link-only (`oo://pair?data=...`); **Share** sends QR image + multiline pairing details bundle (PIN, links, raw payload, remaining time)
+- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), sender-signed peer signaling (typing, read receipts, message nudges via Veilid `app_message`) with DHT-watch fallback, incremental watcher refresh of manifest/roster/key-ring/feed metadata, and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) while **Share** emits a richer QR + multiline bundle with canonical universal-link landing URLs (`https://oo-app.pages.dev/c/{username}/{dht_key}`); legacy fragment links remain readable during the rollout window
+- **Device Pairing** — Generate a QR code explicitly on the signed-in device, then scan/paste it and submit a 6-digit PIN + account password on the new device to sync identity across devices. Superseded pairing/share attempt tasks are cancelled when inputs change, same-identity re-pairing reuses the existing local account ID, and the paired-device local commit (store-user, remember-me, hydration kickoff) is staged until that exact admission attempt fully authenticates and its awaited admission path applies those effects inline. Eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT; each conversation batches encrypted subkey reads per record-open) only begins after that winning post-admission commit applies. **Copy** still uses `oo://pair?data=...`; **Share** emits QR image + multiline pairing details with canonical universal-link landing URLs (`https://oo-app.pages.dev/p/{payload}`), while legacy fragment links remain readable during rollout
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
 - **Data & Backups** — Time-travel snapshots with auto-compaction (16 KB threshold), configurable retention policy (30/90 days or forever), snapshot browser UI
 - **Activity & Recovery** — Activity bar + modal for network quality, queue depth, dead-letter retry/dismiss actions, dictionary training, and recompression progress
@@ -191,9 +191,9 @@ Check credentials → decrypt keypair → stage remember-me for this admission a
 
 ### Pairing + Contact Input Normalization
 
-- Pairing intake accepts any of: deep link (`oo://pair?data=...`), landing redirect (`https://oo-app.pages.dev/#p/...`), or raw payload.
-- Pairing share and pair actions are explicit submit steps; editing any pairing input immediately supersedes older async work before QR/error/admission state is updated, and staged paired-device local effects are discarded until the surviving admission attempt reaches `Authenticated`.
-- Add-contact intake accepts compact identity (`oo:username#dht_key`), landing redirect (`#c/{username}/{dht_key}`), encoded deep link (`oo://chat?data=...`), and raw `username|dht_key`.
+- Pairing intake accepts any of: deep link (`oo://pair?data=...`), canonical landing URL (`https://oo-app.pages.dev/p/{payload}`), legacy fragment landing URL (`https://oo-app.pages.dev/#p/{payload}`), or raw payload.
+- Pairing share and pair actions are explicit submit steps; editing any pairing input immediately supersedes older async work before QR/error/admission state is updated, staged paired-device local effects are discarded until the surviving admission attempt reaches `Authenticated`, and the pairing screen is the single owner that consumes pending pair-link payloads after routers only peek at the pending route target.
+- Add-contact intake accepts compact identity (`oo:username#dht_key`), canonical landing URL (`https://oo-app.pages.dev/c/{username}/{dht_key}`), legacy fragment landing URL (`https://oo-app.pages.dev/#c/{username}/{dht_key}`), encoded deep link (`oo://chat?data=...`), and raw `username|dht_key`.
 
 ---
 
@@ -245,7 +245,7 @@ When a member's head page exceeds the size threshold, `sync_conv_feed` triggers 
 | PIN | Argon2 hash stored locally and synced to DHT security subkey |
 | Biometrics | Platform-native (Touch ID, Face ID, Windows Hello) |
 | Device pairing | QR code with base64url-encoded `RecordKey` + 6-digit PIN verification; remember-me hashes stay wrapped by a device-local key and are never transferred during pairing |
-| Deep links | `oo://pair?data=<base64url>` registered in `Info.plist` |
+| Deep links | `oo://pair?data=<base64url>` custom-scheme support plus universal/app-link landing URLs under `https://oo-app.pages.dev/p/*` and `https://oo-app.pages.dev/c/*` |
 
 All data at rest and in transit is encrypted. The pepper is injected at build time from `.env` via `dotenvx` and must never be committed.
 
@@ -462,7 +462,7 @@ src/
 │   ├── signal_mutation.rs     # Shared macros for status-signal mutation patterns
 │   └── migration.rs           # Versioned schema migration registry
 ├── platform/                  # Platform-specific bridges
-│   ├── deep_link.rs           # Deep link / universal link handling; startup consume + lazy refresh + type-specific takes
+│   ├── deep_link.rs           # Deep link / universal link handling; startup capture + pending-route peeks + single-owner typed claims
 │   ├── ffi_boundary.rs        # Shared FFI boundary parsing/normalization helpers
 │   ├── qr.rs                  # ShareableQrData and rendering bundle (SVG/WebP + links)
 │   ├── device_id.rs           # Persistent app-level device identity (device_id, device_label)
@@ -472,7 +472,7 @@ src/
 │   ├── qr_scanner_wasm.rs     # WASM file-picker/camera + canvas decode + rqrr
 │   ├── qr_scanner_windows.rs  # Windows MediaCapture + rqrr
 │   ├── share.rs               # Platform I/O: clipboard, download, share sheet
-│   ├── share_urls.rs          # Pure URL/deep-link builders, ShareBundle, json_escape
+│   ├── share_urls.rs          # Share URL builders/parsers, multiline share canonicalization, token extraction, json_escape
 │   └── theme.rs               # Root `<html>` theme attribute sync (typed WASM, eval fallback on native webviews)
 ├── router/
 │   ├── routes.rs              # AuthRoute, OnboardingRoute, Route enums
@@ -568,7 +568,7 @@ src/
     ├── local_conversation.capnp
     └── learned_samples.capnp
 landing/                       # Astro static site → oo-app.pages.dev
-├── src/pages/                 # /, /privacy/, /terms/ + client-side #c/ #p/ handlers
+├── src/pages/                 # /, /privacy/, /terms/ + client-side `/c/*` `/p/*` fallback rendering (legacy `#c/` `#p/` still readable)
 ├── public/.well-known/        # Apple/Android app association files
 └── dist/                      # Build output (deployed to Cloudflare Pages)
 ```

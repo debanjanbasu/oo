@@ -6,24 +6,22 @@
 //! Main app navigation layout with a bottom dock, drag-and-drop reorder,
 //! and a hidden-checkbox popup for overflow items.
 
-use std::sync::Arc;
-
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS,
     chat::{
-        chat_helpers::{ChatInputError, add_contact_from_input, parse_contact_input},
+        chat_helpers::{ChatInputError, add_contact_from_input},
         invite::PENDING_INVITES,
     },
-    components::{ErrorToast, report_overlay_error},
     components::overlays::deep_link_toast::{DeepLinkToast, show_deep_link_toast},
+    components::{ErrorToast, report_overlay_error},
     helpers::spawn,
-    storage::background_errors::report_nonfatal,
     platform::deep_link,
     router::{
         Route,
         helpers::persist_nav_order,
         nav_item::{NavItemData, NavItemId},
     },
+    storage::background_errors::report_nonfatal,
 };
 
 use dioxus::prelude::*;
@@ -315,35 +313,41 @@ pub fn NavLayout() -> Element {
         }
     });
 
-    // Deep link dispatch: handle oo://chat links (AddContact) and redirect
-    // oo://pair links to the pairing screen. Type-specific takes prevent
-    // one consumer from stealing an action meant for another.
-    use_resource(move || async move {
-        deep_link::refresh_pending_action_if_empty();
-        if let Some(input) = deep_link::take_add_contact_action() {
-            match add_contact_from_input(&input).await {
+    let mut claimed_action = deep_link::use_claimed_action(deep_link::DeepLinkOwner::NavLayout);
+    use_effect(move || {
+        if deep_link::pending_route() == Some(deep_link::DeepLinkRoute::Pairing)
+            && !matches!(current_route, Route::Pairing)
+        {
+            nav.replace(Route::Pairing);
+            return;
+        }
+        let Some(deep_link::DeepLinkAction::AddContact { input, username }) = claimed_action()
+        else {
+            return;
+        };
+        claimed_action.set(None);
+        spawn(async move {
+            match add_contact_from_input(input.as_ref()).await {
                 Err(ChatInputError::ContactExists) => {
                     nav.replace(Route::Chat);
                 }
                 Err(e) => {
-                    report_nonfatal("nav_layout.deep_link", "Failed to add contact from deep link", &e);
-                    report_overlay_error("nav_layout.deep_link", format!("Failed to add contact: {e}"));
+                    report_nonfatal(
+                        "nav_layout.deep_link",
+                        "Failed to add contact from deep link",
+                        &e,
+                    );
+                    report_overlay_error(
+                        "nav_layout.deep_link",
+                        format!("Failed to add contact: {e}"),
+                    );
                 }
                 Ok(()) => {
-                    let username = parse_contact_input(&input)
-                        .map(|(u, _)| u)
-                        .unwrap_or_default();
-                    let label = if username.is_empty() { "Contact".to_string() } else { username };
-                    show_deep_link_toast(
-                        format!("{label} added"),
-                        Arc::from(input.as_str()),
-                    );
+                    show_deep_link_toast(format!("{username} added"), input);
                     nav.replace(Route::Chat);
                 }
             }
-        } else if deep_link::has_pair_action() {
-            nav.replace(Route::Pairing);
-        }
+        });
     });
 
     rsx! {

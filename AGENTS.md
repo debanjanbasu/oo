@@ -216,7 +216,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `platform/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
-| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup consume + lazy refresh helper + type-specific take functions (`take_pair_action`, `take_add_contact_action`, `has_pair_action`) |
+| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup capture, pending-route peeks, and single-owner typed claims for nav vs pairing consumers |
 | `platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
 | `platform/device_id.rs` | Persistent app-level device identity (`device_id`, `device_label`, `set_device_label`) |
 | `platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |
@@ -225,7 +225,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `platform/qr_scanner_wasm.rs` | WASM file-picker/camera + canvas decode + rqrr |
 | `platform/qr_scanner_windows.rs` | Windows MediaCapture + rqrr |
 | `platform/share.rs` | Platform I/O: clipboard, download, share sheet |
-| `platform/share_urls.rs` | Pure URL/deep-link builders (`contact_share_url`, `pairing_share_url`, `ShareBundle`, `json_escape`) |
+| `platform/share_urls.rs` | Share URL builders/parsers (`contact_share_url`, `pairing_share_url`, `ShareBundle`, token extraction, canonical universal-link formatting, `json_escape`) |
 | `platform/theme.rs` | Root `<html>` theme sync helper (`sync_root_data_theme`) with typed WASM DOM path + native eval fallback |
 | `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
 | `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
@@ -286,7 +286,7 @@ Key directories for coding context:
 | `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression, `training_queue/` |
 | `src/veilid/` | Veilid DHT layer: API lifecycle (`core/`), DHT store, table store, sync manager, dict sync |
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
-| `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing |
+| `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing, and `/c/*` `/p/*` universal-link fallback rendering (legacy fragments still readable during rollout) |
 | `src/bin/` | Sample generator binary (`sample_generator.rs`) for dictionary training data |
 
 ## Import Paths
@@ -430,7 +430,7 @@ Keep these operational invariants in mind:
 * The queue uses **lane-based parallel execution** for all local users, prioritizing the active user first. Per-lane ordering preserved, cross-lane concurrent. Retries back off and dead-letter (store-first) after max attempts.
 * Squashable queue ops keep a **fresh `id` + `sequence_number` on every enqueue**; dedup atomically points at the newest owner, the drain loop re-checks currentness before dispatch, stale DLQ retries never overwrite a newer pending owner, and failed stale-row cleanup is tombstoned durably so restart cannot silently resurrect discarded residue.
 * `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
-* Pairing flow: existing device explicitly generates QR/PIN, new device submits PIN+password, superseded pairing tasks clear any staged local commit before remember-me/store-user/hydration side effects can apply, the winning admission path awaits those staged effects inline before returning, and same-identity re-pairing reuses the existing local account ID before hydrating identity + conversations from DHT.
+* Pairing flow: existing device explicitly generates QR/PIN, new device submits PIN+password, superseded pairing tasks clear any staged local commit before remember-me/store-user/hydration side effects can apply, the winning admission path awaits those staged effects inline before returning, same-identity re-pairing reuses the existing local account ID before hydrating identity + conversations from DHT, and canonical share URLs now use `https://oo-app.pages.dev/p/{payload}` / `https://oo-app.pages.dev/c/{username}/{dht_key}` while legacy fragment links remain readable during rollout.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
 * Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring. When a member's head page overflows, `sync_conv_feed` triggers archive rotation into per-member DFLT(16) child records that chain when full; `ConvArchiveSync` is the queue `OpType` for archive writes. Hydration follows archive chains to reconstruct full history.
 

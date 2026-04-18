@@ -52,30 +52,20 @@ import about from '../../../shared/about.json';
           </div>
         </div>
 
-        <!-- App store buttons (coming soon) -->
-        <div class="flex flex-wrap gap-2 justify-center mt-3">
-          <button class="btn btn-outline gap-1" disabled>
-            <span class="icon-[line-md--cellphone]"></span>
-            iOS
-          </button>
-          <button class="btn btn-outline gap-1" disabled>
-            <span class="icon-[heroicons--device-phone-mobile]"></span>
-            Android
-          </button>
-          <button class="btn btn-outline gap-1" disabled>
-            <span class="icon-[line-md--computer]"></span>
-            macOS
-          </button>
-          <button class="btn btn-outline gap-1" disabled>
-            <span class="icon-[line-md--computer]"></span>
-            Windows
-          </button>
-          <button class="btn btn-outline gap-1" disabled>
-            <span class="icon-[line-md--computer]"></span>
-            Linux
-          </button>
+        <div class="w-full mt-3 rounded-box bg-base-300/60 p-4 text-left">
+          <p class="font-semibold mb-1">Native install status</p>
+          <p class="text-sm text-base-content/60 mb-3">
+            App-store listings and signed desktop downloads are not public yet. If oo is already installed on this device, the open button above will hand off directly to the app.
+          </p>
+          <a
+            class="btn btn-outline btn-sm w-full gap-1"
+            href="https://github.com/debanjanbasu/oo"
+            rel="noreferrer"
+            target="_blank"
+          >
+            Follow project updates on GitHub
+          </a>
         </div>
-        <p class="text-[0.6rem] text-base-content/40 mt-1">Coming soon</p>
 
         <p id="status" class="mt-3 text-base-content/50"></p>
 
@@ -90,41 +80,16 @@ import about from '../../../shared/about.json';
 
   <script>
     (function () {
-      const frag = location.hash.slice(1);
       const contactEl = document.getElementById('contact');
       const pairingEl = document.getElementById('pairing');
       const homeEl = document.getElementById('home');
+      const statusEl = document.getElementById('status');
 
-      if (frag.startsWith('c/')) {
-        const parts = frag.slice(2).split('/');
-        if (parts.length >= 2) {
-          const [username, dhtKey] = parts;
-          const identity = 'oo:' + username + '#' + dhtKey;
-          const payload = btoa(username + '|' + dhtKey).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-          const deepLink = 'oo://chat?data=' + payload;
-
-          document.getElementById('display-name')!.textContent = '@' + username;
-          document.getElementById('identity-str')!.textContent = identity;
-          (document.getElementById('open-app') as HTMLAnchorElement).href = deepLink;
-          contactEl!.classList.remove('hidden');
-
-          document.getElementById('open-app')!.addEventListener('click', function (e) {
-            e.preventDefault();
-            tryOpenApp(deepLink);
-          });
-        } else {
-          showHome();
-        }
-      } else if (frag.startsWith('p/')) {
-        const data = frag.slice(2);
-        const deepLink = 'oo://pair?data=' + encodeURIComponent(data);
-        (document.getElementById('pair-app') as HTMLAnchorElement).href = deepLink;
-        pairingEl!.classList.remove('hidden');
-
-        document.getElementById('pair-app')!.addEventListener('click', function (e) {
-          e.preventDefault();
-          tryOpenApp(deepLink);
-        });
+      const route = parseShareRoute();
+      if (route?.kind === 'contact') {
+        showContact(route.username, route.dhtKey, route.legacy);
+      } else if (route?.kind === 'pairing') {
+        showPairing(route.payload, route.legacy);
       } else {
         showHome();
       }
@@ -133,15 +98,99 @@ import about from '../../../shared/about.json';
         homeEl!.classList.remove('hidden');
       }
 
-      function tryOpenApp(deepLink: string) {
-        const status = document.getElementById('status')!;
-        const start = Date.now();
-        window.location.href = deepLink;
+      function showContact(username: string, dhtKey: string, legacy: boolean) {
+        const identity = 'oo:' + username + '#' + dhtKey;
+        const payload = btoa(username + '|' + dhtKey)
+          .replace(/\+/g, '-')
+          .replace(/\//g, '_')
+          .replace(/=+$/, '');
+        const deepLink = 'oo://chat?data=' + payload;
 
+        document.getElementById('display-name')!.textContent = '@' + username;
+        document.getElementById('identity-str')!.textContent = identity;
+        (document.getElementById('open-app') as HTMLAnchorElement).href = deepLink;
+        contactEl!.classList.remove('hidden');
+        statusEl!.textContent = legacy
+          ? 'Legacy fragment invite detected. It still opens during the universal-link rollout.'
+          : '';
+
+        document.getElementById('open-app')!.addEventListener('click', function (e) {
+          e.preventDefault();
+          tryOpenApp(deepLink);
+        });
+      }
+
+      function showPairing(payload: string, legacy: boolean) {
+        const deepLink = 'oo://pair?data=' + encodeURIComponent(payload);
+        (document.getElementById('pair-app') as HTMLAnchorElement).href = deepLink;
+        pairingEl!.classList.remove('hidden');
+        statusEl!.textContent = legacy
+          ? 'Legacy fragment pairing link detected. It still opens during the universal-link rollout.'
+          : '';
+
+        document.getElementById('pair-app')!.addEventListener('click', function (e) {
+          e.preventDefault();
+          tryOpenApp(deepLink);
+        });
+      }
+
+      function tryOpenApp(deepLink: string) {
+        window.location.href = deepLink;
         setTimeout(function () {
           if (document.hidden) return;
-          status.textContent = "App not installed? Get oo from your app store.";
+          statusEl!.textContent =
+            "oo isn't installed here yet. Native app-store listings and signed downloads are not public yet — use the GitHub link above for project updates.";
         }, 2000);
+      }
+
+      function parseShareRoute() {
+        const pathParts = location.pathname.split('/').filter(Boolean);
+        if (pathParts[0] === 'c' && pathParts.length >= 3) {
+          return {
+            kind: 'contact',
+            username: safeDecode(pathParts[1]),
+            dhtKey: safeDecode(pathParts[2]),
+            legacy: false,
+          };
+        }
+        if (pathParts[0] === 'p' && pathParts.length >= 2) {
+          return {
+            kind: 'pairing',
+            payload: safeDecode(pathParts[1]),
+            legacy: false,
+          };
+        }
+        const fragment = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+        if (fragment.startsWith('c/')) {
+          const parts = fragment.split('/');
+          if (parts.length >= 3) {
+            return {
+              kind: 'contact',
+              username: safeDecode(parts[1]),
+              dhtKey: safeDecode(parts[2]),
+              legacy: true,
+            };
+          }
+        }
+        if (fragment.startsWith('p/')) {
+          const parts = fragment.split('/');
+          if (parts.length >= 2) {
+            return {
+              kind: 'pairing',
+              payload: safeDecode(parts[1]),
+              legacy: true,
+            };
+          }
+        }
+        return null;
+      }
+
+      function safeDecode(segment: string) {
+        try {
+          return decodeURIComponent(segment);
+        } catch {
+          return segment;
+        }
       }
 
       document.getElementById('copy-btn')!.addEventListener('click', function () {
@@ -149,7 +198,9 @@ import about from '../../../shared/about.json';
         navigator.clipboard.writeText(code).then(function () {
           const btn = document.getElementById('copy-btn')!;
           btn.textContent = 'Copied!';
-          setTimeout(function () { btn.textContent = 'Copy'; }, 2000);
+          setTimeout(function () {
+            btn.textContent = 'Copy';
+          }, 2000);
         });
       });
     })();

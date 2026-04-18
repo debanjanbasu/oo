@@ -24,7 +24,8 @@ import Base from '../../layouts/Base.astro';
         <p>oo does not use any third-party analytics, tracking, advertising, or cookies — in the app or on this website.</p>
 
         <h2>This website</h2>
-        <p>This website (oo-app.pages.dev) is a static site hosted on Cloudflare Pages. Contact invite links use URL fragments (#), which are never sent to the server.</p>
+        <p>This website (oo-app.pages.dev) is a static site hosted on Cloudflare Pages. Canonical share links now use path-based universal/app-link routes (`/c/...`, `/p/...`) so iOS and Android can hand off directly to the app. Those paths may appear in browser history and basic hosting/CDN logs when opened in a browser.</p>
+        <p>Pairing links still carry encrypted, short-lived payloads. Legacy fragment links (`/#c/...`, `/#p/...`) remain readable during the rollout window and keep their invite data client-side only.</p>
 
         <h2>Contact</h2>
         <p>For privacy questions, reach out via the contact methods listed on our website.</p>
