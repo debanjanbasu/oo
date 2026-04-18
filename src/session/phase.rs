@@ -10,14 +10,16 @@ use dioxus::prelude::*;
 
 use crate::{
     CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, USER,
-    chat::signal::publish_local_route,
+    chat::{invite::clear_pending_invites, signal::publish_local_route},
+    components::overlays::deep_link_toast::clear_deep_link_toast,
     helpers::spawn,
     session::epoch as session,
     storage::{
+        hydration_status::clear_hydration_status,
         sync_status::{SYNC_STATUS, SyncPhase},
         upgrade_status::clear_upgrade_status,
     },
-    sync::queue::get_sync_queue,
+    sync::queue::{clear_account_deleted, get_sync_queue},
     user::{
         User, apply_pending_admission_effects, clear_pending_admission_effects,
         session_crypto::set_session_crypto,
@@ -69,6 +71,9 @@ pub fn enter_second_factor(user: User) {
 /// side effects for the winning auth or pairing attempt before returning.
 pub async fn complete_admission(user: User) {
     session::advance_epoch();
+    // Account deletion installs a queue tombstone keyed by account_id; clear it
+    // only when the exact account is intentionally re-admitted.
+    clear_account_deleted(user.account_id());
 
     if let (Some(keypair), Some(secret)) = (&user.runtime.keypair, &user.runtime.dht_secret) {
         set_session_crypto(user.username(), keypair.clone(), secret.clone());
@@ -112,6 +117,12 @@ pub fn mutate_authenticated_user(f: impl FnOnce(&mut User)) {
     });
 }
 
+pub fn clear_user_scoped_ui_state() {
+    clear_pending_invites();
+    clear_deep_link_toast();
+    clear_hydration_status();
+}
+
 /// Clear the session back to `Anonymous`, wiping all UI signals.
 /// Returns the previous user's username (if any).
 ///
@@ -127,6 +138,7 @@ pub fn clear_session() -> Option<Arc<str>> {
     *LAST_ACTIVE_ROUTE.write() = String::new();
     CONVERSATION_META.write().clear();
     *SYNC_STATUS.write() = SyncPhase::default();
+    clear_user_scoped_ui_state();
     clear_upgrade_status();
     username
 }
@@ -137,4 +149,5 @@ pub fn abandon_second_factor() {
     session::advance_epoch();
     clear_pending_admission_effects();
     SESSION.with_mut(|s| *s = SessionPhase::Anonymous);
+    clear_user_scoped_ui_state();
 }

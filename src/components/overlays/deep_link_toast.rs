@@ -16,8 +16,11 @@ pub struct DeepLinkToastData {
     pub undo_input: Arc<str>,
 }
 
-pub static DEEP_LINK_TOAST: GlobalSignal<Option<DeepLinkToastData>> =
-    Signal::global(|| None);
+pub static DEEP_LINK_TOAST: GlobalSignal<Option<DeepLinkToastData>> = Signal::global(|| None);
+
+pub fn clear_deep_link_toast() {
+    *DEEP_LINK_TOAST.write() = None;
+}
 
 /// Show a deep-link success toast with auto-dismiss.
 pub fn show_deep_link_toast(message: String, undo_input: Arc<str>) {
@@ -27,7 +30,7 @@ pub fn show_deep_link_toast(message: String, undo_input: Arc<str>) {
     });
     spawn(async move {
         sleep_ms(AUTO_DISMISS_MS).await;
-        *DEEP_LINK_TOAST.write() = None;
+        clear_deep_link_toast();
     });
 }
 
@@ -58,7 +61,7 @@ pub fn DeepLinkToast() -> Element {
                         "aria-label": "Undo adding contact",
                         onclick: move |_| {
                             let input = undo_input.clone();
-                            *DEEP_LINK_TOAST.write() = None;
+                            clear_deep_link_toast();
                             spawn(async move {
                                 if let Err(e) = crate::chat::chat_helpers::undo_add_contact(&input).await {
                                     crate::storage::background_errors::report_nonfatal(
@@ -75,7 +78,7 @@ pub fn DeepLinkToast() -> Element {
                         class: "btn btn-sm btn-ghost btn-circle",
                         "aria-label": "Dismiss",
                         onclick: move |_| {
-                            *DEEP_LINK_TOAST.write() = None;
+                            clear_deep_link_toast();
                         },
                         span {
                             class: "icon-[line-md--close-square-twotone]",

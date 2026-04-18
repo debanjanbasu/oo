@@ -14,6 +14,7 @@ mod session_admission {
             phase::{self as session_phase, SESSION},
         },
         storage::background_errors::report_nonfatal,
+        sync::queue::mark_account_deleted,
         user::crypto::biometric,
         user::{self, User},
         veilid::{core::parse_record_key, store::close_record},
@@ -91,13 +92,18 @@ mod session_admission {
     }
 
     /// Permanently deletes the current user's account and all local data.
-    /// Bumps epoch to cancel in-flight sync, closes the identity DHT record,
-    /// cancels DHT watches, deletes all local data, then clears global signals.
+    /// Bumps epoch to cancel in-flight sync, installs a deleted-account queue
+    /// tombstone so already-loaded ops cannot dispatch after local wipe, closes
+    /// the identity DHT record, cancels DHT watches, deletes local data, then
+    /// clears global signals.
     pub async fn delete_current_account() {
         let (username, account_id) = active_identity();
         let dht_key = SESSION.peek().user().map(User::dht_key_arc);
         // Bump epoch first so in-flight sync tasks see stale epoch and stop.
         session_epoch::advance_epoch();
+        if let Some(ref aid) = account_id {
+            mark_account_deleted(aid);
+        }
         cancel_all_watches().await;
         peer_signal::release_local_route().await;
         peer_signal::clear_route_cache().await;

@@ -151,7 +151,7 @@ Every mutation follows one path:
                                                                └─────────────────────┘
 ```
 
-The drain loop in `sync/queue.rs` processes ops for **all local users** and dispatches via the dynamic handler registry (`sync/handler.rs`). Queue-windowing, active-user prioritization, and retry scheduling/dead-letter decisions are centralized in `sync/queue_policy.rs` to keep queue orchestration focused. Handlers are registered at startup in `sync/init.rs` (identity/child/conversation/system groups), with system handlers living in `sync/system_ops.rs`. Automerge DHT writes use `reconcile_write` / `reconcile_write_open` helpers in `veilid/store.rs` (load → reconcile → store in one call).
+The drain loop in `sync/queue.rs` processes ops for **all local users** and dispatches via the dynamic handler registry (`sync/handler.rs`). Queue-windowing, active-user prioritization, a per-account deleted-account tombstone, and retry scheduling/dead-letter decisions are centralized in `sync/queue_policy.rs` to keep queue orchestration focused. Handlers are registered at startup in `sync/init.rs` (identity/child/conversation/system groups), with system handlers living in `sync/system_ops.rs`. Automerge DHT writes use `reconcile_write` / `reconcile_write_open` helpers in `veilid/store.rs` (load → reconcile → store in one call).
 
 ---
 
@@ -185,7 +185,7 @@ Password → Argon2 hash (+ pepper) → generate keypair → save locally
 
 ```
 Check credentials → decrypt keypair → stage remember-me for this admission attempt
-  → biometric check (if enabled) → PIN gate (if biometric fails/unavailable)
+  → biometric check (if enabled) → PIN gate (if biometric fails/unavailable; failed-attempt cooldown metadata is persisted so remount/restart cannot bypass lockout, and only true max-attempt exhaustion wipes the pending session)
   → full admission (awaited) → apply staged side effects inline → hydrate user + sync
 ```
 
@@ -262,7 +262,7 @@ Local mutation
   → enqueue PendingOperation (persisted; squashable ops keep fresh ids/sequence numbers while dedup atomically hands ownership to the latest row)
   → background drain loop wakes (OnceLock<Notify> + ProcessingGuard RAII)
   → drain ops for ALL local users (active user prioritized via stable sort)
-  → pre-dispatch currentness/version gate skips replaced rows before handler dispatch
+  → pre-dispatch currentness/version + deleted-account tombstone gate skips replaced or locally deleted rows before handler dispatch
   → build DhtContext per op → dispatch by OpType
   → success: durable completion cleanup/remove
   → failure after 5 retries: move to Dead Letter Queue (persisted, retryable from UI, stale retries never overwrite newer pending owners)
@@ -314,7 +314,7 @@ All signals are `GlobalSignal`s that require the Dioxus runtime (access via `spa
 | `SYNC_STATUS` | `SyncPhase` | Queue phase (`Idle`, `Processing`, `Drained`) with pending + dead-letter counts |
 | `TRAINING_STATUS` | `TrainingState` | Dictionary trainer state (`InProgress` or `Idle { last_trained_epoch_ms }`) |
 | `UPGRADE_STATUS` | `UpgradeState` | Recompression migration progress (`domain`, `total`, `completed`) |
-| `HYDRATION_STATUS` | `HydrationState` | Post-pairing conversation hydration progress (`Idle`, `InProgress { total, completed, failed }`, `TimedOut { completed, total }`) |
+| `HYDRATION_STATUS` | `HydrationState` | Post-pairing conversation hydration progress (`Idle`, `InProgress { total, completed, failed }`, `TimedOut { completed, total }`); cleared during session cleanup |
 | `BACKGROUND_ERRORS` | `Vec<BackgroundError>` | User-visible background non-fatal failures shown in Activity modal |
 | `SHOW_ACTIVITY_MODAL` | `bool` | UI-local activity modal visibility state (`components/overlays/mod.rs`) |
 
@@ -363,11 +363,11 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `SYNC_STATUS` | `src/storage/sync_status.rs` | `GlobalSignal<SyncPhase>` | Queue phase and counts surfaced in Activity UI |
 | `TRAINING_STATUS` | `src/storage/training_status.rs` | `GlobalSignal<TrainingState>` | Compression training lifecycle status |
 | `UPGRADE_STATUS` | `src/storage/upgrade_status.rs` | `GlobalSignal<UpgradeState>` | Recompression migration progress |
-| `HYDRATION_STATUS` | `src/storage/hydration_status.rs` | `GlobalSignal<HydrationState>` | Post-pairing conversation hydration progress with timeout tracking |
+| `HYDRATION_STATUS` | `src/storage/hydration_status.rs` | `GlobalSignal<HydrationState>` | Post-pairing conversation hydration progress with timeout tracking; reset via `clear_hydration_status()` during session cleanup |
 | `BACKGROUND_ERRORS` | `src/storage/background_errors.rs` | `GlobalSignal<Vec<BackgroundError>>` | User-visible background non-fatal failures |
 | `CONV_MANAGER` | `src/main.rs` | `LazyLock<Mutex<ConversationManager>>` | Process-local watch ownership and lifecycle coordinator |
 | `LOCAL_ROUTE`, `ROUTE_CACHE` | `src/chat/signal/` | `OnceLock<RwLock<...>>` | Ephemeral private-route publish/cache state for `app_message` delivery |
-| `SYNC_QUEUE`, `IS_PROCESSING` | `src/sync/queue.rs` | `OnceLock<SyncQueue>`, `AtomicBool` | Single queue runtime + processing guard for drain loop |
+| `SYNC_QUEUE`, `IS_PROCESSING`, `DELETED_ACCOUNT_TOMBSTONES` | `src/sync/queue.rs` | `OnceLock<SyncQueue>`, `AtomicBool`, `OnceLock<Mutex<HashSet<String>>>` | Single queue runtime, processing guard, and per-account delete tombstones that block stale dispatch after local wipe |
 | `indexes()/INSTANCE`, `SEQ_COUNTER` | `src/sync/pending_ops/mod.rs` | `OnceLock<RwLock<Indexes>>`, `AtomicU64` | In-memory dedup/index state and monotonic enqueue sequencing |
 | `VEILID_API`, `UPDATE_INGRESS`, `CHANGE_DISPATCHER`, `ROUTING_CONTEXT` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` | Veilid API handle, bounded dirty-key routing/coalescing state, overflow-triggered resync state, and routing-context cache |
 | `TABLE_CACHE`, `TABLE_OPEN_LOCK` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache + serialized open path |
@@ -375,7 +375,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `REGISTRY`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, sample collector queue pressure, and recompression metrics |
 | `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
 | `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/session/epoch.rs`, `src/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
-| `SESSION` | `src/session/phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor`, `mutate_authenticated_user` |
+| `SESSION` | `src/session/phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor`, `mutate_authenticated_user`; logout/account-switch cleanup funnels through `clear_user_scoped_ui_state()` to drop pending invites, deep-link toast state, and hydration UI |
 | `ID_COUNTER`, `INTERNED_IDS`, `DYNAMIC_MODEL_ID_LIMIT_WARNED` | `src/models/pending_operation.rs` | `AtomicU64`, `OnceLock<Mutex<HashSet<&'static str>>>`, `AtomicBool` | Pending-op IDs and interned model-id pool guardrails |
 
 ---
@@ -405,8 +405,8 @@ src/
 │   ├── hooks.rs               # use_chat_store composition layer (wires send/typing/watch flows + shared chat state)
 │   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, sender-signed read/new-data hints, delivery/persist flow, inline send errors)
 │   ├── typing_flow.rs         # Typing indicators (throttle/debounce + peer signal fanout)
-│   ├── watch_lifecycle.rs     # Session-guarded conversation watch lifecycle orchestration
-│   ├── invite.rs              # Conversation invite/join handlers + sender-signed NewData fan-out
+│   ├── watch_lifecycle.rs     # Session-guarded conversation watch lifecycle orchestration (start/renew/reestablish/stop)
+│   ├── invite.rs              # Conversation invite/join handlers + sender-signed NewData fan-out + pending-invite reset helper for session cleanup
 │   ├── manager.rs             # Conversation manager + stateful DHT watch lifecycle
 │   ├── record/                # SMPL conversation record operations
 │   │   ├── mod.rs             # Public facade, shared constants, subkey math
@@ -436,7 +436,7 @@ src/
 │   └── codec.rs               # (private) User model serialization codec
 ├── session/                   # Session lifecycle management
 │   ├── epoch.rs               # Session epoch guard, SessionGuard, spawn_session_scoped
-│   └── phase.rs               # SessionPhase state machine + awaited staged post-admission effect application
+│   └── phase.rs               # SessionPhase state machine + centralized user-scoped UI reset on logout/account switch
 ├── sync/                      # Shared sync infrastructure
 │   ├── handler.rs             # Dynamic op + model handler registries for sync dispatch
 │   ├── mutate.rs              # Unified mutation API (mutate/load)
@@ -457,7 +457,7 @@ src/
 │   ├── snapshots.rs           # Snapshot archive, auto-compaction, retention policy, time-travel API
 │   ├── sync_status.rs         # SYNC_STATUS signal + queue phase tracking
 │   ├── training_status.rs     # TRAINING_STATUS signal for dictionary trainer lifecycle
-│   ├── hydration_status.rs     # HYDRATION_STATUS signal for post-pairing hydration progress
+│   ├── hydration_status.rs     # HYDRATION_STATUS signal for post-pairing hydration progress + reset helper
 │   ├── upgrade_status.rs      # UPGRADE_STATUS signal for recompression progress
 │   ├── signal_mutation.rs     # Shared macros for status-signal mutation patterns
 │   └── migration.rs           # Versioned schema migration registry
@@ -484,7 +484,7 @@ src/
 │   │   ├── login_signup.rs    # Reactive credential checks with stale-task cancellation/discard + staged remember-me finalization
 │   │   ├── pairing.rs         # Pairing UI (explicit QR generate + pair submit, staged post-admission local commit)
 │   │   ├── pairing/flow.rs    # Pairing flow logic: share generation, pairing preparation, error messages
-│   │   └── pin_gate.rs        # PIN verification gate for session resume
+│   │   └── pin_gate.rs        # PIN verification gate with durable cooldown recovery + storage-error handling
 │   ├── settings/              # Account/profile/security/snapshots + shared dialog helpers
 │   │   ├── account.rs         # Account management page + declarative delete-confirm modal
 │   │   ├── profile.rs         # Profile editing page (DOB)
@@ -513,7 +513,7 @@ src/
 │       ├── activity_modal.rs  # Queue + DLQ timeline with background-task detail
 │       ├── activity_panels.rs # Activity sub-panels (stats, background tasks, errors)
 │       ├── activity_timeline_row.rs # Pending/DLQ timeline rows + retry/dismiss actions
-│       ├── deep_link_toast.rs # Auto-dismiss success toast with undo for deep-link actions
+│       ├── deep_link_toast.rs # Auto-dismiss success toast with undo for deep-link actions + reset helper
 │       ├── error_toast.rs     # Transient error toast notifications
 │       └── post_register/     # Post-registration onboarding
 │           ├── mod.rs         # Orchestrator + route handoff helpers

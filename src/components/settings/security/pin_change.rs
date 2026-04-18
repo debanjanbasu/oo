@@ -1,7 +1,7 @@
 //! PIN change sub-component for the security settings page.
 
-use crate::user::{self, validation::validate_pin};
-use dioxus::prelude::*;
+use crate::user::{self, password::PinVerifyResult, validation::validate_pin};
+use dioxus::{logger::tracing::warn, prelude::*};
 
 use super::CredentialDraft;
 
@@ -124,9 +124,33 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                         };
                                         let bio = bio_enabled();
                                         draft.write().state = super::FormState::Submitting;
-                                        if !matches!(user::verify_pin(&name, &cur).await, Ok(true)) {
-                                            draft.write().state = super::FormState::Error { message: "Current PIN is incorrect" };
-                                            return Ok(());
+                                        match user::verify_pin(&name, &cur).await {
+                                            Ok(PinVerifyResult::Verified) => {}
+                                            Ok(PinVerifyResult::Incorrect { .. }) => {
+                                                draft.write().state = super::FormState::Error {
+                                                    message: "Current PIN is incorrect",
+                                                };
+                                                return Ok(());
+                                            }
+                                            Ok(PinVerifyResult::Cooldown { .. }) => {
+                                                draft.write().state = super::FormState::Error {
+                                                    message: "Too many attempts. Wait for the PIN cooldown to expire.",
+                                                };
+                                                return Ok(());
+                                            }
+                                            Ok(PinVerifyResult::Exhausted) => {
+                                                draft.write().state = super::FormState::Error {
+                                                    message: "PIN verification is locked. Sign out and try again.",
+                                                };
+                                                return Ok(());
+                                            }
+                                            Err(e) => {
+                                                warn!("Failed to verify current PIN for {name}: {e:#}");
+                                                draft.write().state = super::FormState::Error {
+                                                    message: "Unable to verify the current PIN right now. Please try again.",
+                                                };
+                                                return Ok(());
+                                            }
                                         }
                                         match user::update_security(&name, Some(&next), bio).await {
                                             Ok(updated) => {

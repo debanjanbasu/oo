@@ -15,7 +15,10 @@ use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 use dioxus::logger::tracing::warn;
 
-use crate::{helpers::async_utils::now_epoch_millis, veilid::table_store};
+use crate::{
+    helpers::async_utils::now_epoch_millis,
+    veilid::table_store::{self, Table},
+};
 
 use super::{background_errors::report_nonfatal, store_trait::CrdtModel};
 
@@ -125,8 +128,7 @@ fn deserialize_index(bytes: &[u8]) -> Vec<SnapshotEntry> {
     if bytes.len() < 4 {
         return Vec::new();
     }
-    let declared_count =
-        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let declared_count = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
     // Clamp to guard against a corrupt/crafted index triggering huge allocation.
     let count = declared_count.min(config::storage::MAX_SNAPSHOTS);
     let mut entries = Vec::with_capacity(count);
@@ -146,9 +148,16 @@ fn deserialize_index(bytes: &[u8]) -> Vec<SnapshotEntry> {
         offset += 12;
     }
     if declared_count > config::storage::MAX_SNAPSHOTS {
-        warn!("Snapshot index declared {declared_count} entries, clamped to MAX_SNAPSHOTS={}. {} entries loaded.", config::storage::MAX_SNAPSHOTS, entries.len());
+        warn!(
+            "Snapshot index declared {declared_count} entries, clamped to MAX_SNAPSHOTS={}. {} entries loaded.",
+            config::storage::MAX_SNAPSHOTS,
+            entries.len()
+        );
     } else if entries.len() < declared_count {
-        warn!("Snapshot index truncated: read {} of {declared_count} declared entries (partial write or corruption).", entries.len());
+        warn!(
+            "Snapshot index truncated: read {} of {declared_count} declared entries (partial write or corruption).",
+            entries.len()
+        );
     }
     entries
 }
@@ -311,6 +320,48 @@ pub async fn apply_retention<T: CrdtModel>(account_key: &[u8], policy: Retention
             format!("model={} error={e}", T::DISPLAY_NAME),
         );
     }
+}
+
+fn snapshot_index_key_matches_account(key: &[u8], account_key: &[u8]) -> bool {
+    key.iter()
+        .position(|byte| *byte == 0)
+        .is_some_and(|sep| key.get(sep + 1..) == Some(account_key))
+}
+
+fn snapshot_data_key_matches_account(key: &[u8], account_key: &[u8]) -> bool {
+    key.iter().position(|byte| *byte == 0).is_some_and(|sep| {
+        let Some(rest) = key.get(sep + 1..) else {
+            return false;
+        };
+        rest.len() == account_key.len() + 1 + 8
+            && rest.starts_with(account_key)
+            && rest.get(account_key.len()) == Some(&0)
+    })
+}
+
+pub async fn delete_all_for_account(account_key: &[u8]) -> Result<()> {
+    let table = Table::open(SNAPSHOTS_TABLE, SNAPSHOTS_COLS).await?;
+    let raw = table.raw();
+    let data_keys: Vec<Vec<u8>> = raw
+        .get_keys(COL_DATA)
+        .await?
+        .into_iter()
+        .filter(|key| snapshot_data_key_matches_account(key, account_key))
+        .collect();
+    let index_keys: Vec<Vec<u8>> = raw
+        .get_keys(COL_INDEX)
+        .await?
+        .into_iter()
+        .filter(|key| snapshot_index_key_matches_account(key, account_key))
+        .collect();
+
+    for key in data_keys {
+        table.delete(COL_DATA, &key).await?;
+    }
+    for key in index_keys {
+        table.delete(COL_INDEX, &key).await?;
+    }
+    Ok(())
 }
 
 // ── Internal helpers ────────────────────────────────────────────────────

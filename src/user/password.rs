@@ -1,15 +1,15 @@
 use super::{
     auth::{decrypt_keypair, encrypt_keypair},
-    load_user, require_user,
+    require_user,
     session_crypto::set_session_crypto,
     store, store_user,
     sync_bridge::dht_secret_for_username,
 };
 use crate::{
-    config, storage::background_errors::report_nonfatal,
-    models::pending_operation::OpType, user::validation::validate_password,
+    config, helpers::async_utils::now_epoch_secs, models::pending_operation::OpType,
+    storage::background_errors::report_nonfatal, user::validation::validate_password,
 };
-use anyhow::{Result, bail};
+use anyhow::Result;
 use dioxus::prelude::ReadableExt;
 use zeroize::Zeroizing;
 
@@ -48,7 +48,8 @@ pub async fn change_password(
     let old_dht_secret = dht_secret_for_username(username).await;
 
     // Decrypt keypair with old password (respects per-user salt)
-    let old_hash = Zeroizing::new(crate::helpers::encryption::hash_password_with_pepper(old_password).await?);
+    let old_hash =
+        Zeroizing::new(crate::helpers::encryption::hash_password_with_pepper(old_password).await?);
     let (keypair, old_secret_from_password) = decrypt_keypair(
         old_hash.as_bytes(),
         &user.encrypted_keypair.ciphertext,
@@ -106,6 +107,43 @@ pub async fn change_password(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinStatus {
+    Ready { attempts: u32 },
+    Cooldown { attempts: u32, until: u64 },
+    Exhausted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinVerifyResult {
+    Verified,
+    Incorrect { attempts: u32 },
+    Cooldown { attempts: u32, until: u64 },
+    Exhausted,
+}
+
+const fn pin_status_from_state(state: store::PinAttemptState, now: u64) -> PinStatus {
+    if state.count >= config::pin_gate::MAX_PIN_ATTEMPTS {
+        PinStatus::Exhausted
+    } else if state.locked_until > now {
+        PinStatus::Cooldown {
+            attempts: state.count,
+            until: state.locked_until,
+        }
+    } else {
+        PinStatus::Ready {
+            attempts: state.count,
+        }
+    }
+}
+
+pub async fn pin_status(username: &str) -> Result<PinStatus> {
+    Ok(pin_status_from_state(
+        store::load_pin_attempt_state(username).await?,
+        now_epoch_secs(),
+    ))
+}
+
 /// Hashes a PIN using Argon2 with a random salt.
 ///
 /// Used during onboarding and PIN changes to store the PIN as an
@@ -138,17 +176,25 @@ async fn verify_pin_hash(pin: &str, pin_hash: &str) -> Result<bool> {
     .await?
 }
 
-/// Verifies a PIN against the locally stored user hash, with brute-force tracking.
-/// Returns `Ok(true)` on success (clears counter), `Ok(false)` on wrong PIN
-/// (increments counter), or `Err` if locked out or on internal failure.
-pub async fn verify_pin(username: &str, pin: &str) -> Result<bool> {
+/// Verifies a PIN against the locally stored user hash, with durable
+/// brute-force tracking and persisted cooldown metadata.
+pub async fn verify_pin(username: &str, pin: &str) -> Result<PinVerifyResult> {
     // Lock the entire read→verify→increment cycle to prevent concurrent
     // attempts from producing non-monotonic or duplicate counts.
     let _guard = crate::helpers::store_lock::lock_store(username.as_bytes()).await;
 
-    let count = store::load_pin_attempts(username).await.unwrap_or(config::pin_gate::MAX_PIN_ATTEMPTS);
-    if count >= config::pin_gate::MAX_PIN_ATTEMPTS {
-        bail!("PIN locked: too many failed attempts");
+    let now = now_epoch_secs();
+    let mut state = store::load_pin_attempt_state(username).await?;
+    match pin_status_from_state(state, now) {
+        PinStatus::Ready { .. } => {
+            state.locked_until = 0;
+        }
+        PinStatus::Cooldown { attempts, until } => {
+            return Ok(PinVerifyResult::Cooldown { attempts, until });
+        }
+        PinStatus::Exhausted => {
+            return Ok(PinVerifyResult::Exhausted);
+        }
     }
 
     let pin_hash = {
@@ -160,23 +206,35 @@ pub async fn verify_pin(username: &str, pin: &str) -> Result<bool> {
             user.pin_hash().to_string()
         } else {
             drop(guard);
-            let Some(user) = load_user(username).await? else {
-                return Ok(false);
-            };
-            user.pin_hash().to_string()
+            require_user(username).await?.pin_hash().to_string()
         }
     };
 
-    let ok = verify_pin_hash(pin, &pin_hash).await?;
-    if ok {
-        if let Err(e) = store::clear_pin_attempts(username).await {
-            dioxus::logger::tracing::warn!("Failed to clear PIN attempts: {e}");
-        }
-    } else {
-        let new_count = count + 1;
-        if let Err(e) = store::store_pin_attempts(username, new_count).await {
-            dioxus::logger::tracing::warn!("Failed to store PIN attempts: {e}");
-        }
+    if verify_pin_hash(pin, &pin_hash).await? {
+        store::clear_pin_attempt_state(username).await?;
+        return Ok(PinVerifyResult::Verified);
     }
-    Ok(ok)
+
+    state.count = state.count.saturating_add(1);
+    if state.count >= config::pin_gate::MAX_PIN_ATTEMPTS {
+        state.locked_until = 0;
+        store::store_pin_attempt_state(username, state).await?;
+        return Ok(PinVerifyResult::Exhausted);
+    }
+    if state.count >= config::pin_gate::LOCKOUT_THRESHOLD
+        && state.count % config::pin_gate::LOCKOUT_THRESHOLD == 0
+    {
+        state.locked_until = now + config::pin_gate::COOLDOWN_SECS;
+        store::store_pin_attempt_state(username, state).await?;
+        return Ok(PinVerifyResult::Cooldown {
+            attempts: state.count,
+            until: state.locked_until,
+        });
+    }
+
+    state.locked_until = 0;
+    store::store_pin_attempt_state(username, state).await?;
+    Ok(PinVerifyResult::Incorrect {
+        attempts: state.count,
+    })
 }

@@ -140,10 +140,10 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/password.rs` | Password hashing, PIN hashing, password change flow |
 | `user/onboarding.rs` | Post-registration onboarding fields (DOB, PIN, terms, biometrics) + DHT identity creation |
 | `user/session_crypto.rs` | Per-user `SessionCrypto` cache (`set_session_crypto`, `get_session_crypto`, `get_session_dht_secret`) |
-| `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list) |
+| `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list) plus PIN-attempt metadata and deleted-account cleanup for queue/snapshot/device rows |
 | `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
-| `chat/invite.rs` | Conversation invite/join handlers with session-guarded DHT pulls and sender-signed `NewData` fan-out |
+| `chat/invite.rs` | Conversation invite/join handlers with session-guarded DHT pulls, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
 | `chat/signal/` | `PeerSignal` enum + mixed-version wire format, route lifecycle, `send_signal()`, `publish_local_route()`, sender-proof verification in `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
 | `chat/record/mod.rs` | Public facade, shared constants (`OWNER_SUBKEY_COUNT`, etc.), subkey math |
 | `chat/record/bootstrap.rs` | `build_local_conversation` (local-only; caller-supplied keypair), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
@@ -168,7 +168,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/auth/login_signup.rs` | Reactive credential check with stale-task cancellation/discard + staged remember-me finalization for the winning admission attempt |
 | `components/auth/pairing.rs` | Device pairing UI: explicit QR generation / pair submit, scan/import entry points, PIN+password verification flow with staged post-admission local commit for the winning attempt |
 | `components/auth/pairing/flow.rs` | Pairing flow logic: share generation, device pairing preparation, error messages, input normalization |
-| `components/auth/pin_gate.rs` | PIN verification gate for session resume |
+| `components/auth/pin_gate.rs` | PIN verification gate for session resume with durable cooldown recovery and storage-error handling |
 | `components/features/totp.rs` | TOTP setup/manage UI flow (manual secret + QR enrollment) |
 | `components/features/ai.rs` | AI assistant page (placeholder) |
 | `components/features/calendar.rs` | Calendar page (placeholder) |
@@ -188,11 +188,11 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/overlays/activity_modal.rs` | Activity detail modal (queue + DLQ timeline + background task state); DLQ bulk actions (`dismiss_all_dead_letters`, `retry_all_dead_letters` — concurrent) |
 | `components/overlays/activity_panels.rs` | Activity sub-panels: `ActivityStats`, `BackgroundTasks`, `EmptyActivityState`, `BackgroundErrorsPanel` |
 | `components/overlays/activity_timeline_row.rs` | Timeline row primitives + dead-letter retry/dismiss actions |
-| `components/overlays/deep_link_toast.rs` | Auto-dismiss success toast with undo for deep-link add-contact actions |
+| `components/overlays/deep_link_toast.rs` | Auto-dismiss success toast with undo for deep-link add-contact actions + explicit reset helper for session cleanup |
 | `components/overlays/error_toast.rs` | Transient error toast notifications |
 | `components/overlays/post_register.rs` | Post-registration orchestrator + route handoff helpers |
 | `components/overlays/post_register/steps.rs` | Onboarding step components (TermsStep, DobStep, PinStep, BiometricsStep, CompleteSetupButton, StepCollapse) |
-| `sync/queue.rs` | Lane-based parallel drain loop (`JoinSet` + `LaneKey`); per-lane serial, cross-lane concurrent; active-user prioritization, pre-dispatch currentness gating, retry, and DLQ |
+| `sync/queue.rs` | Lane-based parallel drain loop (`JoinSet` + `LaneKey`); per-lane serial, cross-lane concurrent; active-user prioritization, pre-dispatch currentness + deleted-account tombstone gating, retry, and DLQ |
 | `sync/queue_policy.rs` | `OpFamily` enum, `LaneKey`, `MAX_CONCURRENT_LANES`, ready window, retry/dead-letter decisions, per-op-type `retry_params` |
 | `sync/pending_ops/` | Queue persistence with per-dedup-key latest-owner semantics, self-healing dedup indexes, and dead letter queue (split: `indexes.rs`, `storage.rs`) |
 | `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
@@ -211,7 +211,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `session/epoch.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
-| `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes, await staged post-admission effects inline, and keep `USER`/`SESSION` updates atomic |
+| `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes, await staged post-admission effects inline, keep `USER`/`SESSION` updates atomic, and centralize logout/account-switch UI resets via `clear_user_scoped_ui_state()` |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
 | `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
@@ -236,7 +236,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/snapshots.rs` | Snapshot archive, auto-compaction (16 KB threshold), retention policy, time-travel API |
 | `storage/sync_status.rs` | `SYNC_STATUS` global signal + queue phase tracking |
 | `storage/training_status.rs` | `TRAINING_STATUS` global signal for dictionary trainer lifecycle |
-| `storage/hydration_status.rs` | `HYDRATION_STATUS` global signal for post-pairing conversation hydration progress + timeout |
+| `storage/hydration_status.rs` | `HYDRATION_STATUS` global signal for post-pairing conversation hydration progress + timeout; reset via `clear_hydration_status()` during session cleanup |
 | `storage/upgrade_status.rs` | `UPGRADE_STATUS` global signal for recompression progress |
 | `storage/migration.rs` | Versioned schema migration registry |
 | `helpers/validation/totp.rs` | TOTP URI validation (parse, decode, generate) |

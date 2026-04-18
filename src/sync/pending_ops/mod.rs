@@ -489,7 +489,10 @@ async fn cleanup_rebuild_rows(table: &Arc<TableDB>, stale_rows: HashMap<(u32, u6
                 Ok(()) => report_nonfatal(
                     "sync.pending_ops",
                     "Stored durable cleanup marker after rebuild stale-row delete failed",
-                    format!("id={id}: original={}, delete={delete_error:#}", stale.context),
+                    format!(
+                        "id={id}: original={}, delete={delete_error:#}",
+                        stale.context
+                    ),
                 ),
                 Err(marker_error) => report_nonfatal(
                     "sync.pending_ops",
@@ -812,6 +815,73 @@ pub async fn dismiss_all_dead_letters() -> Result<u32> {
         dismiss_from_dead_letter,
     )
     .await)
+}
+
+async fn load_rows_for_user(
+    table: &Arc<TableDB>,
+    column: u32,
+    username: &str,
+) -> Result<Vec<PendingOperation>> {
+    let mut rows = Vec::new();
+    for key in table.get_keys(column).await? {
+        let Some(id) = key_to_id(&key) else {
+            continue;
+        };
+        let row = if column == COL_PENDING {
+            load_pending_opt(id).await?
+        } else {
+            load_dead_letter_opt(id).await?
+        };
+        if let Some(op) = row.filter(|op| op.username.as_ref() == username) {
+            rows.push(op);
+        }
+    }
+    Ok(rows)
+}
+
+pub async fn delete_all_for_user(username: &str) -> Result<()> {
+    let table = open_table().await?;
+    let pending_rows = load_rows_for_user(&table, COL_PENDING, username).await?;
+    let dead_letter_rows = load_rows_for_user(&table, COL_DEAD_LETTER, username).await?;
+    let mut removed_any = false;
+
+    for op in pending_rows {
+        let _guards = lock_related_dedup_keys(&op, None).await;
+        let cleared = delete_row_or_mark_cleanup(
+            COL_PENDING,
+            &op,
+            "Stored durable pending cleanup marker during account cleanup",
+            "Failed to durably clean pending row during account cleanup",
+        )
+        .await;
+        if cleared {
+            with_indexes_mut(|idx| idx.remove_pending_and_dedup(op.id, Some(&op))).await;
+            removed_any = true;
+        }
+    }
+
+    for op in dead_letter_rows {
+        let _guards = lock_related_dedup_keys(&op, None).await;
+        let cleared = delete_row_or_mark_cleanup(
+            COL_DEAD_LETTER,
+            &op,
+            "Stored durable dead-letter cleanup marker during account cleanup",
+            "Failed to durably clean dead-letter row during account cleanup",
+        )
+        .await;
+        if cleared {
+            with_indexes_mut(|idx| {
+                idx.dead_letter.remove(&op.id);
+            })
+            .await;
+            removed_any = true;
+        }
+    }
+
+    if removed_any {
+        refresh_sync_status().await;
+    }
+    Ok(())
 }
 
 /// Fans out a per-id async operation over all dead-letter ids with bounded concurrency.

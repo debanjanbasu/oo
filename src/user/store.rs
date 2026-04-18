@@ -1,7 +1,10 @@
-use crate::config;
-use crate::helpers::encryption::{decrypt_with_nonce, encrypt_with_nonce};
-use crate::storage::background_errors::report_nonfatal;
-use crate::veilid::table_store::{self, Table};
+use crate::{
+    config,
+    helpers::encryption::{decrypt_with_nonce, encrypt_with_nonce},
+    storage::{background_errors::report_nonfatal, snapshots},
+    sync::pending_ops,
+    veilid::table_store::{self, Table},
+};
 use anyhow::{Result, bail};
 use veilid_core::{BareSharedSecret, SharedSecret, VALID_CRYPTO_KINDS};
 
@@ -29,7 +32,10 @@ async fn session_table() -> Result<Table> {
 }
 
 pub async fn load_user_bytes_opt(username: &str) -> Result<Option<Vec<u8>>> {
-    users_table().await?.load_opt(COL_USER, username.as_bytes()).await
+    users_table()
+        .await?
+        .load_opt(COL_USER, username.as_bytes())
+        .await
 }
 
 pub async fn store_user_bytes(username: &str, bytes: &[u8]) -> Result<()> {
@@ -124,29 +130,61 @@ fn pin_key(username: &str) -> Vec<u8> {
     [PIN_ATTEMPTS_PREFIX, username.as_bytes()].concat()
 }
 
-/// Loads persisted PIN brute-force attempt count for a given username.
-pub async fn load_pin_attempts(username: &str) -> Result<u32> {
-    let key = pin_key(username);
-    let Some(bytes) = session_table().await?.load_opt(SESSION_COL, &key).await? else {
-        return Ok(0);
-    };
-    if bytes.len() >= 4 {
-        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-    } else {
-        Ok(0)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PinAttemptState {
+    pub count: u32,
+    pub locked_until: u64,
+}
+
+impl PinAttemptState {
+    const fn is_empty(self) -> bool {
+        self.count == 0 && self.locked_until == 0
     }
 }
 
-/// Persists PIN brute-force attempt count for a given username.
-pub async fn store_pin_attempts(username: &str, count: u32) -> Result<()> {
+/// Loads persisted PIN brute-force state for a given username.
+pub async fn load_pin_attempt_state(username: &str) -> Result<PinAttemptState> {
+    let key = pin_key(username);
+    let Some(bytes) = session_table().await?.load_opt(SESSION_COL, &key).await? else {
+        return Ok(PinAttemptState::default());
+    };
+    if bytes.len() >= 12 {
+        let mut count_bytes = [0u8; 4];
+        count_bytes.copy_from_slice(&bytes[..4]);
+        let mut until_bytes = [0u8; 8];
+        until_bytes.copy_from_slice(&bytes[4..12]);
+        return Ok(PinAttemptState {
+            count: u32::from_le_bytes(count_bytes),
+            locked_until: u64::from_le_bytes(until_bytes),
+        });
+    }
+    if bytes.len() >= 4 {
+        let mut count_bytes = [0u8; 4];
+        count_bytes.copy_from_slice(&bytes[..4]);
+        return Ok(PinAttemptState {
+            count: u32::from_le_bytes(count_bytes),
+            locked_until: 0,
+        });
+    }
+    Ok(PinAttemptState::default())
+}
+
+/// Persists PIN brute-force state for a given username.
+pub async fn store_pin_attempt_state(username: &str, state: PinAttemptState) -> Result<()> {
+    if state.is_empty() {
+        return clear_pin_attempt_state(username).await;
+    }
+    let mut bytes = Vec::with_capacity(12);
+    bytes.extend_from_slice(&state.count.to_le_bytes());
+    bytes.extend_from_slice(&state.locked_until.to_le_bytes());
     session_table()
         .await?
-        .store(SESSION_COL, &pin_key(username), &count.to_le_bytes())
+        .store(SESSION_COL, &pin_key(username), &bytes)
         .await
 }
 
-/// Clears persisted PIN brute-force attempt count for a given username.
-pub async fn clear_pin_attempts(username: &str) -> Result<()> {
+/// Clears persisted PIN brute-force state for a given username.
+pub async fn clear_pin_attempt_state(username: &str) -> Result<()> {
     session_table()
         .await?
         .delete(SESSION_COL, &pin_key(username))
@@ -286,6 +324,12 @@ async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
     )
     .await;
 
+    if let Err(e) = snapshots::delete_all_for_account(akey).await {
+        report_cleanup_error(
+            "Failed to delete snapshot rows during account cleanup",
+            format!("account_id={account_id} error={e}"),
+        );
+    }
     if let Err(e) = crate::chat::local_store::delete_all_for_account(account_id).await {
         report_cleanup_error(
             "Failed to delete local conversations during account cleanup",
@@ -312,23 +356,80 @@ pub async fn quarantine_user_blob(username: &str, raw: &[u8]) -> Result<()> {
         .await
 }
 
+fn is_live_user_key(key: &[u8]) -> bool {
+    !key.starts_with(b"quarantine:")
+}
+
+async fn cleanup_device_rows_if_no_users_remain() {
+    match users_table().await {
+        Ok(table) => match table.raw().get_keys(COL_USER).await {
+            Ok(keys) => {
+                if keys.iter().any(|key| is_live_user_key(key)) {
+                    return;
+                }
+                match Table::open(DEVICE_TABLE, 1).await {
+                    Ok(device_table) => {
+                        for key in [
+                            DEVICE_KEY_KEY,
+                            DEVICE_KEY_KIND_KEY,
+                            DEVICE_ID_KEY,
+                            DEVICE_LABEL_KEY,
+                        ] {
+                            delete_table_row_nonfatal(
+                                &device_table,
+                                0,
+                                key,
+                                "Failed to delete device row during final account cleanup",
+                                || format!("key={}", String::from_utf8_lossy(key)),
+                            )
+                            .await;
+                        }
+                    }
+                    Err(e) => report_cleanup_error(
+                        "Failed to open device table during final account cleanup",
+                        format!("error={e}"),
+                    ),
+                }
+            }
+            Err(e) => report_cleanup_error(
+                "Failed to inspect remaining users during account cleanup",
+                format!("error={e}"),
+            ),
+        },
+        Err(e) => report_cleanup_error(
+            "Failed to open users table while checking remaining accounts",
+            format!("error={e}"),
+        ),
+    }
+}
+
 /// Deletes ALL local data for a user across every table store table.
 ///
 /// Tables cleared:
 /// - `oo_users` (user blob + password hash) — username-keyed
 /// - `oo_session` (last active + PIN attempts) — username-keyed
+/// - `oo_pending_ops` (pending + dead-letter columns) — username-keyed cleanup of queued sync work
+/// - `oo_snapshots` — account-ID keyed archived CRDT snapshots
 /// - `oo_app_state` (nav order, 2-col) — account-ID-keyed
 /// - `oo_{id}` for each `CrdtModel` (2-col: snapshot + automerge) — account-ID-keyed
 /// - `oo_directory` (username→DHT key mapping, 1-col) — account-ID-keyed
 /// - `oo_conversations` — prefix-scoped, delegated to `chat::local_store`
 /// - `oo_learned_samples` — prefix-scoped, delegated to `compression::training_queue`
+/// - `oo_device` — cleared only when the deleted account was the final local account on the device
 ///
 /// Errors are silently ignored (delete cascade) to avoid preventing other tables from being cleaned.
 pub async fn delete_all_user_data(username: &str, account_id: &str) {
     let ukey = username.as_bytes();
     let akey = account_id.as_bytes();
     cleanup_username_tables(username, ukey).await;
+    if let Err(e) = pending_ops::delete_all_for_user(username).await {
+        report_cleanup_error(
+            "Failed to delete pending-queue rows during account cleanup",
+            format!("username={username} error={e}"),
+        );
+    }
     cleanup_account_tables(account_id, akey).await;
+    cleanup_device_rows_if_no_users_remain().await;
 }
 
 // ── Device key for remember-me credential wrapping ──────────────────
@@ -336,6 +437,8 @@ pub async fn delete_all_user_data(username: &str, account_id: &str) {
 const DEVICE_TABLE: &str = "oo_device";
 const DEVICE_KEY_KEY: &[u8] = b"device_key";
 const DEVICE_KEY_KIND_KEY: &[u8] = b"device_key_kind";
+const DEVICE_ID_KEY: &[u8] = b"device_id";
+const DEVICE_LABEL_KEY: &[u8] = b"device_label";
 
 /// Gets or creates a per-device random 32-byte key for wrapping stored password hashes.
 async fn get_or_create_device_key() -> Result<SharedSecret> {
@@ -344,11 +447,13 @@ async fn get_or_create_device_key() -> Result<SharedSecret> {
         && raw.len() == config::crypto::KEY_LEN
     {
         let kind = match table.load_opt(0, DEVICE_KEY_KIND_KEY).await? {
-            Some(kind) if kind.len() == config::crypto::CRYPTO_KIND_LEN => veilid_core::CryptoKind::new(
-                kind.as_slice()
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("invalid stored device-key kind"))?,
-            ),
+            Some(kind) if kind.len() == config::crypto::CRYPTO_KIND_LEN => {
+                veilid_core::CryptoKind::new(
+                    kind.as_slice()
+                        .try_into()
+                        .map_err(|_| anyhow::anyhow!("invalid stored device-key kind"))?,
+                )
+            }
             _ => VALID_CRYPTO_KINDS[0],
         };
         return Ok(SharedSecret::new(kind, BareSharedSecret::new(&raw)));

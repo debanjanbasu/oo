@@ -36,6 +36,10 @@ pub struct PendingInvite {
 /// Pending invites from unknown senders, awaiting user accept/reject.
 pub static PENDING_INVITES: GlobalSignal<Vec<PendingInvite>> = Signal::global(Vec::new);
 
+pub fn clear_pending_invites() {
+    PENDING_INVITES.write().clear();
+}
+
 /// Loads the key ring from DHT, unwraps the conversation key for this member,
 /// and caches both locally. Returns the conversation secret on success.
 async fn resolve_invite_secret(

@@ -4,11 +4,13 @@
 //! executes them against the DHT, and handles retry/failed-state transitions.
 //! A background processor wakes on `Notify` to drain the queue whenever
 //! new operations are enqueued or the network comes back online.
+//! Explicit account deletion installs a per-account tombstone so already-loaded
+//! operations cannot keep dispatching DHT side effects after local wipe.
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
 };
@@ -46,6 +48,48 @@ impl Drop for ProcessingGuard {
             refresh_sync_status().await;
         });
     }
+}
+
+enum ExecuteOutcome {
+    Dispatched,
+    DeletedAccount,
+    Stale,
+}
+
+fn deleted_account_tombstones() -> &'static Mutex<HashSet<String>> {
+    DELETED_ACCOUNT_TOMBSTONES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn is_account_deleted(account_id: &str) -> bool {
+    !account_id.is_empty()
+        && deleted_account_tombstones()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(account_id)
+}
+
+/// Mark a local account as deleted so already-loaded queue ops are dropped
+/// before they can dispatch any further DHT side effects.
+pub fn mark_account_deleted(account_id: &str) {
+    if account_id.is_empty() {
+        return;
+    }
+    deleted_account_tombstones()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(account_id.to_string());
+}
+
+/// Clear a deleted-account tombstone when that exact account snapshot is
+/// intentionally reintroduced to the local device.
+pub fn clear_account_deleted(account_id: &str) {
+    if account_id.is_empty() {
+        return;
+    }
+    deleted_account_tombstones()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(account_id);
 }
 
 pub struct SyncQueue {
@@ -230,17 +274,26 @@ impl SyncQueue {
     }
 
     async fn handle_failure(&self, mut op: PendingOperation, error: anyhow::Error) {
+        if is_account_deleted(op.identity_key.as_ref()) {
+            self.handle_deleted_account_drop(op).await;
+            return;
+        }
+
+        // If this op was squashed while executing, don't persist stale error state.
+        if !pending_ops::is_current(&op).await {
+            return;
+        }
+        if is_account_deleted(op.identity_key.as_ref()) {
+            self.handle_deleted_account_drop(op).await;
+            return;
+        }
+
         report_nonfatal_with_severity(
             "sync.queue",
             ErrorSeverity::ActionRequired,
             "Sync operation failed",
             format!("{} ({:?}): {error:#}", op.username, op.op_type),
         );
-
-        // If this op was squashed while executing, don't persist stale error state
-        if !pending_ops::is_current(&op).await {
-            return;
-        }
 
         op.attempts += 1;
         op.last_error = error.to_string();
@@ -284,13 +337,31 @@ impl SyncQueue {
         }
     }
 
+    async fn handle_deleted_account_drop(&self, op: PendingOperation) {
+        if let Err(error) = pending_ops::complete(&op).await {
+            report_nonfatal_with_severity(
+                "sync.queue",
+                ErrorSeverity::Silent,
+                "Failed to clean deleted-account op",
+                error,
+            );
+        }
+    }
+
     pub fn notify_enqueue(&self) {
         self.recheck.store(true, Ordering::SeqCst);
         self.notify().notify_one();
     }
 
-    pub async fn execute_operation(&self, op: &PendingOperation) -> anyhow::Result<()> {
-        handler::dispatch(op).await
+    async fn execute_operation(&self, op: &PendingOperation) -> anyhow::Result<ExecuteOutcome> {
+        if !pending_ops::is_current(op).await {
+            return Ok(ExecuteOutcome::Stale);
+        }
+        if is_account_deleted(op.identity_key.as_ref()) {
+            return Ok(ExecuteOutcome::DeletedAccount);
+        }
+        handler::dispatch(op).await?;
+        Ok(ExecuteOutcome::Dispatched)
     }
 }
 
@@ -300,11 +371,12 @@ async fn execute_lane(ops: Vec<PendingOperation>) {
         if !pending_ops::is_current(&op).await {
             continue;
         }
-        if let Err(error) = queue.execute_operation(&op).await {
-            queue.handle_failure(op, error).await;
-            continue;
+        match queue.execute_operation(&op).await {
+            Ok(ExecuteOutcome::Stale) => {}
+            Ok(ExecuteOutcome::DeletedAccount) => queue.handle_deleted_account_drop(op).await,
+            Ok(ExecuteOutcome::Dispatched) => queue.handle_success(op).await,
+            Err(error) => queue.handle_failure(op, error).await,
         }
-        queue.handle_success(op).await;
     }
 }
 
@@ -339,6 +411,7 @@ impl Default for SyncQueue {
 
 static SYNC_QUEUE: OnceLock<SyncQueue> = OnceLock::new();
 static IS_PROCESSING: AtomicBool = AtomicBool::new(false);
+static DELETED_ACCOUNT_TOMBSTONES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 pub fn get_sync_queue() -> &'static SyncQueue {
     SYNC_QUEUE.get_or_init(SyncQueue::new)
