@@ -20,12 +20,10 @@ use crate::{
     config,
     helpers::{
         bounded_concurrency::map_bounded_with_semaphore, encryption::unwrap_conversation_key,
+        store_lock::lock_store,
     },
     session::epoch as session,
-    storage::{
-        automerge::from_automerge, background_errors::report_nonfatal,
-        merge_under_lock::merge_under_lock,
-    },
+    storage::{automerge::from_automerge, background_errors::report_nonfatal},
     veilid::core::parse_record_key,
     veilid::{store, sync_manager},
 };
@@ -267,6 +265,41 @@ async fn load_conversation_head_state(
     })
 }
 
+fn build_head_hydration(
+    mut conv: LocalConversation,
+    loaded: LoadedConversationHeadState,
+    manifest_key_str: &str,
+) -> HeadHydration {
+    let LoadedConversationHeadState {
+        key_ring,
+        secret,
+        manifest,
+        roster,
+        head_messages,
+        feed_metas,
+        member_index,
+    } = loaded;
+
+    conv.manifest = manifest;
+    conv.roster = roster;
+    conv.key_ring = key_ring;
+    conv.set_conv_key(&secret);
+    conv.messages = merge_messages(mem::take(&mut conv.messages), head_messages);
+    if let Some(feed_meta) = feed_metas.get(member_index).cloned().flatten() {
+        conv.my_feed_meta = feed_meta;
+    } else {
+        warn!(
+            "Missing self feed meta during hydration for conversation {manifest_key_str}; keeping local/default state"
+        );
+    }
+
+    HeadHydration {
+        conv,
+        member_index,
+        feed_metas,
+    }
+}
+
 pub async fn hydrate_conversation_heads(
     manifest_key: RecordKey,
     manifest_key_str: &str,
@@ -290,47 +323,29 @@ pub async fn hydrate_conversation_heads(
         bail!("session changed during conversation hydration");
     }
 
-    let mut conv = local_store::load_for_account(account_id, manifest_key_str).await?;
-    conv.manifest = loaded.manifest;
-    conv.roster = loaded.roster;
-    conv.key_ring = loaded.key_ring;
-    conv.set_conv_key(&loaded.secret);
-    conv.messages = merge_messages(mem::take(&mut conv.messages), loaded.head_messages);
-    if let Some(feed_meta) = loaded
-        .feed_metas
-        .get(loaded.member_index)
-        .cloned()
-        .flatten()
-    {
-        conv.my_feed_meta = feed_meta;
-    } else {
-        warn!(
-            "Missing self feed meta during hydration for conversation {manifest_key_str}; keeping local/default state"
-        );
-    }
+    let hydrated = build_head_hydration(
+        local_store::load_for_account(account_id, manifest_key_str).await?,
+        loaded,
+        manifest_key_str,
+    );
 
     if !guard.is_current() {
         bail!("session changed during conversation hydration");
     }
 
-    local_store::save_for_account(account_id, manifest_key_str, conv.clone()).await?;
+    local_store::save_for_account(account_id, manifest_key_str, &hydrated.conv).await?;
 
-    Ok(HeadHydration {
-        conv,
-        member_index: loaded.member_index,
-        feed_metas: loaded.feed_metas,
-    })
+    Ok(hydrated)
 }
 
-async fn merge_archive_messages(
-    account_id: &str,
+async fn load_archive_messages(
     manifest_key_str: &str,
     feed_metas: &[Option<ParticipantFeedMeta>],
     secret: &SharedSecret,
     budget: &HydrationBudget,
-    guard: Option<session::SessionGuard>,
-) -> Result<()> {
-    if session_stale(guard.as_ref()) {
+    guard: Option<&session::SessionGuard>,
+) -> Result<Vec<FeedMessage>> {
+    if session_stale(guard) {
         bail!("session changed during archive hydration");
     }
 
@@ -375,41 +390,62 @@ async fn merge_archive_messages(
         archive_messages.extend(messages);
     }
 
+    if session_stale(guard) {
+        bail!("session changed during archive hydration");
+    }
+
+    Ok(archive_messages)
+}
+
+async fn merge_loaded_archive_messages(
+    account_id: &str,
+    manifest_key_str: &str,
+    archive_messages: Vec<FeedMessage>,
+    guard: Option<session::SessionGuard>,
+) -> Result<LocalConversation> {
+    if session_stale(guard.as_ref()) {
+        bail!("session changed during archive hydration");
+    }
+
+    let _store_guard = lock_store(manifest_key_str.as_bytes()).await;
+    let mut conv = local_store::load_for_account(account_id, manifest_key_str).await?;
+    if session_stale(guard.as_ref()) {
+        bail!("session changed during archive hydration");
+    }
+
+    let message_count = conv.messages.len();
+    conv.messages = merge_messages(mem::take(&mut conv.messages), archive_messages);
+    if conv.messages.len() != message_count {
+        if session_stale(guard.as_ref()) {
+            bail!("session changed during archive hydration");
+        }
+        local_store::save_for_account(account_id, manifest_key_str, &conv).await?;
+    }
+
+    if session_stale(guard.as_ref()) {
+        bail!("session changed during archive hydration");
+    }
+
+    Ok(conv)
+}
+
+async fn merge_archive_messages(
+    account_id: &str,
+    manifest_key_str: &str,
+    feed_metas: &[Option<ParticipantFeedMeta>],
+    secret: &SharedSecret,
+    budget: &HydrationBudget,
+    guard: Option<session::SessionGuard>,
+) -> Result<()> {
+    let archive_messages =
+        load_archive_messages(manifest_key_str, feed_metas, secret, budget, guard.as_ref()).await?;
     if archive_messages.is_empty() {
         return Ok(());
     }
-    if session_stale(guard.as_ref()) {
-        bail!("session changed during archive hydration");
-    }
 
-    let load_guard = guard.clone();
-    let save_guard = guard.clone();
-    merge_under_lock(
-        manifest_key_str.as_bytes(),
-        move || async move {
-            let conv = local_store::load_for_account(account_id, manifest_key_str).await?;
-            if session_stale(load_guard.as_ref()) {
-                bail!("session changed during archive hydration");
-            }
-            Ok(conv)
-        },
-        move |conv| {
-            conv.messages = merge_messages(mem::take(&mut conv.messages), archive_messages);
-            Some(())
-        },
-        move |conv| async move {
-            if session_stale(save_guard.as_ref()) {
-                bail!("session changed during archive hydration");
-            }
-            local_store::save_for_account_owned(account_id, manifest_key_str, conv).await
-        },
-    )
-    .await?;
-
-    if session_stale(guard.as_ref()) {
-        bail!("session changed during archive hydration");
-    }
-
+    let _merged =
+        merge_loaded_archive_messages(account_id, manifest_key_str, archive_messages, guard)
+            .await?;
     Ok(())
 }
 
@@ -447,6 +483,9 @@ pub fn spawn_archive_backfill(
 /// Pulls a single conversation's full state from DHT (key ring, manifest,
 /// roster, all member head pages) and saves it locally.
 ///
+/// Persists hydrated head state before archive backfill so watcher/signal paths
+/// can authenticate the conversation while archive loads are still in flight.
+///
 /// Used during new-device pairing and lazy on-open recovery. Failures on
 /// individual conversations are non-fatal and logged.
 pub async fn hydrate_conversation(
@@ -458,12 +497,12 @@ pub async fn hydrate_conversation(
     budget: &Arc<Semaphore>,
 ) -> Result<LocalConversation> {
     let guard = session::SessionGuard::capture();
-    let hydrated = hydrate_conversation_heads(
+    let loaded = load_conversation_head_state(
         manifest_key,
         manifest_key_str,
-        account_id,
         my_identity_key,
         keypair,
+        &guard,
         budget,
     )
     .await?;
@@ -472,21 +511,41 @@ pub async fn hydrate_conversation(
         bail!("session changed during conversation hydration");
     }
 
-    merge_archive_messages(
-        account_id,
+    let hydrated = build_head_hydration(
+        local_store::load_for_account(account_id, manifest_key_str).await?,
+        loaded,
+        manifest_key_str,
+    );
+
+    if !guard.is_current() {
+        bail!("session changed during conversation hydration");
+    }
+
+    local_store::save_for_account(account_id, manifest_key_str, &hydrated.conv).await?;
+
+    let archive_messages = load_archive_messages(
         manifest_key_str,
         &hydrated.feed_metas,
         &hydrated.conv.conv_secret(),
         budget,
-        Some(guard.clone()),
+        Some(&guard),
     )
     .await?;
+    if archive_messages.is_empty() {
+        return Ok(hydrated.conv);
+    }
 
     if !guard.is_current() {
         bail!("session changed during conversation hydration");
     }
 
-    local_store::load_for_account(account_id, manifest_key_str).await
+    merge_loaded_archive_messages(
+        account_id,
+        manifest_key_str,
+        archive_messages,
+        Some(guard.clone()),
+    )
+    .await
 }
 
 /// Loads all archive pages from a chain of DFLT records, following

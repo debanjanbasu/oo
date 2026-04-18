@@ -380,73 +380,78 @@ async fn do_send_message(
         return;
     };
 
-    let _guard = lock_store(ck.as_bytes()).await;
+    let (my_member_subkey, timestamp) = {
+        let guard = lock_store(ck.as_bytes()).await;
 
-    let mut conv = match local_store::load(ck).await {
-        Ok(conv) => conv,
-        Err(e) => {
-            report_nonfatal(
-                "chat.hooks",
-                "Failed to load conversation before send",
-                format!("{ck}: {e}"),
-            );
+        let mut conv = match local_store::load(ck).await {
+            Ok(conv) => conv,
+            Err(e) => {
+                report_nonfatal(
+                    "chat.hooks",
+                    "Failed to load conversation before send",
+                    format!("{ck}: {e}"),
+                );
+                send_error.set(Some(
+                    "Conversation could not be loaded. Please reopen it and try again.".to_string(),
+                ));
+                return;
+            }
+        };
+        if !conv.has_conv_key() {
+            warn!("Cannot send message: conversation key not initialized for {ck}");
             send_error.set(Some(
-                "Conversation could not be loaded. Please reopen it and try again.".to_string(),
+                "Conversation key is not ready yet. Please wait and try again.".to_string(),
             ));
             return;
         }
+        let Some(my_member_subkey) = conv
+            .roster
+            .members
+            .iter()
+            .position(|m| m.identity_key == dht_key.as_ref())
+            .map(record::member_feed_subkey)
+        else {
+            warn!("Cannot send NewData nudge: sender not found in roster for {ck}");
+            send_error.set(Some(
+                "Unable to send in this conversation right now. Please reopen it and try again."
+                    .to_string(),
+            ));
+            return;
+        };
+
+        let next_seq = conv.my_feed_meta.last_seq + 1;
+        let timestamp = now_epoch_millis();
+        let msg = FeedMessage {
+            seq: next_seq,
+            sender_username: username.to_string(),
+            content: text.to_string(),
+            timestamp,
+            kind: MessageKind::Text,
+            msg_id: generate_msg_id(),
+        };
+        record_chat_sample(username, text.as_ref());
+
+        insert_sorted_message(&mut conv.messages, msg.clone());
+        conv.my_feed_meta.last_seq = next_seq;
+        conv.my_feed_meta.last_message_at = timestamp;
+
+        if session::is_current(epoch) {
+            let mut current = messages.write();
+            insert_sorted_message(&mut current, msg.clone());
+        }
+
+        if let Err(e) = local_store::save(ck, conv).await {
+            rollback_optimistic_message(messages, &msg, epoch);
+            report_nonfatal("chat.hooks", "Failed to save conversation locally", e);
+            send_error.set(Some(
+                "Message could not be saved locally. Please try again.".to_string(),
+            ));
+            return;
+        }
+
+        drop(guard);
+        (my_member_subkey, timestamp)
     };
-    if !conv.has_conv_key() {
-        warn!("Cannot send message: conversation key not initialized for {ck}");
-        send_error.set(Some(
-            "Conversation key is not ready yet. Please wait and try again.".to_string(),
-        ));
-        return;
-    }
-    let Some(my_member_subkey) = conv
-        .roster
-        .members
-        .iter()
-        .position(|m| m.identity_key == dht_key.as_ref())
-        .map(record::member_feed_subkey)
-    else {
-        warn!("Cannot send NewData nudge: sender not found in roster for {ck}");
-        send_error.set(Some(
-            "Unable to send in this conversation right now. Please reopen it and try again."
-                .to_string(),
-        ));
-        return;
-    };
-
-    let next_seq = conv.my_feed_meta.last_seq + 1;
-    let timestamp = now_epoch_millis();
-    let msg = FeedMessage {
-        seq: next_seq,
-        sender_username: username.to_string(),
-        content: text.to_string(),
-        timestamp,
-        kind: MessageKind::Text,
-        msg_id: generate_msg_id(),
-    };
-    record_chat_sample(username, text.as_ref());
-
-    insert_sorted_message(&mut conv.messages, msg.clone());
-    conv.my_feed_meta.last_seq = next_seq;
-    conv.my_feed_meta.last_message_at = timestamp;
-
-    if session::is_current(epoch) {
-        let mut current = messages.write();
-        insert_sorted_message(&mut current, msg.clone());
-    }
-
-    if let Err(e) = local_store::save(ck, conv).await {
-        rollback_optimistic_message(messages, &msg, epoch);
-        report_nonfatal("chat.hooks", "Failed to save conversation locally", e);
-        send_error.set(Some(
-            "Message could not be saved locally. Please try again.".to_string(),
-        ));
-        return;
-    }
 
     enqueue_and_signal(ck, my_member_subkey, &peers, send_error).await;
 

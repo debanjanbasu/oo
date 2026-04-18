@@ -11,7 +11,7 @@ use crate::{
         manager::is_watched_conversation,
         manifest::MemberStatus,
         record,
-        watcher::handle_conversation_change,
+        watcher::handle_conversation_change_loaded,
     },
     components::report_overlay_error,
     helpers::{async_utils::now_epoch_millis, spawn},
@@ -24,6 +24,8 @@ use crate::{
 use super::wire::{PeerSignal, SenderProof};
 
 struct AuthenticatedConversationSignal {
+    ctx: UserCtx,
+    conv: local_store::LocalConversation,
     conv_key_str: Arc<str>,
     sender_identity: Arc<str>,
 }
@@ -164,6 +166,8 @@ async fn authenticate_conversation_signal(
     }
 
     Some(AuthenticatedConversationSignal {
+        ctx,
+        conv,
         conv_key_str,
         sender_identity: sender_identity_str,
     })
@@ -173,6 +177,10 @@ fn handle_typing_signal(signal: PeerSignal) {
     let Some(conv_key) = signal.conversation_key().cloned() else {
         return;
     };
+    let conv_key_str = conv_key.to_string();
+    if !is_watched_conversation(&conv_key_str) {
+        return;
+    }
     let epoch = session::current_epoch();
     spawn(async move {
         let Some(sender_identity) = verify_conversation_signal_sender(&signal).await else {
@@ -197,6 +205,10 @@ fn handle_stop_typing_signal(signal: PeerSignal) {
     let Some(conv_key) = signal.conversation_key().cloned() else {
         return;
     };
+    let conv_key_str = conv_key.to_string();
+    if !is_watched_conversation(&conv_key_str) {
+        return;
+    }
     let epoch = session::current_epoch();
     spawn(async move {
         let Some(sender_identity) = verify_conversation_signal_sender(&signal).await else {
@@ -206,7 +218,7 @@ fn handle_stop_typing_signal(signal: PeerSignal) {
         else {
             return;
         };
-        if !session::is_current(epoch) {
+        if !session::is_current(epoch) || !is_watched_conversation(&signal.conv_key_str) {
             return;
         }
         clear_typing_from_peer(&signal.conv_key_str, &signal.sender_identity);
@@ -260,8 +272,16 @@ fn handle_new_data_signal(signal: PeerSignal) {
         if !session::is_current(epoch) {
             return;
         }
-        handle_conversation_change(
-            signal.conv_key_str.to_string(),
+        let AuthenticatedConversationSignal {
+            ctx,
+            conv,
+            conv_key_str,
+            ..
+        } = signal;
+        handle_conversation_change_loaded(
+            ctx,
+            conv_key_str.to_string(),
+            conv,
             ValueSubkeyRangeSet::single(member_subkey),
             epoch,
         )
