@@ -217,11 +217,11 @@ pub fn PinGate() -> Element {
         verifying.set(true);
         spawn(async move {
             let result = user::verify_pin(&name, &attempt).await;
-            verifying.set(false);
             if !session::is_current(epoch)
                 || pin.peek().as_str() != attempt
                 || !pending_user_matches(&name)
             {
+                verifying.set(false);
                 return;
             }
             match result {
@@ -248,6 +248,7 @@ pub fn PinGate() -> Element {
                     set_pin_internal_error(true, pin, error, internal_error, lock_remaining);
                 }
             }
+            verifying.set(false);
         });
     });
 

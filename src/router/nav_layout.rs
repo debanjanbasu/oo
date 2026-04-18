@@ -322,11 +322,8 @@ pub fn NavLayout() -> Element {
 
     let mut claimed_action = deep_link::use_claimed_action(deep_link::DeepLinkOwner::NavLayout);
     use_effect(move || {
-        if deep_link::pending_route() == Some(deep_link::DeepLinkRoute::Pairing)
-            && !matches!(current_route, Route::Pairing)
-        {
-            nav.replace(Route::Pairing);
-            return;
+        if deep_link::pending_route() == Some(deep_link::DeepLinkRoute::Pairing) {
+            let _ = deep_link::take_pending_action(deep_link::DeepLinkOwner::Pairing);
         }
         let Some(deep_link::DeepLinkAction::AddContact { username, dht_key }) = claimed_action()
         else {
