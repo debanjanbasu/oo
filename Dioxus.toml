@@ -23,6 +23,10 @@ keychain-access-groups = ["$(AppIdentifierPrefix)com.oo"]
 [macos]
 info_plist = "Info.plist"
 
+[android]
+min_sdk_version = 26
+target_sdk_version = 37
+
 [web.app]
 
 # HTML title tag content

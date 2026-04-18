@@ -84,6 +84,17 @@ const fn default_platform_label() -> &'static str {
     {
         "Browser"
     }
+    #[cfg(not(any(
+        target_os = "ios",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_arch = "wasm32",
+    )))]
+    {
+        compile_error!("default_platform_label: unsupported target — add a label for this platform")
+    }
 }
 
 async fn generate_device_id() -> Result<String> {

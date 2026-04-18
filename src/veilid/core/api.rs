@@ -8,6 +8,7 @@ use veilid_core::{
 };
 
 use crate::{
+    config::app::APP_ID,
     helpers::spawn,
     sync::queue as sync_queue,
     veilid::{change_dispatcher, config},
@@ -22,7 +23,7 @@ fn create_config() -> VeilidConfig {
     let base_dir = config::get_base_dir();
     VeilidConfig {
         program_name: "oo".to_string(),
-        namespace: "com.oo".to_string(),
+        namespace: APP_ID.to_string(),
         protected_store: VeilidConfigProtectedStore {
             #[cfg(debug_assertions)]
             always_use_insecure_storage: true,

@@ -12,8 +12,6 @@ use std::{
 use tokio::sync::{Semaphore, mpsc};
 use veilid_core::VeilidValueChange;
 
-use dioxus::logger::tracing::warn;
-
 use crate::{
     chat::manager::{is_watched_conversation, renew_watch},
     helpers::spawn,
@@ -95,7 +93,11 @@ fn spawn_handler(
                     e,
                 );
                 if let Err(e) = done_tx.send(key) {
-                    warn!("Change dispatcher done channel closed: {e}");
+                    report_nonfatal(
+                        "veilid.change_dispatcher",
+                        "Done channel closed — DHT change processing may stall",
+                        e,
+                    );
                 }
                 return;
             }
@@ -105,7 +107,11 @@ fn spawn_handler(
         drop(permit);
 
         if let Err(e) = done_tx.send(key) {
-            warn!("Change dispatcher done channel closed: {e}");
+            report_nonfatal(
+                "veilid.change_dispatcher",
+                "Done channel closed — DHT change processing may stall",
+                e,
+            );
         }
     });
 }

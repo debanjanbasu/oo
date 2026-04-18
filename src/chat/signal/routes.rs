@@ -469,8 +469,16 @@ pub async fn send_signal(identity_key: &str, signal: &PeerSignal) -> bool {
 
 /// Creates a private route and publishes it to the user's identity DHT record.
 pub async fn publish_local_route() {
-    let Ok(blob) = create_local_route().await else {
-        return;
+    let blob = match create_local_route().await {
+        Ok(blob) => blob,
+        Err(e) => {
+            report_nonfatal("chat.signal", "Failed to create local private route", e);
+            report_overlay_error(
+                "chat.signal",
+                "Could not create peer route. Realtime signals may be unavailable.",
+            );
+            return;
+        }
     };
 
     let (dht_key, keypair) = {

@@ -4,6 +4,7 @@
 #![allow(non_snake_case)]
 
 use base64::engine::{Engine, general_purpose::STANDARD};
+use dioxus::logger::tracing::warn;
 
 use super::share_urls::json_string;
 
@@ -17,12 +18,11 @@ pub enum ShareResult {
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use crate::platform::ffi_boundary::parse_ffi_bool_result;
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+
 use crate::storage::background_errors::report_nonfatal;
 
 #[cfg(target_arch = "wasm32")]
 use {
-    crate::storage::background_errors::report_nonfatal,
     anyhow::Result,
     js_sys::{Array, Uint8Array},
     wasm_bindgen::JsCast,
@@ -126,14 +126,61 @@ pub async fn copy_to_clipboard(text: &str) {
     }
 }
 
-/// Native clipboard copy via webview `navigator.clipboard` on Linux/Windows.
+/// Clipboard copy via webview JS on desktop (Linux/Windows).
+///
+/// Tries `navigator.clipboard.writeText` first (requires a secure context),
+/// then falls back to `document.execCommand("copy")` which works regardless
+/// of URI scheme. Windows desktop uses `http://` (not secure), and Linux uses
+/// a `dioxus://` custom scheme where secure-context support varies.
 #[cfg(all(
     not(target_arch = "wasm32"),
     not(any(target_os = "ios", target_os = "macos", target_os = "android"))
 ))]
 pub async fn copy_to_clipboard(text: &str) {
     let escaped = json_string(text);
-    let _ = dioxus::document::eval(&format!("navigator.clipboard.writeText({escaped})")).await;
+    let js = format!(
+        r#"(async () => {{
+  try {{
+    if (window.isSecureContext) {{
+      await navigator.clipboard.writeText({escaped});
+      return true;
+    }}
+  }} catch (_) {{}}
+  try {{
+    const ta = document.createElement("textarea");
+    ta.value = {escaped};
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  }} catch (_) {{
+    return false;
+  }}
+}})()"#
+    );
+    match dioxus::document::eval(&js).await {
+        Ok(val) => {
+            if val.to_string().contains("false") {
+                warn!("Webview clipboard: both clipboard API and execCommand fallback failed");
+                report_nonfatal(
+                    "platform.share",
+                    "Clipboard copy failed (both methods)",
+                    "secure context unavailable and execCommand returned false",
+                );
+            }
+        }
+        Err(e) => {
+            warn!("Webview clipboard eval error: {e:?}");
+            report_nonfatal(
+                "platform.share",
+                "Clipboard copy failed via webview bridge",
+                format!("{e:?}"),
+            );
+        }
+    }
 }
 
 /// Downloads a blob as a file by creating a temporary object URL and clicking a link.
@@ -222,7 +269,9 @@ pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub const fn download_bytes(_bytes: &[u8], _filename: &str, _mime: &str) {}
+pub fn download_bytes(_bytes: &[u8], filename: &str, _mime: &str) {
+    warn!("download_bytes is not supported on this platform (requested: {filename})");
+}
 
 /// Attempts `navigator.share()` with text + title.
 /// Returns `true` only when the share promise resolves successfully.

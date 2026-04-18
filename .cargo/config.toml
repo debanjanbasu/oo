@@ -58,6 +58,18 @@ rustflags = ["-C", "target-cpu=native", "-C", "panic=abort"]
 [target.aarch64-apple-ios-sim]
 rustflags = ["-C", "panic=abort"]
 
+# iOS Device
+[target.aarch64-apple-ios]
+rustflags = ["-C", "panic=abort"]
+
+# Android arm64
+[target.aarch64-linux-android]
+rustflags = ["-C", "panic=abort"]
+
+# Android x86_64 (emulator)
+[target.x86_64-linux-android]
+rustflags = ["-C", "panic=abort"]
+
 # Linux x86_64: baseline x86-64-v3 (Haswell+, AVX2/BMI2/FMA).
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "panic=abort"]

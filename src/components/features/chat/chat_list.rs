@@ -54,6 +54,7 @@ pub fn ChatList() -> Element {
     let mut show_add = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut filter = use_signal(ContactFilter::default);
+    let mut invite_error_key = use_signal(|| None::<String>);
 
     let account_id_memo =
         use_memo(move || USER.read().as_ref().map(crate::user::User::account_id_arc));
@@ -187,9 +188,11 @@ pub fn ChatList() -> Element {
                                             let key = invite.manifest_key_str.clone();
                                             move |_| {
                                                 let key = key.clone();
+                                                invite_error_key.set(None);
                                                 spawn(async move {
                                                     if let Err(e) = accept_pending_invite_by_key(&key).await {
-                                                        report_nonfatal("chat.invite_ui", "Failed to accept invite", e);
+                                                        report_nonfatal("chat.invite_ui", "Failed to accept invite", &e);
+                                                        invite_error_key.set(Some(key));
                                                     }
                                                 });
                                             }
@@ -203,6 +206,9 @@ pub fn ChatList() -> Element {
                                             move |_| reject_pending_invite_by_key(&key)
                                         },
                                         "Dismiss"
+                                    }
+                                    if invite_error_key().as_ref().is_some_and(|k| *k == invite.manifest_key_str) {
+                                        p { class: "text-error text-xs w-full mt-1", "Failed to accept invite. Try again." }
                                     }
                                 }
                             }

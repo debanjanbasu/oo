@@ -3,43 +3,53 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::env;
 
+use crate::config::app::{APP_ID, VEILID_SUBDIR};
+
 pub fn get_base_dir() -> String {
     #[cfg(target_arch = "wasm32")]
-    return ".veilid".to_string();
+    return VEILID_SUBDIR.to_string();
 
     #[cfg(not(target_arch = "wasm32"))]
     {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             env::var("HOME")
-                .map(|h| format!("{}/Documents/.veilid", h))
-                .unwrap_or_else(|_| "./.veilid".to_string())
+                .map(|h| format!("{h}/Documents/{VEILID_SUBDIR}"))
+                .unwrap_or_else(|_| format!("./{VEILID_SUBDIR}"))
         }
 
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
-            let project_name = "com.oo";
             #[cfg(target_os = "macos")]
             {
-                // APPDATA is checked first for cross-platform portability (e.g. CI or
-                // Wine-like environments), then XDG_DATA_HOME for users who override
-                // the default, and finally HOME as the standard macOS fallback.
-                env::var("APPDATA")
-                    .or_else(|_| env::var("XDG_DATA_HOME"))
+                env::var("XDG_DATA_HOME")
                     .or_else(|_| env::var("HOME"))
                     .map_or_else(
-                        |_| "./.veilid".to_string(),
-                        |p| format!("{p}/Library/Application Support/{project_name}/.veilid"),
+                        |_| format!("./{VEILID_SUBDIR}"),
+                        |p| format!("{p}/Library/Application Support/{APP_ID}/{VEILID_SUBDIR}"),
                     )
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "windows")]
             {
+                // Windows: use APPDATA (always set, e.g. C:\Users\X\AppData\Roaming)
+                // or LOCALAPPDATA as fallback.
                 env::var("APPDATA")
-                    .or_else(|_| env::var("XDG_DATA_HOME"))
-                    .or_else(|_| env::var("HOME"))
+                    .or_else(|_| env::var("LOCALAPPDATA"))
                     .map_or_else(
-                        |_| "./.veilid".to_string(),
-                        |p| format!("{p}/.local/share/{project_name}/.veilid"),
+                        |_| format!("./{VEILID_SUBDIR}"),
+                        |p| format!("{p}/{APP_ID}/{VEILID_SUBDIR}"),
+                    )
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                // Linux and other Unix: XDG_DATA_HOME or $HOME/.local/share
+                env::var("XDG_DATA_HOME")
+                    .or_else(|_| {
+                        env::var("HOME").map(|h| format!("{h}/.local/share"))
+                    })
+                    .map_or_else(
+                        |_| format!("./{VEILID_SUBDIR}"),
+                        |p| format!("{p}/{APP_ID}/{VEILID_SUBDIR}"),
                     )
             }
         }

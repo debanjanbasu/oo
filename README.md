@@ -121,6 +121,20 @@ npx @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css
 | Encryption | Veilid crypto (AEAD + Argon2) | End-to-end encrypted storage |
 | Compression | zstd (level 22) | Single trained dictionary (Structured + Plain) |
 
+### Data Directories
+
+Veilid stores its on-disk state (protected store, block store, table store) under a platform-specific base directory. The app identifier is `com.oo` (defined in `config::app::APP_ID`).
+
+| Platform | Base directory |
+|----------|---------------|
+| macOS | `~/Library/Application Support/com.oo/.veilid/` |
+| Windows | `%APPDATA%\com.oo\.veilid\` |
+| Linux | `$XDG_DATA_HOME/com.oo/.veilid/` (default: `~/.local/share/com.oo/.veilid/`) |
+| iOS / Android | `$HOME/Documents/.veilid/` |
+| Web (WASM) | `.veilid` (browser-local, Veilid WASM storage) |
+
+See `src/veilid/config.rs` for the resolution logic and `src/config.rs` (`app` module) for the shared constants.
+
 ### Data Pipeline
 
 Every mutation follows one path:

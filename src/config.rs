@@ -3,6 +3,15 @@
 //! Tuning knobs, size limits, and timing values live here instead of being
 //! scattered across individual modules. Import from `crate::config::*`.
 
+// ── App identity ─────────────────────────────────────────────────────
+
+pub mod app {
+    /// Reverse-DNS application identifier (`Dioxus.toml` mirrors this).
+    pub const APP_ID: &str = "com.oo";
+    /// Subdirectory name for Veilid's on-disk state.
+    pub const VEILID_SUBDIR: &str = ".veilid";
+}
+
 // ── Time helpers ─────────────────────────────────────────────────────
 
 /// One hour in milliseconds — reusable constant for interval calculations.
