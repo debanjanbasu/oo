@@ -7,24 +7,22 @@ use veilid_core::{DHTSchema, RecordKey, SharedSecret};
 use crate::{
     chat::{
         feed::{ArchiveIndex, ParticipantFeedMeta, SeqRange},
-        manifest::{
-            ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster,
-        },
+        manifest::{ConvSubkey, ConversationKeyRing, ConversationRoster},
     },
     compression::codec::CompressionDomain,
     config,
+    models::pending_operation::PendingOperation,
     storage::{
         automerge::{from_automerge, reconcile_to_automerge},
         background_errors::report_nonfatal,
     },
-    models::pending_operation::PendingOperation,
     user::identity_context::IdentityContext,
     veilid::core::parse_record_key,
     veilid::{store, sync_manager},
 };
 
-use super::{member_feed_subkey, member_page_subkey};
 use super::sync_ctx::{conv_target_and_local, with_conv_sync_ctx};
+use super::{member_feed_subkey, member_page_subkey};
 
 /// Checks whether the head page exceeds the size threshold.
 fn page_exceeds_threshold(page: &super::super::models::feed::MessagePage) -> bool {
@@ -43,9 +41,7 @@ struct RotationResult {
 /// Splits the head page into an archive page (all but the last message) and a
 /// fresh head page (only the last message). Returns `None` if the page doesn't
 /// need rotation (fits within threshold or has ≤1 message).
-fn split_for_rotation(
-    page: &super::super::models::feed::MessagePage,
-) -> Option<RotationResult> {
+fn split_for_rotation(page: &super::super::models::feed::MessagePage) -> Option<RotationResult> {
     if page.messages.len() <= 1 || !page_exceeds_threshold(page) {
         return None;
     }
@@ -114,25 +110,18 @@ async fn write_archive_page(
         archive_key.clone(),
         Some(keypair.clone()),
         |key| async move {
-            let index_bytes = store::load_opt(
-                &key,
-                0,
-                conv_secret,
-                false,
-                CompressionDomain::Structured,
-            )
-            .await?;
-            let index: ArchiveIndex =
-                index_bytes.map_or_else(ArchiveIndex::default, |b| {
-                    from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
-                        report_nonfatal(
-                            "chat.record",
-                            "Corrupt ArchiveIndex in write_archive_page, using default",
-                            e,
-                        );
-                        ArchiveIndex::default()
-                    })
-                });
+            let index_bytes =
+                store::load_opt(&key, 0, conv_secret, false, CompressionDomain::Structured).await?;
+            let index: ArchiveIndex = index_bytes.map_or_else(ArchiveIndex::default, |b| {
+                from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
+                    report_nonfatal(
+                        "chat.record",
+                        "Corrupt ArchiveIndex in write_archive_page, using default",
+                        e,
+                    );
+                    ArchiveIndex::default()
+                })
+            });
             Ok((index, key))
         },
     )
@@ -152,18 +141,14 @@ async fn write_archive_page(
         let new_key_str = new_key.to_string();
         // Update the old archive's index to point to the new one.
         index.next_archive_key = new_key_str.clone();
-        sync_manager::with_record(
-            archive_key,
-            Some(keypair.clone()),
-            |key| {
-                let secret = conv_secret.clone();
-                let idx = index.clone();
-                async move {
-                    store::reconcile_write_open(&key, 0, &secret, false, &idx).await?;
-                    Ok(())
-                }
-            },
-        )
+        sync_manager::with_record(archive_key, Some(keypair.clone()), |key| {
+            let secret = conv_secret.clone();
+            let idx = index.clone();
+            async move {
+                store::reconcile_write_open(&key, 0, &secret, false, &idx).await?;
+                Ok(())
+            }
+        })
         .await?;
         // Reset for the new archive.
         feed_meta.archive_key = new_key_str;
@@ -176,28 +161,24 @@ async fn write_archive_page(
     let final_archive_key = parse_record_key(&feed_meta.archive_key)
         .map_err(|e| anyhow::anyhow!("invalid archive_key after chain: {e}"))?;
 
-    sync_manager::with_record(
-        final_archive_key,
-        Some(keypair.clone()),
-        |key| {
-            let secret = conv_secret.clone();
-            let page_bytes = page_bytes.clone();
-            let seq_start = archive_page.page_seq_start;
-            let seq_end = archive_page.page_seq_end;
-            let mut idx = index;
-            async move {
-                store::store(&key, page_subkey, &page_bytes, &secret).await?;
-                // Update index.
-                idx.page_count += 1;
-                idx.seq_ranges.push(SeqRange {
-                    start: seq_start,
-                    end: seq_end,
-                });
-                store::reconcile_write_open(&key, 0, &secret, false, &idx).await?;
-                Ok(())
-            }
-        },
-    )
+    sync_manager::with_record(final_archive_key, Some(keypair.clone()), |key| {
+        let secret = conv_secret.clone();
+        let page_bytes = page_bytes.clone();
+        let seq_start = archive_page.page_seq_start;
+        let seq_end = archive_page.page_seq_end;
+        let mut idx = index;
+        async move {
+            store::store(&key, page_subkey, &page_bytes, &secret).await?;
+            // Update index.
+            idx.page_count += 1;
+            idx.seq_ranges.push(SeqRange {
+                start: seq_start,
+                end: seq_end,
+            });
+            store::reconcile_write_open(&key, 0, &secret, false, &idx).await?;
+            Ok(())
+        }
+    })
     .await?;
 
     feed_meta.archive_page_count += 1;
@@ -254,22 +235,19 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
             // Check for overflow → archive rotation.
             let (page, feed_meta) = if let Some(rotation) = split_for_rotation(&full_page) {
                 let mut meta = c.conv.my_feed_meta.clone();
-                write_archive_page(
-                    &rotation.archive_page,
-                    &mut meta,
-                    &c.secret,
-                    &keypair,
-                )
-                .await?;
+                write_archive_page(&rotation.archive_page, &mut meta, &c.secret, &keypair).await?;
                 meta.head_page_start_seq = rotation.new_head.page_seq_start;
 
                 // Persist updated feed meta locally so subsequent syncs see the
                 // archive_key even if this op is retried.
                 let mut updated_conv = c.conv.clone();
                 updated_conv.my_feed_meta = meta.clone();
-                if let Err(e) =
-                    super::super::storage::save_for_account(&account_id, &target_key_str, &updated_conv)
-                        .await
+                if let Err(e) = super::super::storage::save_for_account(
+                    &account_id,
+                    &target_key_str,
+                    &updated_conv,
+                )
+                .await
                 {
                     report_nonfatal(
                         "chat.record",
@@ -287,14 +265,8 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
             sync_manager::with_record(c.record_key, Some(keypair), |key| {
                 let secret = c.secret.clone();
                 async move {
-                    store::reconcile_write_open(
-                        &key,
-                        feed_subkey,
-                        &secret,
-                        false,
-                        &feed_meta,
-                    )
-                    .await?;
+                    store::reconcile_write_open(&key, feed_subkey, &secret, false, &feed_meta)
+                        .await?;
                     store::reconcile_write_open(
                         &key,
                         member_page_subkey(member_index),
@@ -367,21 +339,6 @@ pub async fn sync_conv_key_ring(op: &PendingOperation, ctx: &IdentityContext) ->
         }
     })
     .await
-}
-
-/// Loads the manifest from a conversation DHT record.
-pub async fn load_manifest(
-    manifest_key: RecordKey,
-    secret: &SharedSecret,
-) -> Result<ConversationManifest> {
-    let bytes = sync_manager::read_subkey(
-        manifest_key,
-        ConversationManifest::SUBKEY,
-        secret,
-        CompressionDomain::Structured,
-    )
-    .await?;
-    Ok(crate::storage::automerge::from_automerge(&bytes)?)
 }
 
 /// Loads the roster from a conversation DHT record.

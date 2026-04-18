@@ -349,6 +349,12 @@ async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
             format!("account_id={account_id} error={e}"),
         );
     }
+    if let Err(e) = crate::chat::storage::delete_all_pending_invites_for_account(account_id).await {
+        report_cleanup_error(
+            "Failed to delete pending invites during account cleanup",
+            format!("account_id={account_id} error={e}"),
+        );
+    }
     if let Err(e) = crate::compression::training_queue::delete_all_for_account(account_id).await {
         report_cleanup_error(
             "Failed to delete training samples during account cleanup",

@@ -12,7 +12,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
-- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), sender-signed peer signaling (typing, read receipts, message nudges via Veilid `app_message`) with DHT-watch fallback, incremental watcher refresh of manifest/roster/key-ring/feed metadata, and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) while **Share** emits a richer QR + multiline bundle with canonical universal-link landing URLs (`https://oo-app.pages.dev/c/{username}/{dht_key}`); legacy fragment links remain readable during the rollout window
+- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), sender-signed peer signaling (typing, read receipts, message nudges via Veilid `app_message`) with DHT-watch fallback, incremental watcher refresh of manifest/roster/key-ring/feed metadata, durable account-scoped pending invites that survive restart/logout, and invite acceptance that hydrates current head pages before `ConvFeedSync` while archive history backfills in a session-scoped background task. Contact management still uses QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) while **Share** emits a richer QR + multiline bundle with canonical universal-link landing URLs (`https://oo-app.pages.dev/c/{username}/{dht_key}`); legacy fragment links remain readable during the rollout window
 - **Device Pairing** — Generate a QR code explicitly on the signed-in device, then scan/paste it and submit a 6-digit PIN + account password on the new device to sync identity across devices. Superseded pairing/share attempt tasks are cancelled when inputs change, same-identity re-pairing reuses the existing local account ID, and the paired-device local commit (store-user, remember-me, hydration kickoff) is staged until that exact admission attempt fully authenticates and its awaited admission path applies those effects inline. Eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT; each conversation batches encrypted subkey reads per record-open) only begins after that winning post-admission commit applies. **Copy** still uses `oo://pair?data=...`; **Share** emits QR image + multiline pairing details with canonical universal-link landing URLs (`https://oo-app.pages.dev/p/{payload}`), while legacy fragment links remain readable during rollout
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
 - **Data & Backups** — Local snapshots with auto-compaction (16 KB threshold), configurable retention policy (30/90 days or forever), and backup-history UI
@@ -230,7 +230,7 @@ Conversations use a single `DHTSchema::smpl(3, members)` record per conversation
 
 #### Archive Records (per-member DFLT chains)
 
-When a member's head page exceeds the size threshold, `sync_conv_feed` triggers archive rotation: the head page is split (`split_for_rotation`), frozen pages are written to a per-member **DFLT(16)** archive record via `write_archive_page`, and a fresh head page continues accumulating. Archive records chain when full (15 data pages per DFLT, subkey 0 = `ArchiveIndex` with `SeqRange` entries and optional pointer to the next DFLT). Hydration (`hydrate_conversation`) follows the full archive chain per member via `load_archive_chain`, merging all pages into the local timeline.
+When a member's head page exceeds the size threshold, `sync_conv_feed` triggers archive rotation: the head page is split (`split_for_rotation`), frozen pages are written to a per-member **DFLT(16)** archive record via `write_archive_page`, and a fresh head page continues accumulating. Archive records chain when full (15 data pages per DFLT, subkey 0 = `ArchiveIndex` with `SeqRange` entries and optional pointer to the next DFLT). Invite acceptance first hydrates manifest/roster/key-ring plus the current head pages for every member before any local `ConvFeedSync` enqueue can write feed defaults back to DHT, then kicks archive backfill to a session-scoped background task so the conversation opens immediately without making accept O(history). Full hydration (`hydrate_conversation`) still follows archive chains via `load_archive_chain`, now surfacing corrupt archive indexes as visible background errors instead of silently defaulting them away.
 
 ---
 
@@ -376,7 +376,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
 | `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/session/epoch.rs`, `src/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
 | `DEVICE_WRAP_KEY` | `src/user/store.rs` | `OnceLock<Mutex<Option<SharedSecret>>>` | Process-local remember-me wrap-key cache; populated from `oo_device` on first use and cleared when final-account cleanup removes device rows |
-| `SESSION` | `src/session/phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor`, `mutate_authenticated_user`; logout/account-switch cleanup funnels through `clear_user_scoped_ui_state()` to drop pending invites, deep-link toast state, and hydration UI |
+| `SESSION` | `src/session/phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor`, `mutate_authenticated_user`; `complete_admission()` restores account-scoped pending invites for the winning user, while logout/account-switch cleanup funnels through `clear_user_scoped_ui_state()` to drop the active invite/toast/hydration UI |
 | `ID_COUNTER`, `INTERNED_IDS`, `DYNAMIC_MODEL_ID_LIMIT_WARNED` | `src/models/pending_operation.rs` | `AtomicU64`, `OnceLock<Mutex<HashSet<&'static str>>>`, `AtomicBool` | Pending-op IDs and interned model-id pool guardrails |
 
 ---
@@ -398,22 +398,23 @@ src/
 │   │   ├── routes.rs          # Route lifecycle management
 │   │   ├── wire.rs            # Mixed-version peer-signal wire serialization
 │   │   └── dispatch.rs        # Sender-proof verification + handle_app_message dispatch
-│   ├── storage/               # Local conversation storage and caching
-│   │   ├── mod.rs             # LocalConversation model, ConvKey, re-exports
+│   ├── storage/               # Local conversation storage, invite persistence, and caching
+│   │   ├── mod.rs             # LocalConversation model + pending-invite storage re-exports
 │   │   ├── codec.rs           # Cap'n Proto pack/unpack for conversation sub-models
-│   │   └── crud.rs            # Load/save/delete with account scoping
+│   │   ├── crud.rs            # Load/save/delete conversations with account scoping
+│   │   └── pending_invites.rs # Account-scoped pending invite persistence across restart/logout
 │   ├── chat_helpers.rs        # Contact input parsing, add-contact flow, retry_pending_contact
 │   ├── hooks.rs               # use_chat_store composition layer (wires send/typing/watch flows + shared chat state)
 │   ├── message_send_flow.rs   # Message send pipeline (group-aware signaling, sender-signed read/new-data hints, delivery/persist flow, inline send errors)
 │   ├── typing_flow.rs         # Typing indicators (throttle/debounce + peer signal fanout)
 │   ├── watch_lifecycle.rs     # Session-guarded conversation watch lifecycle orchestration (start/renew/reestablish/stop)
-│   ├── invite.rs              # Conversation invite/join handlers + sender-signed NewData fan-out + pending-invite reset helper for session cleanup
+│   ├── invite.rs              # Durable invite accept/retry flow + sender-signed NewData fan-out + session restore/reset helpers
 │   ├── manager.rs             # Conversation manager + stateful DHT watch lifecycle
 │   ├── record/                # SMPL conversation record operations
 │   │   ├── mod.rs             # Public facade, shared constants, subkey math
 │   │   ├── bootstrap.rs       # build_local_conversation (caller keypair), bootstrap_conversation_dht
 │   │   ├── feed_sync.rs       # sync_conv_feed, archive rotation, manifest/roster/key-ring sync
-│   │   ├── hydration.rs       # hydrate_conversation, hydrate_all_conversations, archive chain, malformed-key-safe progress
+│   │   ├── hydration.rs       # head-first hydration, archive backfill, hydrate_all_conversations, malformed-key-safe progress
 │   │   └── sync_ctx.rs        # ConvSyncCtx, conv_sync_preamble, with_conv_sync_ctx
 │   └── watcher.rs             # Incremental DHT ValueChange watcher for conversation records + lazy archive backfill
 ├── user/                      # Unified user domain (model, auth, identity record, sync, validation, crypto)

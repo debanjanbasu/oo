@@ -1,27 +1,36 @@
 //! Conversation invite/join handlers.
 
+use std::{
+    mem,
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+};
+
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::info;
+use dioxus::logger::tracing::{info, warn};
 use dioxus::prelude::*;
-use veilid_core::{RecordKey, SharedSecret};
+use veilid_core::RecordKey;
 
 use crate::{
     chat::{
         contact::{ChatContact, ContactList, ContactStatus},
         conversation::{ConversationEntry, ConversationIndex},
-        local_store,
-        manifest::{ConvSubkey, ConversationKeyRing},
-        record, signal,
+        record::{
+            self,
+            hydration::{hydrate_conversation_heads, spawn_archive_backfill},
+        },
+        signal,
+        storage::{
+            StoredPendingInvite, delete_pending_invite_for_account,
+            load_pending_invites_for_account, store_pending_invite_for_account,
+        },
     },
-    helpers::{async_utils::now_epoch_millis, encryption::unwrap_conversation_key},
+    helpers::{async_utils::now_epoch_millis, spawn},
     models::pending_operation::OpType,
-    session::epoch as session,
-    storage::{
-        automerge::from_automerge, background_errors::report_nonfatal, store_trait::load_local,
-    },
+    session::{epoch as session, phase::SESSION},
+    storage::{background_errors::report_nonfatal, store_trait::load_local},
     sync::mutate::MutationResult,
     user::ctx::UserCtx,
-    veilid::{core::parse_record_key, store, sync_manager},
+    veilid::core::parse_record_key,
 };
 
 /// A conversation invite from an unknown sender, awaiting user consent.
@@ -33,47 +42,149 @@ pub struct PendingInvite {
     pub received_at: u64,
 }
 
+impl From<StoredPendingInvite> for PendingInvite {
+    fn from(value: StoredPendingInvite) -> Self {
+        Self {
+            manifest_key: value.manifest_key,
+            manifest_key_str: value.manifest_key_str,
+            inviter_key: value.inviter_key,
+            received_at: value.received_at,
+        }
+    }
+}
+
+/// Result of processing an invite. Stale-session attempts keep the durable
+/// pending invite so the next authenticated session can retry safely.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InviteProcessOutcome {
+    Accepted,
+    Preserved,
+}
+
 /// Pending invites from unknown senders, awaiting user accept/reject.
 pub static PENDING_INVITES: GlobalSignal<Vec<PendingInvite>> = Signal::global(Vec::new);
 
-pub fn clear_pending_invites() {
-    PENDING_INVITES.write().clear();
+static DEFERRED_PENDING_INVITES: LazyLock<Mutex<Vec<PendingInvite>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
+fn deferred_pending_invites() -> MutexGuard<'static, Vec<PendingInvite>> {
+    match DEFERRED_PENDING_INVITES.lock() {
+        Ok(guard) => guard,
+        Err(e) => {
+            warn!("pending invite queue lock poisoned, recovering");
+            PoisonError::into_inner(e)
+        }
+    }
 }
 
-/// Loads the key ring from DHT, unwraps the conversation key for this member,
-/// and caches both locally. Returns the conversation secret on success.
-async fn resolve_invite_secret(
-    account_id: &str,
-    manifest_key: &RecordKey,
-    my_dht_key_str: &str,
-    kp: &veilid_core::KeyPair,
-    inviter_key: &RecordKey,
-) -> Result<SharedSecret> {
-    let guard = session::SessionGuard::capture();
-    let key_ring_bytes = sync_manager::with_record(manifest_key.clone(), None, |key| async move {
-        store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
-            .await?
-            .context("Key ring not found on manifest")
-    })
-    .await?;
-    let key_ring: ConversationKeyRing = from_automerge(&key_ring_bytes)?;
-    let entry = key_ring
-        .find_entry(my_dht_key_str)
-        .context("No key ring entry for this member")?;
-    let inviter_key_str = inviter_key.to_string();
-    let secret = unwrap_conversation_key(&entry.wrapped_key, kp, &inviter_key_str).await?;
+fn insert_pending_invite_signal(invite: PendingInvite) {
+    PENDING_INVITES.with_mut(|invites| {
+        if invites
+            .iter()
+            .any(|pending| pending.manifest_key_str == invite.manifest_key_str)
+        {
+            return;
+        }
+        invites.push(invite);
+        invites.sort_by_key(|pending| pending.received_at);
+    });
+}
 
-    if !guard.is_current() {
-        return Ok(secret);
+fn remove_pending_invite_signal(manifest_key_str: &str) {
+    PENDING_INVITES.with_mut(|invites| {
+        invites.retain(|pending| pending.manifest_key_str != *manifest_key_str);
+    });
+}
+
+fn pending_invite_snapshot(manifest_key_str: &str) -> Option<PendingInvite> {
+    PENDING_INVITES.with(|invites| {
+        invites
+            .iter()
+            .find(|pending| pending.manifest_key_str == *manifest_key_str)
+            .cloned()
+    })
+}
+
+fn push_deferred_pending_invite(invite: PendingInvite) {
+    let mut invites = deferred_pending_invites();
+    if invites
+        .iter()
+        .any(|pending| pending.manifest_key_str == invite.manifest_key_str)
+    {
+        return;
+    }
+    invites.push(invite);
+    invites.sort_by_key(|pending| pending.received_at);
+}
+
+fn drain_deferred_pending_invites() -> Vec<PendingInvite> {
+    let mut invites = deferred_pending_invites();
+    mem::take(&mut *invites)
+}
+
+fn current_session_user_ctx() -> Option<UserCtx> {
+    UserCtx::try_current().or_else(|| SESSION.with(|phase| phase.user().map(UserCtx::from_user)))
+}
+
+pub fn clear_pending_invites() {
+    PENDING_INVITES.write().clear();
+    deferred_pending_invites().clear();
+}
+
+pub async fn restore_pending_invites_for_current_session() -> Result<()> {
+    let Some(ctx) = UserCtx::try_current() else {
+        return Ok(());
+    };
+
+    for invite in drain_deferred_pending_invites() {
+        if let Err(e) = store_pending_invite_for_account(
+            &ctx.account_id,
+            &invite.manifest_key_str,
+            &invite.inviter_key,
+            invite.received_at,
+        )
+        .await
+        {
+            push_deferred_pending_invite(invite);
+            return Err(e);
+        }
     }
 
-    let manifest_key_str = manifest_key.to_string();
-    let mut conv = local_store::load_for_account(account_id, &manifest_key_str).await?;
-    conv.key_ring = key_ring;
-    conv.set_conv_key(&secret);
-    local_store::save_for_account(account_id, &manifest_key_str, &conv).await?;
+    let existing_index: ConversationIndex = match load_local(ctx.storage_key()).await {
+        Ok(index) => index,
+        Err(e) => {
+            report_nonfatal(
+                "chat.invite",
+                "Failed to load ConversationIndex while restoring pending invites",
+                &e,
+            );
+            ConversationIndex::default()
+        }
+    };
 
-    Ok(secret)
+    let mut restored = Vec::new();
+    for invite in load_pending_invites_for_account(&ctx.account_id).await? {
+        if existing_index
+            .conversations
+            .contains_key(&invite.manifest_key_str)
+        {
+            if let Err(e) =
+                delete_pending_invite_for_account(&ctx.account_id, &invite.manifest_key_str).await
+            {
+                report_nonfatal(
+                    "chat.invite",
+                    "Failed to clear stale accepted invite during session restore",
+                    format!("{}: {e}", invite.manifest_key_str),
+                );
+            }
+            continue;
+        }
+        restored.push(PendingInvite::from(invite));
+    }
+    restored.sort_by_key(|invite| invite.received_at);
+    *PENDING_INVITES.write() = restored;
+
+    Ok(())
 }
 
 /// Saves local conversation/contact state after accepting an invite.
@@ -85,6 +196,26 @@ async fn save_invite_local_state(
     title: &str,
 ) -> Result<()> {
     crate::sync::mutate::mutate::<ConversationIndex, ()>(ctx, |index| {
+        if let Some(entry) = index.conversations.get_mut(manifest_key_str) {
+            let contact_changed = if entry.contact_username == owner_username {
+                false
+            } else {
+                owner_username.clone_into(&mut entry.contact_username);
+                true
+            };
+            let title_changed = if entry.title == title {
+                false
+            } else {
+                title.clone_into(&mut entry.title);
+                true
+            };
+            if contact_changed || title_changed {
+                index.last_updated = now_epoch_millis();
+                return Ok(MutationResult::modified(()));
+            }
+            return Ok(MutationResult::unchanged(()));
+        }
+
         index.add_entry(ConversationEntry::new(
             manifest_key_str,
             owner_username,
@@ -95,15 +226,35 @@ async fn save_invite_local_state(
     .await?;
 
     crate::sync::mutate::mutate::<ContactList, ()>(ctx, |list| {
-        if list.find_by_username(owner_username).is_none() {
-            let mut contact = ChatContact::new(owner_username, owner_identity_key, owner_username);
-            contact.conversation_record_key = manifest_key_str.to_string();
-            contact.status = ContactStatus::Active;
-            list.add_contact(contact);
-            Ok(MutationResult::modified(()))
-        } else {
-            Ok(MutationResult::unchanged(()))
+        let now = now_epoch_millis();
+        if let Some(contact) = list.contacts.values_mut().find(|contact| {
+            contact.dht_key == owner_identity_key || contact.username == owner_username
+        }) {
+            let key_changed = if contact.conversation_record_key == manifest_key_str {
+                false
+            } else {
+                manifest_key_str.clone_into(&mut contact.conversation_record_key);
+                true
+            };
+            let status_changed = if contact.status == ContactStatus::Active {
+                false
+            } else {
+                contact.status = ContactStatus::Active;
+                true
+            };
+            if key_changed || status_changed {
+                contact.updated_at = now;
+                list.last_updated = now;
+                return Ok(MutationResult::modified(()));
+            }
+            return Ok(MutationResult::unchanged(()));
         }
+
+        let mut contact = ChatContact::new(owner_username, owner_identity_key, owner_username);
+        contact.conversation_record_key = manifest_key_str.to_string();
+        contact.status = ContactStatus::Active;
+        list.add_contact(contact);
+        Ok(MutationResult::modified(()))
     })
     .await?;
 
@@ -124,74 +275,105 @@ pub async fn handle_conversation_invite(
     manifest_key_str: &str,
     inviter_key: RecordKey,
 ) -> Result<()> {
+    let invite = PendingInvite {
+        manifest_key: manifest_key.clone(),
+        manifest_key_str: manifest_key_str.to_string(),
+        inviter_key: inviter_key.clone(),
+        received_at: now_epoch_millis(),
+    };
+    let Some(session_ctx) = current_session_user_ctx() else {
+        info!("Invite queued until a session is ready: {manifest_key_str}");
+        push_deferred_pending_invite(invite);
+        return Ok(());
+    };
+
+    store_pending_invite_for_account(
+        &session_ctx.account_id,
+        manifest_key_str,
+        &inviter_key,
+        invite.received_at,
+    )
+    .await?;
+
     let Some(ctx) = UserCtx::try_current() else {
+        info!("Invite stored until the authenticated session is ready: {manifest_key_str}");
         return Ok(());
     };
     if !ctx.has_identity() || ctx.keypair.is_none() {
+        info!("Invite stored until the active identity is ready: {manifest_key_str}");
         return Ok(());
     }
 
-    let guard = session::SessionGuard::capture();
     let inviter_key_str = inviter_key.to_string();
-
-    // Gate unknown senders — known contacts auto-accept.
     if !is_known_contact(&ctx, &inviter_key_str).await {
-        if !guard.is_current() {
-            return Ok(());
-        }
         info!("Invite from unknown sender {inviter_key_str} queued as pending");
-        PENDING_INVITES.with_mut(|invites| {
-            if !invites
-                .iter()
-                .any(|p| p.manifest_key_str == *manifest_key_str)
+        insert_pending_invite_signal(invite);
+        return Ok(());
+    }
+
+    match process_invite(ctx.clone(), manifest_key, manifest_key_str).await {
+        Ok(InviteProcessOutcome::Accepted) => {
+            if let Err(e) =
+                delete_pending_invite_for_account(&ctx.account_id, manifest_key_str).await
             {
-                invites.push(PendingInvite {
-                    manifest_key,
-                    manifest_key_str: manifest_key_str.to_string(),
-                    inviter_key,
-                    received_at: now_epoch_millis(),
-                });
+                report_nonfatal(
+                    "chat.invite",
+                    "Failed to clear processed invite after auto-accept",
+                    format!("{manifest_key_str}: {e}"),
+                );
             }
-        });
-        return Ok(());
+            remove_pending_invite_signal(manifest_key_str);
+            Ok(())
+        }
+        Ok(InviteProcessOutcome::Preserved) => {
+            info!("Invite acceptance preserved for retry after session change: {manifest_key_str}");
+            Ok(())
+        }
+        Err(e) => {
+            warn!("Invite processing failed for {manifest_key_str}: {e}");
+            insert_pending_invite_signal(invite);
+            Err(e)
+        }
     }
-
-    if !guard.is_current() {
-        return Ok(());
-    }
-
-    process_invite(ctx, manifest_key, manifest_key_str, inviter_key).await
 }
 
 /// Accepts a pending invite by manifest key. Safer than index-based access
 /// when the invite list can mutate between renders.
 pub async fn accept_pending_invite_by_key(manifest_key_str: &str) -> Result<()> {
-    let invite = PENDING_INVITES.with_mut(|invites| {
-        invites
-            .iter()
-            .position(|p| p.manifest_key_str == *manifest_key_str)
-            .map(|i| invites.remove(i))
-    });
-    let Some(invite) = invite else {
-        anyhow::bail!("Pending invite not found for key {manifest_key_str}");
-    };
-    let Some(ctx) = UserCtx::try_current() else {
-        return Ok(());
-    };
-    process_invite(
-        ctx,
-        invite.manifest_key,
-        &invite.manifest_key_str,
-        invite.inviter_key,
-    )
-    .await
+    let invite = pending_invite_snapshot(manifest_key_str)
+        .with_context(|| format!("Pending invite not found for key {manifest_key_str}"))?;
+    let ctx = UserCtx::try_current().context("Not logged in")?;
+    if process_invite(ctx.clone(), invite.manifest_key, manifest_key_str).await?
+        == InviteProcessOutcome::Accepted
+    {
+        if let Err(e) = delete_pending_invite_for_account(&ctx.account_id, manifest_key_str).await {
+            report_nonfatal(
+                "chat.invite",
+                "Failed to clear pending invite after acceptance",
+                format!("{manifest_key_str}: {e}"),
+            );
+        }
+        remove_pending_invite_signal(manifest_key_str);
+    }
+    Ok(())
 }
 
 /// Rejects (dismisses) a pending invite by manifest key.
 pub fn reject_pending_invite_by_key(manifest_key_str: &str) {
-    PENDING_INVITES.with_mut(|invites| {
-        invites.retain(|p| p.manifest_key_str != *manifest_key_str);
-    });
+    let account_id = UserCtx::try_current().map(|ctx| ctx.account_id);
+    let key = manifest_key_str.to_string();
+    remove_pending_invite_signal(&key);
+    if let Some(account_id) = account_id {
+        spawn(async move {
+            if let Err(e) = delete_pending_invite_for_account(&account_id, &key).await {
+                report_nonfatal(
+                    "chat.invite",
+                    "Failed to dismiss pending invite",
+                    format!("{key}: {e}"),
+                );
+            }
+        });
+    }
 }
 
 /// Core invite processing — resolves key, hydrates conversation, signals peers.
@@ -199,86 +381,74 @@ async fn process_invite(
     ctx: UserCtx,
     manifest_key: RecordKey,
     manifest_key_str: &str,
-    inviter_key: RecordKey,
-) -> Result<()> {
-    let Some(kp) = ctx.keypair.as_ref() else {
-        return Ok(());
-    };
-
+) -> Result<InviteProcessOutcome> {
+    let kp = ctx
+        .keypair
+        .as_ref()
+        .context("No keypair for invite processing")?;
     let guard = session::SessionGuard::capture();
-    let secret = resolve_invite_secret(
+    let hydrated = hydrate_conversation_heads(
+        manifest_key.clone(),
+        manifest_key_str,
         &ctx.account_id,
-        &manifest_key,
         &ctx.dht_key,
         kp,
-        &inviter_key,
     )
     .await?;
 
-    let manifest = record::load_manifest(manifest_key.clone(), &secret).await?;
-    let roster = record::load_roster(manifest_key.clone(), &secret).await?;
+    if !guard.is_current() {
+        return Ok(InviteProcessOutcome::Preserved);
+    }
+
+    ctx.enqueue_for_target(OpType::ConvFeedSync, manifest_key_str)
+        .await
+        .context("Failed to enqueue ConvFeedSync after invite")?;
 
     if !guard.is_current() {
-        return Ok(());
+        return Ok(InviteProcessOutcome::Preserved);
     }
 
-    let Some(member_index) = roster
+    let owner_username = hydrated
+        .conv
+        .roster
         .members
         .iter()
-        .position(|m| m.identity_key == *ctx.dht_key)
-    else {
-        return Ok(());
-    };
-
-    // Save manifest, roster, and default feed meta locally FIRST.
-    // The ConvFeedSync enqueue below handles DHT write via the queue.
-    {
-        let mut conv = local_store::load_for_account(&ctx.account_id, manifest_key_str).await?;
-        conv.manifest = manifest.clone();
-        conv.roster = roster.clone();
-        conv.my_feed_meta = crate::chat::feed::ParticipantFeedMeta::default();
-        local_store::save_for_account(&ctx.account_id, manifest_key_str, &conv).await?;
-    }
-
-    let owner_username = roster
-        .members
-        .iter()
-        .find(|m| m.identity_key == manifest.owner_identity_key)
-        .map_or("Unknown", |m| m.username.as_str());
+        .find(|member| member.identity_key == hydrated.conv.manifest.owner_identity_key)
+        .map_or("Unknown", |member| member.username.as_str());
 
     save_invite_local_state(
         &ctx,
         manifest_key_str,
         owner_username,
-        &manifest.owner_identity_key,
-        &manifest.title,
+        &hydrated.conv.manifest.owner_identity_key,
+        &hydrated.conv.manifest.title,
     )
     .await?;
 
     if !guard.is_current() {
-        return Ok(());
+        return Ok(InviteProcessOutcome::Preserved);
     }
 
-    if let Err(e) = ctx
-        .enqueue_for_target(OpType::ConvFeedSync, manifest_key_str)
-        .await
-    {
-        report_nonfatal(
-            "chat.invite",
-            "Failed to enqueue ConvFeedSync after invite",
-            e,
-        );
-    }
+    spawn_archive_backfill(
+        guard.clone(),
+        ctx.account_id.to_string(),
+        manifest_key_str.to_string(),
+        hydrated.feed_metas,
+        hydrated.conv.conv_secret(),
+    );
 
     if !guard.is_current() {
-        return Ok(());
+        return Ok(InviteProcessOutcome::Preserved);
     }
 
     let Some(sender_identity) = parse_record_key(&ctx.dht_key).ok() else {
-        return Ok(());
+        return Ok(InviteProcessOutcome::Accepted);
     };
-    let my_feed_subkey = record::member_feed_subkey(member_index);
-    for member in &roster.members {
+    let my_feed_subkey = record::member_feed_subkey(hydrated.member_index);
+    for member in &hydrated.conv.roster.members {
+        if !guard.is_current() {
+            return Ok(InviteProcessOutcome::Preserved);
+        }
         if member.identity_key == *ctx.dht_key {
             continue;
         }
@@ -293,5 +463,8 @@ async fn process_invite(
         )
         .await;
     }
-    Ok(())
+    if !guard.is_current() {
+        return Ok(InviteProcessOutcome::Preserved);
+    }
+    Ok(InviteProcessOutcome::Accepted)
 }

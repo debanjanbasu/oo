@@ -13,7 +13,7 @@ Because Veilid private routes keep sender identity anonymous when sender privacy
 | `src/chat/signal/routes.rs` | Route publish/resolve/cache + outbound proof attachment in `send_signal()` |
 | `src/chat/message_send_flow.rs` | Read-receipt / new-data send-side integration |
 | `src/chat/typing_flow.rs` | Typing / stop-typing send-side integration |
-| `src/chat/invite.rs` | Invite accept flow + sender-signed `NewData` fan-out |
+| `src/chat/invite.rs` | Durable invite persistence/accept flow + sender-signed `NewData` fan-out |
 
 ---
 
@@ -64,7 +64,7 @@ All **conversation-scoped** signals must prove the sender before mutating local 
 | `Typing` / `StopTyping` | valid `proof`, derived sender identity must match the legacy `sender_identity` prefix, and that member must be active in the local roster |
 | `ReadUpTo` | same sender-proof + roster-membership check; unsigned legacy frames are dropped |
 | `NewData` | same sender-proof + roster-membership check **plus** `member_subkey` must match the sender's roster slot |
-| `ConversationInvite` | invite flow still validates through manifest/key-ring handling rather than roster membership |
+| `ConversationInvite` | invite flow still validates through manifest/key-ring handling rather than roster membership; incoming invites are first persisted account-scoped so retries survive restart/logout |
 
 **Important:** on-wire `sender_identity` is kept for backward compatibility only. Dispatch derives the trusted identity from `proof.sender_public_key` by recomputing the sender's default DFLT(16) identity record key, then checks that the legacy prefix matches.
 
@@ -175,7 +175,7 @@ PeerSignal::NewData {
 }
 ```
 
-Invite acceptance also sends sender-signed `NewData` nudges after local state is saved.
+Invite acceptance first hydrates manifest/roster/key-ring plus the current member head pages before any `ConvFeedSync` enqueue can publish local defaults, then sends sender-signed `NewData` nudges after local state is saved. Archive history backfills in a session-scoped background task so accept is not O(history).
 
 Signals still fan out to **all** resolved device routes for the peer identity. If all routes fail, route cache eviction forces the next send to re-resolve from DHT.
 
@@ -202,7 +202,7 @@ Signals still fan out to **all** resolved device routes for the peer identity. I
 | `StopTyping` | Remove that proved peer from `typing_peers` |
 | `ReadUpTo` | Clamp and advance `read_up_to` / `read_at` |
 | `NewData` | Trigger a targeted single-member watcher pull |
-| `ConversationInvite` | Spawn invite handling as before |
+| `ConversationInvite` | Persist invite, then auto-accept known contacts or leave a durable pending invite for manual retry |
 
 ---
 

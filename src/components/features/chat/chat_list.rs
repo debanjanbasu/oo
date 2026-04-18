@@ -55,6 +55,7 @@ pub fn ChatList() -> Element {
     let mut error = use_signal(|| None::<String>);
     let mut filter = use_signal(ContactFilter::default);
     let mut invite_error_key = use_signal(|| None::<String>);
+    let mut accepting_invite_key = use_signal(|| None::<String>);
 
     let account_id_memo =
         use_memo(move || USER.read().as_ref().map(crate::user::User::account_id_arc));
@@ -168,47 +169,58 @@ pub fn ChatList() -> Element {
                         div { class: "mb-4 space-y-2",
                             h3 { class: "text-sm font-semibold text-base-content/70", "Pending Invites" }
                             for invite in PENDING_INVITES.read().iter() {
-                                div {
-                                    key: "{invite.manifest_key_str}",
-                                    class: "flex items-center gap-3 p-3 rounded-btn bg-base-200",
-                                    div { class: "avatar placeholder",
-                                        div { class: "bg-accent text-accent-content rounded-full w-10",
-                                            span { class: "icon-[line-md--account]" }
-                                        }
-                                    }
-                                    div { class: "flex-1 min-w-0",
-                                        p { class: "truncate text-sm", "Unknown sender" }
-                                        p { class: "text-xs text-base-content/50 truncate",
-                                            "{crate::helpers::time::format_local_ymdhm_from_millis(invite.received_at)}"
-                                        }
-                                    }
-                                    button {
-                                        class: "btn btn-xs btn-success",
-                                        onclick: {
-                                            let key = invite.manifest_key_str.clone();
-                                            move |_| {
-                                                let key = key.clone();
-                                                invite_error_key.set(None);
-                                                spawn(async move {
-                                                    if let Err(e) = accept_pending_invite_by_key(&key).await {
-                                                        report_nonfatal("chat.invite_ui", "Failed to accept invite", &e);
-                                                        invite_error_key.set(Some(key));
-                                                    }
-                                                });
+                                {
+                                    let is_accepting = accepting_invite_key()
+                                        .as_ref()
+                                        .is_some_and(|key| *key == invite.manifest_key_str);
+                                    rsx! {
+                                        div {
+                                            key: "{invite.manifest_key_str}",
+                                            class: "flex items-center gap-3 p-3 rounded-btn bg-base-200",
+                                            div { class: "avatar placeholder",
+                                                div { class: "bg-accent text-accent-content rounded-full w-10",
+                                                    span { class: "icon-[line-md--account]" }
+                                                }
                                             }
-                                        },
-                                        "Accept"
-                                    }
-                                    button {
-                                        class: "btn btn-xs btn-ghost",
-                                        onclick: {
-                                            let key = invite.manifest_key_str.clone();
-                                            move |_| reject_pending_invite_by_key(&key)
-                                        },
-                                        "Dismiss"
-                                    }
-                                    if invite_error_key().as_ref().is_some_and(|k| *k == invite.manifest_key_str) {
-                                        p { class: "text-error text-xs w-full mt-1", "Failed to accept invite. Try again." }
+                                            div { class: "flex-1 min-w-0",
+                                                p { class: "truncate text-sm", "Unknown sender" }
+                                                p { class: "text-xs text-base-content/50 truncate",
+                                                    "{crate::helpers::time::format_local_ymdhm_from_millis(invite.received_at)}"
+                                                }
+                                            }
+                                            button {
+                                                class: "btn btn-xs btn-success",
+                                                disabled: is_accepting,
+                                                onclick: {
+                                                    let key = invite.manifest_key_str.clone();
+                                                    move |_| {
+                                                        let key = key.clone();
+                                                        invite_error_key.set(None);
+                                                        accepting_invite_key.set(Some(key.clone()));
+                                                        spawn(async move {
+                                                            if let Err(e) = accept_pending_invite_by_key(&key).await {
+                                                                report_nonfatal("chat.invite_ui", "Failed to accept invite", &e);
+                                                                invite_error_key.set(Some(key.clone()));
+                                                            }
+                                                            accepting_invite_key.set(None);
+                                                        });
+                                                    }
+                                                },
+                                                if is_accepting { "Accepting..." } else { "Accept" }
+                                            }
+                                            button {
+                                                class: "btn btn-xs btn-ghost",
+                                                disabled: is_accepting,
+                                                onclick: {
+                                                    let key = invite.manifest_key_str.clone();
+                                                    move |_| reject_pending_invite_by_key(&key)
+                                                },
+                                                "Dismiss"
+                                            }
+                                            if invite_error_key().as_ref().is_some_and(|k| *k == invite.manifest_key_str) {
+                                                p { class: "text-error text-xs w-full mt-1", "Failed to accept invite. Try again." }
+                                            }
+                                        }
                                     }
                                 }
                             }

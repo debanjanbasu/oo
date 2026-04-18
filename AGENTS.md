@@ -143,12 +143,12 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list), process-local remember-me wrap-key caching, and deleted-account cleanup for queue/snapshot/device rows |
 | `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
-| `chat/invite.rs` | Conversation invite/join handlers with session-guarded DHT pulls, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
+| `chat/invite.rs` | Durable conversation invite persistence/accept handlers: account-scoped pending-invite restore, head-first accept hydration, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
 | `chat/signal/` | `PeerSignal` enum + mixed-version wire format, route lifecycle, `send_signal()`, `publish_local_route()`, sender-proof verification in `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
 | `chat/record/mod.rs` | Public facade, shared constants (`OWNER_SUBKEY_COUNT`, etc.), subkey math |
 | `chat/record/bootstrap.rs` | `build_local_conversation` (local-only; caller-supplied keypair), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
 | `chat/record/feed_sync.rs` | `sync_conv_feed` with archive rotation, `split_for_rotation`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring` |
-| `chat/record/hydration.rs` | `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, malformed-key-safe progress tracking, failed hydration tracking |
+| `chat/record/hydration.rs` | Head-first conversation hydration (`hydrate_conversation_heads`), archive backfill, `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, malformed-key-safe progress tracking, failed hydration tracking |
 | `chat/record/sync_ctx.rs` | `ConvSyncCtx`, `conv_sync_preamble`, `conv_target_and_local`, `with_conv_sync_ctx` |
 | `chat/watcher.rs` | Incremental SMPL conversation watcher: manifest/roster/key-ring/feed-meta/head-page refresh, roster-slot sender validation, and lazy archive backfill |
 | `chat/hooks.rs` | `use_chat_store` composition hook: shared chat state + orchestration across send/typing/watch flow modules |
@@ -159,9 +159,10 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
 | `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) + archive pagination models (ArchiveIndex, SeqRange) |
-| `chat/storage/mod.rs` | Local conversation models (`LocalConversation`, `ConvKey`) + re-exports |
+| `chat/storage/mod.rs` | Local conversation models (`LocalConversation`, `ConvKey`) + conversation/invite storage re-exports |
 | `chat/storage/codec.rs` | Cap'n Proto pack/unpack for all conversation sub-models |
-| `chat/storage/crud.rs` | Local storage CRUD (load/save/delete with account scoping) |
+| `chat/storage/crud.rs` | Local conversation storage CRUD (load/save/delete with account scoping) |
+| `chat/storage/pending_invites.rs` | Account-scoped pending-invite persistence across restart/logout + account cleanup helpers |
 | `chat/manager.rs` | Conversation manager (`HashMap<Arc<str>, WatchState>`) + session-aware DHT watch lifecycle |
 | `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper |
 | `chat/models/contact.rs` | Contact management and resolution |
@@ -212,7 +213,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `session/epoch.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
-| `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes, await staged post-admission effects inline, keep `USER`/`SESSION` updates atomic, and centralize logout/account-switch UI resets via `clear_user_scoped_ui_state()` |
+| `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes, restore account-scoped pending invites during `complete_admission()`, await staged post-admission effects inline, keep `USER`/`SESSION` updates atomic, and centralize logout/account-switch UI resets via `clear_user_scoped_ui_state()` |
 | `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
 | `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
@@ -277,7 +278,7 @@ Key directories for coding context:
 |-----------|----------------|
 | `src/router/` | Route enums (`AuthRoute`, `OnboardingRoute`, `Route`), nav layout, route persistence |
 | `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` (includes QR primitives + activity overlays) |
-| `src/chat/` | Chat domain: `models/` (conversation, contact, manifest, feed), `signal/` (peer signaling), `storage/` (local store, codec, CRUD), `record/` (SMPL record CRUD, sync, hydration), hooks, watchers, invite, watch lifecycle |
+| `src/chat/` | Chat domain: `models/` (conversation, contact, manifest, feed), `signal/` (peer signaling), `storage/` (local conversation store + pending-invite persistence), `record/` (SMPL record CRUD, sync, hydration), hooks, watchers, invite, watch lifecycle |
 | `src/user/` | Unified user domain: `model.rs` (User struct + sub-structs, `Packable` trait), auth, password, pairing, session crypto, identity record CRUD, identity context, watcher, sync ops/models/bridge, validation, crypto helpers, user context |
 | `src/session/` | Session lifecycle: `epoch.rs` (session guard, `spawn_session_scoped`), `phase.rs` (session phase state machine) |
 | `src/sync/` | Sync pipeline: `pending_ops/` (queue persistence + indexes), drain loop, network-change orchestrator, handler registry, unified mutation API |
@@ -434,7 +435,7 @@ Keep these operational invariants in mind:
 * `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
 * Pairing flow: existing device explicitly generates QR/PIN, new device submits PIN+password, superseded pairing tasks clear any staged local commit before remember-me/store-user/hydration side effects can apply, the winning admission path awaits those staged effects inline before returning, same-identity re-pairing reuses the existing local account ID before hydrating identity + conversations from DHT, and canonical share URLs now use `https://oo-app.pages.dev/p/{payload}` / `https://oo-app.pages.dev/c/{username}/{dht_key}` while legacy fragment links remain readable during rollout.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
-* Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring. When a member's head page overflows, `sync_conv_feed` triggers archive rotation into per-member DFLT(16) child records that chain when full; `ConvArchiveSync` is the queue `OpType` for archive writes. Hydration follows archive chains to reconstruct full history.
+* Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring. When a member's head page overflows, `sync_conv_feed` triggers archive rotation into per-member DFLT(16) child records that chain when full; `ConvArchiveSync` is the queue `OpType` for archive writes. Invite acceptance hydrates current head pages before enqueuing `ConvFeedSync`, then backfills archive history in a session-scoped task; full hydration still follows archive chains to reconstruct history and now surfaces corrupt archive indexes explicitly.
 
 For details, read:
 

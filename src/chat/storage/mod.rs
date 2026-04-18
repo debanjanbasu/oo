@@ -12,10 +12,15 @@
 
 mod codec;
 mod crud;
+mod pending_invites;
 
 pub use crud::{
     delete_all_for_account, delete_for_account, load, load_for_account, save, save_for_account,
     save_for_account_owned,
+};
+pub use pending_invites::{
+    StoredPendingInvite, delete_all_pending_invites_for_account, delete_pending_invite_for_account,
+    load_pending_invites_for_account, store_pending_invite_for_account,
 };
 
 use autosurgeon::{Hydrate, Reconcile};
@@ -123,7 +128,8 @@ impl LocalConversation {
     }
 
     pub fn has_conv_key(&self) -> bool {
-        self.conv_key_bytes.len() == config::crypto::KEY_LEN && self.conv_key_bytes.iter().any(|&b| b != 0)
+        self.conv_key_bytes.len() == config::crypto::KEY_LEN
+            && self.conv_key_bytes.iter().any(|&b| b != 0)
     }
 
     /// Wraps a `MessagePage` view over the stored messages.

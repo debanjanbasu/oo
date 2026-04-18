@@ -53,8 +53,7 @@ fn identity_to_member_id(identity_key: &str) -> Result<BareMemberId> {
 
 pub use bootstrap::{bootstrap_conversation_dht, build_local_conversation};
 pub use feed_sync::{
-    load_manifest, load_roster, sync_conv_feed, sync_conv_key_ring, sync_conv_manifest,
-    sync_conv_roster,
+    load_roster, sync_conv_feed, sync_conv_key_ring, sync_conv_manifest, sync_conv_roster,
 };
 pub use hydration::{
     hydrate_all_conversations, hydrate_conversation, retry_failed_hydrations,

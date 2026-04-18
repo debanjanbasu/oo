@@ -10,11 +10,15 @@ use dioxus::prelude::*;
 
 use crate::{
     CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, USER,
-    chat::{invite::clear_pending_invites, signal::publish_local_route},
+    chat::{
+        invite::{clear_pending_invites, restore_pending_invites_for_current_session},
+        signal::publish_local_route,
+    },
     components::overlays::deep_link_toast::clear_deep_link_toast,
     helpers::spawn,
     session::epoch as session,
     storage::{
+        background_errors::report_nonfatal,
         hydration_status::clear_hydration_status,
         sync_status::{SYNC_STATUS, SyncPhase},
         upgrade_status::clear_upgrade_status,
@@ -84,6 +88,14 @@ pub async fn complete_admission(user: User) {
     // Set USER first (derived convenience signal), then transition phase.
     USER.with_mut(|state| *state = Some(user.clone()));
     SESSION.with_mut(|s| *s = SessionPhase::Authenticated(user));
+
+    if let Err(e) = restore_pending_invites_for_current_session().await {
+        report_nonfatal(
+            "session.phase",
+            "Failed to restore pending invites for the admitted account",
+            e,
+        );
+    }
 
     apply_pending_admission_effects(admitted).await;
 

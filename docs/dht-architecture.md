@@ -143,7 +143,7 @@ Conversations use a single `DHTSchema::smpl(3, members)` record per conversation
 | 0 | Owner | `ConversationManifest` (title, kind, owner_identity_key, created_at) |
 | 1 | Owner | `ConversationRoster` (members list with role, status per member) |
 | 2 | Owner | `ConversationKeyRing` (per-member DH-wrapped conversation key) |
-| 3 + i×2 | Member _i_ | `ParticipantFeedMeta` (last_seq, last_message_at) |
+| 3 + i×2 | Member _i_ | `ParticipantFeedMeta` (last_seq, last_message_at, archive_key, archive_page_count, head_page_start_seq) |
 | 3 + i×2 + 1 | Member _i_ | `MessagePage` (messages Vec, page_seq_start/end) |
 
 ### Design Principles
@@ -153,6 +153,7 @@ Conversations use a single `DHTSchema::smpl(3, members)` record per conversation
 - **Clients merge all active feeds locally by timestamp** — each client pulls all member subkeys and sorts.
 - **One watch per conversation** — SMPL puts everything in one record, so a single `watch_dht_values` covers all changes.
 - **Conversation key model** — owner generates a random `SharedSecret`, wraps it per-member via DH key exchange, and stores the `ConversationKeyRing` in subkey 2. All subkeys are encrypted with this shared key.
+- **Invite acceptance ordering** — accepting a conversation now hydrates manifest/roster/key-ring plus the current member head pages before any local `ConvFeedSync` enqueue can write feed defaults back to DHT. Archive-chain history backfills in a session-scoped background task so accept is not O(history), while full hydration still walks `load_archive_chain()` and now surfaces corrupt archive indexes as explicit errors instead of silently defaulting them away.
 
 ---
 

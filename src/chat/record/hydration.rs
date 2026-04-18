@@ -1,6 +1,6 @@
 //! Cold-start conversation hydration and failed-hydration tracking.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, mem, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use dioxus::logger::tracing::warn;
@@ -10,13 +10,17 @@ use veilid_core::{RecordKey, SharedSecret};
 use crate::{
     chat::{
         feed::{ArchiveIndex, FeedMessage, MessagePage, ParticipantFeedMeta},
+        local_store::{self, LocalConversation},
         manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster},
     },
     compression::codec::CompressionDomain,
     config,
     helpers::encryption::unwrap_conversation_key,
     session::epoch as session,
-    storage::{automerge::from_automerge, background_errors::report_nonfatal},
+    storage::{
+        automerge::from_automerge, background_errors::report_nonfatal,
+        merge_under_lock::merge_under_lock,
+    },
     veilid::core::parse_record_key,
     veilid::{store, sync_manager},
 };
@@ -36,21 +40,57 @@ pub(super) fn collect_sorted_messages(pages: Vec<Option<Vec<u8>>>) -> Vec<FeedMe
     messages
 }
 
-/// Pulls a single conversation's full state from DHT (key ring, manifest,
-/// roster, all member head pages) and saves it locally.
-///
-/// Used during new-device pairing and lazy on-open recovery. Failures on
-/// individual conversations are non-fatal and logged.
-#[allow(clippy::too_many_lines)]
-pub async fn hydrate_conversation(
+fn message_dedup_key(message: &FeedMessage) -> String {
+    if !message.msg_id.is_empty() {
+        return format!("id:{}", message.msg_id);
+    }
+    format!(
+        "legacy:{}:{}:{}:{}",
+        message.sender_username, message.seq, message.timestamp, message.content
+    )
+}
+
+fn merge_messages(existing: Vec<FeedMessage>, incoming: Vec<FeedMessage>) -> Vec<FeedMessage> {
+    let mut seen = HashSet::with_capacity(existing.len().saturating_add(incoming.len()));
+    let mut merged = Vec::with_capacity(existing.len().saturating_add(incoming.len()));
+
+    for message in existing.into_iter().chain(incoming) {
+        if seen.insert(message_dedup_key(&message)) {
+            merged.push(message);
+        }
+    }
+
+    merged.sort_by_key(|message| message.timestamp);
+    merged
+}
+
+fn session_stale(guard: Option<&session::SessionGuard>) -> bool {
+    guard.is_some_and(|guard| !guard.is_current())
+}
+
+struct LoadedConversationHeadState {
+    key_ring: ConversationKeyRing,
+    secret: SharedSecret,
+    manifest: ConversationManifest,
+    roster: ConversationRoster,
+    head_messages: Vec<FeedMessage>,
+    feed_metas: Vec<Option<ParticipantFeedMeta>>,
+    member_index: usize,
+}
+
+pub struct HeadHydration {
+    pub conv: LocalConversation,
+    pub member_index: usize,
+    pub feed_metas: Vec<Option<ParticipantFeedMeta>>,
+}
+
+async fn load_conversation_head_state(
     manifest_key: RecordKey,
     manifest_key_str: &str,
-    account_id: &str,
     my_identity_key: &str,
     keypair: &veilid_core::KeyPair,
-) -> Result<super::super::storage::LocalConversation> {
-    let guard = session::SessionGuard::capture();
-    // 1. Load key ring (unencrypted) and unwrap conversation key
+    guard: &session::SessionGuard,
+) -> Result<LoadedConversationHeadState> {
     let key_ring_bytes = sync_manager::with_record(manifest_key.clone(), None, |key| async move {
         store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
             .await?
@@ -64,14 +104,12 @@ pub async fn hydrate_conversation(
     let secret =
         unwrap_conversation_key(&entry.wrapped_key, keypair, &key_ring.owner_identity_key).await?;
 
-    // 2. Load manifest + roster + all member head pages + all feed metas
     #[allow(clippy::type_complexity)]
-    let (manifest_bytes, roster, pages, feed_metas, my_feed_meta): (
+    let (manifest_bytes, roster, pages, feed_metas): (
         Vec<u8>,
         ConversationRoster,
         Vec<Option<Vec<u8>>>,
         Vec<Option<ParticipantFeedMeta>>,
-        Option<ParticipantFeedMeta>,
     ) = sync_manager::with_record(manifest_key, None, |key| {
         let secret = secret.clone();
         async move {
@@ -97,11 +135,11 @@ pub async fn hydrate_conversation(
             let member_count = roster.members.len();
             let mut pages = Vec::with_capacity(member_count);
             let mut feed_metas = Vec::with_capacity(member_count);
-            for i in 0..member_count {
+            for member_index in 0..member_count {
                 pages.push(
                     store::load_opt(
                         &key,
-                        member_page_subkey(i),
+                        member_page_subkey(member_index),
                         &secret,
                         true,
                         CompressionDomain::Structured,
@@ -111,70 +149,244 @@ pub async fn hydrate_conversation(
                 feed_metas.push(
                     store::load_opt(
                         &key,
-                        member_feed_subkey(i),
+                        member_feed_subkey(member_index),
                         &secret,
                         true,
                         CompressionDomain::Structured,
                     )
                     .await?
-                    .and_then(|b| {
-                        from_automerge::<ParticipantFeedMeta>(&b)
+                    .and_then(|bytes| {
+                        from_automerge::<ParticipantFeedMeta>(&bytes)
                             .inspect_err(|e| {
-                                warn!("Corrupt ParticipantFeedMeta for member {i}: {e}");
+                                report_nonfatal(
+                                    "chat.record",
+                                    "Failed to decode participant feed meta during hydration",
+                                    format!("{manifest_key_str}:{member_index}: {e}"),
+                                );
                             })
                             .ok()
                     }),
                 );
             }
-            // My own feed meta for local state.
-            let my_feed_meta = roster
-                .members
-                .iter()
-                .position(|m| m.identity_key == my_identity_key)
-                .and_then(|idx| feed_metas.get(idx).cloned().flatten());
-            Ok((manifest_bytes, roster, pages, feed_metas, my_feed_meta))
+            Ok((manifest_bytes, roster, pages, feed_metas))
         }
     })
     .await?;
-    let manifest: ConversationManifest = from_automerge(&manifest_bytes)?;
-
-    // 3. Collect head page messages.
-    let mut all_messages = collect_sorted_messages(pages);
-
-    // 4. Load archive pages for each member that has an archive_key.
-    for meta in &feed_metas {
-        let Some(meta) = meta else { continue };
-        if meta.archive_key.is_empty() {
-            continue;
-        }
-        match load_archive_chain(&meta.archive_key, &secret).await {
-            Ok(archive_msgs) => all_messages.extend(archive_msgs),
-            Err(e) => report_nonfatal(
-                "chat.record",
-                "Failed to load archive chain during hydration",
-                e,
-            ),
-        }
-    }
-    // Re-sort after merging archive pages.
-    all_messages.sort_by_key(|m| m.timestamp);
 
     if !guard.is_current() {
         bail!("session changed during conversation hydration");
     }
 
-    // 5. Build and save LocalConversation
-    let mut conv = super::super::storage::LocalConversation::with_conv_key(&secret);
-    conv.manifest = manifest;
-    conv.roster = roster;
-    conv.key_ring = key_ring;
-    conv.messages = all_messages;
-    if let Some(meta) = my_feed_meta {
-        conv.my_feed_meta = meta;
-    }
-    super::super::storage::save_for_account(account_id, manifest_key_str, &conv).await?;
+    let manifest: ConversationManifest = from_automerge(&manifest_bytes)?;
+    let member_index = roster
+        .members
+        .iter()
+        .position(|member| member.identity_key == my_identity_key)
+        .context("Current user not present in conversation roster")?;
 
-    Ok(conv)
+    Ok(LoadedConversationHeadState {
+        key_ring,
+        secret,
+        manifest,
+        roster,
+        head_messages: collect_sorted_messages(pages),
+        feed_metas,
+        member_index,
+    })
+}
+
+pub async fn hydrate_conversation_heads(
+    manifest_key: RecordKey,
+    manifest_key_str: &str,
+    account_id: &str,
+    my_identity_key: &str,
+    keypair: &veilid_core::KeyPair,
+) -> Result<HeadHydration> {
+    let guard = session::SessionGuard::capture();
+    let loaded = load_conversation_head_state(
+        manifest_key,
+        manifest_key_str,
+        my_identity_key,
+        keypair,
+        &guard,
+    )
+    .await?;
+
+    if !guard.is_current() {
+        bail!("session changed during conversation hydration");
+    }
+
+    let mut conv = local_store::load_for_account(account_id, manifest_key_str).await?;
+    conv.manifest = loaded.manifest;
+    conv.roster = loaded.roster;
+    conv.key_ring = loaded.key_ring;
+    conv.set_conv_key(&loaded.secret);
+    conv.messages = merge_messages(mem::take(&mut conv.messages), loaded.head_messages);
+    if let Some(feed_meta) = loaded
+        .feed_metas
+        .get(loaded.member_index)
+        .cloned()
+        .flatten()
+    {
+        conv.my_feed_meta = feed_meta;
+    } else {
+        warn!(
+            "Missing self feed meta during hydration for conversation {manifest_key_str}; keeping local/default state"
+        );
+    }
+
+    if !guard.is_current() {
+        bail!("session changed during conversation hydration");
+    }
+
+    local_store::save_for_account(account_id, manifest_key_str, &conv).await?;
+
+    Ok(HeadHydration {
+        conv,
+        member_index: loaded.member_index,
+        feed_metas: loaded.feed_metas,
+    })
+}
+
+async fn merge_archive_messages(
+    account_id: &str,
+    manifest_key_str: &str,
+    feed_metas: &[Option<ParticipantFeedMeta>],
+    secret: &SharedSecret,
+    guard: Option<session::SessionGuard>,
+) -> Result<()> {
+    if session_stale(guard.as_ref()) {
+        bail!("session changed during archive hydration");
+    }
+
+    let mut archive_messages = Vec::new();
+    for (member_index, feed_meta) in feed_metas.iter().enumerate() {
+        if session_stale(guard.as_ref()) {
+            bail!("session changed during archive hydration");
+        }
+        let Some(feed_meta) = feed_meta else {
+            continue;
+        };
+        if feed_meta.archive_key.is_empty() {
+            continue;
+        }
+        match load_archive_chain(&feed_meta.archive_key, secret).await {
+            Ok(messages) => archive_messages.extend(messages),
+            Err(e) => report_nonfatal(
+                "chat.record",
+                "Failed to load archive chain during hydration",
+                format!("{manifest_key_str}:{member_index}: {e}"),
+            ),
+        }
+    }
+
+    if archive_messages.is_empty() {
+        return Ok(());
+    }
+    if session_stale(guard.as_ref()) {
+        bail!("session changed during archive hydration");
+    }
+
+    let load_guard = guard.clone();
+    let save_guard = guard.clone();
+    merge_under_lock(
+        manifest_key_str.as_bytes(),
+        move || async move {
+            let conv = local_store::load_for_account(account_id, manifest_key_str).await?;
+            if session_stale(load_guard.as_ref()) {
+                bail!("session changed during archive hydration");
+            }
+            Ok(conv)
+        },
+        move |conv| {
+            conv.messages = merge_messages(mem::take(&mut conv.messages), archive_messages);
+            Some(())
+        },
+        move |conv| async move {
+            if session_stale(save_guard.as_ref()) {
+                bail!("session changed during archive hydration");
+            }
+            local_store::save_for_account_owned(account_id, manifest_key_str, conv).await
+        },
+    )
+    .await?;
+
+    if session_stale(guard.as_ref()) {
+        bail!("session changed during archive hydration");
+    }
+
+    Ok(())
+}
+
+pub fn spawn_archive_backfill(
+    guard: session::SessionGuard,
+    account_id: String,
+    manifest_key_str: String,
+    feed_metas: Vec<Option<ParticipantFeedMeta>>,
+    secret: SharedSecret,
+) {
+    session::spawn_session_scoped(async move {
+        if let Err(e) = merge_archive_messages(
+            &account_id,
+            &manifest_key_str,
+            &feed_metas,
+            &secret,
+            Some(guard.clone()),
+        )
+        .await
+        {
+            if session_stale(Some(&guard)) {
+                return;
+            }
+            report_nonfatal(
+                "chat.record",
+                "Failed to backfill accepted conversation archives",
+                format!("{manifest_key_str}: {e}"),
+            );
+        }
+    });
+}
+
+/// Pulls a single conversation's full state from DHT (key ring, manifest,
+/// roster, all member head pages) and saves it locally.
+///
+/// Used during new-device pairing and lazy on-open recovery. Failures on
+/// individual conversations are non-fatal and logged.
+pub async fn hydrate_conversation(
+    manifest_key: RecordKey,
+    manifest_key_str: &str,
+    account_id: &str,
+    my_identity_key: &str,
+    keypair: &veilid_core::KeyPair,
+) -> Result<LocalConversation> {
+    let guard = session::SessionGuard::capture();
+    let hydrated = hydrate_conversation_heads(
+        manifest_key,
+        manifest_key_str,
+        account_id,
+        my_identity_key,
+        keypair,
+    )
+    .await?;
+
+    if !guard.is_current() {
+        bail!("session changed during conversation hydration");
+    }
+
+    merge_archive_messages(
+        account_id,
+        manifest_key_str,
+        &hydrated.feed_metas,
+        &hydrated.conv.conv_secret(),
+        Some(guard.clone()),
+    )
+    .await?;
+
+    if !guard.is_current() {
+        bail!("session changed during conversation hydration");
+    }
+
+    local_store::load_for_account(account_id, manifest_key_str).await
 }
 
 /// Loads all archive pages from a chain of DFLT records, following
@@ -195,19 +407,16 @@ pub async fn load_archive_chain(
 
         let (index, pages) = sync_manager::with_record(archive_key, None, |key| {
             let secret = secret.clone();
+            let current_key_str = current_key_str.clone();
             async move {
-                // Load index from subkey 0.
-                let index: ArchiveIndex =
+                let index_bytes =
                     store::load_opt(&key, 0, &secret, true, CompressionDomain::Structured)
                         .await?
-                        .map_or_else(ArchiveIndex::default, |b| {
-                            from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
-                                warn!("Corrupt ArchiveIndex in archive chain, using default: {e}");
-                                ArchiveIndex::default()
-                            })
-                        });
+                        .context("Archive index subkey empty")?;
+                let index: ArchiveIndex = from_automerge(&index_bytes).map_err(|e| {
+                    anyhow::anyhow!("corrupt ArchiveIndex for {current_key_str}: {e}")
+                })?;
 
-                // Load all data pages (subkeys 1..=page_count).
                 let mut pages = Vec::with_capacity(index.page_count as usize);
                 for subkey in 1..=index.page_count {
                     pages.push(
