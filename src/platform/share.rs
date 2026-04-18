@@ -3,9 +3,12 @@
 // FFI function names (shareText, copyText) use camelCase per their native language conventions.
 #![allow(non_snake_case)]
 
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use base64::engine::{Engine, general_purpose::STANDARD};
+#[cfg(not(target_arch = "wasm32"))]
 use dioxus::logger::tracing::warn;
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::share_urls::json_string;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,8 +343,8 @@ async fn try_share_with_image(text: &str, image_bytes: &[u8]) -> Option<ShareRes
     let blob = Blob::new_with_buffer_source_sequence_and_options(&parts, &opts).ok()?;
 
     let file_parts = Array::of1(&blob);
-    let mut file_opts = web_sys::FilePropertyBag::new();
-    file_opts.type_("image/webp");
+    let file_opts = web_sys::FilePropertyBag::new();
+    file_opts.set_type("image/webp");
     let file =
         web_sys::File::new_with_blob_sequence_and_options(&file_parts, "oo-qr.webp", &file_opts)
             .ok()?;
@@ -359,5 +362,5 @@ async fn try_share_with_image(text: &str, image_bytes: &[u8]) -> Option<ShareRes
     JsFuture::from(navigator.share_with_data(&data))
         .await
         .ok()?;
-    Some(ShareResult::TextOnly)
+    Some(ShareResult::Shared)
 }

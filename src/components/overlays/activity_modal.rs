@@ -2,7 +2,7 @@
 
 use crate::{
     components::{
-        overlays::activity_bar::{NetworkIcon, read_activity_summary},
+        overlays::activity_bar::read_activity_summary,
         shared::{ModalDialog, use_modal_dialog_id},
     },
     models::pending_operation::PendingOperation,
@@ -115,7 +115,6 @@ pub fn ActivityModal() -> Element {
         sync.is_processing()
     };
     let summary = read_activity_summary();
-    let network_ready = !matches!(summary.network_icon, NetworkIcon::SignalOffline);
     let (is_upgrading, upgrade_progress) = {
         let upgrade = UPGRADE_STATUS.read();
         (upgrade.is_upgrading(), upgrade.progress())
@@ -154,7 +153,7 @@ pub fn ActivityModal() -> Element {
             on_close: move |()| hide_activity_modal(),
 
             ActivityStats {
-                network_attached: network_ready,
+                network_icon: summary.network_icon,
                 connection_text,
                 pending_count,
                 processing: sync_processing && pending_count > 0,

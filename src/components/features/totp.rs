@@ -51,6 +51,11 @@ fn use_totp_second_tick(enabled: Memo<bool>) -> Signal<u64> {
     tick
 }
 
+fn shared_period(tokens: &[TotpTokenData]) -> Option<u32> {
+    let period = tokens.first()?.period;
+    (period > 0 && tokens.iter().all(|token| token.period == period)).then_some(period)
+}
+
 /// TOTP management page.
 #[component]
 pub fn Totp() -> Element {
@@ -207,32 +212,36 @@ pub fn Totp() -> Element {
             {
                 let _current_second = tick();
                 let tokens = token_data.read();
-                let period = tokens.first().map_or(30, |t| t.period);
-                let remaining = tokens.first().map_or(0, TotpTokenData::seconds_remaining);
+                let shared_period = shared_period(tokens.as_slice());
+                let shared_remaining =
+                    shared_period.map(|_| tokens.first().map_or(0, TotpTokenData::seconds_remaining));
                 rsx! {
                     div { class: "space-y-4",
                         div { class: "flex items-center gap-3",
                             h2 { "Your Tokens" }
                             div { class: "flex-1" }
-                            div { class: "flex items-center gap-2 opacity-60",
-                                div { class: "countdown",
-                                    span { style: "--value:{remaining};" }
+                            if let Some(remaining) = shared_remaining {
+                                div { class: "flex items-center gap-2 opacity-60",
+                                    div { class: "countdown",
+                                        span { style: "--value:{remaining};" }
+                                    }
+                                    span { "s" }
                                 }
-                                span { "s" }
                             }
                         }
-                        progress {
-                            class: "progress progress-secondary w-full",
-                            value: "{remaining}",
-                            max: "{period}",
+                        if let Some(period) = shared_period {
+                            progress {
+                                class: "progress progress-secondary w-full",
+                                value: "{shared_remaining.unwrap_or(0)}",
+                                max: "{period}",
+                            }
                         }
                         div { class: "space-y-3",
                             {tokens.iter().enumerate().map(|(idx, token)| {
-                                let code = token.calculate_token()?;
                                 rsx! {
                                     TokenCard {
                                         token: token.clone(),
-                                        code,
+                                        show_timing: shared_period.is_none(),
                                         on_remove: move |()| {
                                             spawn(async move {
                                                 if let Err(e) = remove_token(idx).await {
@@ -262,7 +271,11 @@ pub fn Totp() -> Element {
 }
 
 #[component]
-fn TokenCard(token: TotpTokenData, code: String, on_remove: EventHandler<()>) -> Element {
+fn TokenCard(token: TotpTokenData, show_timing: bool, on_remove: EventHandler<()>) -> Element {
+    let code = token.calculate_token().ok();
+    let show_timing = show_timing && code.is_some() && token.period > 0;
+    let remaining = token.seconds_remaining();
+
     rsx! {
         div { class: "card bg-base-200 shadow",
             div { class: "card-body p-3",
@@ -271,22 +284,47 @@ fn TokenCard(token: TotpTokenData, code: String, on_remove: EventHandler<()>) ->
                         h3 { class: "truncate", "{token.issuer}" }
                         p { class: "opacity-60 truncate", "{token.account_name}" }
                     }
-                    button {
-                        class: "btn btn-sm btn-ghost gap-1 font-mono",
-                        "aria-label": "Copy code",
-                        onclick: move |_| {
-                            let code = code.clone();
-                            spawn(async move {
-                                share::copy_to_clipboard(&code).await;
-                            });
-                        },
-                        "{code}"
-                        span { class: "icon-[heroicons--clipboard-document] opacity-50" }
+                    if let Some(code) = code.clone() {
+                        button {
+                            class: "btn btn-sm btn-ghost gap-1 font-mono",
+                            "aria-label": "Copy code",
+                            onclick: move |_| {
+                                let code = code.clone();
+                                spawn(async move {
+                                    share::copy_to_clipboard(&code).await;
+                                });
+                            },
+                            "{code}"
+                            span { class: "icon-[heroicons--clipboard-document] opacity-50" }
+                        }
+                    } else {
+                        span { class: "badge badge-error badge-outline", "Unavailable" }
                     }
                     button {
                         class: "btn btn-sm btn-ghost btn-circle opacity-40 hover:opacity-100",
+                        "aria-label": "Remove token",
                         onclick: move |_| on_remove.call(()),
                         span { class: "icon-[heroicons--trash]" }
+                    }
+                }
+                if code.is_none() {
+                    p { class: "mt-3 text-sm text-error",
+                        "Unable to generate a code for this token right now. Remove it and add it again."
+                    }
+                }
+                if show_timing {
+                    div { class: "mt-3 space-y-1",
+                        div { class: "flex items-center gap-2 text-xs text-base-content/60",
+                            div { class: "countdown",
+                                span { style: "--value:{remaining};" }
+                            }
+                            span { "s remaining" }
+                        }
+                        progress {
+                            class: "progress progress-secondary w-full h-1.5",
+                            value: "{remaining}",
+                            max: "{token.period}",
+                        }
                     }
                 }
             }

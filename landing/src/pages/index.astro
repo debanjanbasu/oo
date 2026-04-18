@@ -17,9 +17,18 @@ import about from '../../../shared/about.json';
           <a id="open-app" class="btn btn-secondary w-full mb-3" href="#">Open in oo</a>
           <div class="divider text-base-content/40">Or copy identity and paste in the app</div>
           <div class="join w-full">
-            <code id="identity-str" class="join-item bg-base-300 px-3 py-2 text-base-content/60 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-left"></code>
-            <button id="copy-btn" class="join-item btn btn-ghost bg-base-300">Copy</button>
+            <input
+              id="identity-str"
+              class="join-item input input-sm flex-1 min-w-0 bg-base-300 font-mono text-sm text-base-content/60"
+              type="text"
+              value=""
+              readonly
+              spellcheck="false"
+              aria-label="Contact identity"
+            />
+            <button id="copy-btn" type="button" class="join-item btn btn-ghost bg-base-300">Copy</button>
           </div>
+          <p id="copy-status" class="mt-2 hidden text-left text-sm" role="status" aria-live="polite"></p>
         </div>
 
         <!-- Device pairing -->
@@ -91,6 +100,8 @@ import about from '../../../shared/about.json';
       const pairingEl = document.getElementById('pairing');
       const homeEl = document.getElementById('home');
       const statusEl = document.getElementById('status');
+      const copyStatusEl = document.getElementById('copy-status');
+      const identityInput = document.getElementById('identity-str') as HTMLInputElement | null;
 
       const route = parseShareRoute(window.location);
       if (route?.kind === 'contact') {
@@ -109,10 +120,10 @@ import about from '../../../shared/about.json';
         const deepLink = buildContactDeepLink(username, dhtKey);
 
         document.getElementById('display-name')!.textContent = '@' + username;
-        document.getElementById('identity-str')!.textContent = buildContactIdentity(
-          username,
-          dhtKey,
-        );
+        if (identityInput) {
+          identityInput.value = buildContactIdentity(username, dhtKey);
+        }
+        clearCopyStatus();
         (document.getElementById('open-app') as HTMLAnchorElement).href = deepLink;
         contactEl!.classList.remove('hidden');
         statusEl!.textContent = legacy
@@ -148,15 +159,71 @@ import about from '../../../shared/about.json';
         }, 2000);
       }
 
-      document.getElementById('copy-btn')!.addEventListener('click', function () {
-        const code = document.getElementById('identity-str')!.textContent!;
-        navigator.clipboard.writeText(code).then(function () {
-          const btn = document.getElementById('copy-btn')!;
-          btn.textContent = 'Copied!';
-          setTimeout(function () {
-            btn.textContent = 'Copy';
-          }, 2000);
-        });
+      function setCopyStatus(message: string, isError: boolean) {
+        if (!copyStatusEl) return;
+        copyStatusEl.textContent = message;
+        copyStatusEl.classList.remove('hidden', 'text-success', 'text-error');
+        copyStatusEl.classList.add(isError ? 'text-error' : 'text-success');
+      }
+
+      function clearCopyStatus() {
+        if (!copyStatusEl) return;
+        copyStatusEl.textContent = '';
+        copyStatusEl.classList.add('hidden');
+        copyStatusEl.classList.remove('text-success', 'text-error');
+      }
+
+      function flashCopyButton(label: string) {
+        const btn = document.getElementById('copy-btn');
+        if (!btn) return;
+        btn.textContent = label;
+        setTimeout(function () {
+          btn.textContent = 'Copy';
+        }, 2000);
+      }
+
+      function selectIdentityText() {
+        if (!identityInput) return;
+        identityInput.focus();
+        identityInput.select();
+        identityInput.setSelectionRange(0, identityInput.value.length);
+      }
+
+      function tryLegacyCopy() {
+        if (!identityInput) return false;
+        selectIdentityText();
+        try {
+          return document.execCommand('copy');
+        } catch {
+          return false;
+        }
+      }
+
+      document.getElementById('copy-btn')!.addEventListener('click', async function () {
+        const code = identityInput?.value ?? '';
+        clearCopyStatus();
+        try {
+          if (!navigator.clipboard?.writeText) {
+            throw new Error('Clipboard API unavailable');
+          }
+          await navigator.clipboard.writeText(code);
+          flashCopyButton('Copied!');
+          setCopyStatus('Copied to clipboard.', false);
+          return;
+        } catch {}
+
+        if (tryLegacyCopy()) {
+          flashCopyButton('Copied!');
+          setCopyStatus('Copied to clipboard.', false);
+          return;
+        }
+
+        selectIdentityText();
+        flashCopyButton('Selected');
+        setCopyStatus(
+          'Clipboard access is unavailable. The identity is selected so you can copy it manually.',
+          true,
+        );
       });
     })();
   </script>

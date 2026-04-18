@@ -42,14 +42,26 @@ pub fn QrShareCard(
                 h3 { "{title}" }
                 p { class: "text-base-content/60", "{description}" }
 
-                div {
-                    class: "w-full max-w-40 mx-auto cursor-pointer",
-                    "aria-label": "Download QR image",
-                    onclick: move |_| share::download_bytes(&download_webp, download_filename, "image/webp"),
-                    img {
-                        class: "w-full h-auto",
-                        src: "{data_url}",
-                        alt: "QR code",
+                if cfg!(target_arch = "wasm32") {
+                    button {
+                        class: "w-full max-w-40 mx-auto block rounded-box focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary",
+                        r#type: "button",
+                        title: "Download QR image",
+                        "aria-label": "Download QR image",
+                        onclick: move |_| share::download_bytes(&download_webp, download_filename, "image/webp"),
+                        img {
+                            class: "w-full h-auto",
+                            src: "{data_url}",
+                            alt: "QR code",
+                        }
+                    }
+                } else {
+                    div { class: "w-full max-w-40 mx-auto",
+                        img {
+                            class: "w-full h-auto",
+                            src: "{data_url}",
+                            alt: "QR code",
+                        }
                     }
                 }
 

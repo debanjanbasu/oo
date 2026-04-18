@@ -276,22 +276,27 @@ pub fn ChatList() -> Element {
                                             rsx! {
                                                 div {
                                                     key: "{contact.dht_key}",
-                                                    class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
-                                                    class: if is_retrying { "opacity-60 pointer-events-none" },
-                                                    onclick: move |_| {
-                                                        retrying_key.set(Some(contact_clone.dht_key.clone()));
-                                                        retry_pending_contact(&contact_clone);
-                                                        reload_trigger += 1;
-                                                    },
+                                                    class: "flex items-center gap-3 p-3 rounded-btn bg-base-200",
+                                                    class: if is_retrying { "opacity-60" },
                                                     ContactAvatar { display_name: contact.display_name.clone() }
                                                     div { class: "flex-1 min-w-0",
                                                         p { class: "truncate", "{contact.display_name}" }
                                                         p { class: "text-base-content/50 truncate", "@{contact.username}" }
+                                                        p { class: "text-xs text-base-content/40", "Conversation setup pending" }
                                                     }
-                                                    if is_retrying {
-                                                        span { class: "loading loading-spinner loading-sm" }
-                                                    } else {
-                                                        span { class: "badge badge-warning gap-1",
+                                                    button {
+                                                        class: "btn btn-sm btn-warning",
+                                                        r#type: "button",
+                                                        disabled: is_retrying,
+                                                        onclick: move |_| {
+                                                            retrying_key.set(Some(contact_clone.dht_key.clone()));
+                                                            retry_pending_contact(&contact_clone);
+                                                            reload_trigger += 1;
+                                                        },
+                                                        if is_retrying {
+                                                            span { class: "loading loading-spinner loading-xs" }
+                                                            "Retrying…"
+                                                        } else {
                                                             span { class: "icon-[line-md--rotate-270]" }
                                                             "Retry"
                                                         }

@@ -7,9 +7,31 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+use super::activity_bar::NetworkIcon;
+
+const fn network_indicator_class(network_icon: NetworkIcon) -> &'static str {
+    match network_icon {
+        NetworkIcon::WifiStrong | NetworkIcon::SignalStrong => {
+            "inline-block w-2 h-2 rounded-full bg-secondary"
+        }
+        NetworkIcon::SignalWeak => "inline-block w-2 h-2 rounded-full bg-warning",
+        NetworkIcon::SignalChecking => "inline-block w-2 h-2 rounded-full bg-base-content/40",
+        NetworkIcon::SignalOffline => "inline-block w-2 h-2 rounded-full bg-error",
+    }
+}
+
+const fn network_value_class(network_icon: NetworkIcon) -> &'static str {
+    match network_icon {
+        NetworkIcon::WifiStrong | NetworkIcon::SignalStrong => "stat-value text-sm",
+        NetworkIcon::SignalWeak => "stat-value text-sm text-warning",
+        NetworkIcon::SignalChecking => "stat-value text-sm text-base-content/70",
+        NetworkIcon::SignalOffline => "stat-value text-sm text-error",
+    }
+}
+
 #[component]
 pub(super) fn ActivityStats(
-    network_attached: bool,
+    network_icon: NetworkIcon,
     connection_text: &'static str,
     pending_count: u32,
     processing: bool,
@@ -20,14 +42,11 @@ pub(super) fn ActivityStats(
             div { class: "stat px-4 py-2",
                 div { class: "stat-title",
                     div { class: "flex items-center gap-1",
-                        span {
-                            class: "inline-block w-2 h-2 rounded-full",
-                            class: if network_attached { "bg-secondary" } else { "bg-error" },
-                        }
+                        span { class: network_indicator_class(network_icon) }
                         "Network"
                     }
                 }
-                div { class: "stat-value text-sm", "{connection_text}" }
+                div { class: network_value_class(network_icon), "{connection_text}" }
             }
             div { class: "stat px-4 py-2",
                 div { class: "stat-title", "Queue" }
