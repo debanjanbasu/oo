@@ -6,7 +6,7 @@ use veilid_core::{DHTSchema, NodeId, RecordKey, ValueSubkeyRangeSet};
 use crate::{
     chat::{
         conversation::{apply_typing_from_peer, clear_typing_from_peer, update_remote_read_up_to},
-        invite::handle_conversation_invite,
+        invite::{handle_conversation_invite, handle_conversation_invite_ack},
         local_store,
         manager::is_watched_conversation,
         manifest::MemberStatus,
@@ -18,7 +18,7 @@ use crate::{
     session::epoch as session,
     storage::background_errors::report_nonfatal,
     user::ctx::UserCtx,
-    veilid::core::get_veilid_api,
+    veilid::core::{get_veilid_api, parse_record_key},
 };
 
 use super::wire::{PeerSignal, SenderProof};
@@ -55,8 +55,56 @@ async fn derive_sender_identity(proof: &SenderProof) -> Option<RecordKey> {
     }
 }
 
+async fn verify_claimed_signal_identity(
+    signal: &PeerSignal,
+    claimed_identity: &RecordKey,
+    subject: &str,
+) -> Option<RecordKey> {
+    let Some(proof) = signal.sender_proof() else {
+        warn!(
+            "Rejected unsigned {} signal for {subject}",
+            signal.kind_name(),
+        );
+        return None;
+    };
+    match proof.verify(&signal.unsigned_bytes()).await {
+        Ok(true) => {}
+        Ok(false) => {
+            warn!(
+                "Rejected {} signal with invalid sender proof for {subject}",
+                signal.kind_name(),
+            );
+            return None;
+        }
+        Err(e) => {
+            warn!(
+                "Failed to verify {} sender proof for {subject}: {e}",
+                signal.kind_name(),
+            );
+            return None;
+        }
+    }
+    let Some(derived_sender_identity) = derive_sender_identity(proof).await else {
+        warn!(
+            "Rejected {} signal because sender identity could not be derived for {subject}",
+            signal.kind_name(),
+        );
+        return None;
+    };
+    if derived_sender_identity != *claimed_identity {
+        warn!(
+            "Rejected {} signal with mismatched sender identity {} for {subject} (proof derived {})",
+            signal.kind_name(),
+            claimed_identity,
+            derived_sender_identity,
+        );
+        return None;
+    }
+    Some(derived_sender_identity)
+}
+
 async fn verify_conversation_signal_sender(signal: &PeerSignal) -> Option<RecordKey> {
-    let conv_key = signal.conversation_key()?;
+    let conv_key = signal.conversation_key();
     let Some(wire_sender_identity) = signal.sender_identity() else {
         warn!(
             "Rejected legacy unsigned {} signal for conversation {}",
@@ -65,52 +113,8 @@ async fn verify_conversation_signal_sender(signal: &PeerSignal) -> Option<Record
         );
         return None;
     };
-    let Some(proof) = signal.sender_proof() else {
-        warn!(
-            "Rejected unsigned {} signal for conversation {}",
-            signal.kind_name(),
-            conv_key,
-        );
-        return None;
-    };
-    match proof.verify(&signal.unsigned_bytes()).await {
-        Ok(true) => {}
-        Ok(false) => {
-            warn!(
-                "Rejected {} signal with invalid sender proof for conversation {}",
-                signal.kind_name(),
-                conv_key,
-            );
-            return None;
-        }
-        Err(e) => {
-            warn!(
-                "Failed to verify {} sender proof for conversation {}: {e}",
-                signal.kind_name(),
-                conv_key,
-            );
-            return None;
-        }
-    }
-    let Some(derived_sender_identity) = derive_sender_identity(proof).await else {
-        warn!(
-            "Rejected {} signal because sender identity could not be derived for conversation {}",
-            signal.kind_name(),
-            conv_key,
-        );
-        return None;
-    };
-    if derived_sender_identity != *wire_sender_identity {
-        warn!(
-            "Rejected {} signal with mismatched sender identity {} for conversation {} (proof derived {})",
-            signal.kind_name(),
-            wire_sender_identity,
-            conv_key,
-            derived_sender_identity,
-        );
-        return None;
-    }
-    Some(derived_sender_identity)
+    let subject = format!("conversation {conv_key}");
+    verify_claimed_signal_identity(signal, wire_sender_identity, &subject).await
 }
 
 async fn authenticate_conversation_signal(
@@ -174,9 +178,7 @@ async fn authenticate_conversation_signal(
 }
 
 fn handle_typing_signal(signal: PeerSignal) {
-    let Some(conv_key) = signal.conversation_key().cloned() else {
-        return;
-    };
+    let conv_key = signal.conversation_key().clone();
     let conv_key_str = conv_key.to_string();
     if !is_watched_conversation(&conv_key_str) {
         return;
@@ -202,9 +204,7 @@ fn handle_typing_signal(signal: PeerSignal) {
 }
 
 fn handle_stop_typing_signal(signal: PeerSignal) {
-    let Some(conv_key) = signal.conversation_key().cloned() else {
-        return;
-    };
+    let conv_key = signal.conversation_key().clone();
     let conv_key_str = conv_key.to_string();
     if !is_watched_conversation(&conv_key_str) {
         return;
@@ -289,6 +289,102 @@ fn handle_new_data_signal(signal: PeerSignal) {
     });
 }
 
+fn handle_conversation_invite_signal(signal: PeerSignal) {
+    let (manifest_key, inviter_key) = match &signal {
+        PeerSignal::ConversationInvite {
+            manifest_key,
+            inviter_key,
+            ..
+        } => (manifest_key.clone(), inviter_key.clone()),
+        _ => return,
+    };
+    let epoch = session::current_epoch();
+    let manifest_key_str = manifest_key.to_string();
+    spawn(async move {
+        if !session::is_current(epoch) {
+            return;
+        }
+        let subject = format!("conversation invite {manifest_key_str}");
+        if verify_claimed_signal_identity(&signal, &inviter_key, &subject)
+            .await
+            .is_none()
+        {
+            return;
+        }
+        if !session::is_current(epoch) {
+            return;
+        }
+        if let Err(e) =
+            handle_conversation_invite(manifest_key, &manifest_key_str, inviter_key).await
+        {
+            report_nonfatal("chat.signal", "Failed to handle conversation invite", e);
+            report_overlay_error(
+                "chat.signal",
+                "Failed to process an incoming conversation invite.",
+            );
+        }
+    });
+}
+
+fn handle_conversation_invite_ack_signal(signal: PeerSignal) {
+    let (manifest_key, owner_key, ack_sender_key) = match &signal {
+        PeerSignal::ConversationInviteAck {
+            manifest_key,
+            inviter_key,
+            invitee_key,
+            ..
+        } => (
+            manifest_key.clone(),
+            inviter_key.clone(),
+            invitee_key.clone(),
+        ),
+        _ => return,
+    };
+    let epoch = session::current_epoch();
+    let manifest_key_str = manifest_key.to_string();
+    spawn(async move {
+        if !session::is_current(epoch) {
+            return;
+        }
+        let Some(ctx) = UserCtx::try_current() else {
+            return;
+        };
+        let Ok(local_identity) = parse_record_key(ctx.dht_key.as_ref()) else {
+            warn!(
+                "Rejected conversation invite ack for {} because the local inviter identity is invalid",
+                manifest_key_str,
+            );
+            return;
+        };
+        if local_identity != owner_key {
+            warn!(
+                "Rejected conversation invite ack for {} because it targeted inviter {} instead of {}",
+                manifest_key_str, owner_key, local_identity,
+            );
+            return;
+        }
+        let subject = format!("conversation invite ack {manifest_key_str}");
+        if verify_claimed_signal_identity(&signal, &ack_sender_key, &subject)
+            .await
+            .is_none()
+        {
+            return;
+        }
+        if !session::is_current(epoch) {
+            return;
+        }
+        if let Err(e) =
+            handle_conversation_invite_ack(manifest_key, owner_key, ack_sender_key).await
+        {
+            report_nonfatal("chat.signal", "Failed to handle conversation invite ack", e);
+            report_overlay_error(
+                "chat.signal",
+                "Failed to acknowledge a delivered conversation invite.",
+            );
+        }
+    });
+}
+
 /// Handles an incoming `AppMessage` by parsing it as a `PeerSignal` and
 /// dispatching to the appropriate handler.
 ///
@@ -306,26 +402,9 @@ pub fn handle_app_message(message: &[u8], _source_key: Option<&NodeId>) {
         signal @ PeerSignal::StopTyping { .. } => handle_stop_typing_signal(signal),
         signal @ PeerSignal::ReadUpTo { .. } => handle_read_up_to_signal(signal),
         signal @ PeerSignal::NewData { .. } => handle_new_data_signal(signal),
-        PeerSignal::ConversationInvite {
-            manifest_key,
-            inviter_key,
-        } => {
-            let epoch = session::current_epoch();
-            let manifest_key_str = manifest_key.to_string();
-            spawn(async move {
-                if !session::is_current(epoch) {
-                    return;
-                }
-                if let Err(e) =
-                    handle_conversation_invite(manifest_key, &manifest_key_str, inviter_key).await
-                {
-                    report_nonfatal("chat.signal", "Failed to handle conversation invite", e);
-                    report_overlay_error(
-                        "chat.signal",
-                        "Failed to process an incoming conversation invite.",
-                    );
-                }
-            });
+        signal @ PeerSignal::ConversationInvite { .. } => handle_conversation_invite_signal(signal),
+        signal @ PeerSignal::ConversationInviteAck { .. } => {
+            handle_conversation_invite_ack_signal(signal);
         }
     }
 }

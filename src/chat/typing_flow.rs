@@ -6,10 +6,12 @@ use crate::{
     chat::{conversation, signal::PeerSignal},
     config,
     helpers::async_utils::{now_epoch_millis, sleep_ms},
+    session::epoch as session,
+    user::ctx::UserCtx,
     veilid::core::parse_record_key,
 };
 
-use super::message_send_flow::signal_all_peers;
+use super::message_send_flow::{load_peer_keys_for_conversation, signal_all_peers};
 
 #[derive(Clone, Copy)]
 pub(super) struct TypingFlow {
@@ -96,8 +98,15 @@ fn use_typing_state(key_memo: Memo<String>) -> Memo<bool> {
 fn use_send_typing(key_memo: Memo<String>, peer_keys: Signal<Vec<String>>) -> Callback<()> {
     Callback::new(move |()| {
         let ck = key_memo();
-        let peers = peer_keys.peek();
-        do_send_typing(&ck, peers.as_slice());
+        let cached_peers = peer_keys.peek().clone();
+        let my_dht = UserCtx::try_current().map(|ctx| ctx.dht_key);
+        session::spawn_session_scoped(async move {
+            let Some(my_dht) = my_dht else {
+                return;
+            };
+            let peers = load_peer_keys_for_conversation(&ck, my_dht.as_ref()).await;
+            do_send_typing(&ck, if peers.is_empty() { &cached_peers } else { &peers });
+        });
     })
 }
 

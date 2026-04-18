@@ -1,16 +1,23 @@
 use std::{collections::HashSet, sync::Arc};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use dioxus::{logger::tracing::warn, prelude::*};
 use tokio::sync::Semaphore;
-use veilid_core::RecordKey;
+use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
     CONVERSATION_META,
     chat::{
         conversation,
-        feed::{FeedMessage, MessageKind, generate_msg_id, message_sort_key, record_chat_sample},
-        local_store, record,
+        feed::{
+            FeedMessage, MessageKind, ParticipantFeedMeta, generate_msg_id, message_sort_key,
+            record_chat_sample,
+        },
+        local_store,
+        record::{
+            self,
+            hydration::{backfill_conversation_archives, hydrate_conversation_heads},
+        },
         signal::{self, PeerSignal},
     },
     config,
@@ -24,25 +31,82 @@ use crate::{
     veilid::core::parse_record_key,
 };
 
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ConversationLoadState {
+    pub loading_head: bool,
+    pub loading_history: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct MessageSendFlow {
     pub(super) messages: Signal<Vec<FeedMessage>>,
     pub(super) send_error: Signal<Option<String>>,
     pub(super) peer_keys: Signal<Vec<String>>,
+    pub(super) load_state: Signal<ConversationLoadState>,
     pub(super) send_message: Callback<String>,
 }
 
 /// Resolves all peer identity keys from the roster (everyone except self).
-fn resolve_peer_keys(
+pub(super) fn resolve_peer_keys(
     roster: &crate::chat::manifest::ConversationRoster,
     my_dht: &str,
 ) -> Vec<String> {
     roster
         .members
         .iter()
-        .filter(|m| m.identity_key != my_dht)
-        .map(|m| m.identity_key.clone())
+        .filter(|member| member.identity_key != my_dht)
+        .map(|member| member.identity_key.clone())
         .collect()
+}
+
+pub(super) async fn load_peer_keys_for_conversation(ck: &str, my_dht: &str) -> Vec<String> {
+    match local_store::load(ck).await {
+        Ok(conv) => resolve_peer_keys(&conv.roster, my_dht),
+        Err(e) => {
+            report_nonfatal(
+                "chat.hooks",
+                "Failed to load conversation while resolving peer keys",
+                format!("{ck}: {e}"),
+            );
+            Vec::new()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OpenSignals {
+    current_key: Signal<String>,
+    messages: Signal<Vec<FeedMessage>>,
+    peer_keys: Signal<Vec<String>>,
+    load_state: Signal<ConversationLoadState>,
+}
+
+impl OpenSignals {
+    fn is_current(self, ck: &str, epoch: u64) -> bool {
+        session::is_current(epoch) && self.current_key.peek().as_str() == ck
+    }
+}
+
+struct ColdOpenBackfill {
+    conversation_key: String,
+    account_id: String,
+    feed_metas: Vec<Option<ParticipantFeedMeta>>,
+    secret: SharedSecret,
+    epoch: u64,
+    signals: OpenSignals,
+    guard: session::SessionGuard,
+}
+
+fn key_is_current(current_key: &Signal<String>, ck: &str, epoch: u64) -> bool {
+    session::is_current(epoch) && current_key.peek().as_str() == ck
+}
+
+fn has_archive_backfill(feed_metas: &[Option<ParticipantFeedMeta>]) -> bool {
+    feed_metas
+        .iter()
+        .flatten()
+        .any(|feed_meta| !feed_meta.archive_key.is_empty())
 }
 
 /// Sends a signal to every peer concurrently. Fire-and-forget.
@@ -105,27 +169,6 @@ async fn load_all_feed_messages(manifest_key: &str) -> Result<Vec<FeedMessage>> 
     Ok(local_store::load(manifest_key).await?.messages)
 }
 
-/// Cold-start hydration: pull conversation data from DHT when the local
-/// store has no cached conversation key (new device scenario).
-/// Delegates to the shared [`record::hydrate_conversation`] function.
-async fn hydrate_conversation_from_dht(
-    manifest_key: RecordKey,
-    manifest_key_str: &str,
-    ctx: &UserCtx,
-) -> Result<local_store::LocalConversation> {
-    let kp = ctx.keypair.as_ref().context("No keypair")?;
-    let budget = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
-    record::hydrate_conversation(
-        manifest_key,
-        manifest_key_str,
-        ctx.account_id.as_ref(),
-        &ctx.dht_key,
-        kp,
-        &budget,
-    )
-    .await
-}
-
 fn insert_sorted_message(messages: &mut Vec<FeedMessage>, msg: FeedMessage) {
     let sort_key = message_sort_key(&msg);
     let insert_at = messages.partition_point(|current| message_sort_key(current) <= sort_key);
@@ -164,70 +207,197 @@ async fn clear_unread_for_conversation(conv_key: &str) {
     .await;
 }
 
+fn spawn_cold_open_backfill(backfill: ColdOpenBackfill) {
+    let ColdOpenBackfill {
+        conversation_key,
+        account_id,
+        feed_metas,
+        secret,
+        epoch,
+        mut signals,
+        guard,
+    } = backfill;
+    session::spawn_session_scoped(async move {
+        match backfill_conversation_archives(
+            account_id,
+            conversation_key.clone(),
+            feed_metas,
+            secret,
+            Some(guard.clone()),
+        )
+        .await
+        {
+            Ok(changed) => {
+                if !guard.is_current() || !signals.is_current(&conversation_key, epoch) {
+                    return;
+                }
+                signals.load_state.with_mut(|state| {
+                    state.loading_head = false;
+                    state.loading_history = false;
+                    state.error = None;
+                });
+                if changed {
+                    conversation::touch_last_feed_update(&conversation_key);
+                }
+            }
+            Err(e) => {
+                if !guard.is_current() || !signals.is_current(&conversation_key, epoch) {
+                    return;
+                }
+                report_nonfatal(
+                    "chat.hooks",
+                    "Failed to backfill conversation archives",
+                    format!("{conversation_key}: {e}"),
+                );
+                signals.load_state.set(ConversationLoadState {
+                    loading_head: false,
+                    loading_history: false,
+                    error: Some(
+                        "Older messages could not be loaded right now. New messages will still sync."
+                            .to_string(),
+                    ),
+                });
+            }
+        }
+    });
+}
+
+async fn refresh_local_roster(
+    ck: &str,
+    ctx: &UserCtx,
+    manifest_key: &RecordKey,
+    conv: local_store::LocalConversation,
+    epoch: u64,
+    mut signals: OpenSignals,
+    guard: &session::SessionGuard,
+) {
+    if guard.is_current() && signals.is_current(ck, epoch) {
+        signals
+            .peer_keys
+            .set(resolve_peer_keys(&conv.roster, &ctx.dht_key));
+    }
+    let secret = conv.conv_secret();
+    if let Ok(roster) = record::load_roster(manifest_key.clone(), &secret).await {
+        if !guard.is_current() || !signals.is_current(ck, epoch) {
+            return;
+        }
+        signals
+            .peer_keys
+            .set(resolve_peer_keys(&roster, &ctx.dht_key));
+        let mut updated = conv;
+        updated.roster = roster;
+        if let Err(e) = local_store::save(ck, updated).await {
+            report_nonfatal("chat.hooks", "Failed to save roster locally", e);
+        }
+    }
+}
+
+async fn hydrate_cold_open_conversation(
+    ck: &str,
+    ctx: &UserCtx,
+    manifest_key: RecordKey,
+    epoch: u64,
+    mut signals: OpenSignals,
+    guard: &session::SessionGuard,
+) {
+    if !guard.is_current() || !signals.is_current(ck, epoch) {
+        return;
+    }
+    signals.load_state.set(ConversationLoadState {
+        loading_head: true,
+        loading_history: false,
+        error: None,
+    });
+    let Some(keypair) = ctx.keypair.as_ref() else {
+        return;
+    };
+    let budget = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
+    match hydrate_conversation_heads(
+        manifest_key,
+        ck,
+        ctx.account_id.as_ref(),
+        &ctx.dht_key,
+        keypair,
+        &budget,
+    )
+    .await
+    {
+        Ok(hydrated) => {
+            if !guard.is_current() || !signals.is_current(ck, epoch) {
+                return;
+            }
+            signals
+                .peer_keys
+                .set(resolve_peer_keys(&hydrated.conv.roster, &ctx.dht_key));
+            signals.messages.set(hydrated.conv.messages.clone());
+            let history_loading = has_archive_backfill(&hydrated.feed_metas);
+            signals.load_state.set(ConversationLoadState {
+                loading_head: false,
+                loading_history: history_loading,
+                error: None,
+            });
+            if history_loading {
+                spawn_cold_open_backfill(ColdOpenBackfill {
+                    conversation_key: ck.to_string(),
+                    account_id: ctx.account_id.to_string(),
+                    feed_metas: hydrated.feed_metas,
+                    secret: hydrated.conv.conv_secret(),
+                    epoch,
+                    signals,
+                    guard: guard.clone(),
+                });
+            }
+        }
+        Err(e) => {
+            report_nonfatal(
+                "chat.hooks",
+                "Cold-start hydration failed",
+                format!("{ck}: {e}"),
+            );
+            if !guard.is_current() || !signals.is_current(ck, epoch) {
+                return;
+            }
+            signals.load_state.set(ConversationLoadState {
+                loading_head: false,
+                loading_history: false,
+                error: Some(
+                    "Conversation could not be loaded. Please reopen it and try again.".to_string(),
+                ),
+            });
+        }
+    }
+}
+
 async fn hydrate_or_refresh_roster(
     ck: &str,
     identity: Option<&UserCtx>,
     epoch: u64,
-    peer_keys: &mut Signal<Vec<String>>,
-) -> bool {
+    signals: OpenSignals,
+) {
     let Some(ctx) = identity else {
-        return false;
+        return;
     };
-    if ctx.keypair.is_none() || !session::is_current(epoch) {
-        return false;
+    if ctx.keypair.is_none() || !signals.is_current(ck, epoch) {
+        return;
     }
     let guard = session::SessionGuard::capture();
     let Ok(manifest_key) = parse_record_key(ck) else {
-        return false;
+        return;
     };
 
-    let loaded_conv = local_store::load(ck).await;
-    let use_hydration = match loaded_conv {
+    match local_store::load(ck).await {
         Ok(conv) if conv.has_conv_key() => {
-            let secret = conv.conv_secret();
-            if let Ok(roster) = record::load_roster(manifest_key.clone(), &secret).await {
-                if !guard.is_current() || !session::is_current(epoch) {
-                    return false;
-                }
-                let resolved = resolve_peer_keys(&roster, &ctx.dht_key);
-                peer_keys.set(resolved);
-                let mut updated = conv;
-                updated.roster = roster;
-                if let Err(e) = local_store::save(ck, updated).await {
-                    report_nonfatal("chat.hooks", "Failed to save roster locally", e);
-                }
-            }
-            false
+            refresh_local_roster(ck, ctx, &manifest_key, conv, epoch, signals, &guard).await;
         }
-        Ok(_) => true,
-        Err(e) => {
-            report_nonfatal(
-                "chat.hooks",
-                "Failed to load local conversation before hydration",
-                format!("{ck}: {e}"),
-            );
-            true
-        }
-    };
-
-    if !guard.is_current() || !session::is_current(epoch) {
-        return false;
-    }
-
-    if use_hydration {
-        match hydrate_conversation_from_dht(manifest_key, ck, ctx).await {
-            Ok(conv) => {
-                if !guard.is_current() || !session::is_current(epoch) {
-                    return false;
-                }
-                let resolved = resolve_peer_keys(&conv.roster, &ctx.dht_key);
-                peer_keys.set(resolved);
+        loaded_conv => {
+            if let Err(e) = loaded_conv.as_ref() {
+                report_nonfatal(
+                    "chat.hooks",
+                    "Failed to load local conversation before hydration",
+                    format!("{ck}: {e}"),
+                );
             }
-            Err(e) => report_nonfatal(
-                "chat.hooks",
-                "Cold-start hydration failed",
-                format!("{ck}: {e}"),
-            ),
+            hydrate_cold_open_conversation(ck, ctx, manifest_key, epoch, signals, &guard).await;
         }
     }
 
@@ -235,8 +405,6 @@ async fn hydrate_or_refresh_roster(
     session::spawn_session_scoped(async move {
         clear_unread_for_conversation(&ck_for_unread).await;
     });
-
-    use_hydration
 }
 
 /// Initial message load: load all feeds, eagerly load roster, and resolve
@@ -244,12 +412,20 @@ async fn hydrate_or_refresh_roster(
 async fn load_and_set_messages(
     key_memo: Memo<String>,
     identity_memo: Memo<Option<UserCtx>>,
-    mut messages: Signal<Vec<FeedMessage>>,
-    mut peer_keys: Signal<Vec<String>>,
+    current_key: Signal<String>,
+    messages: Signal<Vec<FeedMessage>>,
+    peer_keys: Signal<Vec<String>>,
+    load_state: Signal<ConversationLoadState>,
 ) {
     let ck = key_memo();
     let identity = identity_memo();
     let epoch = session::current_epoch();
+    let mut signals = OpenSignals {
+        current_key,
+        messages,
+        peer_keys,
+        load_state,
+    };
 
     let mut loaded_messages = match load_all_feed_messages(&ck).await {
         Ok(cached) => Some(cached),
@@ -261,19 +437,14 @@ async fn load_and_set_messages(
 
     if let Some(cached) = loaded_messages.as_ref()
         && !cached.is_empty()
-        && session::is_current(epoch)
+        && signals.is_current(&ck, epoch)
     {
-        messages.set(cached.clone());
+        signals.messages.set(cached.clone());
     }
 
-    let should_reload_messages =
-        if hydrate_or_refresh_roster(&ck, identity.as_ref(), epoch, &mut peer_keys).await {
-            true
-        } else {
-            loaded_messages.is_none()
-        };
+    hydrate_or_refresh_roster(&ck, identity.as_ref(), epoch, signals).await;
 
-    if should_reload_messages {
+    if loaded_messages.as_ref().is_none_or(Vec::is_empty) {
         match load_all_feed_messages(&ck).await {
             Ok(msgs) => loaded_messages = Some(msgs),
             Err(e) => {
@@ -284,31 +455,28 @@ async fn load_and_set_messages(
     }
 
     if let Some(msgs) = loaded_messages
-        && session::is_current(epoch)
+        && signals.is_current(&ck, epoch)
     {
-        let last_ts = msgs.last().map_or(0, |m| m.timestamp);
-        messages.set(msgs);
+        let last_ts = msgs.last().map_or(0, |message| message.timestamp);
+        signals.messages.set(msgs);
         if last_ts > 0
             && let Ok(conv_dht_key) = parse_record_key(&ck)
-            && identity.is_some()
-        {
-            let peers = peer_keys.peek();
-            if let Some(sender_identity) = identity
+            && let Some(sender_identity) = identity
                 .as_ref()
                 .and_then(|ctx| parse_record_key(&ctx.dht_key).ok())
-            {
-                let sig = PeerSignal::ReadUpTo {
-                    conv_key: conv_dht_key,
-                    sender_identity: Some(sender_identity),
-                    timestamp: last_ts,
-                    proof: None,
-                };
-                signal_all_peers(peers.as_slice(), &sig);
-            }
+        {
+            let peers = signals.peer_keys.peek();
+            let sig = PeerSignal::ReadUpTo {
+                conv_key: conv_dht_key,
+                sender_identity: Some(sender_identity),
+                timestamp: last_ts,
+                proof: None,
+            };
+            signal_all_peers(peers.as_slice(), &sig);
         }
     }
 
-    if session::is_current(epoch) {
+    if signals.is_current(&ck, epoch) {
         conversation::ensure_meta_entry(&ck);
     }
 }
@@ -369,7 +537,6 @@ async fn do_send_message(
     messages: &mut Signal<Vec<FeedMessage>>,
     send_error: &mut Signal<Option<String>>,
     text: Arc<str>,
-    peers: Vec<String>,
 ) {
     let Some(UserCtx {
         ref username,
@@ -380,7 +547,7 @@ async fn do_send_message(
         return;
     };
 
-    let (my_member_subkey, timestamp) = {
+    let (my_member_subkey, peers, timestamp) = {
         let guard = lock_store(ck.as_bytes()).await;
 
         let mut conv = match local_store::load(ck).await {
@@ -404,11 +571,12 @@ async fn do_send_message(
             ));
             return;
         }
+        let peers = resolve_peer_keys(&conv.roster, dht_key.as_ref());
         let Some(my_member_subkey) = conv
             .roster
             .members
             .iter()
-            .position(|m| m.identity_key == dht_key.as_ref())
+            .position(|member| member.identity_key == dht_key.as_ref())
             .map(record::member_feed_subkey)
         else {
             warn!("Cannot send NewData nudge: sender not found in roster for {ck}");
@@ -450,7 +618,7 @@ async fn do_send_message(
         }
 
         drop(guard);
-        (my_member_subkey, timestamp)
+        (my_member_subkey, peers, timestamp)
     };
 
     enqueue_and_signal(ck, my_member_subkey, &peers, send_error).await;
@@ -461,15 +629,27 @@ async fn do_send_message(
 fn use_initial_messages_load(
     key_memo: Memo<String>,
     identity_memo: Memo<Option<UserCtx>>,
+    current_key: Signal<String>,
     messages: Signal<Vec<FeedMessage>>,
     peer_keys: Signal<Vec<String>>,
+    load_state: Signal<ConversationLoadState>,
 ) {
-    use_resource(move || load_and_set_messages(key_memo, identity_memo, messages, peer_keys));
+    use_resource(move || {
+        load_and_set_messages(
+            key_memo,
+            identity_memo,
+            current_key,
+            messages,
+            peer_keys,
+            load_state,
+        )
+    });
 }
 
 fn use_message_reload_on_meta_change(
     key_memo: Memo<String>,
     identity_memo: Memo<Option<UserCtx>>,
+    current_key: Signal<String>,
     mut messages: Signal<Vec<FeedMessage>>,
     mut peer_keys: Signal<Vec<String>>,
 ) {
@@ -489,14 +669,14 @@ fn use_message_reload_on_meta_change(
             if let Ok(conv) = local_store::load(&ck).await {
                 let my_dht = identity.as_ref().map_or("", |id| id.dht_key.as_ref());
                 let resolved = resolve_peer_keys(&conv.roster, my_dht);
-                if session::is_current(epoch) {
+                if key_is_current(&current_key, &ck, epoch) {
                     peer_keys.set(resolved);
                 }
             }
 
             match load_all_feed_messages(&ck).await {
                 Ok(msgs) => {
-                    if session::is_current(epoch) {
+                    if key_is_current(&current_key, &ck, epoch) {
                         messages.set(msgs);
                     }
                 }
@@ -511,7 +691,6 @@ fn use_send_message_action(
     identity_memo: Memo<Option<UserCtx>>,
     mut messages: Signal<Vec<FeedMessage>>,
     mut send_error: Signal<Option<String>>,
-    peer_keys: Signal<Vec<String>>,
 ) -> Callback<String> {
     Callback::new(move |text: String| {
         let trimmed = text.trim();
@@ -523,19 +702,9 @@ fn use_send_message_action(
         let ck = key_memo();
         let identity = identity_memo();
         let epoch = session::current_epoch();
-        let peers = peer_keys.peek().clone();
 
         session::spawn_session_scoped(async move {
-            do_send_message(
-                &ck,
-                identity,
-                epoch,
-                &mut messages,
-                &mut send_error,
-                text,
-                peers,
-            )
-            .await;
+            do_send_message(&ck, identity, epoch, &mut messages, &mut send_error, text).await;
         });
     })
 }
@@ -544,19 +713,41 @@ pub(super) fn use_messages_send_flow(
     key_memo: Memo<String>,
     identity_memo: Memo<Option<UserCtx>>,
 ) -> MessageSendFlow {
-    let messages = use_signal(Vec::<FeedMessage>::new);
-    let send_error = use_signal(|| None::<String>);
-    let peer_keys = use_signal(Vec::<String>::new);
+    let initial_key = key_memo();
+    let mut current_key = use_signal(|| initial_key);
+    let mut messages = use_signal(Vec::<FeedMessage>::new);
+    let mut send_error = use_signal(|| None::<String>);
+    let mut peer_keys = use_signal(Vec::<String>::new);
+    let mut load_state = use_signal(ConversationLoadState::default);
 
-    use_initial_messages_load(key_memo, identity_memo, messages, peer_keys);
-    use_message_reload_on_meta_change(key_memo, identity_memo, messages, peer_keys);
-    let send_message =
-        use_send_message_action(key_memo, identity_memo, messages, send_error, peer_keys);
+    use_effect(move || {
+        let key = key_memo();
+        if current_key.peek().as_str() == key.as_str() {
+            return;
+        }
+        current_key.set(key);
+        messages.set(Vec::new());
+        send_error.set(None);
+        peer_keys.set(Vec::new());
+        load_state.set(ConversationLoadState::default());
+    });
+
+    use_initial_messages_load(
+        key_memo,
+        identity_memo,
+        current_key,
+        messages,
+        peer_keys,
+        load_state,
+    );
+    use_message_reload_on_meta_change(key_memo, identity_memo, current_key, messages, peer_keys);
+    let send_message = use_send_message_action(key_memo, identity_memo, messages, send_error);
 
     MessageSendFlow {
         messages,
         send_error,
         peer_keys,
+        load_state,
         send_message,
     }
 }

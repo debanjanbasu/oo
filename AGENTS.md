@@ -143,19 +143,19 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list), double-checked process-local remember-me wrap-key caching, and deleted-account cleanup for queue/snapshot/device rows |
 | `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
-| `chat/invite.rs` | Durable conversation invite persistence/accept handlers: account-scoped pending-invite restore, head-first accept hydration, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
+| `chat/invite.rs` | Durable conversation invite persistence/accept handlers: account-scoped pending-invite restore, proof-verified invite-ack completion, head-first accept hydration, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
 | `chat/signal/` | `PeerSignal` enum + mixed-version wire format, bounded-concurrent route lifecycle/fanout (`send_signal()`, `send_prepared_signal()`, `publish_local_route()`), sender-proof verification in `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
 | `chat/record/mod.rs` | Public facade, shared constants (`OWNER_SUBKEY_COUNT`, etc.), subkey math |
 | `chat/record/bootstrap.rs` | `build_local_conversation` (local-only; caller-supplied keypair), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
 | `chat/record/feed_sync.rs` | `sync_conv_feed` with idempotent archive rotation/staging, `split_for_rotation`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring` |
-| `chat/record/hydration.rs` | Single-open head hydration, shared-budget archive backfill, `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, malformed-key-safe progress tracking, failed hydration tracking |
+| `chat/record/hydration.rs` | Single-open head hydration, reusable background archive backfill, `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, malformed-key-safe progress tracking, failed hydration tracking |
 | `chat/record/sync_ctx.rs` | `ConvSyncCtx`, `conv_sync_preamble`, `conv_target_and_local`, `with_conv_sync_ctx` |
 | `chat/watcher.rs` | Incremental SMPL conversation watcher: manifest/roster/key-ring/feed-meta/head-page refresh, roster-slot sender validation, and lazy archive backfill |
-| `chat/hooks.rs` | `use_chat_store` composition hook: shared chat state + orchestration across send/typing/watch flow modules |
+| `chat/hooks.rs` | `use_chat_store` composition hook: shared chat/head-loading state + orchestration across send/typing/watch flow modules |
 | `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, sender-signed read/new-data hints, peer-key usage, roster validation before optimistic append, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
-| `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, conversation-scoped typing state updates) |
-| `chat/watch_lifecycle.rs` | Session-guarded chat DHT watch lifecycle flow used by hooks/manager |
-| `chat/chat_helpers.rs` | Contact input parsing, structured add-contact flow + `add_contact_from_input` wrapper, undo cleanup/cancellation for provisional conversations + queued bootstrap/invite work, `retry_pending_contact`, `finalize_conversation_bootstrap`, durable invite retry (`ConvInviteSignal`) |
+| `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, resolving current peers when the cache is cold, conversation-scoped typing state updates) |
+| `chat/watch_lifecycle.rs` | Session-guarded chat DHT watch lifecycle flow used by hooks/manager, with generation invalidation for rapid conversation switches |
+| `chat/chat_helpers.rs` | Contact input parsing, structured add-contact flow + `add_contact_from_input` wrapper, undo cleanup/cancellation for provisional conversations + queued bootstrap/invite work, `retry_pending_contact`, `finalize_conversation_bootstrap`, and durable invite-delivery enqueue (`ConvInviteSignal`) |
 | `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
 | `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) + archive pagination models (ArchiveIndex, SeqRange) |
@@ -177,7 +177,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/features/calls.rs` | Voice/video calls page (placeholder) |
 | `components/features/chat/add_contact.rs` | Add contact UI (input parsing + invite flow) |
 | `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index, using router navigation for conversation entry |
-| `components/features/chat/conversation_view.rs` | Conversation timeline UI, router-aware back navigation, typing throttle, and send interactions |
+| `components/features/chat/conversation_view.rs` | Conversation timeline UI, router-aware back navigation, head-first loading/backfill state, typing throttle, and send interactions |
 | `components/shared/modal_dialog.rs` | Shared modal shell with native `<dialog>` semantics (backdrop, Escape, focus handoff/return) |
 | `components/shared/qr_acquire_buttons.rs` | Shared camera scan + image-upload QR intake controls |
 | `components/shared/qr_scanner_overlay.rs` | Fullscreen QR scanner overlay (WASM camera + native FFI fallback) |
@@ -436,7 +436,7 @@ Keep these operational invariants in mind:
 * `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
 * Pairing flow: existing device explicitly generates QR/PIN, new device submits PIN+password, superseded pairing tasks clear any staged local commit before remember-me/store-user/hydration side effects can apply, the winning admission path awaits those staged effects inline before returning, same-identity re-pairing reuses the existing local account ID before hydrating identity + conversations from DHT, hydration shares one bounded DHT-read budget across member-head/archive pulls, and canonical share URLs now use `https://oo-app.pages.dev/p/{payload}` / `https://oo-app.pages.dev/c/{username}/{dht_key}` while legacy fragment links remain readable during rollout.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
-* Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring. When a member's head page overflows, `sync_conv_feed` triggers archive rotation into per-member DFLT(16) child records that chain when full; first-overflow allocation stages the archive key locally until the frozen page + index commit succeeds, rollover retries reuse a published `next_archive_key`, and `ConvArchiveSync` is the queue `OpType` for archive writes. Invite acceptance hydrates current head pages before enqueuing `ConvFeedSync`, then backfills archive history in a session-scoped task; full hydration still follows archive chains to reconstruct history and now surfaces corrupt archive indexes explicitly.
+* Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring. When a member's head page overflows, `sync_conv_feed` triggers archive rotation into per-member DFLT(16) child records that chain when full; first-overflow allocation stages the archive key locally until the frozen page + index commit succeeds, rollover retries reuse a published `next_archive_key`, and `ConvArchiveSync` is the queue `OpType` for archive writes. Invite delivery uses a sender-proved `ConversationInvite` / `ConversationInviteAck` loop so `ConvInviteSignal` keeps retrying until durable receipt. Invite acceptance and cold-open entry hydrate current head pages first, then backfill archive history in a session-scoped task; full hydration still follows archive chains to reconstruct history and now surfaces corrupt archive indexes explicitly.
 
 For details, read:
 

@@ -9,15 +9,14 @@ use anyhow::Result;
 
 use crate::{
     chat::{
-        chat_helpers, contact::ContactList, conversation::ConversationIndex,
-        record as chat_record,
+        chat_helpers, contact::ContactList, conversation::ConversationIndex, record as chat_record,
     },
-    user::sync_models::{SyncProfile, SyncSecurity},
     models::{pending_operation::OpType, totp::TotpTokenList},
     sync::{
         handler::{CtxRequirement, HandlerEntry, init_registry},
         system_ops,
     },
+    user::sync_models::{SyncProfile, SyncSecurity},
     user::{ctx::UserCtx, sync_ops},
 };
 
@@ -31,7 +30,10 @@ pub fn register_all_handlers() -> Result<()> {
     init_registry(map)
 }
 
-fn insert_entries<const N: usize>(map: &mut HashMap<OpType, HandlerEntry>, entries: [(OpType, HandlerEntry); N]) {
+fn insert_entries<const N: usize>(
+    map: &mut HashMap<OpType, HandlerEntry>,
+    entries: [(OpType, HandlerEntry); N],
+) {
     for (op_type, entry) in entries {
         map.insert(op_type, entry);
     }
@@ -115,54 +117,69 @@ macro_rules! no_ctx_entry {
 }
 
 fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
-    insert_entries(map, [
-        identity_sync_entry!(OpType::Profile, sync_subkey::<SyncProfile>),
-        identity_sync_entry!(OpType::Security, sync_subkey::<SyncSecurity>),
-        identity_op_entry!(
-            OpType::ProfileAndSecurity,
-            sync_ops::sync_profile_and_security_op
-        ),
-        identity_op_entry!(OpType::Pointers, sync_ops::sync_pointers),
-        identity_sync_entry!(OpType::Keypair, write_keypair),
-        identity_sync_entry!(OpType::DictPublish, publish_dicts),
-        conv_sync_entry!(OpType::ReencryptSubkeys, sync_ops::reencrypt_subkeys),
-    ]);
+    insert_entries(
+        map,
+        [
+            identity_sync_entry!(OpType::Profile, sync_subkey::<SyncProfile>),
+            identity_sync_entry!(OpType::Security, sync_subkey::<SyncSecurity>),
+            identity_op_entry!(
+                OpType::ProfileAndSecurity,
+                sync_ops::sync_profile_and_security_op
+            ),
+            identity_op_entry!(OpType::Pointers, sync_ops::sync_pointers),
+            identity_sync_entry!(OpType::Keypair, write_keypair),
+            identity_sync_entry!(OpType::DictPublish, publish_dicts),
+            conv_sync_entry!(OpType::ReencryptSubkeys, sync_ops::reencrypt_subkeys),
+        ],
+    );
 }
 
 fn collect_child_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
-    insert_entries(map, [
-        identity_sync_entry!(OpType::Totp, sync_child_crdt::<TotpTokenList>),
-        identity_sync_entry!(OpType::Chat, sync_child_crdt::<ConversationIndex>),
-        identity_sync_entry!(OpType::ChatContacts, sync_child_crdt::<ContactList>),
-    ]);
+    insert_entries(
+        map,
+        [
+            identity_sync_entry!(OpType::Totp, sync_child_crdt::<TotpTokenList>),
+            identity_sync_entry!(OpType::Chat, sync_child_crdt::<ConversationIndex>),
+            identity_sync_entry!(OpType::ChatContacts, sync_child_crdt::<ContactList>),
+        ],
+    );
 }
 
 fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
-    insert_entries(map, [
-        conv_sync_entry!(OpType::ConvFeedSync, chat_record::sync_conv_feed),
-        conv_sync_entry!(OpType::ConvManifestSync, chat_record::sync_conv_manifest),
-        conv_sync_entry!(OpType::ConvRosterSync, chat_record::sync_conv_roster),
-        conv_sync_entry!(OpType::ConvKeyRingSync, chat_record::sync_conv_key_ring),
-        // Archive sync re-runs the feed sync which handles rotation idempotently.
-        conv_sync_entry!(OpType::ConvArchiveSync, chat_record::sync_conv_feed),
-    ]);
+    insert_entries(
+        map,
+        [
+            conv_sync_entry!(OpType::ConvFeedSync, chat_record::sync_conv_feed),
+            conv_sync_entry!(OpType::ConvManifestSync, chat_record::sync_conv_manifest),
+            conv_sync_entry!(OpType::ConvRosterSync, chat_record::sync_conv_roster),
+            conv_sync_entry!(OpType::ConvKeyRingSync, chat_record::sync_conv_key_ring),
+            // Archive sync re-runs the feed sync which handles rotation idempotently.
+            conv_sync_entry!(OpType::ConvArchiveSync, chat_record::sync_conv_feed),
+        ],
+    );
     map.insert(
         OpType::ConvInviteSignal,
         HandlerEntry {
-            ctx: CtxRequirement::None,
-            run: |op, _ctx| {
+            ctx: CtxRequirement::Identity,
+            run: |op, ctx| {
                 Box::pin(async move {
                     let target = op
                         .target_key
                         .as_deref()
                         .ok_or_else(|| anyhow::anyhow!("invite op missing target_key"))?;
-                    let signal =
-                        crate::chat::signal::PeerSignal::from_bytes(&op.payload)?;
-                    if crate::chat::signal::send_signal(target, &signal).await {
-                        Ok(())
-                    } else {
-                        Err(anyhow::anyhow!("peer offline or no route"))
+                    let signal = crate::chat::signal::PeerSignal::from_bytes(&op.payload)?;
+                    let id = ctx.identity()?;
+                    let delivered =
+                        crate::chat::signal::send_signal_as(target, &signal, &id.key, &id.keypair)
+                            .await;
+                    if !crate::sync::pending_ops::is_current(op).await {
+                        return Ok(());
                     }
+                    Err(anyhow::Error::from(if delivered {
+                        crate::sync::queue_policy::RetryableOpError::InviteAwaitingAck
+                    } else {
+                        crate::sync::queue_policy::RetryableOpError::InviteRouteUnavailable
+                    }))
                 })
             },
         },
@@ -174,8 +191,7 @@ fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
             run: |op, ctx| {
                 Box::pin(async move {
                     let id = ctx.identity()?;
-                    let manifest_key_str =
-                        chat_record::bootstrap_conversation_dht(op, id).await?;
+                    let manifest_key_str = chat_record::bootstrap_conversation_dht(op, id).await?;
 
                     let conv = crate::chat::local_store::load_for_account(
                         id.user.account_id(),
@@ -207,9 +223,12 @@ fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
 }
 
 fn collect_system_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
-    insert_entries(map, [
-        identity_op_entry!(OpType::AppState, system_ops::sync_app_state_op),
-        no_ctx_entry!(OpType::Directory, system_ops::sync_directory),
-        no_ctx_entry!(OpType::CreateIdentity, sync_ops::create_identity),
-    ]);
+    insert_entries(
+        map,
+        [
+            identity_op_entry!(OpType::AppState, system_ops::sync_app_state_op),
+            no_ctx_entry!(OpType::Directory, system_ops::sync_directory),
+            no_ctx_entry!(OpType::CreateIdentity, sync_ops::create_identity),
+        ],
+    );
 }

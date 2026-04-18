@@ -45,6 +45,10 @@ pub fn ConversationView(conversation_key: String) -> Element {
     let send_message = chat_store.send_message;
     let send_typing = chat_store.send_typing;
     let mut send_internal_error = chat_store.send_error;
+    let load_state = chat_store.load_state.read().clone();
+    let head_loading = load_state.loading_head;
+    let history_loading = load_state.loading_history;
+    let load_error = load_state.error;
 
     let identity_memo = use_memo(move || USER.read().as_ref().map(|u| u.username().to_string()));
 
@@ -104,7 +108,15 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     {
                         let my_username = identity_memo();
                         let message_list = messages.read();
-                        if message_list.is_empty() {
+                        if head_loading && message_list.is_empty() {
+                            rsx! {
+                                div { class: "text-center text-base-content/50 py-8",
+                                    span { class: "loading loading-spinner loading-md" }
+                                    p { class: "mt-3", "Loading conversation…" }
+                                    p { class: "mt-1 text-sm", "Recent messages will appear first." }
+                                }
+                            }
+                        } else if message_list.is_empty() {
                             rsx! {
                                 div { class: "text-center text-base-content/50 py-8",
                                     p { "No messages yet." }
@@ -151,12 +163,23 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     }
                 }
 
+                if history_loading {
+                    p { class: "text-xs text-base-content/60 mt-2 flex items-center gap-2",
+                        span { class: "loading loading-dots loading-sm" }
+                        "Loading older messages…"
+                    }
+                }
+                if let Some(ref err) = load_error {
+                    p { class: "validator-hint text-error mt-1", "{err}" }
+                }
+
                 // Input area
                 div { class: "flex gap-2 mt-2",
                     textarea {
                         class: "textarea textarea-bordered flex-1 resize-none",
                         rows: "2",
                         placeholder: "Type a message...",
+                        disabled: head_loading,
                         value: input_text,
                         oninput: move |ev| {
                             send_internal_error.set(None);
@@ -176,7 +199,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     }
                     button {
                         class: "btn btn-sm btn-secondary self-end",
-                        disabled: input_text.read().trim().is_empty(),
+                        disabled: head_loading || input_text.read().trim().is_empty(),
                         onclick: move |_| do_send.call(()),
                         span { class: "icon-[heroicons--paper-airplane]" }
                     }

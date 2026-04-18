@@ -14,6 +14,6 @@ pub mod wire;
 pub use dispatch::handle_app_message;
 pub use routes::{
     clear_route_cache, handle_dead_routes, prepare_signal_bytes, publish_local_route,
-    release_local_route, send_prepared_signal, send_signal,
+    release_local_route, send_prepared_signal, send_signal, send_signal_as,
 };
 pub use wire::PeerSignal;

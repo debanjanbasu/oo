@@ -54,9 +54,23 @@ pub enum PeerSignal {
         proof: Option<SenderProof>,
     },
     /// Invitation to join a new conversation.
+    ///
+    /// `proof` is appended after `inviter_key` so older receivers still parse
+    /// the legacy prefix and ignore trailing bytes.
     ConversationInvite {
         manifest_key: RecordKey,
         inviter_key: RecordKey,
+        proof: Option<SenderProof>,
+    },
+    /// Invite recipient acknowledges durable receipt of an invite.
+    ///
+    /// `proof` is appended after `invitee_key` so older receivers still parse
+    /// the legacy prefix and ignore trailing bytes.
+    ConversationInviteAck {
+        manifest_key: RecordKey,
+        inviter_key: RecordKey,
+        invitee_key: RecordKey,
+        proof: Option<SenderProof>,
     },
 }
 
@@ -121,6 +135,7 @@ pub(super) enum SignalTag {
     ReadUpTo = 0x03,
     NewData = 0x04,
     ConversationInvite = 0x05,
+    ConversationInviteAck = 0x06,
 }
 
 impl TryFrom<u8> for SignalTag {
@@ -132,6 +147,7 @@ impl TryFrom<u8> for SignalTag {
             0x03 => Ok(Self::ReadUpTo),
             0x04 => Ok(Self::NewData),
             0x05 => Ok(Self::ConversationInvite),
+            0x06 => Ok(Self::ConversationInviteAck),
             other => Err(other),
         }
     }
@@ -261,16 +277,18 @@ impl PeerSignal {
             Self::ReadUpTo { .. } => "ReadUpTo",
             Self::NewData { .. } => "NewData",
             Self::ConversationInvite { .. } => "ConversationInvite",
+            Self::ConversationInviteAck { .. } => "ConversationInviteAck",
         }
     }
 
-    pub(crate) const fn conversation_key(&self) -> Option<&RecordKey> {
+    pub(crate) const fn conversation_key(&self) -> &RecordKey {
         match self {
             Self::Typing { conv_key, .. }
             | Self::StopTyping { conv_key, .. }
             | Self::ReadUpTo { conv_key, .. }
-            | Self::NewData { conv_key, .. } => Some(conv_key),
-            Self::ConversationInvite { .. } => None,
+            | Self::NewData { conv_key, .. } => conv_key,
+            Self::ConversationInvite { manifest_key, .. }
+            | Self::ConversationInviteAck { manifest_key, .. } => manifest_key,
         }
     }
 
@@ -281,6 +299,14 @@ impl PeerSignal {
             }
             | Self::StopTyping {
                 sender_identity, ..
+            }
+            | Self::ConversationInvite {
+                inviter_key: sender_identity,
+                ..
+            }
+            | Self::ConversationInviteAck {
+                invitee_key: sender_identity,
+                ..
             } => Some(sender_identity),
             Self::ReadUpTo {
                 sender_identity, ..
@@ -288,7 +314,6 @@ impl PeerSignal {
             | Self::NewData {
                 sender_identity, ..
             } => sender_identity.as_ref(),
-            Self::ConversationInvite { .. } => None,
         }
     }
 
@@ -297,8 +322,9 @@ impl PeerSignal {
             Self::Typing { proof, .. }
             | Self::StopTyping { proof, .. }
             | Self::ReadUpTo { proof, .. }
-            | Self::NewData { proof, .. } => proof.as_ref(),
-            Self::ConversationInvite { .. } => None,
+            | Self::NewData { proof, .. }
+            | Self::ConversationInvite { proof, .. }
+            | Self::ConversationInviteAck { proof, .. } => proof.as_ref(),
         }
     }
 
@@ -309,6 +335,8 @@ impl PeerSignal {
                 | Self::StopTyping { .. }
                 | Self::ReadUpTo { .. }
                 | Self::NewData { .. }
+                | Self::ConversationInvite { .. }
+                | Self::ConversationInviteAck { .. }
         )
     }
 
@@ -364,7 +392,26 @@ impl PeerSignal {
             Self::ReadUpTo { .. } | Self::NewData { .. } => {
                 bail!("conversation signal missing sender identity")
             }
-            Self::ConversationInvite { .. } => Ok(self.clone()),
+            Self::ConversationInvite {
+                manifest_key,
+                inviter_key,
+                ..
+            } => Ok(Self::ConversationInvite {
+                manifest_key: manifest_key.clone(),
+                inviter_key: inviter_key.clone(),
+                proof: Some(SenderProof::sign(&self.unsigned_bytes(), keypair).await?),
+            }),
+            Self::ConversationInviteAck {
+                manifest_key,
+                inviter_key,
+                invitee_key,
+                ..
+            } => Ok(Self::ConversationInviteAck {
+                manifest_key: manifest_key.clone(),
+                inviter_key: inviter_key.clone(),
+                invitee_key: invitee_key.clone(),
+                proof: Some(SenderProof::sign(&self.unsigned_bytes(), keypair).await?),
+            }),
         }
     }
 
@@ -437,11 +484,25 @@ impl PeerSignal {
             Self::ConversationInvite {
                 manifest_key,
                 inviter_key,
+                ..
             } => {
                 let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2);
                 buf.push(SignalTag::ConversationInvite as u8);
                 key_to_wire(&mut buf, manifest_key);
                 key_to_wire(&mut buf, inviter_key);
+                buf
+            }
+            Self::ConversationInviteAck {
+                manifest_key,
+                inviter_key,
+                invitee_key,
+                ..
+            } => {
+                let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 3);
+                buf.push(SignalTag::ConversationInviteAck as u8);
+                key_to_wire(&mut buf, manifest_key);
+                key_to_wire(&mut buf, inviter_key);
+                key_to_wire(&mut buf, invitee_key);
                 buf
             }
         }
@@ -528,10 +589,23 @@ impl PeerSignal {
                 })
             }
             SignalTag::ConversationInvite => {
-                let (inviter_key, _) = key_from_wire(&bytes[key_end..])?;
+                let (inviter_key, used) = key_from_wire(&bytes[key_end..])?;
+                let proof = sender_proof_from_wire(&bytes[key_end + used..])?;
                 Ok(Self::ConversationInvite {
                     manifest_key: conv_key,
                     inviter_key,
+                    proof,
+                })
+            }
+            SignalTag::ConversationInviteAck => {
+                let (owner_key, used) = key_from_wire(&bytes[key_end..])?;
+                let (ack_sender_key, ack_sender_used) = key_from_wire(&bytes[key_end + used..])?;
+                let proof = sender_proof_from_wire(&bytes[key_end + used + ack_sender_used..])?;
+                Ok(Self::ConversationInviteAck {
+                    manifest_key: conv_key,
+                    inviter_key: owner_key,
+                    invitee_key: ack_sender_key,
+                    proof,
                 })
             }
         }

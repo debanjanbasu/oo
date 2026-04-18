@@ -43,7 +43,13 @@ pub(super) fn use_watch_lifecycle(key_memo: Memo<String>) {
     use_effect(move || {
         let key = key_memo();
         let old = prev_watched_key.replace(Some(key.clone()));
+        if old.as_deref() == Some(key.as_str()) {
+            return;
+        }
         let generation = bump_generation(&key);
+        if let Some(old_key) = old.as_deref() {
+            bump_generation(old_key);
+        }
         let guard = effect_guard.clone();
         spawn(async move {
             if !guard.is_current() {

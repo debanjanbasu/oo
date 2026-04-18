@@ -13,6 +13,7 @@ use dioxus::prelude::*;
 
 use crate::chat::feed::FeedMessage;
 use crate::user::ctx::UserCtx;
+pub use message_send_flow::ConversationLoadState;
 use message_send_flow::{MessageSendFlow, use_messages_send_flow};
 use typing_flow::{TypingFlow, use_typing_state_action};
 use watch_lifecycle::use_watch_lifecycle;
@@ -22,6 +23,7 @@ pub struct ChatStore {
     pub messages: Signal<Vec<FeedMessage>>,
     pub is_typing: Memo<bool>,
     pub send_error: Signal<Option<String>>,
+    pub load_state: Signal<ConversationLoadState>,
     pub send_message: Callback<String>,
     pub send_typing: Callback<()>,
 }
@@ -35,6 +37,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
         messages,
         send_error,
         peer_keys,
+        load_state,
         send_message,
     } = use_messages_send_flow(key_memo, identity_memo);
 
@@ -51,6 +54,7 @@ pub fn use_chat_store(conversation_key: String) -> ChatStore {
         messages,
         is_typing,
         send_error,
+        load_state,
         send_message,
         send_typing,
     }

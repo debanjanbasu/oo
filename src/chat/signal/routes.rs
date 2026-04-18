@@ -5,11 +5,11 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use dioxus::logger::tracing::{info, warn};
 use dioxus::prelude::ReadableExt;
 use tokio::sync::RwLock;
-use veilid_core::{RecordKey, RouteBlob, RouteId, Target};
+use veilid_core::{KeyPair, RecordKey, RouteBlob, RouteId, Target};
 
 use crate::{
     USER,
@@ -361,7 +361,7 @@ const SUBKEY_ROUTE: u32 = 8;
 /// list stored in subkey 8. Prunes stale entries from other devices.
 async fn publish_route_to_dht(
     dht_key: RecordKey,
-    keypair: Option<veilid_core::KeyPair>,
+    keypair: Option<KeyPair>,
     blob: &[u8],
 ) -> Result<()> {
     let now = now_epoch_millis();
@@ -426,6 +426,23 @@ async fn load_routes_from_dht(identity_key: &str) -> Vec<RouteEntry> {
 
 // ── Send signal (fan-out with fast-fail timeout) ─────────────────────
 
+async fn prepare_outbound_signal_for_sender(
+    signal: &PeerSignal,
+    sender_identity: &RecordKey,
+    keypair: &KeyPair,
+) -> Result<Vec<u8>> {
+    if !signal.requires_sender_proof() || signal.has_sender_proof() {
+        return Ok(signal.to_bytes());
+    }
+    if signal
+        .sender_identity()
+        .is_some_and(|candidate| candidate != sender_identity)
+    {
+        bail!("mismatched sender identity");
+    }
+    Ok(signal.with_sender_proof(keypair).await?.to_bytes())
+}
+
 async fn prepare_outbound_signal(signal: &PeerSignal) -> Option<Vec<u8>> {
     if !signal.requires_sender_proof() || signal.has_sender_proof() {
         return Some(signal.to_bytes());
@@ -451,18 +468,8 @@ async fn prepare_outbound_signal(signal: &PeerSignal) -> Option<Vec<u8>> {
         );
         return None;
     };
-    if signal
-        .sender_identity()
-        .is_some_and(|candidate| candidate != &sender_identity)
-    {
-        warn!(
-            "Cannot send {} signal with a mismatched sender identity",
-            signal.kind_name(),
-        );
-        return None;
-    }
-    match signal.with_sender_proof(keypair).await {
-        Ok(signal) => Some(signal.to_bytes()),
+    match prepare_outbound_signal_for_sender(signal, &sender_identity, keypair).await {
+        Ok(message) => Some(message),
         Err(e) => {
             warn!(
                 "Cannot send {} signal without a valid sender proof: {e}",
@@ -475,6 +482,25 @@ async fn prepare_outbound_signal(signal: &PeerSignal) -> Option<Vec<u8>> {
 
 pub async fn prepare_signal_bytes(signal: &PeerSignal) -> Option<Arc<Vec<u8>>> {
     prepare_outbound_signal(signal).await.map(Arc::new)
+}
+
+pub async fn send_signal_as(
+    identity_key: &str,
+    signal: &PeerSignal,
+    sender_identity: &RecordKey,
+    keypair: &KeyPair,
+) -> bool {
+    let message = match prepare_outbound_signal_for_sender(signal, sender_identity, keypair).await {
+        Ok(message) => message,
+        Err(e) => {
+            warn!(
+                "Cannot send {} signal with the requested sender identity: {e}",
+                signal.kind_name(),
+            );
+            return false;
+        }
+    };
+    send_prepared_signal(identity_key, Arc::new(message)).await
 }
 
 /// Sends a prepared signal directly to a peer via their private routes.

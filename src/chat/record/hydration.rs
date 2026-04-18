@@ -9,6 +9,7 @@ use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
     chat::{
+        conversation,
         feed::{
             ArchiveIndex, FeedMessage, MessagePage, ParticipantFeedMeta, message_dedup_key,
             message_sort_key, sort_messages,
@@ -402,7 +403,7 @@ async fn merge_loaded_archive_messages(
     manifest_key_str: &str,
     archive_messages: Vec<FeedMessage>,
     guard: Option<session::SessionGuard>,
-) -> Result<LocalConversation> {
+) -> Result<(LocalConversation, bool)> {
     if session_stale(guard.as_ref()) {
         bail!("session changed during archive hydration");
     }
@@ -415,7 +416,8 @@ async fn merge_loaded_archive_messages(
 
     let message_count = conv.messages.len();
     conv.messages = merge_messages(mem::take(&mut conv.messages), archive_messages);
-    if conv.messages.len() != message_count {
+    let changed = conv.messages.len() != message_count;
+    if changed {
         if session_stale(guard.as_ref()) {
             bail!("session changed during archive hydration");
         }
@@ -426,7 +428,7 @@ async fn merge_loaded_archive_messages(
         bail!("session changed during archive hydration");
     }
 
-    Ok(conv)
+    Ok((conv, changed))
 }
 
 async fn merge_archive_messages(
@@ -436,17 +438,36 @@ async fn merge_archive_messages(
     secret: &SharedSecret,
     budget: &HydrationBudget,
     guard: Option<session::SessionGuard>,
-) -> Result<()> {
+) -> Result<bool> {
     let archive_messages =
         load_archive_messages(manifest_key_str, feed_metas, secret, budget, guard.as_ref()).await?;
     if archive_messages.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
 
-    let _merged =
+    let (_, changed) =
         merge_loaded_archive_messages(account_id, manifest_key_str, archive_messages, guard)
             .await?;
-    Ok(())
+    Ok(changed)
+}
+
+pub async fn backfill_conversation_archives(
+    account_id: String,
+    manifest_key_str: String,
+    feed_metas: Vec<Option<ParticipantFeedMeta>>,
+    secret: SharedSecret,
+    guard: Option<session::SessionGuard>,
+) -> Result<bool> {
+    let budget = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
+    merge_archive_messages(
+        &account_id,
+        &manifest_key_str,
+        &feed_metas,
+        &secret,
+        &budget,
+        guard,
+    )
+    .await
 }
 
 pub fn spawn_archive_backfill(
@@ -456,26 +477,31 @@ pub fn spawn_archive_backfill(
     feed_metas: Vec<Option<ParticipantFeedMeta>>,
     secret: SharedSecret,
 ) {
-    let budget = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
     session::spawn_session_scoped(async move {
-        if let Err(e) = merge_archive_messages(
-            &account_id,
-            &manifest_key_str,
-            &feed_metas,
-            &secret,
-            &budget,
+        match backfill_conversation_archives(
+            account_id,
+            manifest_key_str.clone(),
+            feed_metas,
+            secret,
             Some(guard.clone()),
         )
         .await
         {
-            if session_stale(Some(&guard)) {
-                return;
+            Ok(changed) => {
+                if changed && !session_stale(Some(&guard)) {
+                    conversation::touch_last_feed_update(&manifest_key_str);
+                }
             }
-            report_nonfatal(
-                "chat.record",
-                "Failed to backfill accepted conversation archives",
-                format!("{manifest_key_str}: {e}"),
-            );
+            Err(e) => {
+                if session_stale(Some(&guard)) {
+                    return;
+                }
+                report_nonfatal(
+                    "chat.record",
+                    "Failed to backfill accepted conversation archives",
+                    format!("{manifest_key_str}: {e}"),
+                );
+            }
         }
     });
 }
@@ -539,13 +565,14 @@ pub async fn hydrate_conversation(
         bail!("session changed during conversation hydration");
     }
 
-    merge_loaded_archive_messages(
+    let (conv, _) = merge_loaded_archive_messages(
         account_id,
         manifest_key_str,
         archive_messages,
         Some(guard.clone()),
     )
-    .await
+    .await?;
+    Ok(conv)
 }
 
 /// Loads all archive pages from a chain of DFLT records, following

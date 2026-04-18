@@ -55,7 +55,4 @@ pub use bootstrap::{bootstrap_conversation_dht, build_local_conversation};
 pub use feed_sync::{
     load_roster, sync_conv_feed, sync_conv_key_ring, sync_conv_manifest, sync_conv_roster,
 };
-pub use hydration::{
-    hydrate_all_conversations, hydrate_conversation, retry_failed_hydrations,
-    store_failed_hydrations,
-};
+pub use hydration::{hydrate_all_conversations, retry_failed_hydrations, store_failed_hydrations};

@@ -279,12 +279,17 @@ impl SyncQueue {
             return;
         }
 
-        report_nonfatal_with_severity(
-            "sync.queue",
-            ErrorSeverity::ActionRequired,
-            "Sync operation failed",
-            format!("{} ({:?}): {error:#}", op.username, op.op_type),
-        );
+        let suppress_failure_report = error
+            .downcast_ref::<queue_policy::RetryableOpError>()
+            .is_some();
+        if !suppress_failure_report {
+            report_nonfatal_with_severity(
+                "sync.queue",
+                ErrorSeverity::ActionRequired,
+                "Sync operation failed",
+                format!("{} ({:?}): {error:#}", op.username, op.op_type),
+            );
+        }
 
         op.attempts += 1;
         op.last_error = error.to_string();

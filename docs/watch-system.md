@@ -17,7 +17,7 @@ The result is eventual recovery without blocking Veilid callback threads or intr
 |---|---|---|
 | `active` | `HashMap<Arc<str>, WatchState>` | Per-conversation watch lifecycle state (`Opening`, `Open`, `Closing`) |
 
-`chat/watch_lifecycle.rs` drives `watch_conversation_if_current()` / `unwatch_conversation_if_current()` with a captured `SessionGuard` so stale component teardown cannot cancel or reopen watches for the next session.
+`chat/watch_lifecycle.rs` drives `watch_conversation_if_current()` / `unwatch_conversation_if_current()` with a captured `SessionGuard` plus per-conversation generation invalidation, so rapid conversation switching cannot let stale async tasks reopen a watch that was already replaced.
 
 ## SMPL Coverage
 
@@ -60,6 +60,17 @@ A feed-meta refresh does **not** immediately load archive chains on every change
 
 Cold hydration and archive backfill now share one bounded semaphore budget per hydration run. Member head-page pulls fan out under that shared budget, archive-chain loads do the same for per-member backfill, and results are merged back in deterministic member order before the final local-message sort.
 
+### Head-first cold open
+
+Opening a conversation from a cold local cache now uses `hydrate_conversation_heads()` first:
+
+1. load key ring / manifest / roster / current head pages
+2. save head state locally so the conversation can render immediately
+3. start archive-chain backfill in a background task
+4. touch `CONVERSATION_META.last_feed_update` when backfill lands so the open timeline reloads automatically
+
+The conversation UI shows inline loading state while head hydration is in flight and a separate “loading older messages” state while archive backfill continues.
+
 ## Overflow Recovery
 
 If the secondary dispatcher’s dirty-key map reaches `config::dispatcher::CHANNEL_CAPACITY`, it sets one overflow flag and later runs a bounded recovery sweep:
@@ -97,8 +108,8 @@ DHT watches remain the durable fallback when `app_message` delivery is missed.
 | File | Responsibility |
 |---|---|
 | `src/chat/manager.rs` | Stateful watch lifecycle (`Opening/Open/Closing`) + session-guarded UI watch wrappers |
-| `src/chat/watch_lifecycle.rs` | Hook-side watch start/stop orchestration with captured `SessionGuard` |
+| `src/chat/watch_lifecycle.rs` | Hook-side watch start/stop orchestration with captured `SessionGuard` + generation invalidation for rapid key switches |
 | `src/chat/watcher.rs` | Incremental manifest/roster/key-ring/feed-meta/page pulls, sender validation, lazy archive backfill, `CONVERSATION_META` feed-update touch |
-| `src/chat/record/hydration.rs` | Single-open head hydration, shared-budget archive loading, malformed-key progress handling |
+| `src/chat/record/hydration.rs` | Single-open head hydration, reusable background archive backfill, shared-budget archive loading, malformed-key progress handling |
 | `src/veilid/core/updates.rs` | Primary dirty-key ingress and forced-resync routing for local watched keys |
 | `src/veilid/change_dispatcher.rs` | Secondary bounded dirty-key coalescer + overflow-triggered conversation resync sweep |

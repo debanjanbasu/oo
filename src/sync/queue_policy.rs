@@ -1,11 +1,21 @@
 use std::sync::Arc;
 
+use thiserror::Error;
+
 use crate::models::pending_operation::{OpType, PendingOperation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryDecision {
     RetryAt(u64),
     MoveToDeadLetter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum RetryableOpError {
+    #[error("peer offline or no route")]
+    InviteRouteUnavailable,
+    #[error("invite awaiting ack")]
+    InviteAwaitingAck,
 }
 
 pub fn prioritize_ready_ops(ready: &mut [PendingOperation], active_username: Option<&str>) {
@@ -25,7 +35,7 @@ pub fn retry_decision(
     backoff_base_ms: u64,
     max_backoff_ms: u64,
 ) -> RetryDecision {
-    if u32::from(max_retries) <= attempts {
+    if max_retries > 0 && u32::from(max_retries) <= attempts {
         return RetryDecision::MoveToDeadLetter;
     }
 
@@ -78,10 +88,11 @@ pub fn lane_key(op: &PendingOperation) -> LaneKey {
 }
 
 /// Returns `(max_retries, backoff_base_ms, max_backoff_ms)` for the given op type.
+/// `max_retries == 0` means retry indefinitely.
 pub const fn retry_params(op_type: OpType) -> (u8, u64, u64) {
     match op_type {
         OpType::ConvInviteSignal => (
-            crate::config::sync::INVITE_MAX_RETRIES,
+            0,
             crate::config::sync::INVITE_BACKOFF_BASE_MS,
             crate::config::sync::INVITE_MAX_BACKOFF_MS,
         ),

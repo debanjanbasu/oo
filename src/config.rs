@@ -130,8 +130,6 @@ pub mod sync {
     pub const INVITE_BACKOFF_BASE_MS: u64 = 60_000;
     /// Invite signal retry: maximum backoff (2 hours).
     pub const INVITE_MAX_BACKOFF_MS: u64 = 2 * super::ONE_HOUR_MS;
-    /// Invite signal retry: maximum attempts before dead-letter.
-    pub const INVITE_MAX_RETRIES: u8 = 8;
 }
 
 // ── Routes / peer signaling ──────────────────────────────────────────

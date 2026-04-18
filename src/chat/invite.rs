@@ -26,10 +26,10 @@ use crate::{
         },
     },
     helpers::{async_utils::now_epoch_millis, spawn},
-    models::pending_operation::OpType,
+    models::pending_operation::{OpType, PendingOperation},
     session::{epoch as session, phase::SESSION},
     storage::{background_errors::report_nonfatal, store_trait::load_local},
-    sync::mutate::MutationResult,
+    sync::{mutate::MutationResult, pending_ops},
     user::ctx::UserCtx,
     veilid::core::parse_record_key,
 };
@@ -183,6 +183,9 @@ pub async fn restore_pending_invites_for_current_session() -> Result<()> {
         restored.push(PendingInvite::from(invite));
     }
     restored.sort_by_key(|invite| invite.received_at);
+    for invite in &restored {
+        send_invite_ack_for_ctx(&ctx, &invite.manifest_key, &invite.inviter_key).await;
+    }
     *PENDING_INVITES.write() = restored;
 
     Ok(())
@@ -275,6 +278,60 @@ async fn is_known_contact(ctx: &UserCtx, inviter_dht_key: &str) -> bool {
     contacts.find_by_dht_key(inviter_dht_key).is_some()
 }
 
+async fn send_invite_ack_for_ctx(ctx: &UserCtx, manifest_key: &RecordKey, target_key: &RecordKey) {
+    let Some(keypair) = ctx.keypair.as_ref() else {
+        return;
+    };
+    let Ok(sender_key) = parse_record_key(ctx.dht_key.as_ref()) else {
+        return;
+    };
+    let signal = signal::PeerSignal::ConversationInviteAck {
+        manifest_key: manifest_key.clone(),
+        inviter_key: target_key.clone(),
+        invitee_key: sender_key.clone(),
+        proof: None,
+    };
+    let target_key_str = target_key.to_string();
+    signal::send_signal_as(&target_key_str, &signal, &sender_key, keypair).await;
+}
+
+fn matches_outbound_invite_retry(
+    op: &PendingOperation,
+    manifest_key: &RecordKey,
+    owner_key: &RecordKey,
+    invitee_key_str: &str,
+) -> bool {
+    if op.op_type != OpType::ConvInviteSignal || op.target_key.as_deref() != Some(invitee_key_str) {
+        return false;
+    }
+    match signal::PeerSignal::from_bytes(&op.payload) {
+        Ok(signal::PeerSignal::ConversationInvite {
+            manifest_key: candidate_manifest,
+            inviter_key: candidate_inviter,
+            ..
+        }) => candidate_manifest == *manifest_key && candidate_inviter == *owner_key,
+        _ => false,
+    }
+}
+
+pub async fn handle_conversation_invite_ack(
+    manifest_key: RecordKey,
+    owner_key: RecordKey,
+    ack_sender_key: RecordKey,
+) -> Result<()> {
+    let mut queued = pending_ops::list_pending().await?;
+    queued.extend(pending_ops::list_dead_letter().await?);
+    let ack_sender_key_str = ack_sender_key.to_string();
+
+    for op in queued.into_iter().filter(|op| {
+        matches_outbound_invite_retry(op, &manifest_key, &owner_key, &ack_sender_key_str)
+    }) {
+        pending_ops::complete(&op).await?;
+    }
+
+    Ok(())
+}
+
 pub async fn handle_conversation_invite(
     manifest_key: RecordKey,
     manifest_key_str: &str,
@@ -299,6 +356,7 @@ pub async fn handle_conversation_invite(
         invite.received_at,
     )
     .await?;
+    send_invite_ack_for_ctx(&session_ctx, &manifest_key, &inviter_key).await;
 
     let Some(ctx) = UserCtx::try_current() else {
         info!("Invite stored until the authenticated session is ready: {manifest_key_str}");

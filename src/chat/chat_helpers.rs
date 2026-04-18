@@ -12,7 +12,7 @@ use crate::{
         contact::{ChatContact, ContactList, ContactStatus},
         conversation::{self, ConversationEntry, ConversationIndex},
         local_store, record,
-        signal::{self, PeerSignal},
+        signal::PeerSignal,
     },
     config,
     helpers::{async_utils::now_epoch_millis, spawn, store_lock::lock_store},
@@ -91,6 +91,7 @@ fn invite_retry_payload(ctx: &UserCtx, manifest_key_str: &str) -> Option<Vec<u8>
         PeerSignal::ConversationInvite {
             manifest_key,
             inviter_key,
+            proof: None,
         }
         .to_bytes(),
     )
@@ -495,23 +496,22 @@ pub async fn finalize_conversation_bootstrap(
 
     if let Ok(manifest_key) = parse_record_key(manifest_key_str)
         && let Ok(my_identity_key) = parse_record_key(ctx.dht_key.as_ref())
+        && !contact_work_canceled(ctx, other_dht_key)
     {
         let signal = PeerSignal::ConversationInvite {
             manifest_key,
             inviter_key: my_identity_key,
+            proof: None,
         };
-        if !signal::send_signal(other_dht_key, &signal).await
-            && !contact_work_canceled(ctx, other_dht_key)
-            && let Err(e) = enqueue_invite_retry(ctx, other_dht_key, &signal).await
-        {
+        if let Err(e) = enqueue_invite_retry(ctx, other_dht_key, &signal).await {
             report_nonfatal("chat.chat_helpers", "Failed to enqueue invite retry", e);
         }
     }
     Ok(())
 }
 
-/// Enqueues a `ConvInviteSignal` op so the sync queue retries delivery with
-/// exponential backoff (1m → 5m → 30m → 2hr cap).
+/// Enqueues a `ConvInviteSignal` op so the sync queue keeps retrying delivery
+/// until the recipient acknowledges durable receipt.
 async fn enqueue_invite_retry(
     ctx: &UserCtx,
     other_dht_key: &str,
