@@ -26,7 +26,7 @@ use std::{
 use crate::{
     chat::conversation::ConversationMetaSnapshot,
     components::{ActivityBar, ActivityModal, CenteredPage, ErrorToast, GlitchText, PinGate},
-    helpers::{network::NetworkStatus, spawn},
+    helpers::{async_utils::sleep_ms, network::NetworkStatus, spawn},
     models::app_state::AppState,
     platform::{deep_link, device_id, theme::sync_root_data_theme},
     router::{
@@ -123,6 +123,16 @@ async fn run_app_init() -> anyhow::Result<()> {
 
 #[component]
 fn ActiveRouter() -> Element {
+    let refresh_signal = deep_link::use_runtime_refresh_signal();
+    let mut auth_router_key = use_signal(|| 0_u64);
+
+    use_effect(move || {
+        let refresh = refresh_signal();
+        if deep_link::has_pair_action() && *auth_router_key.peek() != refresh {
+            auth_router_key.set(refresh);
+        }
+    });
+
     let phase = SESSION.read();
     match &*phase {
         SessionPhase::PendingSecondFactor(_) => rsx! { PinGate {} },
@@ -134,9 +144,12 @@ fn ActiveRouter() -> Element {
         },
         SessionPhase::Anonymous => rsx! {
             Router::<AuthRoute> {
+                key: "{auth_router_key()}",
                 config: |()| {
                     RouterConfig::default().on_update(|state| {
-                        // Auto-route to /pair when a pair deep link is pending
+                        // Auto-route to /pair when a pair deep link is pending.
+                        // The router key is refreshed when a new runtime pair link
+                        // arrives so this redirect also applies beyond initial mount.
                         if deep_link::has_pair_action() && state.current() != AuthRoute::Pairing {
                             return NavigationTarget::Internal(AuthRoute::Pairing).into();
                         }
@@ -197,6 +210,17 @@ fn FontFace() -> Element {
 
 #[component]
 fn App() -> Element {
+    let mut deep_link_refresh = deep_link::use_runtime_refresh_provider();
+
+    use_future(move || async move {
+        loop {
+            if deep_link::refresh_pending_action_if_empty() {
+                deep_link_refresh.with_mut(|generation| *generation = generation.wrapping_add(1));
+            }
+            sleep_ms(deep_link::RUNTIME_REFRESH_INTERVAL_MS).await;
+        }
+    });
+
     // Respawn compression workers whenever the user authenticates (including
     // re-login after logout). `use_effect` re-runs when SESSION changes.
     use_effect(move || {

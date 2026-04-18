@@ -388,7 +388,7 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 
 ```
 src/
-├── main.rs                    # App entry, recoverable startup hydration, global signals, router selection
+├── main.rs                    # App entry, recoverable startup hydration, global signals, router selection, runtime deep-link refresh polling
 ├── config.rs                  # Centralized tuning constants (validation, crypto, timing, compression, sync, QR, deep links)
 ├── chat/                      # ALL conversation logic (models, records, watchers, hooks, signals)
 │   ├── models/                # Chat data models
@@ -467,7 +467,7 @@ src/
 │   ├── signal_mutation.rs     # Shared macros for status-signal mutation patterns
 │   └── migration.rs           # Versioned schema migration registry
 ├── platform/                  # Platform-specific bridges
-│   ├── deep_link.rs           # Deep link / universal link handling; startup capture + pending-route peeks + single-owner typed claims with structured add-contact payloads
+│   ├── deep_link.rs           # Deep link / universal link handling; startup capture + runtime refresh-backed pending-route peeks + single-owner typed claims with structured add-contact payloads
 │   ├── ffi_boundary.rs        # Shared FFI boundary parsing/normalization helpers
 │   ├── qr.rs                  # ShareableQrData and rendering bundle (SVG/WebP + links)
 │   ├── device_id.rs           # Persistent app-level device identity (device_id, device_label)

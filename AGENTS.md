@@ -220,7 +220,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `platform/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
-| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup capture, pending-action/route peeks, and single-owner typed claims for nav vs pairing consumers with structured add-contact payloads |
+| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup capture, root-driven runtime refresh, pending-action/route peeks, and single-owner typed claims for nav vs pairing consumers with structured add-contact payloads |
 | `platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
 | `platform/device_id.rs` | Persistent app-level device identity (`device_id`, `device_label`, `set_device_label`) |
 | `platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |

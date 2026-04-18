@@ -297,6 +297,7 @@ pub fn NavLayout() -> Element {
     let current_route: Route = use_route();
     let current_path = current_route.to_string();
     let restore_candidate = should_restore_last_route(&current_route);
+    let refresh_signal = deep_link::use_runtime_refresh_signal();
 
     // One-time route restoration: navigate to the last active route from the
     // previous session after hydration has populated `LAST_ACTIVE_ROUTE`, but
@@ -322,6 +323,7 @@ pub fn NavLayout() -> Element {
 
     let mut claimed_action = deep_link::use_claimed_action(deep_link::DeepLinkOwner::NavLayout);
     use_effect(move || {
+        let _ = refresh_signal();
         if deep_link::pending_route() == Some(deep_link::DeepLinkRoute::Pairing) {
             let _ = deep_link::take_pending_action(deep_link::DeepLinkOwner::Pairing);
         }

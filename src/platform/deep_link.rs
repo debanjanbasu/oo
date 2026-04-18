@@ -16,6 +16,21 @@ use crate::platform::share_urls::{self, ShareUrl};
 use crate::storage::background_errors::report_nonfatal;
 use dioxus::{logger::tracing::warn, prelude::*};
 
+pub const RUNTIME_REFRESH_INTERVAL_MS: u64 = 500;
+
+#[derive(Clone, Copy)]
+struct RuntimeRefreshSignal(Signal<u64>);
+
+pub fn use_runtime_refresh_provider() -> Signal<u64> {
+    let refresh = use_signal(|| 0_u64);
+    use_context_provider(|| RuntimeRefreshSignal(refresh));
+    refresh
+}
+
+pub fn use_runtime_refresh_signal() -> Signal<u64> {
+    use_context::<RuntimeRefreshSignal>().0
+}
+
 // ---------------------------------------------------------------------------
 // iOS / macOS – Swift via ObjC runtime
 // ---------------------------------------------------------------------------
@@ -137,21 +152,28 @@ fn pending_action_guard() -> MutexGuard<'static, Option<DeepLinkAction>> {
 /// Reads `pending_url()` once, parses it into a [`DeepLinkAction`], and stores
 /// the result. Call this during startup hydration before any component can
 /// consume the URL.
-pub fn consume_pending_action() {
+///
+/// Returns `true` when a new typed deep-link action was queued.
+pub fn consume_pending_action() -> bool {
     let url = pending_url();
     if url.is_empty() {
-        return;
+        return false;
     }
-    *pending_action_guard() = parse_action(&url);
+    let action = parse_action(&url);
+    let queued = action.is_some();
+    *pending_action_guard() = action;
+    queued
 }
 
 /// Refreshes pending deep-link action from the platform only when no parsed
 /// action is currently queued.
-pub fn refresh_pending_action_if_empty() {
+///
+/// Returns `true` when a new typed deep-link action was queued.
+pub fn refresh_pending_action_if_empty() -> bool {
     if pending_action_guard().is_some() {
-        return;
+        return false;
     }
-    consume_pending_action();
+    consume_pending_action()
 }
 
 /// Returns whether any parsed deep-link action is still queued for its owning
@@ -184,13 +206,20 @@ pub fn take_pending_action(owner: DeepLinkOwner) -> Option<DeepLinkAction> {
 
 /// Dioxus hook that claims the queued deep link for exactly one screen owner.
 ///
-/// The hook refreshes from the platform once on mount, then consumes the
-/// action only when `owner` matches the action's designated owner.
+/// The hook refreshes from the platform on mount and whenever the root app
+/// publishes a runtime refresh tick, then consumes the action only when
+/// `owner` matches the action's designated owner.
 pub fn use_claimed_action(owner: DeepLinkOwner) -> Signal<Option<DeepLinkAction>> {
     let mut claimed_action = use_signal(|| None::<DeepLinkAction>);
+    let refresh_signal = use_runtime_refresh_signal();
     use_effect(move || {
+        let _ = refresh_signal();
         refresh_pending_action_if_empty();
-        claimed_action.set(take_pending_action(owner));
+        if claimed_action.peek().is_none()
+            && let Some(action) = take_pending_action(owner)
+        {
+            claimed_action.set(Some(action));
+        }
     });
     claimed_action
 }
