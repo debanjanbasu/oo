@@ -179,19 +179,19 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `SYNC-05`, `SYNC-06`, `SYNC-07`, `SYNC-08`, `CHAT-06`, `CHAT-08`, `CHAT-09`, `CHAT-11`, `DATA-03`, `CONC-12`
 
-- [ ] Replace lossy dispatcher overflow with a **nonblocking** dirty-key coalescing and overflow-triggered forced-resync path that preserves eventual correctness **without** blocking ingress/callback threads or introducing unbounded buffering. This task assumes Task 7 has already fixed the upstream Veilid update ingress drop path; do not claim end-to-end recovery until both layers land.
-- [ ] Extend watcher handling to cover manifest, roster, key-ring, feed-meta, and archive-relevant subkeys; keep live watch handling incremental (reload only touched subkeys/metadata), and hand off archive backfill to targeted lazy/background hydration instead of full-history reads on every change.
-- [ ] Re-check session currency after awaited DHT work and before local-store/signal writes.
-- [ ] Validate watcher-loaded message senders by roster `identity_key`, not `username` / display field, before merging remote pages (`DATA-03`).
-- [ ] Guard watch teardown / lifecycle cleanup with session currency so stale unwatch work cannot hit the next session after logout/account switch (`CONC-12`).
-- [ ] Upgrade peer-signal auth model so every conversation-scoped signal can prove/derive sender identity. Today `Typing` / `StopTyping` carry `sender_identity`, but `ReadUpTo` / `NewData` do not; Task 2 must add wire support or a trusted route→identity derivation path before claiming roster-authenticated signals.
-- [ ] Authenticate incoming chat signals against roster membership + sender identity before mutating read/typing/delivery state. For `NewData`, also bind `member_subkey` to the sender's roster slot so one valid member cannot spoof another member's feed subkey.
-- [ ] Fix hydration progress so malformed keys are excluded from total or counted failed immediately.
-- [ ] If signal wire format changes, keep a clearly documented mixed-version compatibility window or explicitly gate old/new-device interoperability for this release.
-- [ ] Run baseline native checks.
-- [ ] Manual verify: flood DHT changes; rotate archives across devices; logout during watcher fetch; inject non-member signal; verify mixed-version signal handling if schema changed; hydrate with malformed key.
-- [ ] Update watch/signal docs if overflow/subkey handling changes.
-- [ ] Suggested commit: `fix(chat): complete watcher and signal recovery paths`
+- [x] Replace lossy dispatcher overflow with a **nonblocking** dirty-key coalescing and overflow-triggered forced-resync path that preserves eventual correctness **without** blocking ingress/callback threads or introducing unbounded buffering. This task assumes Task 7 has already fixed the upstream Veilid update ingress drop path; do not claim end-to-end recovery until both layers land.
+- [x] Extend watcher handling to cover manifest, roster, key-ring, feed-meta, and archive-relevant subkeys; keep live watch handling incremental (reload only touched subkeys/metadata), and hand off archive backfill to targeted lazy/background hydration instead of full-history reads on every change.
+- [x] Re-check session currency after awaited DHT work and before local-store/signal writes.
+- [x] Validate watcher-loaded message senders by roster `identity_key`, not `username` / display field, before merging remote pages (`DATA-03`).
+- [x] Guard watch teardown / lifecycle cleanup with session currency so stale unwatch work cannot hit the next session after logout/account switch (`CONC-12`).
+- [x] Upgrade peer-signal auth model so every conversation-scoped signal can prove/derive sender identity. Today `Typing` / `StopTyping` carry `sender_identity`, but `ReadUpTo` / `NewData` do not; Task 2 must add wire support or a trusted route→identity derivation path before claiming roster-authenticated signals.
+- [x] Authenticate incoming chat signals against roster membership + sender identity before mutating read/typing/delivery state. For `NewData`, also bind `member_subkey` to the sender's roster slot so one valid member cannot spoof another member's feed subkey.
+- [x] Fix hydration progress so malformed keys are excluded from total or counted failed immediately.
+- [x] If signal wire format changes, keep a clearly documented mixed-version compatibility window or explicitly gate old/new-device interoperability for this release.
+- [x] Run baseline native checks.
+- [x] Manual verify: flood DHT changes; rotate archives across devices; logout during watcher fetch; inject non-member signal; verify mixed-version signal handling if schema changed; hydrate with malformed key.
+- [x] Update watch/signal docs if overflow/subkey handling changes.
+- [x] Suggested commit: `fix(chat): complete watcher and signal recovery paths`
 
 ### Task 3: Repair Invite Acceptance, Persistence, and Hydration Ordering
 
@@ -205,19 +205,19 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `CHAT-01`, `CHAT-02`, `CHAT-03`, `CHAT-04`, `AUTH-09`, `ERR-08`, `ERR-17`, `DATA-04`
 
-- [ ] Hydrate recipient feed state before any `ConvFeedSync` enqueue can write defaults back to DHT.
-- [ ] Load enough history for newly accepted conversations to open correctly without turning invite acceptance into an O(history) hot path: fetch current head pages immediately, then backfill archive-chain history through a minimal bounded background hydrator introduced in this task (or re-used from Task 2 if it already landed).
-- [ ] Keep pending invite until `process_invite` succeeds, or restore on failure.
-- [ ] Persist pending invites across restart/logout and reload on session restore.
-- [ ] Make pending invites account-scoped/session-safe: logout/account switch must not expose prior-user pending invites.
-- [ ] Make partial invite acceptance retry-safe: if key-ring/conv-key local writes happen before later steps fail, either reuse that partial state on retry or roll it back intentionally instead of leaving hidden half-hydrated local state.
-- [ ] If an invite arrives before `UserCtx` / session state is ready, retain or re-queue it instead of returning `Ok(())` and silently dropping it (`ERR-17`).
-- [ ] Surface archive-index decode failures during hydration/invite acceptance as background errors or failed hydration state; do not silently replace corrupted indexes with `ArchiveIndex::default()` (`ERR-08`).
-- [ ] Treat missing-self roster/feed-meta resolution during hydration as an explicit warning/failure path, not silent `None` (`DATA-04`).
-- [ ] Run baseline native checks.
-- [ ] Manual verify: accept same invite on second device with existing history; fail invite processing midway and retry; logout/login across two users and confirm invite isolation; restart with pending invite; open accepted conversation and see history immediately.
-- [ ] Update invite/hydration docs if acceptance semantics/persistence changed.
-- [ ] Suggested commit: `fix(chat): make invite acceptance durable and hydrated`
+- [x] Hydrate recipient feed state before any `ConvFeedSync` enqueue can write defaults back to DHT.
+- [x] Load enough history for newly accepted conversations to open correctly without turning invite acceptance into an O(history) hot path: fetch current head pages immediately, then backfill archive-chain history through a minimal bounded background hydrator introduced in this task (or re-used from Task 2 if it already landed).
+- [x] Keep pending invite until `process_invite` succeeds, or restore on failure.
+- [x] Persist pending invites across restart/logout and reload on session restore.
+- [x] Make pending invites account-scoped/session-safe: logout/account switch must not expose prior-user pending invites.
+- [x] Make partial invite acceptance retry-safe: if key-ring/conv-key local writes happen before later steps fail, either reuse that partial state on retry or roll it back intentionally instead of leaving hidden half-hydrated local state.
+- [x] If an invite arrives before `UserCtx` / session state is ready, retain or re-queue it instead of returning `Ok(())` and silently dropping it (`ERR-17`).
+- [x] Surface archive-index decode failures during hydration/invite acceptance as background errors or failed hydration state; do not silently replace corrupted indexes with `ArchiveIndex::default()` (`ERR-08`).
+- [x] Treat missing-self roster/feed-meta resolution during hydration as an explicit warning/failure path, not silent `None` (`DATA-04`).
+- [x] Run baseline native checks.
+- [x] Manual verify: accept same invite on second device with existing history; fail invite processing midway and retry; logout/login across two users and confirm invite isolation; restart with pending invite; open accepted conversation and see history immediately.
+- [x] Update invite/hydration docs if acceptance semantics/persistence changed.
+- [x] Suggested commit: `fix(chat): make invite acceptance durable and hydrated`
 
 ### Task 4: Repair Chat Send, Undo, and Route-Entry Behavior
 
@@ -232,15 +232,15 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `CHAT-05`, `CHAT-07`, `CHAT-10`, `ROUTE-01`, `ROUTE-02`
 
-- [ ] Validate roster membership before optimistic send, or add explicit rollback on every early-return path — specifically: add `rollback_optimistic_message` call on the roster-check early-return at `message_send_flow.rs:438`, matching the existing pattern at line 444 (`CHAT-10`).
-- [ ] Make add-contact undo delete provisional local conversation state and cancel tied bootstrap/invite work.
-- [ ] Restrict last-route restore to bare-startup/default-route cases so explicit deep links/bookmarks win.
-- [ ] Replace raw chat anchors with router-aware navigation so chat transitions do not full reload.
-- [ ] Replace nav-persistence write in `src/router/helpers.rs:26-57` with the existing sync-mutate infrastructure rather than a separate store path (`RD-GPT-48`).
-- [ ] Run baseline native checks + web build.
-- [ ] Manual verify: send after roster removal; add contact then undo before queue drain; open bookmarked `/chat/<id>`; navigate chat list <-> conversation without reload.
-- [ ] Update route/navigation docs if restore semantics changed.
-- [ ] Suggested commit: `fix(chat): preserve route intent and undo semantics`
+- [x] Validate roster membership before optimistic send, or add explicit rollback on every early-return path — specifically: add `rollback_optimistic_message` call on the roster-check early-return at `message_send_flow.rs:438`, matching the existing pattern at line 444 (`CHAT-10`).
+- [x] Make add-contact undo delete provisional local conversation state and cancel tied bootstrap/invite work.
+- [x] Restrict last-route restore to bare-startup/default-route cases so explicit deep links/bookmarks win.
+- [x] Replace raw chat anchors with router-aware navigation so chat transitions do not full reload.
+- [x] Replace nav-persistence write in `src/router/helpers.rs:26-57` with the existing sync-mutate infrastructure rather than a separate store path (`RD-GPT-48`).
+- [x] Run baseline native checks + web build.
+- [x] Manual verify: send after roster removal; add contact then undo before queue drain; open bookmarked `/chat/<id>`; navigate chat list <-> conversation without reload.
+- [x] Update route/navigation docs if restore semantics changed.
+- [x] Suggested commit: `fix(chat): preserve route intent and undo semantics`
 
 ### Task 5: Fix Auth and Pairing Stale-Result Handling
 
@@ -285,17 +285,17 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `AUTH-04`, `AUTH-05`, `AUTH-08`, `AUTH-09`, `ACC-01`
 
-- [ ] Persist lockout timing, or derive it from durable attempt metadata, so remount/restart cannot bypass cooldown.
-- [ ] Stop mapping PIN-attempt counter read failures to max-attempt lockout; show recoverable error instead of wiping session.
-- [ ] Reserve wipe behavior for true max-attempt exhaustion only.
-- [ ] Audit every `verify_pin()` caller (`PinGate`, `PinChange`, and any security-setting flows) so wrong PIN, real lockout, and storage failure surface as distinct outcomes.
-- [ ] Extend `clear_session()` to clear user-scoped globals (`PENDING_INVITES`, deep-link toast, hydration status`) or move those states behind account-scoped owners so logout/account switch cannot leak prior-user UI state.
-- [ ] Extract one owner helper for user-scoped UI reset (for example `clear_user_scoped_ui_state()`), and route logout/account-switch cleanup through it instead of hand-maintaining scattered resets.
-- [ ] Extend deleted-account cleanup so wiping an account also removes deleted-account `oo_pending_ops` / `oo_dead_letters` rows, snapshot rows in `oo_snapshots`, and device rows in `oo_device`; deleted-account work must not continue draining after local wipe (`ACC-01`).
-- [ ] Run baseline native checks.
-- [ ] Manual verify: hit lockout then restart/remount; simulate broken PIN-attempt read; exceed real max attempts; open security settings while locked out; logout/login across users and confirm no stale invite/toast/hydration UI remains.
-- [ ] Update docs if PIN lockout persistence rules or session-reset semantics changed.
-- [ ] Suggested commit: `fix(auth): persist pin lockout and recover storage errors`
+- [x] Persist lockout timing, or derive it from durable attempt metadata, so remount/restart cannot bypass cooldown.
+- [x] Stop mapping PIN-attempt counter read failures to max-attempt lockout; show recoverable error instead of wiping session.
+- [x] Reserve wipe behavior for true max-attempt exhaustion only.
+- [x] Audit every `verify_pin()` caller (`PinGate`, `PinChange`, and any security-setting flows) so wrong PIN, real lockout, and storage failure surface as distinct outcomes.
+- [x] Extend `clear_session()` to clear user-scoped globals (`PENDING_INVITES`, deep-link toast, hydration status`) or move those states behind account-scoped owners so logout/account switch cannot leak prior-user UI state.
+- [x] Extract one owner helper for user-scoped UI reset (for example `clear_user_scoped_ui_state()`), and route logout/account-switch cleanup through it instead of hand-maintaining scattered resets.
+- [x] Extend deleted-account cleanup so wiping an account also removes deleted-account `oo_pending_ops` / `oo_dead_letters` rows, snapshot rows in `oo_snapshots`, and device rows in `oo_device`; deleted-account work must not continue draining after local wipe (`ACC-01`).
+- [x] Run baseline native checks.
+- [x] Manual verify: hit lockout then restart/remount; simulate broken PIN-attempt read; exceed real max attempts; open security settings while locked out; logout/login across users and confirm no stale invite/toast/hydration UI remains.
+- [x] Update docs if PIN lockout persistence rules or session-reset semantics changed.
+- [x] Suggested commit: `fix(auth): persist pin lockout and recover storage errors`
 
 ### Task 7: Keep App Reachable on Startup and Make Deep Links Real
 
@@ -337,17 +337,17 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `LAND-04`, `REF-02`, `RD-GPT-34`
 
-- [ ] Unify deep-link ownership (`REF-02`): replace the split `has/take/refresh` API across startup/auth-router/nav-layout/pairing with one typed deep-link dispatcher/hook with explicit single-owner consumption semantics. Update all active consumers in this task (`main.rs`, `nav_layout.rs`, `components/auth/pairing.rs`, and `platform/deep_link.rs`) so the ownership split is actually removed.
-- [ ] Move share URL + parser stack to real universal-link/app-link paths end-to-end: `share_urls.rs`, landing page router, `platform/deep_link.rs`, `chat_helpers::parse_contact_input`, and `user::pairing_crypto::extract_pairing_payload` must all accept the new format. URL-encode path segments where needed.
-- [ ] Extract one shared token/URL extraction helper for pasted share text so contact + pairing parsers do not maintain divergent URL sniffing logic during the migration.
-- [ ] Keep legacy fragment links readable during rollout, or explicitly document a hard cutover and QR/share invalidation window.
-- [ ] Update landing docs/privacy copy alongside the URL migration so `landing/README.md` and `landing/src/pages/privacy/index.astro` do not keep claiming fragment-only behavior after path-based links ship.
-- [ ] Replace disabled-store-button dead end with real store/download links or accurate not-yet-available messaging.
-- [ ] Tag deep-link-toast dismiss timers with a generation token so a stale timer cannot close a newer toast (`RD-GPT-34`).
-- [ ] Run baseline native checks + web build.
-- [ ] Manual verify: open legacy fragment links and new path links; click landing fallback buttons.
-- [ ] Update docs for route/deep-link/share URL changes.
-- [ ] Suggested commit: `fix(platform): unify deep-link ownership and URL format`
+- [x] Unify deep-link ownership (`REF-02`): replace the split `has/take/refresh` API across startup/auth-router/nav-layout/pairing with one typed deep-link dispatcher/hook with explicit single-owner consumption semantics. Update all active consumers in this task (`main.rs`, `nav_layout.rs`, `components/auth/pairing.rs`, and `platform/deep_link.rs`) so the ownership split is actually removed.
+- [x] Move share URL + parser stack to real universal-link/app-link paths end-to-end: `share_urls.rs`, landing page router, `platform/deep_link.rs`, `chat_helpers::parse_contact_input`, and `user::pairing_crypto::extract_pairing_payload` must all accept the new format. URL-encode path segments where needed.
+- [x] Extract one shared token/URL extraction helper for pasted share text so contact + pairing parsers do not maintain divergent URL sniffing logic during the migration.
+- [x] Keep legacy fragment links readable during rollout, or explicitly document a hard cutover and QR/share invalidation window.
+- [x] Update landing docs/privacy copy alongside the URL migration so `landing/README.md` and `landing/src/pages/privacy/index.astro` do not keep claiming fragment-only behavior after path-based links ship.
+- [x] Replace disabled-store-button dead end with real store/download links or accurate not-yet-available messaging.
+- [x] Tag deep-link-toast dismiss timers with a generation token so a stale timer cannot close a newer toast (`RD-GPT-34`).
+- [x] Run baseline native checks + web build.
+- [x] Manual verify: open legacy fragment links and new path links; click landing fallback buttons.
+- [x] Update docs for route/deep-link/share URL changes.
+- [x] Suggested commit: `fix(platform): unify deep-link ownership and URL format`
 
 #### Task 7C: Production Platform Config (External Blocker)
 
@@ -387,20 +387,20 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `UI-01`, `UI-02`, `UI-03`, `UI-04`, `UI-05`, `UI-06`, `UI-07`, `UI-08`, `OPT-17`, `RD-GPT-39`, `RD-GPT-40`
 
-- [ ] Add real modal/dialog semantics, focus handoff, Escape handling, focus return for activity + add-contact overlays.
-- [ ] Extract one shared modal/dialog primitive (backdrop, focus trap/return, Escape wiring, aria labeling) and reuse it across ActivityModal, AddContact, and existing account/snapshot confirmation dialogs wherever the overlap is real.
-- [ ] Split `AttachmentQuality::Unknown` from confirmed offline state; include dead-letter count in activity badge totals.
-- [ ] Remove or implement snapshot restore claims.
-- [ ] Align DOB policy text with validator, or tighten validator to intended 13+ rule.
-- [ ] Align PIN/password hints with real validators.
-- [ ] Re-verify the existing hidden-`ActivityModal` visibility gate while touching this area; keep the modal's hidden-state work limited to the truly always-live path, but do not add churny remediation here unless a remaining always-hidden subscription/resource path is still proven after measurement.
-- [ ] Memoize `ActivityBar`'s derived summary so signal changes that do not alter the visible summary do not rerender the full activity-bar tree (`RD-GPT-40`).
-- [ ] Fix `OPT-17`: Replace the per-render O(n) `CONVERSATION_META` fold in `chat_list.rs` with a dedicated **list-affecting** version token/counter bumped only when preview/unread/order-visible data changes; do **not** bump it for typing/read-only/meta-noise writes. The `conv_meta_lookup` HashMap is already memoized; preserve that and remove only the list-invalidating checksum/fold path.
-- [ ] Perf follow-up while touching this file set: replace the 1 Hz `use_resource` tick in `src/components/features/totp.rs:31-36` with an explicit interval/countdown hook that only runs while the component is mounted and visible enough to matter (`RD-GPT-39`).
-- [ ] Run baseline native checks + web build.
-- [ ] Manual verify: keyboard-only modal flow; connecting vs offline state; dead-letter badge total; onboarding/profile/security hints vs validation.
-- [ ] Update UI/policy docs if user-visible behavior or wording changed.
-- [ ] Suggested commit: `fix(ui): align overlays, status signals, and validation copy`
+- [x] Add real modal/dialog semantics, focus handoff, Escape handling, focus return for activity + add-contact overlays.
+- [x] Extract one shared modal/dialog primitive (backdrop, focus trap/return, Escape wiring, aria labeling) and reuse it across ActivityModal, AddContact, and existing account/snapshot confirmation dialogs wherever the overlap is real.
+- [x] Split `AttachmentQuality::Unknown` from confirmed offline state; include dead-letter count in activity badge totals.
+- [x] Remove or implement snapshot restore claims.
+- [x] Align DOB policy text with validator, or tighten validator to intended 13+ rule.
+- [x] Align PIN/password hints with real validators.
+- [x] Re-verify the existing hidden-`ActivityModal` visibility gate while touching this area; keep the modal's hidden-state work limited to the truly always-live path, but do not add churny remediation here unless a remaining always-hidden subscription/resource path is still proven after measurement.
+- [x] Memoize `ActivityBar`'s derived summary so signal changes that do not alter the visible summary do not rerender the full activity-bar tree (`RD-GPT-40`).
+- [x] Fix `OPT-17`: Replace the per-render O(n) `CONVERSATION_META` fold in `chat_list.rs` with a dedicated **list-affecting** version token/counter bumped only when preview/unread/order-visible data changes; do **not** bump it for typing/read-only/meta-noise writes. The `conv_meta_lookup` HashMap is already memoized; preserve that and remove only the list-invalidating checksum/fold path.
+- [x] Perf follow-up while touching this file set: replace the 1 Hz `use_resource` tick in `src/components/features/totp.rs:31-36` with an explicit interval/countdown hook that only runs while the component is mounted and visible enough to matter (`RD-GPT-39`).
+- [x] Run baseline native checks + web build.
+- [x] Manual verify: keyboard-only modal flow; connecting vs offline state; dead-letter badge total; onboarding/profile/security hints vs validation.
+- [x] Update UI/policy docs if user-visible behavior or wording changed.
+- [x] Suggested commit: `fix(ui): align overlays, status signals, and validation copy`
 
 ### Task 9: Make Build and Compression Bootstrap More Resilient
 
@@ -444,20 +444,20 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 > **V4 scope correction:** `FEED-01` and `CONC-25` removed (verified as false positives — pointer and feed_meta are not persisted before data/close).
 
-- [ ] Fix `OPT-19` / `OPT-02` concretely: remove per-op `refresh_sync_status()` calls from queue-drain bookkeeping paths in `pending_ops::*`; keep the initial `process_queue()` start refresh plus the coalesced `ProcessingGuard::drop()` refresh, and leave direct refreshes only at truly user-triggered/manual mutation entry points that are not followed by the guard. Do not add throttling on top of the existing double-fire.
-- [ ] **Before adding parallelism**: merge the duplicated record-open path in `hydration.rs:57-141` into one shared `with_record` session (`RD-GPT-13`); parallelizing duplicated record-open calls multiplies the duplication under concurrent load rather than eliminating it.
-- [ ] Make signal route fanout bounded-concurrent, reuse shared payload buffers, replace whole-map prune passes with lazy/per-identity expiry where possible.
-- [ ] Parallelize per-conversation hydration/archive reads with **one shared bounded-concurrency budget** across the hydration tree while preserving deterministic merge order; avoid nested fan-out that multiplies DHT record opens/reads on top of the existing outer conversation parallelism.
-- [ ] Fix message-save clone chain (`OPT-04` + `OPT-15`): accept `LocalConversation` by value in `save`/`save_for_account` public APIs (propagate ownership through `merge_under_lock` + send flow) to eliminate the `save_with_key` → `.clone()` hop at `crud.rs:53`; also remove `as_message_page()` full-clone inside pack by packing from borrowed data or mutating the in-memory page directly. Both clones are on the same hot save path and must be fixed together.
-- [ ] Keep always-sorted message invariant and replace `String` dedup-key allocation with cheaper id/fallback tuple tracking (`REF-04`: build one unsorted pipeline and sort once at end of hydration, removing the three redundant sort passes in `collect_sorted_messages` and `load_archive_chain`).
-- [ ] Keep `MessagePage.page_seq_end` monotonic on inserts/merges; out-of-order inserts must not shrink/archive-corrupt seq ranges used by hydration (`DATA-07`).
-- [ ] Extract one shared bounded-concurrency helper for queue, hydration, watch/signal fanout.
-- [ ] Extract one domain-owned `CONVERSATION_META` mutation/reset API and migrate watcher/signal/typing/watch-lifecycle call sites to it so timestamps, typing state, read markers, and resets stop drifting across ad hoc `with_mut` blocks.
-- [ ] Fix `FEED-02`: archive allocation must be idempotent for first-overflow creation. Write first page/index to the target DFLT before publishing local/DHT pointers to it; on retry, detect and reuse the already-created empty/partial archive instead of minting another orphan. *[V4: FEED-01 removed — pointer is not written before data. Only FEED-02 (non-idempotent allocation) is real.]*
-- [ ] Run baseline native checks.
-- [ ] Manual verify: stress queue enqueue/retry; signal multi-device peer; hydrate large archive history; force archive-write failure on first-overflow and rollover paths; send/receive messages repeatedly.
-- [ ] Update sync/watch/signal docs if fanout, hydration, or status-refresh semantics changed.
-- [ ] Suggested commit: `perf(chat): cut hot-path fanout and clone churn`
+- [x] Fix `OPT-19` / `OPT-02` concretely: remove per-op `refresh_sync_status()` calls from queue-drain bookkeeping paths in `pending_ops::*`; keep the initial `process_queue()` start refresh plus the coalesced `ProcessingGuard::drop()` refresh, and leave direct refreshes only at truly user-triggered/manual mutation entry points that are not followed by the guard. Do not add throttling on top of the existing double-fire.
+- [x] **Before adding parallelism**: merge the duplicated record-open path in `hydration.rs:57-141` into one shared `with_record` session (`RD-GPT-13`); parallelizing duplicated record-open calls multiplies the duplication under concurrent load rather than eliminating it.
+- [x] Make signal route fanout bounded-concurrent, reuse shared payload buffers, replace whole-map prune passes with lazy/per-identity expiry where possible.
+- [x] Parallelize per-conversation hydration/archive reads with **one shared bounded-concurrency budget** across the hydration tree while preserving deterministic merge order; avoid nested fan-out that multiplies DHT record opens/reads on top of the existing outer conversation parallelism.
+- [x] Fix message-save clone chain (`OPT-04` + `OPT-15`): accept `LocalConversation` by value in `save`/`save_for_account` public APIs (propagate ownership through `merge_under_lock` + send flow) to eliminate the `save_with_key` → `.clone()` hop at `crud.rs:53`; also remove `as_message_page()` full-clone inside pack by packing from borrowed data or mutating the in-memory page directly. Both clones are on the same hot save path and must be fixed together.
+- [x] Keep always-sorted message invariant and replace `String` dedup-key allocation with cheaper id/fallback tuple tracking (`REF-04`: build one unsorted pipeline and sort once at end of hydration, removing the three redundant sort passes in `collect_sorted_messages` and `load_archive_chain`).
+- [x] Keep `MessagePage.page_seq_end` monotonic on inserts/merges; out-of-order inserts must not shrink/archive-corrupt seq ranges used by hydration (`DATA-07`).
+- [x] Extract one shared bounded-concurrency helper for queue, hydration, watch/signal fanout.
+- [x] Extract one domain-owned `CONVERSATION_META` mutation/reset API and migrate watcher/signal/typing/watch-lifecycle call sites to it so timestamps, typing state, read markers, and resets stop drifting across ad hoc `with_mut` blocks.
+- [x] Fix `FEED-02`: archive allocation must be idempotent for first-overflow creation. Write first page/index to the target DFLT before publishing local/DHT pointers to it; on retry, detect and reuse the already-created empty/partial archive instead of minting another orphan. *[V4: FEED-01 removed — pointer is not written before data. Only FEED-02 (non-idempotent allocation) is real.]*
+- [x] Run baseline native checks.
+- [x] Manual verify: stress queue enqueue/retry; signal multi-device peer; hydrate large archive history; force archive-write failure on first-overflow and rollover paths; send/receive messages repeatedly.
+- [x] Update sync/watch/signal docs if fanout, hydration, or status-refresh semantics changed.
+- [x] Suggested commit: `perf(chat): cut hot-path fanout and clone churn`
 
 ### Task 11: Remove Shared Storage and Compression Contention
 
@@ -472,18 +472,18 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 > **V4 scope correction:** `CONC-17` removed (verified false positive — counter decrements via `fetch_update`). `OPT-09` downgraded to Medium (fast path is just Arc clone). `OPT-10` downgraded to Medium (cold path only after cache warmup).
 
-- [ ] **Prerequisite first** (`RD-OPUS-01` / `OPT-16`): merge `compress_and_encrypt` in `store.rs` into `codec::compress` (extract a sync `compress_blocking` helper) so both the plain DHT write path and local store path share one implementation before pooling is added. Without this, OPT-11's zstd pool will only cover the codec path and every encrypted DHT write will still create a fresh compressor.
-- [ ] Fix `COMP-01` first inside that shared path: take one atomic structured-compression snapshot `(dict_version, dict_bytes)` per operation so the frame header and compressor dictionary can never disagree during a concurrent dictionary swap.
-- [ ] Split plain vs structured codec framing APIs (`REF-03`): `CompressionDomain::Plain` should not read `current_version()` or prepend a dictionary-version header; only structured domains need versioned framing.
-- [ ] Replace per-op `routing_context()` mutex acquisition with read-fast cache + init/reset-only lock path.
-- [ ] Accept `RecordKey` by value in DHT store/load APIs or pass by reference where the Veilid API allows it, eliminating 16+ per-hydration heap clones (`OPT-20`).
-- [ ] Narrow table-open serialization from one global `TABLE_OPEN_LOCK` to per-table/per-column-count init.
-- [ ] Pool/reuse zstd compressor/decompressor contexts by domain + dictionary version using sharded or task-local reuse; avoid introducing a single global pool lock that would just move contention from allocation to synchronization.
-- [ ] Track whether column 1 is already current via a cheap persisted currentness token / revision marker (not full snapshot hashing on every merge) so `pull_and_merge()` can skip rebuild/store/compaction when no refresh is needed (`OPT-12`). As part of this task, define where that marker lives (snapshot envelope, extra metadata storage, or another column) before implementing it.
-- [ ] Run baseline native checks.
-- [ ] Manual verify: cold start/reconnect with many tables; rotate dictionary version while writes are in flight and confirm no version/header mismatch; bulk DHT read/write; pair/login/sync flows while watching compression-path allocation churn.
-- [ ] Update compression/storage docs if cache or column-currentness invariants changed.
-- [ ] Suggested commit: `perf(storage): remove shared lock and codec contention`
+- [x] **Prerequisite first** (`RD-OPUS-01` / `OPT-16`): merge `compress_and_encrypt` in `store.rs` into `codec::compress` (extract a sync `compress_blocking` helper) so both the plain DHT write path and local store path share one implementation before pooling is added. Without this, OPT-11's zstd pool will only cover the codec path and every encrypted DHT write will still create a fresh compressor.
+- [x] Fix `COMP-01` first inside that shared path: take one atomic structured-compression snapshot `(dict_version, dict_bytes)` per operation so the frame header and compressor dictionary can never disagree during a concurrent dictionary swap.
+- [x] Split plain vs structured codec framing APIs (`REF-03`): `CompressionDomain::Plain` should not read `current_version()` or prepend a dictionary-version header; only structured domains need versioned framing.
+- [x] Replace per-op `routing_context()` mutex acquisition with read-fast cache + init/reset-only lock path.
+- [x] Accept `RecordKey` by value in DHT store/load APIs or pass by reference where the Veilid API allows it, eliminating 16+ per-hydration heap clones (`OPT-20`).
+- [x] Narrow table-open serialization from one global `TABLE_OPEN_LOCK` to per-table/per-column-count init.
+- [x] Pool/reuse zstd compressor/decompressor contexts by domain + dictionary version using sharded or task-local reuse; avoid introducing a single global pool lock that would just move contention from allocation to synchronization.
+- [x] Track whether column 1 is already current via a cheap persisted currentness token / revision marker (not full snapshot hashing on every merge) so `pull_and_merge()` can skip rebuild/store/compaction when no refresh is needed (`OPT-12`). As part of this task, define where that marker lives (snapshot envelope, extra metadata storage, or another column) before implementing it.
+- [x] Run baseline native checks.
+- [x] Manual verify: cold start/reconnect with many tables; rotate dictionary version while writes are in flight and confirm no version/header mismatch; bulk DHT read/write; pair/login/sync flows while watching compression-path allocation churn.
+- [x] Update compression/storage docs if cache or column-currentness invariants changed.
+- [x] Suggested commit: `perf(storage): remove shared lock and codec contention`
 
 ### Task 12: Serialize Snapshot Maintenance and Remove Redundant Rebuilds
 
@@ -494,13 +494,13 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 **Covers:** `OPT-13`, `SNAP-01`
 
-- [ ] Fix `SNAP-01`: in both `enforce_hard_cap` and `prune_entries`, only remove the index entry *after* `table_store::delete` succeeds; if delete fails, keep the index entry and surface a warning; save the updated index only after all successful deletes.
-- [ ] Serialize snapshot index read-modify-write per `(model, account)` or add transactional helper so manual snapshot, retention, auto-compaction cannot race.
-- [ ] Compact from already-available logical value when possible instead of unpacking snapshot bytes just to rebuild fresh reconciled doc.
-- [ ] Run baseline native checks.
-- [ ] Manual verify: trigger manual snapshot during auto-compaction/retention; compact large snapshot history and confirm same snapshot/index output with no blob leaks and no behavior regressions. If you want to claim fewer decode/reconcile cycles, add temporary instrumentation/logging in scope and verify against that evidence.
-- [ ] Update docs if snapshot retention/compaction behavior changed.
-- [ ] Suggested commit: `fix(storage): serialize snapshot index maintenance`
+- [x] Fix `SNAP-01`: in both `enforce_hard_cap` and `prune_entries`, only remove the index entry *after* `table_store::delete` succeeds; if delete fails, keep the index entry and surface a warning; save the updated index only after all successful deletes.
+- [x] Serialize snapshot index read-modify-write per `(model, account)` or add transactional helper so manual snapshot, retention, auto-compaction cannot race.
+- [x] Compact from already-available logical value when possible instead of unpacking snapshot bytes just to rebuild fresh reconciled doc.
+- [x] Run baseline native checks.
+- [x] Manual verify: trigger manual snapshot during auto-compaction/retention; compact large snapshot history and confirm same snapshot/index output with no blob leaks and no behavior regressions. If you want to claim fewer decode/reconcile cycles, add temporary instrumentation/logging in scope and verify against that evidence.
+- [x] Update docs if snapshot retention/compaction behavior changed.
+- [x] Suggested commit: `fix(storage): serialize snapshot index maintenance`
 
 ### Task 13: Simplify Registry and Count APIs
 
@@ -515,13 +515,13 @@ These notes supersede stale or misframed items elsewhere in this file after a fu
 
 > **Split note:** CRDT registry ownership, device-wrap-key lifetime (`REF-05`), and pending-count infallibility touch different subsystems with different prerequisites. If scope is large, split into subtasks: (1) CRDT registry consolidation, (2) device-wrap-key session-scoped provider (coordinate with Task 5/6 `REF-05` work), (3) infallible count API cleanup.
 
-- [ ] Derive CRDT model ids from one source instead of parallel hard-coded registry tables.
-- [ ] Implement the session-scoped device-wrap-key provider defined in Task 5/6 (`REF-05`): after the auth layer establishes the owner/lifetime contract, cache the key for the session rather than re-entering storage on every call.
-- [ ] Make pending/dead-letter count helpers return plain `u32` if no fallible path remains; update `storage::sync_status` and all call sites in the same task so the public contract and its consumers stay aligned.
-- [ ] Run baseline native checks.
-- [ ] Manual verify: account save/load, password change, remember-me flows with cached wrap key; pending/dead-letter counts across queue/modal/retry screens.
-- [ ] Update docs if registry ownership or device-wrap-key lifetime semantics changed.
-- [ ] Suggested commit: `refactor(storage): simplify registries and count APIs`
+- [x] Derive CRDT model ids from one source instead of parallel hard-coded registry tables.
+- [x] Implement the session-scoped device-wrap-key provider defined in Task 5/6 (`REF-05`): after the auth layer establishes the owner/lifetime contract, cache the key for the session rather than re-entering storage on every call.
+- [x] Make pending/dead-letter count helpers return plain `u32` if no fallible path remains; update `storage::sync_status` and all call sites in the same task so the public contract and its consumers stay aligned.
+- [x] Run baseline native checks.
+- [x] Manual verify: account save/load, password change, remember-me flows with cached wrap key; pending/dead-letter counts across queue/modal/retry screens.
+- [x] Update docs if registry ownership or device-wrap-key lifetime semantics changed.
+- [x] Suggested commit: `refactor(storage): simplify registries and count APIs`
 
 ## Parallel Execution Plan
 
