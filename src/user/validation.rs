@@ -5,7 +5,7 @@ use crate::helpers::time::{
     age_years, date_to_input, date_to_yyyymmdd, input_to_date, today_local_date, yyyymmdd_to_date,
 };
 use crate::user::crypto::extract_pairing_payload;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
 // ── Credentials ──────────────────────────────────────────────────────
 
@@ -58,7 +58,7 @@ pub fn input_to_yyyymmdd(value: &str) -> Option<i32> {
 }
 
 /// Validate that a DOB is not in the future and represents an age between
-/// 1 and 150 years. Returns a human-readable error if invalid, `None` if ok.
+/// 13 and 150 years. Returns a human-readable error if invalid, `None` if ok.
 pub fn validate_dob(yyyymmdd: i32) -> Option<&'static str> {
     let Some(dob) = yyyymmdd_to_date(yyyymmdd) else {
         return Some("Date of birth is required");
@@ -69,7 +69,7 @@ pub fn validate_dob(yyyymmdd: i32) -> Option<&'static str> {
     }
     let age = age_years(dob, today);
     if age < config::validation::MIN_AGE_YEARS {
-        return Some("Must be at least 1 year old");
+        return Some("Must be at least 13 years old");
     }
     if age > config::validation::MAX_AGE_YEARS {
         return Some("Please enter a valid date of birth");

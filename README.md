@@ -15,7 +15,7 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 - **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), sender-signed peer signaling (typing, read receipts, message nudges via Veilid `app_message`) with DHT-watch fallback, incremental watcher refresh of manifest/roster/key-ring/feed metadata, and contact management via QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) while **Share** emits a richer QR + multiline bundle with canonical universal-link landing URLs (`https://oo-app.pages.dev/c/{username}/{dht_key}`); legacy fragment links remain readable during the rollout window
 - **Device Pairing** — Generate a QR code explicitly on the signed-in device, then scan/paste it and submit a 6-digit PIN + account password on the new device to sync identity across devices. Superseded pairing/share attempt tasks are cancelled when inputs change, same-identity re-pairing reuses the existing local account ID, and the paired-device local commit (store-user, remember-me, hydration kickoff) is staged until that exact admission attempt fully authenticates and its awaited admission path applies those effects inline. Eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT; each conversation batches encrypted subkey reads per record-open) only begins after that winning post-admission commit applies. **Copy** still uses `oo://pair?data=...`; **Share** emits QR image + multiline pairing details with canonical universal-link landing URLs (`https://oo-app.pages.dev/p/{payload}`), while legacy fragment links remain readable during rollout
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
-- **Data & Backups** — Time-travel snapshots with auto-compaction (16 KB threshold), configurable retention policy (30/90 days or forever), snapshot browser UI
+- **Data & Backups** — Local snapshots with auto-compaction (16 KB threshold), configurable retention policy (30/90 days or forever), and backup-history UI
 - **Activity & Recovery** — Activity bar + modal for network quality, queue depth, dead-letter retry/dismiss actions, dictionary training, and recompression progress
 - **QR Workflows** — Shared QR scan/upload/share components used across pairing, contacts, and TOTP setup
 - **AI** — Placeholder (coming soon)
@@ -486,9 +486,9 @@ src/
 │   │   ├── pairing/flow.rs    # Pairing flow logic: share generation, pairing preparation, error messages
 │   │   └── pin_gate.rs        # PIN verification gate with durable cooldown recovery + storage-error handling
 │   ├── settings/              # Account/profile/security/snapshots + shared dialog helpers
-│   │   ├── account.rs         # Account management page + declarative delete-confirm modal
+│   │   ├── account.rs         # Account management page + shared delete-confirm dialog
 │   │   ├── profile.rs         # Profile editing page (DOB)
-│   │   ├── snapshots.rs       # Data & Backups UI (snapshot browser, retention settings)
+│   │   ├── snapshots.rs       # Data & Backups UI (snapshot history, manual backup, retention settings)
 │   │   └── security/          # Security sub-components
 │   │       ├── pin_change.rs      # PIN change flow
 │   │       ├── password_change.rs # Password change flow
@@ -499,7 +499,8 @@ src/
 │   │   ├── calendar.rs        # Calendar page (placeholder)
 │   │   ├── calls.rs           # Voice/video calls page (placeholder)
 │   │   └── chat/              # `chat_list.rs` + `conversation_view.rs` + `add_contact.rs` (conversation view surfaces send failures inline)
-│   ├── shared/                # CenteredPage, QR widgets, glitch text, placeholder
+│   ├── shared/                # CenteredPage, modal dialogs, QR widgets, glitch text, placeholder
+│   │   ├── modal_dialog.rs    # Shared modal shell (backdrop, Escape, focus handoff/return)
 │   │   ├── qr_acquire_buttons.rs # Reusable camera scan + image upload controls
 │   │   ├── qr_scanner_overlay.rs # Fullscreen scanner (WASM getUserMedia, native FFI)
 │   │   ├── qr_share_card.rs   # Reusable QR card (download/copy/share bundles)

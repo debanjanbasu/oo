@@ -67,7 +67,7 @@ pub(super) fn DobStep(
             if let Some(err) = dob_error {
                 p { class: "text-error mt-1", "{err}" }
             } else {
-                p { class: "validator-hint", "Date of birth (must be 13+ years old)" }
+                p { class: "validator-hint", "Date of birth (must be at least 13 years old)" }
             }
             div {
                 label { class: "label cursor-pointer gap-4 mt-3 validator",

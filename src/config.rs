@@ -38,7 +38,7 @@ pub mod validation {
     /// Maximum human age in years for DOB validation.
     pub const MAX_AGE_YEARS: i32 = 150;
     /// Minimum age in years for DOB validation.
-    pub const MIN_AGE_YEARS: i32 = 1;
+    pub const MIN_AGE_YEARS: i32 = 13;
 }
 
 // ── Crypto ───────────────────────────────────────────────────────────

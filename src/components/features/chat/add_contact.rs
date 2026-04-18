@@ -5,11 +5,13 @@ use dioxus::prelude::*;
 use crate::{
     USER,
     chat::chat_helpers::{ChatInputError, add_contact_from_input, parse_contact_input},
-    components::shared::{QrAcquireButtons, QrShareCard},
+    components::shared::{
+        ModalDialog, QrAcquireButtons, QrShareCard, close_modal_dialog, use_modal_dialog_id,
+    },
     helpers::spawn,
     platform::{
         qr::ShareableQrData,
-        share_urls::{compact_identity, contact_deep_link, contact_share_url, ShareBundle},
+        share_urls::{ShareBundle, compact_identity, contact_deep_link, contact_share_url},
     },
     storage::background_errors::report_nonfatal,
 };
@@ -27,15 +29,19 @@ const fn contact_input_error_message(err: &ChatInputError) -> &'static str {
         ChatInputError::SelfContact => "You cannot add yourself as a contact.",
         ChatInputError::NoIdentity => "Finish onboarding before adding contacts.",
         ChatInputError::NotLoggedIn => "Sign in again and retry adding the contact.",
-        ChatInputError::SaveFailed(_) => {
-            "Unable to save this contact right now. Please try again."
-        }
+        ChatInputError::SaveFailed(_) => "Unable to save this contact right now. Please try again.",
     }
+}
+
+fn dismiss_add_contact(dialog_id: &str, on_close: &EventHandler<()>) {
+    close_modal_dialog(dialog_id);
+    on_close.call(());
 }
 
 /// Dialog for exchanging contacts via QR code or manual entry.
 #[component]
 pub fn AddContact(on_close: EventHandler<()>) -> Element {
+    let dialog_id = use_modal_dialog_id("add-contact-dialog");
     let mut contact_input = use_signal(String::new);
     let mut scan_error = use_signal(|| None::<String>);
     let mut qr_error = use_signal(|| None::<String>);
@@ -81,66 +87,65 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
         }
     });
 
-    rsx! {
-        div { class: "fixed inset-0 flex items-center justify-center z-50 p-4 bg-black/50",
-            onclick: move |_| on_close.call(()),
-            div {
-                class: "card bg-base-200 shadow-xl w-full max-w-sm max-h-full",
-                onclick: move |ev| ev.stop_propagation(),
-                div { class: "card-body overflow-y-auto",
-                    div { class: "flex justify-between items-center mb-4",
-                        h2 { "Add Contact" }
-                        button {
-                            class: "btn btn-sm btn-ghost btn-circle",
-                            onclick: move |_| on_close.call(()),
-                            span { class: "icon-[heroicons--x-mark]" }
-                        }
-                    }
+    let dialog_id_for_shell = dialog_id.clone();
 
-                    // Share your QR
-                    if let Some(err) = qr_error() {
-                        div { class: "text-error text-xs text-center mb-2", "{err}" }
-                    }
-                    if let Some(Some((qr, username, copy_text, share_text))) = share_data.read().clone() {
-                        div { class: "mb-6",
-                            QrShareCard {
-                                title: "Your Contact QR",
-                                description: "Share this QR code or link so others can add you as a contact.",
-                                webp: qr.webp,
-                                link: qr.link,
-                                download_filename: "oo-contact.webp",
-                                share_message: None,
-                                copy_text: Some(copy_text),
-                                share_text: Some(share_text),
-                                details: rsx! {
-                                    p { class: "text-center mt-2", "@{username}" }
-                                },
-                            }
+    rsx! {
+        ModalDialog {
+            dialog_id,
+            title: "Add Contact",
+            panel_class: "w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto",
+            show_close_button: true,
+            close_button_label: "Close add contact dialog",
+            on_close: move |()| on_close.call(()),
+
+            div { class: "space-y-4",
+                if let Some(err) = qr_error() {
+                    div { class: "text-error text-center", "{err}" }
+                }
+                if let Some(Some((qr, username, copy_text, share_text))) = share_data.read().clone() {
+                    div { class: "space-y-4",
+                        QrShareCard {
+                            title: "Your Contact QR",
+                            description: "Share this QR code or link so others can add you as a contact.",
+                            webp: qr.webp,
+                            link: qr.link,
+                            download_filename: "oo-contact.webp",
+                            share_message: None,
+                            copy_text: Some(copy_text),
+                            share_text: Some(share_text),
+                            details: rsx! {
+                                p { class: "text-center mt-2", "@{username}" }
+                            },
                         }
                         div { class: "divider", "OR" }
                     }
+                }
 
-                    // Scan or enter contact info
-                    div {
-                        h3 { class: "mb-2", "Add a Contact" }
-                        div { class: "join w-full",
-                            input {
-                                r#type: "text",
-                                class: "input input-sm join-item w-full",
-                                placeholder: "Username, identity link (oo://contact?…), or shared text",
-                                value: contact_input,
-                                oninput: move |ev| {
-                                    scan_error.set(None);
-                                    contact_input.set(ev.value());
-                                },
-                            }
-                            QrAcquireButtons {
-                                on_result: move |result: String| {
+                div { class: "space-y-2",
+                    h3 { "Add a Contact" }
+                    div { class: "join w-full",
+                        input {
+                            r#type: "text",
+                            class: "input input-sm join-item w-full",
+                            placeholder: "Username, identity link (oo://contact?…), or shared text",
+                            value: contact_input,
+                            autofocus: true,
+                            oninput: move |ev| {
+                                scan_error.set(None);
+                                contact_input.set(ev.value());
+                            },
+                        }
+                        QrAcquireButtons {
+                            on_result: {
+                                let dialog_id_for_submit = dialog_id_for_shell.clone();
+                                let on_close = on_close;
+                                move |result: String| {
                                     scan_error.set(None);
                                     contact_input.set(result.clone());
-                                    // Auto-submit if the scanned payload is valid
                                     if parse_contact_input(&result).is_ok() {
                                         let input = result;
+                                        let dialog_id = dialog_id_for_submit.clone();
+                                        let on_close = on_close;
                                         spawn(async move {
                                             if let Err(e) = add_contact_from_input(&input).await {
                                                 report_nonfatal(
@@ -152,35 +157,40 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                                     contact_input_error_message(&e).to_string(),
                                                 ));
                                             } else {
-                                                on_close.call(());
+                                                dismiss_add_contact(&dialog_id, &on_close);
                                             }
                                         });
                                     }
-                                },
-                                scan_aria_label: "Scan contact QR",
-                                upload_aria_label: "Upload contact QR",
-                            }
-                        }
-                        if let Some(err) = scan_error() {
-                            div { class: "text-error mt-1", "{err}" }
-                        }
-                        p { class: "text-base-content/50 mt-1",
-                            "Scan a contact's QR code or paste their username|dht_key"
+                                }
+                            },
+                            scan_aria_label: "Scan contact QR",
+                            upload_aria_label: "Upload contact QR",
                         }
                     }
+                    if let Some(err) = scan_error() {
+                        div { class: "text-error mt-1", "{err}" }
+                    }
+                    p { class: "text-base-content/50 mt-1",
+                        "Scan a contact's QR code or paste their username|dht_key"
+                    }
+                }
 
-                    div { class: "card-actions justify-end mt-4",
-                        button {
-                            class: "btn btn-sm btn-ghost",
-                            onclick: move |_| on_close.call(()),
-                            "Cancel"
-                        }
-                        button {
-                            class: "btn btn-sm btn-secondary",
-                            disabled: contact_input.read().trim().is_empty(),
-                            onclick: move |_| {
-                                // C-P4: validate format before allocating owned String; only
-                                // async runtime errors (ContactExists, NoIdentity, …) reach the spawn.
+                div { class: "card-actions justify-end",
+                    button {
+                        class: "btn btn-sm btn-ghost",
+                        onclick: {
+                            let dialog_id = dialog_id_for_shell.clone();
+                            let on_close = on_close;
+                            move |_| dismiss_add_contact(&dialog_id, &on_close)
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        class: "btn btn-sm btn-secondary",
+                        disabled: contact_input.read().trim().is_empty(),
+                        onclick: {
+                            let on_close = on_close;
+                            move |_| {
                                 let guard = contact_input.read();
                                 let trimmed = guard.trim();
                                 if trimmed.is_empty() {
@@ -194,6 +204,8 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                 }
                                 let input = trimmed.to_string();
                                 drop(guard);
+                                let dialog_id = dialog_id_for_shell.clone();
+                                let on_close = on_close;
                                 spawn(async move {
                                     if let Err(e) = add_contact_from_input(&input).await {
                                         report_nonfatal(
@@ -205,12 +217,12 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                             contact_input_error_message(&e).to_string(),
                                         ));
                                     } else {
-                                        on_close.call(());
+                                        dismiss_add_contact(&dialog_id, &on_close);
                                     }
                                 });
-                            },
-                            "Add Contact"
-                        }
+                            }
+                        },
+                        "Add Contact"
                     }
                 }
             }

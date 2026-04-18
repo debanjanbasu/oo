@@ -44,6 +44,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                         r#type: "password",
                                         placeholder: "Current Password",
                                         required: true,
+                                        autocomplete: "current-password",
                                         value: cur_val,
                                         oninput: move |ev| {
                                             let mut d = draft.write();
@@ -69,12 +70,13 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 placeholder: "New Password",
                                 required: true,
                                 minlength: 8,
-                                pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
+                                maxlength: 256,
+                                autocomplete: "new-password",
                                 value: draft.read().next.clone(),
                                 oninput: move |ev| draft.write().next = ev.value(),
                             }
                         }
-                        p { class: "validator-hint", "8+ characters, requires uppercase, lowercase, and number" }
+                        p { class: "validator-hint", "8–256 characters with uppercase, lowercase, number, and special character" }
                     }
                     {
                         let d = draft.read();
@@ -89,6 +91,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                         r#type: "password",
                                         placeholder: "Confirm Password",
                                         required: true,
+                                        autocomplete: "new-password",
                                         value: confirm_val,
                                         oninput: move |ev| {
                                             draft.write().confirm = ev.value();
@@ -125,15 +128,13 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                         d.state = super::FormState::Saved;
                                     }
                                     Err(PasswordChangeError::IncorrectPassword) => {
-                                        draft.write().state =
-                                            super::FormState::Error {
+                                        draft.write().state = super::FormState::Error {
                                             message: "Incorrect current password",
                                         };
                                     }
                                     Err(PasswordChangeError::InvalidNewPassword) => {
-                                        draft.write().state =
-                                            super::FormState::Error {
-                                            message: "Password does not meet requirements",
+                                        draft.write().state = super::FormState::Error {
+                                            message: "Use 8–256 characters with uppercase, lowercase, number, and special character",
                                         };
                                     }
                                     Err(e) => {

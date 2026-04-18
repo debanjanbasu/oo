@@ -1,11 +1,11 @@
 //! Account page — profile overview, settings sections, logout, and account deletion.
 
 use crate::{
-    components::shared::ThemeDropdown,
+    USER,
+    components::shared::{ModalDialog, ThemeDropdown, close_modal_dialog, use_modal_dialog_id},
     helpers::about,
     router::Route,
     user::crypto::{biometric, delete_current_account, log_out},
-    USER,
 };
 use dioxus::prelude::*;
 
@@ -19,6 +19,7 @@ pub fn Account() -> Element {
         };
         (user.username().to_owned(), user.dht_key().to_owned())
     };
+    let delete_dialog_id = use_modal_dialog_id("delete-account-dialog");
     let mut logging_out = use_signal(|| false);
     let mut deleting = use_signal(|| false);
     let mut delete_modal_open = use_signal(|| false);
@@ -180,7 +181,6 @@ pub fn Account() -> Element {
                         "Permanently delete your account and all local device data. "
                         "This cannot be undone."
                     }
-                    // Use a DaisyUI modal for confirmation
                     button {
                         class: "btn btn-sm btn-error btn-outline btn-block",
                         disabled: busy,
@@ -196,40 +196,50 @@ pub fn Account() -> Element {
         }
 
         if delete_modal_open() {
-            dialog { open: true, class: "modal modal-open",
-                div { class: "modal-box",
-                    h3 { class: "text-error", "Delete your account?" }
-                    p { class: "py-4",
-                        "All local data will be permanently erased. "
-                        "Your identity on the network will remain but you will lose access to it from this device."
+            ModalDialog {
+                dialog_id: delete_dialog_id.clone(),
+                title: "Delete your account?",
+                title_class: "text-error",
+                close_disabled: deleting(),
+                on_close: move |()| {
+                    if !deleting() {
+                        delete_modal_open.set(false);
                     }
-                    div { class: "modal-action flex gap-2",
-                        button {
-                            class: "btn btn-sm",
-                            disabled: deleting(),
-                            onclick: move |_| delete_modal_open.set(false),
-                            "Cancel"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn btn-sm btn-error",
-                            disabled: deleting(),
-                            onclick: move |_| async move {
+                },
+
+                p { class: "py-1",
+                    "All local data will be permanently erased. "
+                    "Your identity on the network will remain but you will lose access to it from this device."
+                }
+                div { class: "modal-action flex gap-2",
+                    button {
+                        class: "btn btn-sm",
+                        disabled: deleting(),
+                        autofocus: true,
+                        onclick: {
+                            let dialog_id = delete_dialog_id.clone();
+                            move |_| {
+                                close_modal_dialog(&dialog_id);
+                                delete_modal_open.set(false);
+                            }
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        r#type: "button",
+                        class: "btn btn-sm btn-error",
+                        disabled: deleting(),
+                        onclick: move |_| {
+                            let dialog_id = delete_dialog_id.clone();
+                            async move {
+                                close_modal_dialog(&dialog_id);
                                 delete_modal_open.set(false);
                                 deleting.set(true);
                                 delete_current_account().await;
-                            },
-                            "Delete permanently"
-                        }
+                            }
+                        },
+                        "Delete permanently"
                     }
-                }
-                div {
-                    class: "modal-backdrop",
-                    onclick: move |_| {
-                        if !deleting() {
-                            delete_modal_open.set(false);
-                        }
-                    },
                 }
             }
         }

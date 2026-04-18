@@ -20,8 +20,13 @@ pub struct NetworkStatus {
 /// Quality levels of network attachment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AttachmentQuality {
+    /// Startup/default state before Veilid has reported attachment details.
     #[default]
     Unknown,
+    /// Node is not attached to the network.
+    Offline,
+    /// Node is in the process of attaching.
+    Connecting,
     Weak,
     Good,
     Strong,
@@ -32,9 +37,8 @@ pub enum AttachmentQuality {
 impl From<AttachmentState> for AttachmentQuality {
     fn from(state: AttachmentState) -> Self {
         match state {
-            AttachmentState::Detached | AttachmentState::Detaching | AttachmentState::Attaching => {
-                Self::Unknown
-            }
+            AttachmentState::Detached | AttachmentState::Detaching => Self::Offline,
+            AttachmentState::Attaching => Self::Connecting,
             AttachmentState::AttachedWeak => Self::Weak,
             AttachmentState::AttachedGood => Self::Good,
             AttachmentState::AttachedStrong => Self::Strong,

@@ -4,10 +4,10 @@
 use crate::{
     USER,
     helpers::spawn,
-    storage::background_errors::report_nonfatal,
     router::Route,
+    storage::background_errors::report_nonfatal,
     user,
-    user::validation::{input_to_yyyymmdd, yyyymmdd_to_input},
+    user::validation::{input_to_yyyymmdd, validate_dob, yyyymmdd_to_input},
 };
 use dioxus::prelude::*;
 
@@ -27,7 +27,15 @@ pub fn Profile() -> Element {
     let mut saving = use_signal(|| false);
     let mut save_error = use_signal(|| None::<String>);
 
-    let dob_valid = use_memo(move || input_to_yyyymmdd(&dob.read()).is_some());
+    let dob_error = use_memo(move || {
+        let value = dob.read();
+        if value.is_empty() {
+            return None;
+        }
+        input_to_yyyymmdd(&value).map_or(Some("Date of birth is required"), validate_dob)
+    });
+    let dob_valid =
+        use_memo(move || dob_error().is_none() && input_to_yyyymmdd(&dob.read()).is_some());
 
     rsx! {
         div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
@@ -65,7 +73,11 @@ pub fn Profile() -> Element {
                                     },
                                 }
                             }
-                            p { class: "validator-hint", "Date of birth (must be 13+ years old)" }
+                            if let Some(err) = dob_error() {
+                                p { class: "text-error mt-1", "{err}" }
+                            } else {
+                                p { class: "validator-hint", "Date of birth (must be at least 13 years old)" }
+                            }
                         }
 
                         div { class: "w-full",
@@ -79,10 +91,7 @@ pub fn Profile() -> Element {
                                     oninput: move |ev| {
                                         let checked = ev.checked();
                                         confirmed.set(checked);
-                                        if !checked {
-                                            return;
-                                        }
-                                        if saving() {
+                                        if !checked || saving() {
                                             return;
                                         }
                                         let Some(dob_value) = input_to_yyyymmdd(&dob.read()) else {

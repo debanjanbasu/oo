@@ -176,6 +176,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/features/chat/add_contact.rs` | Add contact UI (input parsing + invite flow) |
 | `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index/meta |
 | `components/features/chat/conversation_view.rs` | Conversation timeline UI, typing throttle, and send interactions |
+| `components/shared/modal_dialog.rs` | Shared modal shell with native `<dialog>` semantics (backdrop, Escape, focus handoff/return) |
 | `components/shared/qr_acquire_buttons.rs` | Shared camera scan + image-upload QR intake controls |
 | `components/shared/qr_scanner_overlay.rs` | Fullscreen QR scanner overlay (WASM camera + native FFI fallback) |
 | `components/shared/qr_share_card.rs` | Shared QR card with download, image share, copy, and rich share text actions |
@@ -248,8 +249,8 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `helpers/async_utils.rs` | Cross-platform time + sleep helpers (`now_epoch_millis`, `now_epoch_secs`) — WASM-safe |
 | `helpers/time.rs` | Chrono-backed calendar/date helpers (DOB parsing/age math, local timestamp formatting) |
 | `veilid/core/keys.rs` | Record-key parsing helpers (`parse_record_key`) |
-| `components/settings/snapshots.rs` | Data & Backups UI (snapshot browser, retention settings) |
-| `components/settings/account.rs` | Account management page (delete account + declarative confirmation modal) |
+| `components/settings/snapshots.rs` | Data & Backups UI (snapshot history, manual backup, retention settings) |
+| `components/settings/account.rs` | Account management page (delete account + shared confirmation dialog) |
 | `components/settings/profile.rs` | Profile editing page (date of birth) |
 | `components/settings/security/` | Security settings sub-components: `pin_change.rs`, `password_change.rs`, `biometric_toggle.rs` |
 

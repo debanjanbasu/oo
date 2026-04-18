@@ -5,11 +5,16 @@ use dioxus::prelude::*;
 use crate::{
     components::shared::{CenteredPage, QrAcquireButtons},
     helpers::{
-        async_utils::sleep_ms, spawn, validation::totp::validate_totp_uri_full,
+        async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
+        spawn,
+        validation::totp::validate_totp_uri_full,
     },
-    storage::{background_errors::report_nonfatal, store_trait::{load_local, CrdtModel}},
-    platform::share,
     models::totp::{TotpTokenData, TotpTokenList},
+    platform::share,
+    storage::{
+        background_errors::report_nonfatal,
+        store_trait::{CrdtModel, load_local},
+    },
     user::ctx::UserCtx,
 };
 
@@ -19,6 +24,33 @@ const COUNTDOWN_UPDATE_INTERVAL_MS: u64 = 1000;
 /// Auto-dismiss success toast after this many milliseconds.
 const TOAST_AUTO_DISMISS_MS: u64 = 3000;
 
+#[allow(clippy::future_not_send)]
+fn use_totp_second_tick(enabled: Memo<bool>) -> Signal<u64> {
+    let mut tick = use_signal(now_epoch_secs);
+
+    // `use_resource` tracks the memo reactively, cancelling the prior loop when
+    // tokens disappear and starting a fresh mounted-scoped loop when they
+    // arrive later.
+    use_resource(move || {
+        let enabled = enabled();
+        async move {
+            tick.set(now_epoch_secs());
+            if !enabled {
+                return;
+            }
+            loop {
+                let wait_ms = COUNTDOWN_UPDATE_INTERVAL_MS
+                    .saturating_sub(now_epoch_millis() % COUNTDOWN_UPDATE_INTERVAL_MS)
+                    .max(1);
+                sleep_ms(wait_ms).await;
+                tick.set(now_epoch_secs());
+            }
+        }
+    });
+
+    tick
+}
+
 /// TOTP management page.
 #[component]
 pub fn Totp() -> Element {
@@ -26,15 +58,8 @@ pub fn Totp() -> Element {
     let mut success_message = use_signal(|| None::<String>);
     let mut action_error = use_signal(|| None::<String>);
     let mut token_data: Signal<Vec<TotpTokenData>> = use_signal(Vec::new);
-    let mut tick = use_signal(|| 0u64);
-
-    use_resource(move || async move {
-        loop {
-            sleep_ms(COUNTDOWN_UPDATE_INTERVAL_MS).await;
-            tick.with_mut(|t| *t = t.wrapping_add(1));
-        }
-    });
-
+    let countdown_enabled = use_memo(move || !token_data.read().is_empty());
+    let tick = use_totp_second_tick(countdown_enabled);
     let user_ctx = use_memo(UserCtx::try_current);
 
     // Load tokens initially (DHT sync handled by watcher/drain loop)
@@ -180,9 +205,8 @@ pub fn Totp() -> Element {
             }
         } else {
             {
-                tick();
+                let _current_second = tick();
                 let tokens = token_data.read();
-                // Use first token's period for the shared countdown (almost always 30s)
                 let period = tokens.first().map_or(30, |t| t.period);
                 let remaining = tokens.first().map_or(0, TotpTokenData::seconds_remaining);
                 rsx! {

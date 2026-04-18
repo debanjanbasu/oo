@@ -73,6 +73,16 @@ Prefer native browser capabilities over Rust-side UI state management. Reserve D
 
 ---
 
+## Dialogs & Overlays
+
+For true modal UI, prefer the shared `components/shared/modal_dialog.rs` shell over ad-hoc fixed overlays.
+
+- Use native `<dialog>` semantics for backdrop handling, Escape close, focus handoff, and focus return.
+- Put `autofocus` on the intended starting control inside the modal body; the shared shell handles the surrounding modal behavior.
+- Reserve custom fixed-position overlays for non-modal UI (toasts, passive banners, decorative layers) that should not trap focus.
+
+---
+
 ## Page Text Sizing Convention
 
 All full-page content rendered inside `CenteredPage` follows a shared sizing pattern. Avoid explicit `-xs`/`-sm` sizing classes on components (`btn`, `input`, `badge`, `checkbox`, `toggle`, `loading`, `prose`) and text (`text-xs`, `text-sm`) unless intentionally exceptional.

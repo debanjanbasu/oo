@@ -9,34 +9,35 @@ use crate::{
     helpers::network::AttachmentQuality,
     storage::{
         background_errors::BACKGROUND_ERRORS, hydration_status::HYDRATION_STATUS,
-        sync_status::SYNC_STATUS, training_status::TRAINING_STATUS,
-        upgrade_status::UPGRADE_STATUS,
+        sync_status::SYNC_STATUS, training_status::TRAINING_STATUS, upgrade_status::UPGRADE_STATUS,
     },
 };
 use dioxus::prelude::*;
 
 use super::show_activity_modal;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ActivitySummary {
     pub tooltip: &'static str,
     pub connection_text: &'static str,
     pub network_icon: NetworkIcon,
     pub activity_icon: ActivityIcon,
-    pub pending_count: u32,
-    pub error_count: u32,
+    pub badge_count: u32,
+    pub has_alerts: bool,
     /// `(completed, total)` from the hydration progress report; `None` when not hydrating.
     pub hydration_progress: Option<(u32, u32)>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum NetworkIcon {
     WifiStrong,
     SignalStrong,
     SignalWeak,
+    SignalChecking,
     SignalOffline,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ActivityIcon {
     DeadLetter,
     Hydrating,
@@ -57,14 +58,9 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
             sync.is_processing(),
         )
     };
-    let is_hydrating = HYDRATION_STATUS.read().is_active();
-    // C-M3: read HYDRATION_STATUS once and capture progress here so ActivityBar
-    // doesn't need a second read for the banner.
-    let hydration_progress = if is_hydrating {
-        HYDRATION_STATUS.read().progress().map(|p| (p.completed, p.total))
-    } else {
-        None
-    };
+    let hydration = *HYDRATION_STATUS.read();
+    let hydration_progress = hydration.progress().map(|p| (p.completed, p.total));
+    let is_hydrating = hydration.is_active();
     let is_upgrading = UPGRADE_STATUS.read().is_upgrading();
     let is_training = TRAINING_STATUS.read().is_training();
     // SAFETY: Background error count is a small diagnostic collection; well under u32::MAX.
@@ -81,10 +77,24 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
             ("Connected", "Connected", NetworkIcon::SignalStrong)
         }
         AttachmentQuality::Weak => ("Weak connection", "Weak", NetworkIcon::SignalWeak),
-        AttachmentQuality::Unknown => ("Offline", "Offline", NetworkIcon::SignalOffline),
+        AttachmentQuality::Connecting => (
+            "Connecting to network",
+            "Connecting",
+            NetworkIcon::SignalChecking,
+        ),
+        AttachmentQuality::Unknown => (
+            "Checking network status",
+            "Checking",
+            NetworkIcon::SignalChecking,
+        ),
+        AttachmentQuality::Offline => ("Offline", "Offline", NetworkIcon::SignalOffline),
     };
 
-    let activity_icon = if dead_letter_count > 0 || error_count > 0 {
+    let has_alerts = dead_letter_count > 0 || error_count > 0;
+    let badge_count = pending_count
+        .saturating_add(dead_letter_count)
+        .saturating_add(error_count);
+    let activity_icon = if has_alerts {
         ActivityIcon::DeadLetter
     } else if is_hydrating {
         ActivityIcon::Hydrating
@@ -105,8 +115,8 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
         connection_text,
         network_icon,
         activity_icon,
-        pending_count,
-        error_count,
+        badge_count,
+        has_alerts,
         hydration_progress,
     }
 }
@@ -117,13 +127,15 @@ const fn network_icon_class(icon: NetworkIcon) -> &'static str {
         NetworkIcon::WifiStrong => "icon-[heroicons--wifi] text-secondary",
         NetworkIcon::SignalStrong => "icon-[heroicons--signal] text-secondary",
         NetworkIcon::SignalWeak => "icon-[heroicons--signal] text-warning",
+        NetworkIcon::SignalChecking => "icon-[line-md--loading-twotone-loop] text-base-content/60",
         NetworkIcon::SignalOffline => "icon-[heroicons--signal-slash] text-error",
     }
 }
 
 #[component]
 pub fn ActivityBar() -> Element {
-    let summary = read_activity_summary();
+    let summary = use_memo(read_activity_summary);
+    let summary = summary();
     let network_icon = rsx! {
         span { class: network_icon_class(summary.network_icon) }
     };
@@ -149,7 +161,11 @@ pub fn ActivityBar() -> Element {
         ActivityIcon::None => None,
     };
 
-    // C-M3: use pre-computed summary.hydration_progress — no second HYDRATION_STATUS read.
+    let badge_class = if summary.has_alerts {
+        "badge badge-xs badge-error"
+    } else {
+        "badge badge-xs badge-secondary"
+    };
     let hydration_banner = summary.hydration_progress.map(|(completed, total)| {
         let label = if total > 0 {
             format!("Syncing history ({completed}/{total})\u{2026}")
@@ -186,10 +202,8 @@ pub fn ActivityBar() -> Element {
                     {icon}
                 }
 
-                if summary.pending_count > 0 || summary.error_count > 0 {
-                    span { class: if summary.error_count > 0 { "badge badge-xs badge-error" } else { "badge badge-xs badge-secondary" },
-                        "{summary.pending_count + summary.error_count}"
-                    }
+                if summary.badge_count > 0 {
+                    span { class: badge_class, "{summary.badge_count}" }
                 }
             }
         }

@@ -1,21 +1,18 @@
-//! CRDT snapshot browser — time-travel through data backups.
+//! CRDT snapshot browser — review local backups and retention settings.
 //!
-//! Accessible from Account → Data & Backups. Users can browse, preview,
-//! and restore items from archived CRDT snapshots.
+//! Accessible from Account → Data & Backups. Users can review snapshot
+//! timestamps and sizes, tune retention, and create manual local backups.
 
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex},
-    helpers::{
-        async_utils::now_epoch_millis,
-        spawn,
-        time::format_local_ymdhm_from_millis,
-    },
+    components::shared::{ModalDialog, close_modal_dialog, use_modal_dialog_id},
+    helpers::{async_utils::now_epoch_millis, spawn, time::format_local_ymdhm_from_millis},
+    models::{app_state::AppState, totp::TotpTokenList},
     storage::{
         background_errors::report_nonfatal,
         snapshots::{self, RetentionPolicy},
-        store_trait::{load_local, CrdtModel},
+        store_trait::{CrdtModel, load_local},
     },
-    models::{app_state::AppState, totp::TotpTokenList},
     user::ctx::UserCtx,
 };
 use dioxus::prelude::*;
@@ -65,7 +62,11 @@ fn apply_retention_policy(
         };
         state.retention_policy = policy;
         if let Err(e) = state.persist_and_sync(&ctx).await {
-            report_nonfatal("settings.snapshots", "Failed to persist retention policy", e);
+            report_nonfatal(
+                "settings.snapshots",
+                "Failed to persist retention policy",
+                e,
+            );
         }
         let key = ctx.storage_key();
         snapshots::apply_retention::<TotpTokenList>(key, policy).await;
@@ -79,6 +80,7 @@ fn apply_retention_policy(
 /// Snapshot browser and retention settings page.
 #[component]
 pub fn Snapshots() -> Element {
+    let retention_dialog_id = use_modal_dialog_id("snapshot-retention-dialog");
     let mut active_tab = use_signal(|| SnapshotTab::Totp);
     let mut retention = use_signal(RetentionPolicy::default);
     let mut reload = use_signal(|| 0u32);
@@ -125,34 +127,44 @@ pub fn Snapshots() -> Element {
         create_error.set(None);
 
         let result: Result<(), String> = async {
-            let ctx = UserCtx::try_current()
-                .ok_or_else(|| "No active session".to_string())?;
+            let ctx = UserCtx::try_current().ok_or_else(|| "No active session".to_string())?;
             let key = ctx.storage_key();
             match active_tab() {
                 SnapshotTab::Totp => {
-                    let v = load_local::<TotpTokenList>(key).await
+                    let v = load_local::<TotpTokenList>(key)
+                        .await
                         .map_err(|e| format!("Failed to load TOTP data: {e}"))?;
-                    snapshots::create_manual_snapshot::<TotpTokenList>(key, &v).await
+                    snapshots::create_manual_snapshot::<TotpTokenList>(key, &v)
+                        .await
                         .map_err(|e| format!("Failed to create snapshot: {e}"))?;
                 }
                 SnapshotTab::Contacts => {
-                    let v = load_local::<ContactList>(key).await
+                    let v = load_local::<ContactList>(key)
+                        .await
                         .map_err(|e| format!("Failed to load contacts: {e}"))?;
-                    snapshots::create_manual_snapshot::<ContactList>(key, &v).await
+                    snapshots::create_manual_snapshot::<ContactList>(key, &v)
+                        .await
                         .map_err(|e| format!("Failed to create snapshot: {e}"))?;
                 }
                 SnapshotTab::Conversations => {
-                    let v = load_local::<ConversationIndex>(key).await
+                    let v = load_local::<ConversationIndex>(key)
+                        .await
                         .map_err(|e| format!("Failed to load conversations: {e}"))?;
-                    snapshots::create_manual_snapshot::<ConversationIndex>(key, &v).await
+                    snapshots::create_manual_snapshot::<ConversationIndex>(key, &v)
+                        .await
                         .map_err(|e| format!("Failed to create snapshot: {e}"))?;
                 }
             }
             Ok(())
-        }.await;
+        }
+        .await;
 
         if let Err(msg) = result {
-            report_nonfatal("settings.snapshots", "Manual snapshot creation failed", &msg);
+            report_nonfatal(
+                "settings.snapshots",
+                "Manual snapshot creation failed",
+                &msg,
+            );
             create_error.set(Some(msg));
         } else {
             reload.with_mut(|r| *r = r.wrapping_add(1));
@@ -171,7 +183,7 @@ pub fn Snapshots() -> Element {
                     span { class: "icon-[line-md--cloud-down-twotone]", "aria-hidden": "true" }
                     div {
                         div { "Data & Backups" }
-                        div { "Local snapshots — browse and restore on this device only" }
+                        div { "Local snapshots — review backup history and retention on this device only" }
                     }
                 }
             }
@@ -181,7 +193,7 @@ pub fn Snapshots() -> Element {
                 li { class: "list-row items-center",
                     div { class: "flex-1",
                         div { "Snapshot Retention" }
-                        div { "Automatic backups are created when data compacts. Shorter retention frees storage but limits how far back you can restore." }
+                        div { "Automatic backups are created when data compacts. Shorter retention frees storage but permanently removes older local backups." }
                     }
                     select {
                         class: "select select-sm w-32",
@@ -241,12 +253,6 @@ pub fn Snapshots() -> Element {
                                     "{format_bytes(entry.size)} · {format_age(now, entry.timestamp)}"
                                 }
                             }
-                            button {
-                                class: "btn btn-ghost btn-sm btn-disabled",
-                                title: "Preview (coming soon)",
-                                disabled: true,
-                                span { class: "icon-[line-md--watch-loop]" }
-                            }
                         }
                     }
                 }
@@ -271,32 +277,38 @@ pub fn Snapshots() -> Element {
 
         // ── Retention downgrade confirmation ──
         if pending_policy().is_some() {
-            dialog { open: true, class: "modal modal-open",
-                div { class: "modal-box",
-                    h3 { class: "text-warning", "Reduce backup retention?" }
-                    p { class: "py-4",
-                        "Snapshots older than the new limit will be permanently deleted. You won't be able to restore data from those backups."
-                    }
-                    div { class: "modal-action flex gap-2",
-                        button {
-                            class: "btn btn-sm",
-                            onclick: move |_| pending_policy.set(None),
-                            "Cancel"
-                        }
-                        button {
-                            class: "btn btn-sm btn-warning",
-                            onclick: move |_| {
-                                if let Some(policy) = pending_policy.take() {
-                                    apply_retention_policy(policy, &mut retention, reload);
-                                }
-                            },
-                            "Delete old backups"
-                        }
-                    }
+            ModalDialog {
+                dialog_id: retention_dialog_id.clone(),
+                title: "Reduce backup retention?",
+                title_class: "text-warning",
+                on_close: move |()| pending_policy.set(None),
+
+                p { class: "py-1",
+                    "Snapshots older than the new limit will be permanently deleted from this device."
                 }
-                div {
-                    class: "modal-backdrop",
-                    onclick: move |_| pending_policy.set(None),
+                div { class: "modal-action flex gap-2",
+                    button {
+                        class: "btn btn-sm",
+                        autofocus: true,
+                        onclick: {
+                            let dialog_id = retention_dialog_id.clone();
+                            move |_| {
+                                close_modal_dialog(&dialog_id);
+                                pending_policy.set(None);
+                            }
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        class: "btn btn-sm btn-warning",
+                        onclick: move |_| {
+                            close_modal_dialog(&retention_dialog_id);
+                            if let Some(policy) = pending_policy.take() {
+                                apply_retention_policy(policy, &mut retention, reload);
+                            }
+                        },
+                        "Delete old backups"
+                    }
                 }
             }
         }
