@@ -9,13 +9,18 @@ use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
     chat::{
-        feed::{ArchiveIndex, FeedMessage, MessagePage, ParticipantFeedMeta},
+        feed::{
+            ArchiveIndex, FeedMessage, MessagePage, ParticipantFeedMeta, message_dedup_key,
+            message_sort_key, sort_messages,
+        },
         local_store::{self, LocalConversation},
         manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster},
     },
     compression::codec::CompressionDomain,
     config,
-    helpers::encryption::unwrap_conversation_key,
+    helpers::{
+        bounded_concurrency::map_bounded_with_semaphore, encryption::unwrap_conversation_key,
+    },
     session::epoch as session,
     storage::{
         automerge::from_automerge, background_errors::report_nonfatal,
@@ -28,40 +33,51 @@ use crate::{
 use super::member_feed_subkey;
 use super::member_page_subkey;
 
-/// Collects and sorts messages from raw page bytes.
-pub(super) fn collect_sorted_messages(pages: Vec<Option<Vec<u8>>>) -> Vec<FeedMessage> {
+type HydrationBudget = Arc<Semaphore>;
+
+/// Collects messages from raw page bytes without sorting; callers sort once at the end.
+pub(super) fn collect_messages(pages: Vec<Option<Vec<u8>>>) -> Vec<FeedMessage> {
     let mut messages = Vec::new();
     for raw in pages.into_iter().flatten() {
         if let Ok(page) = from_automerge::<MessagePage>(&raw) {
             messages.extend(page.messages);
         }
     }
-    messages.sort_by_key(|m| m.timestamp);
     messages
 }
 
-fn message_dedup_key(message: &FeedMessage) -> String {
-    if !message.msg_id.is_empty() {
-        return format!("id:{}", message.msg_id);
+fn merge_messages(mut existing: Vec<FeedMessage>, incoming: Vec<FeedMessage>) -> Vec<FeedMessage> {
+    if incoming.is_empty() {
+        return existing;
     }
-    format!(
-        "legacy:{}:{}:{}:{}",
-        message.sender_username, message.seq, message.timestamp, message.content
-    )
-}
 
-fn merge_messages(existing: Vec<FeedMessage>, incoming: Vec<FeedMessage>) -> Vec<FeedMessage> {
+    existing.reserve(incoming.len());
     let mut seen = HashSet::with_capacity(existing.len().saturating_add(incoming.len()));
-    let mut merged = Vec::with_capacity(existing.len().saturating_add(incoming.len()));
+    for message in &existing {
+        seen.insert(message_dedup_key(message, None));
+    }
 
-    for message in existing.into_iter().chain(incoming) {
-        if seen.insert(message_dedup_key(&message)) {
-            merged.push(message);
+    let mut needs_sort = false;
+    let mut last_sort_key = existing.last().map(message_sort_key);
+    for message in incoming {
+        if seen.contains(&message_dedup_key(&message, None)) {
+            continue;
+        }
+        let sort_key = message_sort_key(&message);
+        if last_sort_key.is_some_and(|last| sort_key < last) {
+            needs_sort = true;
+        }
+        existing.push(message);
+        if let Some(inserted) = existing.last() {
+            seen.insert(message_dedup_key(inserted, None));
+            last_sort_key = Some(message_sort_key(inserted));
         }
     }
 
-    merged.sort_by_key(|message| message.timestamp);
-    merged
+    if needs_sort {
+        sort_messages(&mut existing);
+    }
+    existing
 }
 
 fn session_stale(guard: Option<&session::SessionGuard>) -> bool {
@@ -84,35 +100,113 @@ pub struct HeadHydration {
     pub feed_metas: Vec<Option<ParticipantFeedMeta>>,
 }
 
+fn decode_feed_meta(
+    raw: Option<Vec<u8>>,
+    manifest_key_str: &str,
+    member_index: usize,
+) -> Option<ParticipantFeedMeta> {
+    raw.and_then(|bytes| {
+        from_automerge::<ParticipantFeedMeta>(&bytes)
+            .inspect_err(|e| {
+                report_nonfatal(
+                    "chat.record",
+                    "Failed to decode participant feed meta during hydration",
+                    format!("{manifest_key_str}:{member_index}: {e}"),
+                );
+            })
+            .ok()
+    })
+}
+
+async fn load_member_head_state(
+    key: &RecordKey,
+    secret: &SharedSecret,
+    member_count: usize,
+    manifest_key_str: &str,
+    budget: &HydrationBudget,
+) -> Result<(Vec<Option<Vec<u8>>>, Vec<Option<ParticipantFeedMeta>>)> {
+    let mut loaded = Vec::with_capacity(member_count);
+    let (results, dropped) = map_bounded_with_semaphore(0..member_count, Arc::clone(budget), {
+        let key = key.clone();
+        let manifest_key_str = manifest_key_str.to_owned();
+        let secret = secret.clone();
+        move |member_index| {
+            let key = key.clone();
+            let manifest_key_str = manifest_key_str.clone();
+            let secret = secret.clone();
+            async move {
+                let page = store::load_opt(
+                    &key,
+                    member_page_subkey(member_index),
+                    &secret,
+                    true,
+                    CompressionDomain::Structured,
+                )
+                .await?;
+                let feed_meta = decode_feed_meta(
+                    store::load_opt(
+                        &key,
+                        member_feed_subkey(member_index),
+                        &secret,
+                        true,
+                        CompressionDomain::Structured,
+                    )
+                    .await?,
+                    &manifest_key_str,
+                    member_index,
+                );
+                Ok::<(usize, Option<Vec<u8>>, Option<ParticipantFeedMeta>), anyhow::Error>((
+                    member_index,
+                    page,
+                    feed_meta,
+                ))
+            }
+        }
+    })
+    .await;
+    if dropped > 0 {
+        bail!("member hydration task dropped before completion: {dropped}");
+    }
+    for result in results {
+        loaded.push(result?);
+    }
+    loaded.sort_unstable_by_key(|(member_index, _, _)| *member_index);
+
+    let mut pages = Vec::with_capacity(member_count);
+    let mut feed_metas = Vec::with_capacity(member_count);
+    for (_, page, feed_meta) in loaded {
+        pages.push(page);
+        feed_metas.push(feed_meta);
+    }
+    Ok((pages, feed_metas))
+}
+
 async fn load_conversation_head_state(
     manifest_key: RecordKey,
     manifest_key_str: &str,
     my_identity_key: &str,
     keypair: &veilid_core::KeyPair,
     guard: &session::SessionGuard,
+    budget: &HydrationBudget,
 ) -> Result<LoadedConversationHeadState> {
-    let key_ring_bytes = sync_manager::with_record(manifest_key.clone(), None, |key| async move {
-        store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
-            .await?
-            .context("Key ring subkey empty")
-    })
-    .await?;
-    let key_ring: ConversationKeyRing = from_automerge(&key_ring_bytes)?;
-    let entry = key_ring
-        .find_entry(my_identity_key)
-        .context("Not in key ring")?;
-    let secret =
-        unwrap_conversation_key(&entry.wrapped_key, keypair, &key_ring.owner_identity_key).await?;
+    let my_identity_key = my_identity_key.to_owned();
+    let member_identity_key = my_identity_key.clone();
+    let keypair = keypair.clone();
+    let budget = Arc::clone(budget);
+    let manifest_key_str = manifest_key_str.to_owned();
 
-    #[allow(clippy::type_complexity)]
-    let (manifest_bytes, roster, pages, feed_metas): (
-        Vec<u8>,
-        ConversationRoster,
-        Vec<Option<Vec<u8>>>,
-        Vec<Option<ParticipantFeedMeta>>,
-    ) = sync_manager::with_record(manifest_key, None, |key| {
-        let secret = secret.clone();
-        async move {
+    let (key_ring, secret, manifest, roster, head_messages, feed_metas) =
+        sync_manager::with_record(manifest_key, None, |key| async move {
+            let key_ring_bytes = store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
+                .await?
+                .context("Key ring subkey empty")?;
+            let key_ring: ConversationKeyRing = from_automerge(&key_ring_bytes)?;
+            let entry = key_ring
+                .find_entry(&my_identity_key)
+                .context("Not in key ring")?;
+            let secret =
+                unwrap_conversation_key(&entry.wrapped_key, &keypair, &key_ring.owner_identity_key)
+                    .await?;
             let manifest_bytes = store::load_opt(
                 &key,
                 ConversationManifest::SUBKEY,
@@ -131,57 +225,35 @@ async fn load_conversation_head_state(
             )
             .await?
             .context("Roster subkey empty")?;
+            let manifest: ConversationManifest = from_automerge(&manifest_bytes)?;
             let roster: ConversationRoster = from_automerge(&roster_bytes)?;
-            let member_count = roster.members.len();
-            let mut pages = Vec::with_capacity(member_count);
-            let mut feed_metas = Vec::with_capacity(member_count);
-            for member_index in 0..member_count {
-                pages.push(
-                    store::load_opt(
-                        &key,
-                        member_page_subkey(member_index),
-                        &secret,
-                        true,
-                        CompressionDomain::Structured,
-                    )
-                    .await?,
-                );
-                feed_metas.push(
-                    store::load_opt(
-                        &key,
-                        member_feed_subkey(member_index),
-                        &secret,
-                        true,
-                        CompressionDomain::Structured,
-                    )
-                    .await?
-                    .and_then(|bytes| {
-                        from_automerge::<ParticipantFeedMeta>(&bytes)
-                            .inspect_err(|e| {
-                                report_nonfatal(
-                                    "chat.record",
-                                    "Failed to decode participant feed meta during hydration",
-                                    format!("{manifest_key_str}:{member_index}: {e}"),
-                                );
-                            })
-                            .ok()
-                    }),
-                );
-            }
-            Ok((manifest_bytes, roster, pages, feed_metas))
-        }
-    })
-    .await?;
+            let (pages, feed_metas) = load_member_head_state(
+                &key,
+                &secret,
+                roster.members.len(),
+                &manifest_key_str,
+                &budget,
+            )
+            .await?;
+            Ok((
+                key_ring,
+                secret,
+                manifest,
+                roster,
+                collect_messages(pages),
+                feed_metas,
+            ))
+        })
+        .await?;
 
     if !guard.is_current() {
         bail!("session changed during conversation hydration");
     }
 
-    let manifest: ConversationManifest = from_automerge(&manifest_bytes)?;
     let member_index = roster
         .members
         .iter()
-        .position(|member| member.identity_key == my_identity_key)
+        .position(|member| member.identity_key == member_identity_key)
         .context("Current user not present in conversation roster")?;
 
     Ok(LoadedConversationHeadState {
@@ -189,7 +261,7 @@ async fn load_conversation_head_state(
         secret,
         manifest,
         roster,
-        head_messages: collect_sorted_messages(pages),
+        head_messages,
         feed_metas,
         member_index,
     })
@@ -201,6 +273,7 @@ pub async fn hydrate_conversation_heads(
     account_id: &str,
     my_identity_key: &str,
     keypair: &veilid_core::KeyPair,
+    budget: &Arc<Semaphore>,
 ) -> Result<HeadHydration> {
     let guard = session::SessionGuard::capture();
     let loaded = load_conversation_head_state(
@@ -209,6 +282,7 @@ pub async fn hydrate_conversation_heads(
         my_identity_key,
         keypair,
         &guard,
+        budget,
     )
     .await?;
 
@@ -239,7 +313,7 @@ pub async fn hydrate_conversation_heads(
         bail!("session changed during conversation hydration");
     }
 
-    local_store::save_for_account(account_id, manifest_key_str, &conv).await?;
+    local_store::save_for_account(account_id, manifest_key_str, conv.clone()).await?;
 
     Ok(HeadHydration {
         conv,
@@ -253,31 +327,52 @@ async fn merge_archive_messages(
     manifest_key_str: &str,
     feed_metas: &[Option<ParticipantFeedMeta>],
     secret: &SharedSecret,
+    budget: &HydrationBudget,
     guard: Option<session::SessionGuard>,
 ) -> Result<()> {
     if session_stale(guard.as_ref()) {
         bail!("session changed during archive hydration");
     }
 
+    let archive_targets: Vec<_> = feed_metas
+        .iter()
+        .enumerate()
+        .filter_map(|(member_index, feed_meta)| {
+            feed_meta
+                .as_ref()
+                .filter(|feed_meta| !feed_meta.archive_key.is_empty())
+                .map(|feed_meta| (member_index, feed_meta.archive_key.clone()))
+        })
+        .collect();
     let mut archive_messages = Vec::new();
-    for (member_index, feed_meta) in feed_metas.iter().enumerate() {
-        if session_stale(guard.as_ref()) {
-            bail!("session changed during archive hydration");
+    let mut loaded_archives = Vec::new();
+    let (results, dropped) = map_bounded_with_semaphore(archive_targets, Arc::clone(budget), {
+        let secret = secret.clone();
+        move |(member_index, archive_key)| {
+            let secret = secret.clone();
+            async move {
+                let result = load_archive_chain(&archive_key, &secret).await;
+                (member_index, archive_key, result)
+            }
         }
-        let Some(feed_meta) = feed_meta else {
-            continue;
-        };
-        if feed_meta.archive_key.is_empty() {
-            continue;
-        }
-        match load_archive_chain(&feed_meta.archive_key, secret).await {
-            Ok(messages) => archive_messages.extend(messages),
+    })
+    .await;
+    if dropped > 0 {
+        bail!("archive hydration task dropped before completion: {dropped}");
+    }
+    for (member_index, archive_key, result) in results {
+        match result {
+            Ok(messages) => loaded_archives.push((member_index, messages)),
             Err(e) => report_nonfatal(
                 "chat.record",
                 "Failed to load archive chain during hydration",
-                format!("{manifest_key_str}:{member_index}: {e}"),
+                format!("{manifest_key_str}:{member_index}:{archive_key}: {e}"),
             ),
         }
+    }
+    loaded_archives.sort_unstable_by_key(|(member_index, _)| *member_index);
+    for (_, messages) in loaded_archives {
+        archive_messages.extend(messages);
     }
 
     if archive_messages.is_empty() {
@@ -325,12 +420,14 @@ pub fn spawn_archive_backfill(
     feed_metas: Vec<Option<ParticipantFeedMeta>>,
     secret: SharedSecret,
 ) {
+    let budget = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
     session::spawn_session_scoped(async move {
         if let Err(e) = merge_archive_messages(
             &account_id,
             &manifest_key_str,
             &feed_metas,
             &secret,
+            &budget,
             Some(guard.clone()),
         )
         .await
@@ -358,6 +455,7 @@ pub async fn hydrate_conversation(
     account_id: &str,
     my_identity_key: &str,
     keypair: &veilid_core::KeyPair,
+    budget: &Arc<Semaphore>,
 ) -> Result<LocalConversation> {
     let guard = session::SessionGuard::capture();
     let hydrated = hydrate_conversation_heads(
@@ -366,6 +464,7 @@ pub async fn hydrate_conversation(
         account_id,
         my_identity_key,
         keypair,
+        budget,
     )
     .await?;
 
@@ -378,6 +477,7 @@ pub async fn hydrate_conversation(
         manifest_key_str,
         &hydrated.feed_metas,
         &hydrated.conv.conv_secret(),
+        budget,
         Some(guard.clone()),
     )
     .await?;
@@ -390,7 +490,7 @@ pub async fn hydrate_conversation(
 }
 
 /// Loads all archive pages from a chain of DFLT records, following
-/// `ArchiveIndex.next_archive_key` links. Returns all messages sorted by timestamp.
+/// `ArchiveIndex.next_archive_key` links. Callers sort once when merging.
 pub async fn load_archive_chain(
     first_archive_key: &str,
     secret: &SharedSecret,
@@ -429,7 +529,7 @@ pub async fn load_archive_chain(
         })
         .await?;
 
-        all_messages.extend(collect_sorted_messages(pages));
+        all_messages.extend(collect_messages(pages));
         current_key_str = index.next_archive_key;
     }
 
@@ -488,7 +588,7 @@ pub async fn hydrate_all_conversations(
 
     let total = index.conversations.len();
     on_start(total);
-    let semaphore = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
+    let budget = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
     let mut invalid_keys = Vec::new();
     let mut pending_keys: std::collections::HashSet<String> =
@@ -504,21 +604,18 @@ pub async fn hydrate_all_conversations(
             continue;
         };
         pending_keys.insert(conversation_record_key.clone());
-        let sem = Arc::clone(&semaphore);
+        let budget = Arc::clone(&budget);
         let account_id = account_id.to_owned();
         let my_identity_key = my_identity_key.to_owned();
         let keypair = keypair.clone();
         let task = async move {
-            let Ok(_permit) = sem.acquire_owned().await else {
-                warn!("Failed to acquire hydration permit: {conversation_record_key}");
-                return (conversation_record_key, false);
-            };
             if let Err(e) = hydrate_conversation(
                 manifest_key,
                 &conversation_record_key,
                 &account_id,
                 &my_identity_key,
                 &keypair,
+                &budget,
             )
             .await
             {
@@ -683,13 +780,14 @@ pub async fn retry_failed_hydrations() {
         }
     };
 
+    let budget = Arc::new(Semaphore::new(config::chat::MAX_HYDRATE_CONCURRENCY));
     let dht_key_str = ctx.dht_key.as_ref();
     let mut still_failed = Vec::new();
     for key_str in &keys {
         let Ok(manifest_key) = parse_record_key(key_str) else {
             continue;
         };
-        if hydrate_conversation(manifest_key, key_str, account_id, dht_key_str, kp)
+        if hydrate_conversation(manifest_key, key_str, account_id, dht_key_str, kp, &budget)
             .await
             .is_err()
         {

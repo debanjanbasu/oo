@@ -4,14 +4,16 @@ use dioxus::logger::tracing::warn;
 use veilid_core::{DHTSchema, NodeId, RecordKey, ValueSubkeyRangeSet};
 
 use crate::{
-    CONVERSATION_META,
     chat::{
-        conversation::ConversationMetaSnapshot, invite::handle_conversation_invite, local_store,
-        manager::is_watched_conversation, manifest::MemberStatus, record,
+        conversation::{apply_typing_from_peer, clear_typing_from_peer, update_remote_read_up_to},
+        invite::handle_conversation_invite,
+        local_store,
+        manager::is_watched_conversation,
+        manifest::MemberStatus,
+        record,
         watcher::handle_conversation_change,
     },
     components::report_overlay_error,
-    config,
     helpers::{async_utils::now_epoch_millis, spawn},
     session::epoch as session,
     storage::background_errors::report_nonfatal,
@@ -24,41 +26,6 @@ use super::wire::{PeerSignal, SenderProof};
 struct AuthenticatedConversationSignal {
     conv_key_str: Arc<str>,
     sender_identity: Arc<str>,
-}
-
-fn apply_typing_from_peer(key: Arc<str>, peer: Arc<str>, now: u64) {
-    CONVERSATION_META.with_mut(|map| {
-        let entry = map
-            .entry(key)
-            .or_insert_with(ConversationMetaSnapshot::default);
-        if entry.typing_at > 0 && now.saturating_sub(entry.typing_at) > config::typing::STALE_MS {
-            entry.typing_peers.clear();
-        }
-        entry.typing_peers.insert(peer);
-        entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
-        entry.typing_at = now;
-    });
-}
-
-fn clear_typing_entry(entry: &mut ConversationMetaSnapshot, peer: &str) {
-    if entry.typing_peers.is_empty() {
-        return;
-    }
-    if !entry.typing_peers.remove(peer) {
-        return;
-    }
-    entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
-    if entry.typers_count == 0 {
-        entry.typing_at = 0;
-    }
-}
-
-fn clear_typing_from_peer(key: &str, peer: &str) {
-    CONVERSATION_META.with_mut(|map| {
-        if let Some(entry) = map.get_mut(key) {
-            clear_typing_entry(entry, peer);
-        }
-    });
 }
 
 const fn member_can_signal(status: MemberStatus) -> bool {
@@ -267,16 +234,7 @@ fn handle_read_up_to_signal(signal: PeerSignal) {
         if !session::is_current(epoch) {
             return;
         }
-        CONVERSATION_META.with_mut(|map| {
-            if let Some(entry) = map.get_mut(&*signal.conv_key_str)
-                && timestamp > entry.read_up_to
-            {
-                let now = now_epoch_millis();
-                let max_allowed = now + 60_000;
-                entry.read_up_to = timestamp.min(max_allowed);
-                entry.read_at = now;
-            }
-        });
+        update_remote_read_up_to(&signal.conv_key_str, timestamp);
     });
 }
 

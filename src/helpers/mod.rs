@@ -3,6 +3,7 @@
 // Top-level modules
 pub mod about;
 pub mod async_utils;
+pub mod bounded_concurrency;
 pub mod capnp;
 pub mod hooks;
 pub mod network;

@@ -9,17 +9,17 @@ use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
 
 use crate::{
+    CONVERSATION_META,
     chat::feed::MessagePage,
     config,
     helpers::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
     },
-    storage::{background_errors::report_nonfatal, store_trait::CrdtModel},
-    user::sync_models::FeatureId,
     models::{generated::chat_capnp, pending_operation::OpType},
+    storage::{background_errors::report_nonfatal, store_trait::CrdtModel},
     sync::mutate::MutationResult,
-    user::ctx::UserCtx,
+    user::{ctx::UserCtx, sync_models::FeatureId},
 };
 
 /// Lightweight snapshot of conversation metadata for the `CONVERSATION_META`
@@ -41,6 +41,68 @@ pub struct ConversationMetaSnapshot {
     pub typers_count: u32,
     /// Peer identity keys currently typing in this conversation.
     pub typing_peers: HashSet<Arc<str>>,
+}
+
+pub fn ensure_meta_entry(conv_key: &str) {
+    CONVERSATION_META.with_mut(|map| {
+        map.entry(Arc::from(conv_key)).or_default();
+    });
+}
+
+pub fn clear_meta_entry(conv_key: &str) {
+    CONVERSATION_META.write().remove(conv_key);
+}
+
+pub fn clear_all_meta_entries() {
+    CONVERSATION_META.write().clear();
+}
+
+pub fn touch_last_feed_update(conv_key: &str) {
+    CONVERSATION_META.with_mut(|map| {
+        map.entry(Arc::from(conv_key)).or_default().last_feed_update = now_epoch_millis();
+    });
+}
+
+pub fn apply_typing_from_peer(conv_key: Arc<str>, peer: Arc<str>, now: u64) {
+    CONVERSATION_META.with_mut(|map| {
+        let entry = map.entry(conv_key).or_default();
+        if entry.typing_at > 0 && now.saturating_sub(entry.typing_at) > config::typing::STALE_MS {
+            entry.typing_peers.clear();
+        }
+        entry.typing_peers.insert(peer);
+        entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
+        entry.typing_at = now;
+    });
+}
+
+pub fn clear_typing_from_peer(conv_key: &str, peer: &str) {
+    CONVERSATION_META.with_mut(|map| {
+        let Some(entry) = map.get_mut(conv_key) else {
+            return;
+        };
+        if entry.typing_peers.is_empty() || !entry.typing_peers.remove(peer) {
+            return;
+        }
+        entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
+        if entry.typers_count == 0 {
+            entry.typing_at = 0;
+        }
+    });
+}
+
+pub fn update_remote_read_up_to(conv_key: &str, timestamp: u64) {
+    CONVERSATION_META.with_mut(|map| {
+        let Some(entry) = map.get_mut(conv_key) else {
+            return;
+        };
+        if timestamp <= entry.read_up_to {
+            return;
+        }
+        let now = now_epoch_millis();
+        let max_allowed = now + 60_000;
+        entry.read_up_to = timestamp.min(max_allowed);
+        entry.read_at = now;
+    });
 }
 
 /// An entry in the conversation index.

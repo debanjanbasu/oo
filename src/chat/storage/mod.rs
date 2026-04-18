@@ -96,6 +96,12 @@ impl Default for LocalConversation {
     }
 }
 
+impl From<&Self> for LocalConversation {
+    fn from(value: &Self) -> Self {
+        value.clone()
+    }
+}
+
 impl LocalConversation {
     /// Creates a `LocalConversation` with the given conversation key.
     pub fn with_conv_key(secret: &veilid_core::SharedSecret) -> Self {
@@ -130,16 +136,6 @@ impl LocalConversation {
     pub fn has_conv_key(&self) -> bool {
         self.conv_key_bytes.len() == config::crypto::KEY_LEN
             && self.conv_key_bytes.iter().any(|&b| b != 0)
-    }
-
-    /// Wraps a `MessagePage` view over the stored messages.
-    pub fn as_message_page(&self) -> super::models::feed::MessagePage {
-        let page_seq_end = self.messages.last().map_or(0, |m| m.seq);
-        super::models::feed::MessagePage {
-            messages: self.messages.clone(),
-            page_seq_start: 0,
-            page_seq_end,
-        }
     }
 }
 

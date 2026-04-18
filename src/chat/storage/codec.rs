@@ -4,7 +4,7 @@ use anyhow::{Context, Result, anyhow};
 
 use crate::{
     chat::{
-        feed::{FeedMessage, MessagePage, ParticipantFeedMeta},
+        feed::{FeedMessage, MessagePage, ParticipantFeedMeta, message_sort_key, sort_messages},
         manifest::{
             ConversationKeyRing, ConversationManifest, ConversationRoster, KeyRingEntry,
             MemberEntry,
@@ -16,10 +16,10 @@ use crate::{
 };
 
 use super::{
-    DecodedLocalConversation, LocalConversation, FEED_META_SCHEMA_VERSION, FEED_META_TYPE_NAME,
-    KEY_RING_SCHEMA_VERSION, KEY_RING_TYPE_NAME, LOCAL_CONV_SCHEMA_VERSION, MANIFEST_SCHEMA_VERSION,
-    MANIFEST_TYPE_NAME, MESSAGE_PAGE_SCHEMA_VERSION, MESSAGE_PAGE_TYPE_NAME,
-    ROSTER_SCHEMA_VERSION, ROSTER_TYPE_NAME,
+    DecodedLocalConversation, FEED_META_SCHEMA_VERSION, FEED_META_TYPE_NAME,
+    KEY_RING_SCHEMA_VERSION, KEY_RING_TYPE_NAME, LOCAL_CONV_SCHEMA_VERSION, LocalConversation,
+    MANIFEST_SCHEMA_VERSION, MANIFEST_TYPE_NAME, MESSAGE_PAGE_SCHEMA_VERSION,
+    MESSAGE_PAGE_TYPE_NAME, ROSTER_SCHEMA_VERSION, ROSTER_TYPE_NAME,
 };
 
 pub(super) fn pack_manifest(manifest: &ConversationManifest) -> Result<Vec<u8>> {
@@ -170,15 +170,19 @@ fn unpack_feed_meta(bytes: &[u8]) -> Result<(ParticipantFeedMeta, u32)> {
     })
 }
 
-pub(super) fn pack_message_page(page: &MessagePage) -> Result<Vec<u8>> {
-    let message_count = u32::try_from(page.messages.len()).context("message count exceeds u32")?;
+fn pack_message_page_parts(
+    messages: &[FeedMessage],
+    page_seq_start: u64,
+    page_seq_end: u64,
+) -> Result<Vec<u8>> {
+    let message_count = u32::try_from(messages.len()).context("message count exceeds u32")?;
     pack::<group_chat_capnp::MessagePage>(|mut root| {
         root.schema_version().set(MESSAGE_PAGE_SCHEMA_VERSION);
-        root.page_seq_start().set(page.page_seq_start);
-        root.page_seq_end().set(page.page_seq_end);
-        let mut messages = root.messages().init(message_count);
-        for (index, message) in (0..message_count).zip(page.messages.iter()) {
-            let mut capnp_message = messages.at(index).get();
+        root.page_seq_start().set(page_seq_start);
+        root.page_seq_end().set(page_seq_end);
+        let mut message_list = root.messages().init(message_count);
+        for (index, message) in (0..message_count).zip(messages.iter()) {
+            let mut capnp_message = message_list.at(index).get();
             capnp_message.seq().set(message.seq);
             capnp_message
                 .sender_username()
@@ -207,7 +211,12 @@ fn unpack_message_page(bytes: &[u8]) -> Result<(MessagePage, u32)> {
                 content: message.content().get().as_str()?.to_string(),
                 timestamp: message.timestamp(),
                 kind,
-                msg_id: message.msg_id().get().as_str().unwrap_or_default().to_string(),
+                msg_id: message
+                    .msg_id()
+                    .get()
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
             });
         }
         Ok((
@@ -221,6 +230,14 @@ fn unpack_message_page(bytes: &[u8]) -> Result<(MessagePage, u32)> {
     })
 }
 
+fn normalize_message_order(messages: &mut [FeedMessage]) -> bool {
+    if messages.is_sorted_by_key(message_sort_key) {
+        return false;
+    }
+    sort_messages(messages);
+    true
+}
+
 /// Packs a `LocalConversation` into a Cap'n Proto snapshot.
 /// Each sub-model is individually serialized with `group_chat.capnp` and stored
 /// as `Data` payloads in the `LocalConversation` envelope.
@@ -229,8 +246,8 @@ pub(super) fn pack_local_conversation(conv: &LocalConversation) -> Result<Vec<u8
     let roster_bytes = pack_roster(&conv.roster)?;
     let key_ring_bytes = pack_key_ring(&conv.key_ring)?;
     let feed_meta_bytes = pack_feed_meta(&conv.my_feed_meta)?;
-    let page = conv.as_message_page();
-    let message_page_bytes = pack_message_page(&page)?;
+    let (page_seq_start, page_seq_end) = crate::chat::feed::message_seq_bounds(&conv.messages);
+    let message_page_bytes = pack_message_page_parts(&conv.messages, page_seq_start, page_seq_end)?;
 
     pack::<local_conversation_capnp::LocalConversation>(|mut root| {
         root.schema_version().set(LOCAL_CONV_SCHEMA_VERSION);
@@ -303,7 +320,7 @@ pub(super) fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalCon
             };
 
         let message_page_data = root.message_page().get().as_slice();
-        let (message_page, message_page_version): (MessagePage, u32) =
+        let (mut message_page, message_page_version): (MessagePage, u32) =
             if message_page_data.is_empty() {
                 (MessagePage::default(), MESSAGE_PAGE_SCHEMA_VERSION)
             } else {
@@ -314,12 +331,14 @@ pub(super) fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalCon
                     unpack_message_page,
                 )?
             };
+        let normalized_message_order = normalize_message_order(&mut message_page.messages);
 
         let requires_rewrite = manifest_version < MANIFEST_SCHEMA_VERSION
             || roster_version < ROSTER_SCHEMA_VERSION
             || key_ring_version < KEY_RING_SCHEMA_VERSION
             || feed_meta_version < FEED_META_SCHEMA_VERSION
-            || message_page_version < MESSAGE_PAGE_SCHEMA_VERSION;
+            || message_page_version < MESSAGE_PAGE_SCHEMA_VERSION
+            || normalized_message_order;
 
         Ok((
             DecodedLocalConversation {

@@ -19,6 +19,17 @@ pub enum SyncPhase {
 }
 
 impl SyncPhase {
+    pub const fn from_counts(pending: u32, dead_letter: u32) -> Self {
+        match (pending, dead_letter) {
+            (0, 0) => Self::Idle,
+            (0, dead_letter) => Self::Drained { dead_letter },
+            (pending, dead_letter) => Self::Processing {
+                pending,
+                dead_letter,
+            },
+        }
+    }
+
     pub const fn pending_count(&self) -> u32 {
         match self {
             Self::Processing { pending, .. } => *pending,
@@ -43,17 +54,7 @@ pub static SYNC_STATUS: GlobalSignal<SyncPhase> = Signal::global(SyncPhase::defa
 pub async fn refresh_sync_status() {
     let pending = pending_ops::count_pending().await;
     let dead = pending_ops::count_dead_letter().await;
-    set_signal_state!(
-        SYNC_STATUS,
-        match (pending, dead) {
-            (0, 0) => SyncPhase::Idle,
-            (0, d) => SyncPhase::Drained { dead_letter: d },
-            (p, d) => SyncPhase::Processing {
-                pending: p,
-                dead_letter: d
-            },
-        }
-    );
+    set_signal_state!(SYNC_STATUS, SyncPhase::from_counts(pending, dead));
 }
 
 pub fn mark_sync_processing_started() {
@@ -68,12 +69,6 @@ pub fn mark_sync_processing_finished() {
     mutate_signal_state!(SYNC_STATUS, phase => {
         let pending = phase.pending_count();
         let dead = phase.dead_letter_count();
-        *phase = if pending > 0 {
-            SyncPhase::Processing { pending, dead_letter: dead }
-        } else if dead > 0 {
-            SyncPhase::Drained { dead_letter: dead }
-        } else {
-            SyncPhase::Idle
-        };
+        *phase = SyncPhase::from_counts(pending, dead);
     });
 }

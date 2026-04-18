@@ -5,21 +5,19 @@
 //! trigger feed-meta + head-page refresh, with targeted archive backfill
 //! handed off to background hydration when feed metadata indicates gaps.
 
-use std::{
-    collections::{HashMap, HashSet},
-    mem,
-    sync::Arc,
-};
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use dioxus::logger::tracing::warn;
 use veilid_core::{SharedSecret, ValueSubkeyRangeSet};
 
 use crate::{
-    CONVERSATION_META,
     chat::{
-        conversation::{self, ConversationMetaSnapshot},
-        feed::{FeedMessage, MessagePage, ParticipantFeedMeta},
+        conversation,
+        feed::{
+            FeedMessage, MessagePage, ParticipantFeedMeta, message_dedup_key, message_seq_bounds,
+            message_sort_key, sort_messages,
+        },
         local_store,
         manifest::{
             ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster, MemberStatus,
@@ -27,7 +25,7 @@ use crate::{
         record,
     },
     compression::codec::CompressionDomain,
-    helpers::{async_utils::now_epoch_millis, store_lock::lock_store},
+    helpers::store_lock::lock_store,
     session::epoch as session,
     storage::{
         automerge::from_automerge, background_errors::report_nonfatal,
@@ -62,14 +60,6 @@ struct MemberRemoteUpdate {
 
 const fn member_can_merge(status: MemberStatus) -> bool {
     matches!(status, MemberStatus::Active)
-}
-
-fn dedup_key(msg: &FeedMessage, sender_identity: &str) -> String {
-    if msg.msg_id.is_empty() {
-        format!("{}:{sender_identity}", msg.seq)
-    } else {
-        msg.msg_id.clone()
-    }
 }
 
 fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
@@ -437,46 +427,46 @@ async fn merge_page_messages(
                 .iter()
                 .map(|member| (member.username.as_str(), member.identity_key.as_str()))
                 .collect();
-            let mut local_page = conv.as_message_page();
-            let mut seen: HashSet<String> = HashSet::with_capacity(
-                local_page
-                    .messages
+            conv.messages.reserve(remote_page.messages.len());
+            let mut seen = HashSet::with_capacity(
+                conv.messages
                     .len()
                     .saturating_add(remote_page.messages.len()),
             );
-            seen.extend(local_page.messages.iter().map(|msg| {
+            for msg in &conv.messages {
                 let sender_identity = sender_identities
                     .get(msg.sender_username.as_str())
                     .copied()
                     .unwrap_or(msg.sender_username.as_str());
-                dedup_key(msg, sender_identity)
-            }));
+                seen.insert(message_dedup_key(msg, Some(sender_identity)));
+            }
+
             let mut changed = false;
             let mut needs_sort = false;
+            let mut last_sort_key = conv.messages.last().map(message_sort_key);
             for msg in &remote_page.messages {
-                if seen.insert(dedup_key(msg, expected_identity)) {
-                    if local_page
-                        .messages
-                        .last()
-                        .is_some_and(|last| msg.timestamp < last.timestamp)
-                    {
-                        needs_sort = true;
-                    }
-                    local_page.messages.push(msg.clone());
-                    local_page.page_seq_end = local_page.page_seq_end.max(msg.seq);
-                    changed = true;
+                if seen.contains(&message_dedup_key(msg, Some(expected_identity))) {
+                    continue;
                 }
+                let msg_sort_key = message_sort_key(msg);
+                if last_sort_key.is_some_and(|last| msg_sort_key < last) {
+                    needs_sort = true;
+                }
+                conv.messages.push(msg.clone());
+                if let Some(inserted) = conv.messages.last() {
+                    seen.insert(message_dedup_key(inserted, Some(expected_identity)));
+                    last_sort_key = Some(message_sort_key(inserted));
+                }
+                changed = true;
             }
 
-            if changed {
-                if needs_sort {
-                    local_page.messages.sort_by_key(|msg| msg.timestamp);
-                }
-                conv.messages = mem::take(&mut local_page.messages);
-                return conv.messages.last().cloned();
+            if !changed {
+                return None;
             }
-
-            None
+            if needs_sort {
+                sort_messages(&mut conv.messages);
+            }
+            conv.messages.last().cloned()
         },
         |conv| async move {
             local_store::save_for_account_owned(account_id, manifest_key_str, conv).await
@@ -486,12 +476,7 @@ async fn merge_page_messages(
 }
 
 fn touch_last_feed_update(manifest_key_str: &str) {
-    CONVERSATION_META.with_mut(|map| {
-        let entry = map
-            .entry(Arc::from(manifest_key_str))
-            .or_insert_with(ConversationMetaSnapshot::default);
-        entry.last_feed_update = now_epoch_millis();
-    });
+    conversation::touch_last_feed_update(manifest_key_str);
 }
 
 async fn merge_remote_page_model(
@@ -583,10 +568,11 @@ async fn maybe_backfill_member_archives(
             if !session::is_current(epoch) || messages.is_empty() {
                 return;
             }
+            let (page_seq_start, page_seq_end) = message_seq_bounds(&messages);
             let archive_page = MessagePage {
-                page_seq_start: messages.first().map_or(0, |msg| msg.seq),
-                page_seq_end: messages.last().map_or(0, |msg| msg.seq),
                 messages,
+                page_seq_start,
+                page_seq_end,
             };
             merge_remote_page_model(
                 &account_id,
@@ -657,7 +643,7 @@ async fn handle_feed_meta_change(
         && archive_backfill_needed(&conv.messages, &expected_username, &feed_meta);
 
     if changed
-        && let Err(e) = local_store::save_for_account(account_id, manifest_key_str, &conv).await
+        && let Err(e) = local_store::save_for_account(account_id, manifest_key_str, conv).await
     {
         report_nonfatal(
             "chat.watcher",

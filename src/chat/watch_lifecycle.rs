@@ -6,8 +6,10 @@ use std::{
 use dioxus::prelude::*;
 
 use crate::{
-    CONVERSATION_META,
-    chat::manager::{unwatch_conversation_if_current, watch_conversation_if_current},
+    chat::{
+        conversation,
+        manager::{unwatch_conversation_if_current, watch_conversation_if_current},
+    },
     helpers::spawn,
     session::epoch as session,
 };
@@ -48,7 +50,7 @@ pub(super) fn use_watch_lifecycle(key_memo: Memo<String>) {
                 return;
             }
             if let Some(old) = old {
-                CONVERSATION_META.write().remove(old.as_str());
+                conversation::clear_meta_entry(&old);
                 unwatch_conversation_if_current(&old, &guard).await;
             }
             if guard.is_current() && current_generation(&key) == generation {
@@ -62,7 +64,7 @@ pub(super) fn use_watch_lifecycle(key_memo: Memo<String>) {
             let guard = drop_guard.clone();
             bump_generation(&key);
             if guard.is_current() {
-                CONVERSATION_META.write().remove(key.as_str());
+                conversation::clear_meta_entry(&key);
             }
             spawn(async move {
                 unwatch_conversation_if_current(&key, &guard).await;

@@ -1,6 +1,10 @@
 //! Participant feed and message page models for group chat.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use crate::{helpers::async_utils::now_epoch_millis, storage::background_errors::report_nonfatal};
 use autosurgeon::{Hydrate, Reconcile};
@@ -27,6 +31,64 @@ pub struct FeedMessage {
     pub kind: MessageKind,
     /// Unique message ID (hex-encoded u128). Generated on send, used for cross-device dedup.
     pub msg_id: String,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum MessageDedupKey {
+    MessageId(u128),
+    Legacy {
+        sender_hash: u64,
+        seq: u64,
+        timestamp: u64,
+        content_hash: u64,
+    },
+}
+
+fn stable_hash(value: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub fn message_dedup_key(message: &FeedMessage, sender_hint: Option<&str>) -> MessageDedupKey {
+    if !message.msg_id.is_empty() {
+        return MessageDedupKey::MessageId(
+            u128::from_str_radix(&message.msg_id, 16)
+                .unwrap_or_else(|_| u128::from(stable_hash(&message.msg_id))),
+        );
+    }
+    MessageDedupKey::Legacy {
+        sender_hash: stable_hash(sender_hint.unwrap_or(message.sender_username.as_str())),
+        seq: message.seq,
+        timestamp: message.timestamp,
+        content_hash: stable_hash(&message.content),
+    }
+}
+
+pub fn message_sort_key(message: &FeedMessage) -> (u64, u64, u64, u64, u64) {
+    (
+        message.timestamp,
+        message.seq,
+        stable_hash(&message.sender_username),
+        stable_hash(&message.msg_id),
+        stable_hash(&message.content),
+    )
+}
+
+pub fn sort_messages(messages: &mut [FeedMessage]) {
+    messages.sort_by_key(message_sort_key);
+}
+
+pub fn message_seq_bounds(messages: &[FeedMessage]) -> (u64, u64) {
+    let mut seq_start = 0;
+    let mut seq_end = 0;
+    for message in messages {
+        if seq_start == 0 || message.seq < seq_start {
+            seq_start = message.seq;
+        }
+        seq_end = seq_end.max(message.seq);
+    }
+    (seq_start, seq_end)
 }
 
 /// Generates a unique 32-char hex message ID from timestamp + monotonic counter.
@@ -70,18 +132,7 @@ pub struct SeqRange {
     pub end: u64,
 }
 
-impl MessagePage {
-    /// Appends a message and updates `page_seq_end`.
-    pub fn add_message(&mut self, msg: FeedMessage) {
-        collect_chat_sample(&msg.sender_username, &msg.content);
-        self.page_seq_end = msg.seq;
-        self.messages.push(msg);
-    }
-}
-
-// ── Sample collection ──────────────────────────────────────────────────────
-
-fn collect_chat_sample(sender: &str, content: &str) {
+pub fn record_chat_sample(sender: &str, content: &str) {
     let pattern = crate::compression::patterns::extract_chat_pattern(sender, content);
     if let Err(e) = crate::compression::samples::collect_chat(pattern) {
         report_nonfatal("chat.feed", "Chat sample collection failed", e);

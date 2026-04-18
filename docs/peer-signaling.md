@@ -10,7 +10,7 @@ Because Veilid private routes keep sender identity anonymous when sender privacy
 |------|---------|
 | `src/chat/signal/wire.rs` | `PeerSignal` enum + mixed-version wire format + sender-proof encoding |
 | `src/chat/signal/dispatch.rs` | Incoming sender-proof verification + roster-validated dispatch |
-| `src/chat/signal/routes.rs` | Route publish/resolve/cache + outbound proof attachment in `send_signal()` |
+| `src/chat/signal/routes.rs` | Route publish/resolve/cache, prepared-payload fanout, and per-identity route expiry for `send_signal()` / `send_prepared_signal()` |
 | `src/chat/message_send_flow.rs` | Read-receipt / new-data send-side integration |
 | `src/chat/typing_flow.rs` | Typing / stop-typing send-side integration |
 | `src/chat/invite.rs` | Durable invite persistence/accept flow + sender-signed `NewData` fan-out |
@@ -144,7 +144,7 @@ ConversationInvite
 
 ### Typing
 
-`typing_flow.rs` emits `Typing` / `StopTyping` with the local identity key. `send_signal()` attaches the sender proof just before route fan-out. Delivery is still best-effort and intentionally lossy.
+`typing_flow.rs` emits `Typing` / `StopTyping` with the local identity key. `prepare_signal_bytes()` attaches the sender proof once, and `send_prepared_signal()` reuses that payload across the bounded route fan-out. Delivery is still best-effort and intentionally lossy.
 
 ### Read receipts
 
@@ -159,7 +159,7 @@ PeerSignal::ReadUpTo {
 }
 ```
 
-`send_signal()` signs the legacy payload with the current user's identity-record keypair and appends the proof bytes on the wire.
+`prepare_signal_bytes()` signs the legacy payload with the current user's identity-record keypair and appends the proof bytes on the wire before the bytes fan out to peers or device routes.
 
 ### New data nudges
 
@@ -177,7 +177,7 @@ PeerSignal::NewData {
 
 Invite acceptance first hydrates manifest/roster/key-ring plus the current member head pages before any `ConvFeedSync` enqueue can publish local defaults, then sends sender-signed `NewData` nudges after local state is saved. Archive history backfills in a session-scoped background task so accept is not O(history).
 
-Signals still fan out to **all** resolved device routes for the peer identity. If all routes fail, route cache eviction forces the next send to re-resolve from DHT.
+Signals still fan out to **all** resolved device routes for the peer identity, but the route sends are now bounded-concurrent and reuse one prepared payload buffer per fan-out. Route-cache expiry is lazy/per-identity instead of a full-map prune on every send. If all routes fail, route cache eviction forces the next send to re-resolve from DHT.
 
 ---
 

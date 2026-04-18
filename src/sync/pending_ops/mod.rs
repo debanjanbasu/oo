@@ -10,17 +10,17 @@ use std::{
     collections::{BTreeSet, HashMap},
     sync::{
         Arc,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
 };
 
 use anyhow::{Result, anyhow};
-use tokio::sync::{Notify, OwnedMutexGuard, Semaphore};
+use tokio::sync::OwnedMutexGuard;
 use veilid_core::TableDB;
 
 use crate::{
     config,
-    helpers::{self, store_lock::lock_store},
+    helpers::{bounded_concurrency::map_bounded, store_lock::lock_store},
     models::pending_operation::{PendingOperation, seed_next_id},
     storage::{background_errors::report_nonfatal, sync_status::refresh_sync_status},
     sync::queue as sync_queue,
@@ -641,7 +641,6 @@ pub async fn complete(op: &PendingOperation) -> Result<()> {
             idx.dead_letter.remove(&op.id);
         })
         .await;
-        refresh_sync_status().await;
         return Ok(());
     }
 
@@ -677,7 +676,6 @@ pub async fn complete(op: &PendingOperation) -> Result<()> {
     })
     .await;
 
-    refresh_sync_status().await;
     Ok(())
 }
 
@@ -707,11 +705,14 @@ pub async fn move_to_dead_letter(op: PendingOperation) -> Result<()> {
     })
     .await;
 
-    refresh_sync_status().await;
     Ok(())
 }
 
-pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
+async fn retry_from_dead_letter_inner(
+    id: u64,
+    refresh_status: bool,
+    notify_queue: bool,
+) -> Result<()> {
     if let Some(mut op) = load_dead_letter_opt(id).await? {
         let _guards = lock_related_dedup_keys(&op, None).await;
         op.attempts = 0;
@@ -756,7 +757,9 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
                     }
                 })
                 .await;
-                refresh_sync_status().await;
+                if refresh_status {
+                    refresh_sync_status().await;
+                }
                 return Ok(());
             }
         }
@@ -784,37 +787,58 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
         .await;
     }
 
-    refresh_sync_status().await;
-    crate::sync::queue::notify_sync();
+    if refresh_status {
+        refresh_sync_status().await;
+    }
+    if notify_queue {
+        crate::sync::queue::notify_sync();
+    }
     Ok(())
+}
+
+pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
+    retry_from_dead_letter_inner(id, true, true).await
 }
 
 /// Moves ALL dead-lettered ops back to the pending queue for retry.
 /// Called on network reconnect so stale failures get a fresh chance.
 pub async fn retry_all_dead_letters() -> Result<u32> {
     let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
-    Ok(bulk_dead_letter_op(
-        ids,
-        "Failed to retry dead-lettered op",
-        retry_from_dead_letter,
-    )
-    .await)
+    let retried = bulk_dead_letter_op(ids.clone(), "Failed to retry dead-lettered op", |id| {
+        retry_from_dead_letter_inner(id, false, false)
+    })
+    .await;
+    if !ids.is_empty() {
+        refresh_sync_status().await;
+        if retried > 0 {
+            crate::sync::queue::notify_sync();
+        }
+    }
+    Ok(retried)
+}
+
+async fn dismiss_from_dead_letter_inner(id: u64, refresh_status: bool) -> Result<()> {
+    run_transition(delete_dead_letter(id), |idx| idx.dismiss_dead_letter(id)).await?;
+    if refresh_status {
+        refresh_sync_status().await;
+    }
+    Ok(())
 }
 
 pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
-    run_transition(delete_dead_letter(id), |idx| idx.dismiss_dead_letter(id)).await?;
-    refresh_sync_status().await;
-    Ok(())
+    dismiss_from_dead_letter_inner(id, true).await
 }
 
 pub async fn dismiss_all_dead_letters() -> Result<u32> {
     let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
-    Ok(bulk_dead_letter_op(
-        ids,
-        "Failed to dismiss dead-lettered op",
-        dismiss_from_dead_letter,
-    )
-    .await)
+    let dismissed = bulk_dead_letter_op(ids.clone(), "Failed to dismiss dead-lettered op", |id| {
+        dismiss_from_dead_letter_inner(id, false)
+    })
+    .await;
+    if !ids.is_empty() {
+        refresh_sync_status().await;
+    }
+    Ok(dismissed)
 }
 
 async fn load_rows_for_user(
@@ -900,36 +924,28 @@ where
     if ids.is_empty() {
         return 0;
     }
-    let succeeded = Arc::new(AtomicU32::new(0));
-    let remaining = Arc::new(AtomicU32::new(ids.len().min(u32::MAX as usize) as u32));
-    let done = Arc::new(Notify::new());
-    let semaphore = Arc::new(Semaphore::new(config::sync::BULK_OP_CONCURRENCY));
-
-    for id in ids {
-        let sem = semaphore.clone();
-        let succ = succeeded.clone();
-        let rem = remaining.clone();
-        let done_n = done.clone();
-        let f = per_id_fn.clone();
-        helpers::spawn(async move {
-            if let Ok(_permit) = sem.acquire().await {
-                if let Err(error) = f(id).await {
-                    report_nonfatal("sync.pending_ops", failure_context, error);
-                } else {
-                    succ.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            if rem.fetch_sub(1, Ordering::SeqCst) == 1 {
-                done_n.notify_one();
-            }
-        });
+    let (results, dropped) = map_bounded(ids, config::sync::BULK_OP_CONCURRENCY, move |id| {
+        let per_id_fn = per_id_fn.clone();
+        async move { per_id_fn(id).await }
+    })
+    .await;
+    let mut succeeded = 0u32;
+    for result in results {
+        if let Err(error) = result {
+            report_nonfatal("sync.pending_ops", failure_context, error);
+            continue;
+        }
+        succeeded = succeeded.saturating_add(1);
+    }
+    if dropped > 0 {
+        report_nonfatal(
+            "sync.pending_ops",
+            failure_context,
+            format!("dead-letter workers dropped before completion: {dropped}"),
+        );
     }
 
-    if remaining.load(Ordering::SeqCst) > 0 {
-        done.notified().await;
-    }
-
-    succeeded.load(Ordering::Relaxed)
+    succeeded
 }
 
 // SAFETY: Pending queue length is bounded by practical operation volume; well under u32::MAX.

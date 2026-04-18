@@ -3,7 +3,7 @@ use veilid_core::RecordKey;
 
 use crate::{
     CONVERSATION_META, USER,
-    chat::signal::PeerSignal,
+    chat::{conversation, signal::PeerSignal},
     config,
     helpers::async_utils::{now_epoch_millis, sleep_ms},
     veilid::core::parse_record_key,
@@ -111,7 +111,7 @@ pub(super) fn use_typing_state_action(
         let ck = key_memo.peek().clone();
         let peers = peer_keys.peek().clone();
         send_stop_typing(&ck, &peers);
-        CONVERSATION_META.write().remove(ck.as_str());
+        conversation::clear_meta_entry(&ck);
     });
 
     TypingFlow {

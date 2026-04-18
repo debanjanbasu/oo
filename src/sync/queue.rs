@@ -10,8 +10,8 @@
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     sync::{
-        Arc, Mutex, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -22,6 +22,7 @@ use crate::{
     NETWORK_STATUS, USER,
     helpers::{
         async_utils::{now_epoch_millis, sleep_ms},
+        bounded_concurrency::map_bounded,
         spawn,
     },
     models::pending_operation::PendingOperation,
@@ -224,34 +225,24 @@ impl SyncQueue {
             }
         }
 
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(
+        let ordered_lanes: Vec<Vec<PendingOperation>> = lane_order
+            .into_iter()
+            .filter_map(|lane| lanes.remove(&lane))
+            .collect();
+        let (_, dropped) = map_bounded(
+            ordered_lanes,
             queue_policy::MAX_CONCURRENT_LANES,
-        ));
-        let lane_count = lanes.len().min(u32::MAX as usize);
-        // SAFETY: lane_count is clamped to u32::MAX on the line above; cast cannot truncate.
-        #[allow(clippy::cast_possible_truncation)]
-        let remaining = Arc::new(AtomicU32::new(lane_count as u32));
-        let done = Arc::new(Notify::new());
-
-        for lane in lane_order {
-            let Some(ops) = lanes.remove(&lane) else {
-                continue;
-            };
-            let sem = semaphore.clone();
-            let rem = remaining.clone();
-            let done_notify = done.clone();
-            spawn(async move {
-                if let Ok(_permit) = sem.acquire().await {
-                    execute_lane(ops).await;
-                }
-                if rem.fetch_sub(1, Ordering::SeqCst) == 1 {
-                    done_notify.notify_one();
-                }
-            });
-        }
-
-        if remaining.load(Ordering::SeqCst) > 0 {
-            done.notified().await;
+            |ops| async move {
+                execute_lane(ops).await;
+            },
+        )
+        .await;
+        if dropped > 0 {
+            report_nonfatal(
+                "sync.queue",
+                "Lane worker dropped before completion",
+                format!("dropped={dropped}"),
+            );
         }
     }
 

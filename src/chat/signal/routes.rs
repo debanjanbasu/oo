@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -15,7 +15,10 @@ use crate::{
     USER,
     components::report_overlay_error,
     config,
-    helpers::async_utils::{now_epoch_millis, timeout},
+    helpers::{
+        async_utils::{now_epoch_millis, timeout},
+        bounded_concurrency::map_bounded,
+    },
     platform::device_id::device_id,
     storage::background_errors::report_nonfatal,
     user::ctx::UserCtx,
@@ -175,33 +178,26 @@ fn try_decode_legacy(data: &[u8]) -> Vec<RouteEntry> {
     }]
 }
 
-// ── Remote route cache (per-device) ──────────────────────────────────
+// ── Remote route cache (per-identity/per-device) ─────────────────────
 
 struct CachedRoute {
     route_id: RouteId,
     fetched_at: u64,
 }
 
-/// Cache key: `"{identity_key}:{device_id}"` — one entry per remote device.
-static ROUTE_CACHE: OnceLock<RwLock<HashMap<Arc<str>, CachedRoute>>> = OnceLock::new();
+type IdentityRouteCache = HashMap<Arc<str>, CachedRoute>;
+type RouteCache = HashMap<Arc<str>, IdentityRouteCache>;
 
-fn route_cache() -> &'static RwLock<HashMap<Arc<str>, CachedRoute>> {
+static ROUTE_CACHE: OnceLock<RwLock<RouteCache>> = OnceLock::new();
+
+fn route_cache() -> &'static RwLock<RouteCache> {
     ROUTE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-fn cache_key(identity_key: &str, device_id: &str) -> Arc<str> {
-    let mut key = String::with_capacity(identity_key.len() + 1 + device_id.len());
-    key.push_str(identity_key);
-    key.push(':');
-    key.push_str(device_id);
-    Arc::from(key)
 }
 
 /// Handle dead local and remote routes reported by Veilid.
 ///
 /// * Dead local routes: if our `LOCAL_ROUTE` died, republish a fresh one.
-/// * Dead remote routes: scan `ROUTE_CACHE` and evict any entries whose
-///   `route_id` matches a dead remote route.
+/// * Dead remote routes: evict matching cached device routes.
 pub async fn handle_dead_routes(dead: &[RouteId], dead_remote: &[RouteId]) {
     if !dead.is_empty() {
         let local_died = {
@@ -214,46 +210,53 @@ pub async fn handle_dead_routes(dead: &[RouteId], dead_remote: &[RouteId]) {
         }
     }
 
-    if !dead_remote.is_empty() {
+    if dead_remote.is_empty() {
+        return;
+    }
+
+    let dead_remote: HashSet<_> = dead_remote.iter().cloned().collect();
+    let mut evicted_route_ids = Vec::new();
+    let mut evicted_count = 0usize;
+    {
         let mut cache = route_cache().write().await;
-        let mut evicted_count = 0usize;
-        cache.retain(|_, v| {
-            if dead_remote.contains(&v.route_id) {
-                evicted_count += 1;
-                false
-            } else {
-                true
-            }
-        });
-        drop(cache);
-
-        if let Ok(api) = get_veilid_api().await {
-            for route_id in dead_remote {
-                let _ = api.release_private_route(route_id.clone());
+        for device_cache in cache.values_mut() {
+            let stale_devices: Vec<Arc<str>> = device_cache
+                .iter()
+                .filter(|(_, route)| dead_remote.contains(&route.route_id))
+                .map(|(device_id, _)| Arc::clone(device_id))
+                .collect();
+            evicted_count += stale_devices.len();
+            for device_id in stale_devices {
+                if let Some(route) = device_cache.remove(device_id.as_ref()) {
+                    evicted_route_ids.push(route.route_id);
+                }
             }
         }
+        cache.retain(|_, device_cache| !device_cache.is_empty());
+    }
 
-        if evicted_count > 0 {
-            info!("Evicted {evicted_count} dead remote route(s) from cache");
+    if let Ok(api) = get_veilid_api().await {
+        for route_id in evicted_route_ids {
+            let _ = api.release_private_route(route_id);
         }
+    }
+
+    if evicted_count > 0 {
+        info!("Evicted {evicted_count} dead remote route(s) from cache");
     }
 }
 
 /// Evict all cached routes for a given identity (all devices).
 async fn evict_routes_for_identity(identity_key: &str) {
-    let mut cache = route_cache().write().await;
-    let prefix = {
-        let mut p = String::with_capacity(identity_key.len() + 1);
-        p.push_str(identity_key);
-        p.push(':');
-        p
-    };
-    let evicted = cache.drain_filter_compat(&prefix);
-    drop(cache);
+    let evicted = route_cache()
+        .write()
+        .await
+        .remove(identity_key)
+        .unwrap_or_default();
 
     if let Ok(api) = get_veilid_api().await {
-        for (_, route) in &evicted {
-            let _ = api.release_private_route(route.route_id.clone());
+        for route in evicted.into_values() {
+            let _ = api.release_private_route(route.route_id);
         }
     }
 }
@@ -262,27 +265,11 @@ async fn evict_routes_for_identity(identity_key: &str) {
 pub async fn clear_route_cache() {
     let drained: Vec<_> = route_cache().write().await.drain().collect();
     if let Ok(api) = get_veilid_api().await {
-        for (_, route) in drained {
-            let _ = api.release_private_route(route.route_id);
+        for (_, routes) in drained {
+            for route in routes.into_values() {
+                let _ = api.release_private_route(route.route_id);
+            }
         }
-    }
-}
-
-/// Compat shim: drain entries whose key starts with `prefix`.
-trait DrainFilterCompat<V> {
-    fn drain_filter_compat(&mut self, prefix: &str) -> Vec<(Arc<str>, V)>;
-}
-
-impl<V> DrainFilterCompat<V> for HashMap<Arc<str>, V> {
-    fn drain_filter_compat(&mut self, prefix: &str) -> Vec<(Arc<str>, V)> {
-        let keys: Vec<Arc<str>> = self
-            .keys()
-            .filter(|k| k.starts_with(prefix))
-            .cloned()
-            .collect();
-        keys.into_iter()
-            .filter_map(|k| self.remove_entry(k.as_ref()))
-            .collect()
     }
 }
 
@@ -302,46 +289,62 @@ async fn resolve_peer_routes(identity_key: &str) -> Vec<RouteId> {
     };
 
     let mut routes = Vec::with_capacity(entries.len());
-    let mut cache = route_cache().write().await;
     let mut evicted_route_ids = Vec::new();
-    cache.retain(|_, v| {
-        if now.saturating_sub(v.fetched_at) < config::route::CACHE_TTL_MS {
-            true
-        } else {
-            evicted_route_ids.push(v.route_id.clone());
-            false
-        }
-    });
+    {
+        let mut cache = route_cache().write().await;
+        let remove_identity = {
+            let identity_routes = cache.entry(Arc::from(identity_key)).or_default();
+            let mut live_devices = HashSet::with_capacity(entries.len());
 
-    for entry in &entries {
-        let ck = cache_key(identity_key, &entry.device_id);
+            for entry in entries {
+                live_devices.insert(Arc::clone(&entry.device_id));
 
-        // Use cached route if fresh enough.
-        if let Some(cached) = cache.get(ck.as_ref())
-            && now.saturating_sub(cached.fetched_at) < config::route::CACHE_TTL_MS
-        {
-            routes.push(cached.route_id.clone());
-            continue;
-        }
+                if let Some(cached) = identity_routes.get(entry.device_id.as_ref()) {
+                    if now.saturating_sub(cached.fetched_at) < config::route::CACHE_TTL_MS {
+                        routes.push(cached.route_id.clone());
+                        continue;
+                    }
+                    if let Some(stale) = identity_routes.remove(entry.device_id.as_ref()) {
+                        evicted_route_ids.push(stale.route_id);
+                    }
+                }
 
-        // Import and cache.
-        if let Ok(route_id) = api.import_remote_private_route(entry.blob.clone()) {
-            let replaced = cache.insert(
-                Arc::clone(&ck),
-                CachedRoute {
-                    route_id: route_id.clone(),
-                    fetched_at: now,
-                },
-            );
-            if let Some(old) = replaced
-                && old.route_id != route_id
-            {
-                let _ = api.release_private_route(old.route_id);
+                if let Ok(route_id) = api.import_remote_private_route(entry.blob.clone()) {
+                    let replaced = identity_routes.insert(
+                        Arc::clone(&entry.device_id),
+                        CachedRoute {
+                            route_id: route_id.clone(),
+                            fetched_at: now,
+                        },
+                    );
+                    if let Some(old) = replaced
+                        && old.route_id != route_id
+                    {
+                        evicted_route_ids.push(old.route_id);
+                    }
+                    routes.push(route_id);
+                }
             }
-            routes.push(route_id);
+
+            let stale_devices: Vec<Arc<str>> = identity_routes
+                .iter()
+                .filter(|(device_id, route)| {
+                    !live_devices.contains(*device_id)
+                        || now.saturating_sub(route.fetched_at) >= config::route::CACHE_TTL_MS
+                })
+                .map(|(device_id, _)| Arc::clone(device_id))
+                .collect();
+            for device_id in stale_devices {
+                if let Some(stale) = identity_routes.remove(device_id.as_ref()) {
+                    evicted_route_ids.push(stale.route_id);
+                }
+            }
+            identity_routes.is_empty()
+        };
+        if remove_identity {
+            cache.remove(identity_key);
         }
     }
-    drop(cache);
 
     for route_id in evicted_route_ids {
         let _ = api.release_private_route(route_id);
@@ -470,16 +473,17 @@ async fn prepare_outbound_signal(signal: &PeerSignal) -> Option<Vec<u8>> {
     }
 }
 
-/// Sends a signal directly to a peer via their private routes.
-/// Fans out to all known device routes with a per-route timeout.
-/// Returns `true` if delivered to at least one device.
-pub async fn send_signal(identity_key: &str, signal: &PeerSignal) -> bool {
-    let Some(message) = prepare_outbound_signal(signal).await else {
-        return false;
-    };
-    let routes = resolve_peer_routes(identity_key).await;
+pub async fn prepare_signal_bytes(signal: &PeerSignal) -> Option<Arc<Vec<u8>>> {
+    prepare_outbound_signal(signal).await.map(Arc::new)
+}
 
+/// Sends a prepared signal directly to a peer via their private routes.
+/// Fans out to all known device routes with bounded concurrency and a per-route timeout.
+/// Returns `true` if delivered to at least one device.
+pub async fn send_prepared_signal(identity_key: &str, message: Arc<Vec<u8>>) -> bool {
+    let routes = resolve_peer_routes(identity_key).await;
     if routes.is_empty() {
+        evict_routes_for_identity(identity_key).await;
         return false;
     }
 
@@ -493,30 +497,62 @@ pub async fn send_signal(identity_key: &str, signal: &PeerSignal) -> bool {
         return false;
     };
 
-    let mut any_ok = false;
+    let identity_key: Arc<str> = Arc::from(identity_key);
+    let rc = Arc::new(rc);
     let send_timeout = Duration::from_millis(config::route::SEND_TIMEOUT_MS);
-
-    for route_id in routes {
-        let target = Target::RouteId(route_id);
-        let result = timeout(send_timeout, rc.app_message(target, message.clone())).await;
-        match result {
-            Ok(Ok(())) => {
-                any_ok = true;
-            }
-            Ok(Err(e)) => {
-                warn!("Route send failed for {identity_key}: {e}");
-            }
-            Err(_) => {
-                warn!("Route send timed out for {identity_key}");
+    let (results, dropped) = map_bounded(routes, config::chat::MAX_SIGNAL_FANOUT, {
+        let identity_key = Arc::clone(&identity_key);
+        let message = Arc::clone(&message);
+        let rc = Arc::clone(&rc);
+        move |route_id| {
+            let identity_key = Arc::clone(&identity_key);
+            let message = Arc::clone(&message);
+            let rc = Arc::clone(&rc);
+            async move {
+                let target = Target::RouteId(route_id);
+                match timeout(
+                    send_timeout,
+                    rc.app_message(target, message.as_ref().clone()),
+                )
+                .await
+                {
+                    Ok(Ok(())) => true,
+                    Ok(Err(e)) => {
+                        warn!("Route send failed for {identity_key}: {e}");
+                        false
+                    }
+                    Err(_) => {
+                        warn!("Route send timed out for {identity_key}");
+                        false
+                    }
+                }
             }
         }
+    })
+    .await;
+    let any_ok = results.into_iter().any(|delivered| delivered);
+    if dropped > 0 {
+        report_nonfatal(
+            "chat.signal",
+            "Route send worker dropped before completion",
+            format!("identity={identity_key}, dropped={dropped}"),
+        );
     }
 
     if !any_ok {
         // All routes failed — evict cache so next attempt re-resolves from DHT.
-        evict_routes_for_identity(identity_key).await;
+        evict_routes_for_identity(identity_key.as_ref()).await;
     }
     any_ok
+}
+
+/// Sends a signal directly to a peer via their private routes.
+/// Returns `true` if delivered to at least one device.
+pub async fn send_signal(identity_key: &str, signal: &PeerSignal) -> bool {
+    let Some(message) = prepare_signal_bytes(signal).await else {
+        return false;
+    };
+    send_prepared_signal(identity_key, message).await
 }
 
 /// Creates a private route and publishes it to the user's identity DHT record.

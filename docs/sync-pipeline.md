@@ -161,6 +161,8 @@ Three global signals provide live operational status to `ActivityBar` and `Activ
 - `TRAINING_STATUS` (`storage/training_status.rs`) tracks dictionary training lifecycle.
 - `UPGRADE_STATUS` (`storage/upgrade_status.rs`) tracks recompression migration progress.
 
+`SYNC_STATUS` refresh is now intentionally **coalesced** for drain-owned mutations: `process_queue()` refreshes once when a drain starts, `ProcessingGuard::drop()` refreshes once when it finishes, and per-op bookkeeping inside `complete()` / `move_to_dead_letter()` no longer rewrites the signal after every row transition. Direct/manual queue mutations that are not followed by the guard (`enqueue`, single/bulk DLQ retry, single/bulk DLQ dismiss, startup rebuild, account cleanup) still refresh immediately.
+
 ## Sync Methods
 
 ### `sync_subkey<T>`
@@ -184,7 +186,7 @@ Three global signals provide live operational status to `ActivityBar` and `Activ
 
 Standalone functions that take `(op, &ctx)` and handle conversation-specific DHT writes:
 
-- **`sync_conv_feed`**: Loads feed data from `local_store`, serializes, and writes head page + feed meta to the member's subkeys in the SMPL record via `with_record`.
+- **`sync_conv_feed`**: Loads feed data from `local_store`, serializes, and writes head page + feed meta to the member's subkeys in the SMPL record via `with_record`. First-overflow archive allocation now stages the target archive key locally and only publishes `feed_meta.archive_key` after the frozen page + `ArchiveIndex` are durably written; rollover retries reuse any already-published `next_archive_key` instead of minting another orphan DFLT.
 - **`sync_conv_manifest`**: Loads manifest from `local_store` and writes to manifest owner subkey.
 - **`sync_conv_roster`**: Loads roster from `local_store` and writes to roster owner subkey.
 - **`sync_conv_key_ring`**: Loads key ring from `local_store` and writes to key ring owner subkey.

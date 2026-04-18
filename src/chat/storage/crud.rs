@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    LocalConversation, CONV_TABLE, LOCAL_CONV_SCHEMA_VERSION, LOCAL_CONV_TYPE_NAME,
+    CONV_TABLE, LOCAL_CONV_SCHEMA_VERSION, LOCAL_CONV_TYPE_NAME, LocalConversation,
     codec::{pack_local_conversation, unpack_local_conversation},
 };
 
@@ -49,10 +49,6 @@ async fn load_with_key(key: &[u8]) -> Result<LocalConversation> {
     Ok(LocalConversation::default())
 }
 
-async fn save_with_key(key: &[u8], conv: &LocalConversation) -> Result<()> {
-    save_with_key_owned(key, conv.clone()).await
-}
-
 async fn save_with_key_owned(key: &[u8], conv: LocalConversation) -> Result<()> {
     let snapshot =
         crate::helpers::async_utils::spawn_blocking(move || pack_local_conversation(&conv))
@@ -74,9 +70,13 @@ pub async fn load(manifest_key: &str) -> Result<LocalConversation> {
 /// Resolves the current user's account ID automatically.
 ///
 /// Writes Cap'n Proto snapshot (col 0) only for fast reads.
-pub async fn save(manifest_key: &str, conv: &LocalConversation) -> Result<()> {
+pub async fn save(manifest_key: &str, conv: impl Into<LocalConversation>) -> Result<()> {
     let ctx = UserCtx::try_current().context("Not logged in")?;
-    save_with_key(&storage_key(ctx.account_id.as_ref(), manifest_key), conv).await
+    save_with_key_owned(
+        &storage_key(ctx.account_id.as_ref(), manifest_key),
+        conv.into(),
+    )
+    .await
 }
 
 /// Load for a specific account — used by sync queue where the operation's
@@ -92,9 +92,9 @@ pub async fn load_for_account(account_id: &str, manifest_key: &str) -> Result<Lo
 pub async fn save_for_account(
     account_id: &str,
     manifest_key: &str,
-    conv: &LocalConversation,
+    conv: impl Into<LocalConversation>,
 ) -> Result<()> {
-    save_with_key(&storage_key(account_id, manifest_key), conv).await
+    save_with_key_owned(&storage_key(account_id, manifest_key), conv.into()).await
 }
 
 /// Save for a specific account by consuming the conversation value.

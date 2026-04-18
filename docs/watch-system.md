@@ -58,6 +58,8 @@ This prevents username/display-field spoofing from affecting watcher merges.
 
 A feed-meta refresh does **not** immediately load archive chains on every change. Instead, the watcher checks whether local messages show a gap relative to `head_page_start_seq` / `archive_key`. Only then does it spawn a background `load_archive_chain()` for that member and merge the recovered pages.
 
+Cold hydration and archive backfill now share one bounded semaphore budget per hydration run. Member head-page pulls fan out under that shared budget, archive-chain loads do the same for per-member backfill, and results are merged back in deterministic member order before the final local-message sort.
+
 ## Overflow Recovery
 
 If the secondary dispatcher’s dirty-key map reaches `config::dispatcher::CHANNEL_CAPACITY`, it sets one overflow flag and later runs a bounded recovery sweep:
@@ -96,7 +98,7 @@ DHT watches remain the durable fallback when `app_message` delivery is missed.
 |---|---|
 | `src/chat/manager.rs` | Stateful watch lifecycle (`Opening/Open/Closing`) + session-guarded UI watch wrappers |
 | `src/chat/watch_lifecycle.rs` | Hook-side watch start/stop orchestration with captured `SessionGuard` |
-| `src/chat/watcher.rs` | Incremental manifest/roster/key-ring/feed-meta/page pulls, sender validation, lazy archive backfill |
-| `src/chat/record/hydration.rs` | Cold hydration, archive-chain loading, malformed-key progress handling |
+| `src/chat/watcher.rs` | Incremental manifest/roster/key-ring/feed-meta/page pulls, sender validation, lazy archive backfill, `CONVERSATION_META` feed-update touch |
+| `src/chat/record/hydration.rs` | Single-open head hydration, shared-budget archive loading, malformed-key progress handling |
 | `src/veilid/core/updates.rs` | Primary dirty-key ingress and forced-resync routing for local watched keys |
 | `src/veilid/change_dispatcher.rs` | Secondary bounded dirty-key coalescer + overflow-triggered conversation resync sweep |

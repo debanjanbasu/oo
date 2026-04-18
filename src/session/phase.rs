@@ -9,8 +9,9 @@ use std::sync::Arc;
 use dioxus::prelude::*;
 
 use crate::{
-    CONVERSATION_META, LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, USER,
+    LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, NETWORK_STATUS, USER,
     chat::{
+        conversation,
         invite::{clear_pending_invites, restore_pending_invites_for_current_session},
         signal::publish_local_route,
     },
@@ -148,7 +149,7 @@ pub fn clear_session() -> Option<Arc<str>> {
     SESSION.with_mut(|s| *s = SessionPhase::Anonymous);
     NAV_BAR_ITEMS.write().clear();
     *LAST_ACTIVE_ROUTE.write() = String::new();
-    CONVERSATION_META.write().clear();
+    conversation::clear_all_meta_entries();
     *SYNC_STATUS.write() = SyncPhase::default();
     clear_user_scoped_ui_state();
     clear_upgrade_status();

@@ -2,12 +2,13 @@
 
 use std::{
     mem,
-    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
 };
 
 use anyhow::{Context, Result};
 use dioxus::logger::tracing::{info, warn};
 use dioxus::prelude::*;
+use tokio::sync::Semaphore;
 use veilid_core::RecordKey;
 
 use crate::{
@@ -387,12 +388,14 @@ async fn process_invite(
         .as_ref()
         .context("No keypair for invite processing")?;
     let guard = session::SessionGuard::capture();
+    let budget = Arc::new(Semaphore::new(crate::config::chat::MAX_HYDRATE_CONCURRENCY));
     let hydrated = hydrate_conversation_heads(
         manifest_key.clone(),
         manifest_key_str,
         &ctx.account_id,
         &ctx.dht_key,
         kp,
+        &budget,
     )
     .await?;
 
