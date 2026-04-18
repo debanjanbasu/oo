@@ -40,7 +40,7 @@ fn resolve_base_dir() -> PathBuf {
     {
         #[cfg(target_os = "macos")]
         {
-            return env::var_os("XDG_DATA_HOME")
+            env::var_os("XDG_DATA_HOME")
                 .or_else(|| env::var_os("HOME"))
                 .map_or_else(
                     || PathBuf::from(format!("./{VEILID_SUBDIR}")),
@@ -51,7 +51,7 @@ fn resolve_base_dir() -> PathBuf {
                             .join(APP_ID)
                             .join(VEILID_SUBDIR)
                     },
-                );
+                )
         }
 
         #[cfg(target_os = "windows")]
