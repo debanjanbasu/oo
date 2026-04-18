@@ -294,7 +294,7 @@ Two compression domains, both at zstd level 22:
 
 A single trained dictionary serves all structured data (subkey 6). Dictionaries are generated from samples in `src/bin/sample_generator.rs`, synced to DHT subkey 6, and versioned for cross-device compatibility. At build time, `build.rs` filters blank/whitespace-only/comment-only sample lines before retraining the embedded dictionary; if no usable samples remain or the sample hash is unchanged, it keeps the existing embedded dictionary and prints a cargo warning instead of failing bootstrap. A background trainer (`trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals and also skips if its merged corpus resolves to no usable samples. The recompression manager migrates data compressed with older dictionary versions.
 
-Structured decompression now requires a version header and an exact dictionary-version match (no legacy/frame/plain compatibility fallback). `CrdtModel` and `LocalConversation` local reads now use snapshot-only fast path and no longer fall back to column-1 automerge bytes when snapshots are missing.
+Structured compression now snapshots `(dict_version, dict_bytes)` atomically per write, uses pooled zstd contexts keyed by domain + dictionary version, and still requires a version header plus an exact dictionary-version match at decode time (no structured legacy/frame/plain compatibility fallback). Plain compression writes raw zstd frames without a version header, while plain decoders still accept older version-prefixed plain blobs during migration. `CrdtModel` and `LocalConversation` local reads now use snapshot-only fast path and no longer fall back to column-1 automerge bytes when snapshots are missing. Dual-format CRDT tables keep the authoritative snapshot in column 0 and persist a reserved NUL-prefixed column-1 currentness hash derived from those snapshot bytes so `pull_and_merge()` can skip rebuilding column 1 when it already matches the current snapshot.
 
 ---
 
@@ -369,10 +369,10 @@ Quick index of high-signal globals/statics for discoverability. This is intentio
 | `LOCAL_ROUTE`, `ROUTE_CACHE` | `src/chat/signal/` | `OnceLock<RwLock<...>>` | Ephemeral private-route publish/cache state for `app_message` delivery |
 | `SYNC_QUEUE`, `IS_PROCESSING`, `DELETED_ACCOUNT_TOMBSTONES` | `src/sync/queue.rs` | `OnceLock<SyncQueue>`, `AtomicBool`, `OnceLock<Mutex<HashSet<String>>>` | Single queue runtime, processing guard, and per-account delete tombstones that block stale dispatch after local wipe |
 | `indexes()/INSTANCE`, `SEQ_COUNTER` | `src/sync/pending_ops/mod.rs` | `OnceLock<RwLock<Indexes>>`, `AtomicU64` | In-memory dedup/index state and monotonic enqueue sequencing |
-| `VEILID_API`, `UPDATE_INGRESS`, `CHANGE_DISPATCHER`, `ROUTING_CONTEXT` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` | Veilid API handle, bounded dirty-key routing/coalescing state, overflow-triggered resync state, and routing-context cache |
-| `TABLE_CACHE`, `TABLE_OPEN_LOCK` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache + serialized open path |
+| `VEILID_API`, `UPDATE_INGRESS`, `CHANGE_DISPATCHER`, `ROUTING_CONTEXT`, `ROUTING_CONTEXT_INIT_LOCK` | `src/veilid/core/api.rs`, `src/veilid/core/updates.rs`, `src/veilid/change_dispatcher.rs`, `src/veilid/store.rs` | `Mutex<Option<...>>` / `OnceLock<...>` / `RwLock<Option<...>>` | Veilid API handle, bounded dirty-key routing/coalescing state, overflow-triggered resync state, and read-fast routing-context cache/init gate |
+| `TABLE_CACHE`, `TABLE_OPEN_LOCKS` | `src/veilid/table_store.rs` | `OnceCell<...>` | TableDB handle cache + per-table/per-column-count open serialization |
 | `REGISTRY` (handlers), `REGISTRY` (store locks), `MIGRATION_REGISTRY`, `REWRITE_QUEUE` | `src/sync/handler.rs`, `src/helpers/store_lock.rs`, `src/storage/migration.rs` | `OnceLock` / `LazyLock` | Runtime registries for sync dispatch, per-key lock ownership, and migration rewrite pipeline |
-| `REGISTRY`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, sample collector queue pressure, and recompression metrics |
+| `REGISTRY`, `CODEC_POOLS`, `COLLECTOR`, `PENDING_COUNT`, `OLD_VERSION_COUNT` | `src/compression/codec.rs`, `src/compression/samples.rs`, `src/compression/recompression.rs` | `OnceLock`, `Mutex`, `AtomicUsize`, `AtomicU64` | Compression dictionary state, pooled zstd contexts, sample collector queue pressure, and recompression metrics |
 | `APP_PEPPER`, `CRYPTO_API`, `CRYPTO` | `src/helpers/crypto/encryption.rs` | `OnceLock` / `OnceCell` | Crypto singleton/cache state for pepper material and Veilid crypto guards |
 | `SESSION_EPOCH`, `SESSION_TX`, `SESSION_CRYPTO` | `src/session/epoch.rs`, `src/user/session_crypto.rs` | `AtomicU64`, `OnceLock<watch::Sender<_>>`, `OnceLock<RwLock<...>>` | Session invalidation broadcast and per-user remembered session crypto cache |
 | `SESSION` | `src/session/phase.rs` | `GlobalSignal<SessionPhase>` | Auth state machine; transitions via `enter_second_factor`, `complete_admission`, `clear_session`, `abandon_second_factor`, `mutate_authenticated_user`; logout/account-switch cleanup funnels through `clear_user_scoped_ui_state()` to drop pending invites, deep-link toast state, and hydration UI |
@@ -451,7 +451,7 @@ src/
 │   └── system_ops.rs          # System sync handlers extracted from init (AppState + directory)
 ├── storage/                   # Cross-domain storage infrastructure
 │   ├── automerge.rs           # Automerge document management (reconcile, merge, hydrate)
-│   ├── store_trait.rs         # CrdtModel + DhtSubkey traits for dual-format sync
+│   ├── store_trait.rs         # CrdtModel + DhtSubkey traits for dual-format sync + snapshot-hash currentness markers
 │   ├── background_errors.rs   # BACKGROUND_ERRORS signal + report helpers
 │   ├── merge_under_lock.rs    # Shared lock/load/merge/save helper for watcher-side local merges
 │   ├── snapshots.rs           # Snapshot archive, auto-compaction, retention policy, time-travel API
@@ -537,7 +537,7 @@ src/
 │   ├── app_state.rs           # Navigation state
 │   └── pending_operation.rs   # Sync queue operation model
 ├── compression/
-│   ├── codec.rs               # Versioned zstd with trained dictionaries
+│   ├── codec.rs               # Structured-versioned/plain-raw zstd + pooled contexts
 │   ├── patterns.rs            # Pattern extraction for dictionary training
 │   ├── recompression.rs       # Migrate old-version compressed data
 │   ├── samples.rs             # Sample collection for dictionary training
@@ -558,7 +558,7 @@ src/
 │   ├── change_dispatcher.rs   # DHT ValueChange routing
 │   ├── dict_sync.rs           # Dictionary synchronization (subkeys 5–6: meta + blob)
 │   ├── sync_manager.rs        # DHT record open/close lifecycle
-│   └── table_store.rs         # Local key-value storage with handle caching
+│   └── table_store.rs         # Local key-value storage with handle caching + per-table init locks
 └── schemas/                   # Cap'n Proto schema files
     ├── user.capnp
     ├── chat.capnp

@@ -2,11 +2,18 @@
 //! compression and AEAD encryption. Callers pass raw bytes; compression and
 //! encryption are handled transparently.
 
+use std::sync::{Arc, LockResult, OnceLock, PoisonError, RwLock};
+
+use anyhow::{Context, Result};
+use tokio::sync::Mutex;
+use veilid_core::{
+    DHTRecordDescriptor, DHTSchema, KeyPair, RecordKey, RoutingContext, SharedSecret,
+    VALID_CRYPTO_KINDS,
+};
+
 use crate::{
     compression::{
-        codec::{
-            self as compression, CompressionDomain, ZSTD_LEVEL, current_version, read_registry,
-        },
+        codec::{self as compression, CompressionDomain},
         recompression,
     },
     helpers::{
@@ -16,17 +23,44 @@ use crate::{
     storage::automerge::{AutomergeSyncError, reconcile_to_automerge},
     veilid::{core::get_veilid_api, sync_manager},
 };
-use anyhow::{Context, Result};
-use std::sync::Arc;
-use tokio::sync::Mutex;
-use veilid_core::{
-    DHTRecordDescriptor, DHTSchema, KeyPair, RecordKey, RoutingContext, SharedSecret,
-    VALID_CRYPTO_KINDS,
-};
-use zstd::bulk::Compressor;
 
 /// Cached routing context — clearable on shutdown so Veilid restarts work.
-static ROUTING_CONTEXT: Mutex<Option<Arc<RoutingContext>>> = Mutex::const_new(None);
+static ROUTING_CONTEXT: OnceLock<RwLock<Option<Arc<RoutingContext>>>> = OnceLock::new();
+static ROUTING_CONTEXT_INIT_LOCK: Mutex<()> = Mutex::const_new(());
+
+pub trait RecordKeyArg {
+    fn into_record_key(self) -> RecordKey;
+}
+
+impl RecordKeyArg for RecordKey {
+    fn into_record_key(self) -> RecordKey {
+        self
+    }
+}
+
+impl RecordKeyArg for &RecordKey {
+    fn into_record_key(self) -> RecordKey {
+        self.clone()
+    }
+}
+
+fn recover_poison<T>(result: LockResult<T>) -> T {
+    result.unwrap_or_else(PoisonError::into_inner)
+}
+
+fn routing_context_cache() -> &'static RwLock<Option<Arc<RoutingContext>>> {
+    ROUTING_CONTEXT.get_or_init(|| RwLock::new(None))
+}
+
+fn cached_routing_context() -> Option<Arc<RoutingContext>> {
+    recover_poison(routing_context_cache().read())
+        .as_ref()
+        .map(Arc::clone)
+}
+
+fn set_cached_routing_context(value: Option<Arc<RoutingContext>>) {
+    *recover_poison(routing_context_cache().write()) = value;
+}
 
 async fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     crypto_system!(crypto);
@@ -40,31 +74,17 @@ async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
 
 /// Compress and encrypt in a single blocking task.
 ///
-/// Pipelines both operations to reduce context switch overhead.
+/// Pipelines both operations to reduce context switch overhead while sharing
+/// the same structured-compression implementation used by local storage.
 async fn compress_and_encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
     let secret = secret.clone();
     let data = data.to_vec();
 
     spawn_blocking(move || {
-        // Compression (domain must be Structured — Plain bypasses this path)
-        let compressed = {
-            let dict = read_registry()
-                .get_current_dict(CompressionDomain::Structured)
-                .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
-            let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)
-                .context("failed to create compressor")?;
-            compressor.compress(&data).context("compression failed")?
-        };
-
-        let version = current_version();
-        let mut with_header = Vec::with_capacity(8 + compressed.len());
-        with_header.extend_from_slice(&version.to_le_bytes());
-        with_header.extend(compressed);
-
-        // Encryption (reuse shared nonce-prefixed AEAD helper)
+        let compressed = compression::compress_blocking(&data, CompressionDomain::Structured)?;
         let crypto = crate::helpers::encryption::crypto_system_sync()
             .context("failed to get crypto system")?;
-        encrypt_with_nonce(&with_header, &secret, &crypto)
+        encrypt_with_nonce(&compressed, &secret, &crypto)
     })
     .await?
 }
@@ -73,19 +93,18 @@ async fn compress_and_encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<
 
 /// Get cached routing context, lazily initializing on first call.
 ///
-/// The mutex guard is held across the entire check-and-init sequence to
-/// prevent a TOCTOU race where two tasks both observe `None` and both
-/// proceed to initialise concurrently.
-///
-/// NOTE: In the slow path (first call), the mutex is held across
-/// `get_veilid_api()`, which may take several seconds during Veilid
-/// startup. This is intentional — concurrent callers queue here rather
-/// than racing to initialise concurrently.
+/// The fast path is a shared read lock + `Arc` clone. Only initialization and
+/// explicit reset take the async mutex.
 async fn routing_context() -> Result<Arc<RoutingContext>> {
-    let mut guard = ROUTING_CONTEXT.lock().await;
-    if let Some(rc) = guard.as_ref() {
-        return Ok(Arc::clone(rc));
+    if let Some(rc) = cached_routing_context() {
+        return Ok(rc);
     }
+
+    let _guard = ROUTING_CONTEXT_INIT_LOCK.lock().await;
+    if let Some(rc) = cached_routing_context() {
+        return Ok(rc);
+    }
+
     let rc = Arc::new(
         get_veilid_api()
             .await?
@@ -94,15 +113,15 @@ async fn routing_context() -> Result<Arc<RoutingContext>> {
             .with_default_safety()
             .context("failed to enable safety routing")?,
     );
-    *guard = Some(Arc::clone(&rc));
-    drop(guard);
+    set_cached_routing_context(Some(Arc::clone(&rc)));
     Ok(rc)
 }
 
 /// Clear the cached routing context. Must be called on Veilid shutdown
 /// so the next `get_veilid_api()` cycle creates a fresh context.
 pub async fn clear_routing_context() {
-    *ROUTING_CONTEXT.lock().await = None;
+    let _guard = ROUTING_CONTEXT_INIT_LOCK.lock().await;
+    set_cached_routing_context(None);
 }
 
 // ── Public API ───────────────────────────────────────────────────────
@@ -119,9 +138,12 @@ pub async fn create_record_with_keypair(schema: DHTSchema, keypair: KeyPair) -> 
 }
 
 /// Opens an existing DHT record for reading (or writing if `writer` is provided).
-pub async fn open_record(key: &RecordKey, writer: Option<KeyPair>) -> Result<DHTRecordDescriptor> {
+pub async fn open_record<K: RecordKeyArg>(
+    key: K,
+    writer: Option<KeyPair>,
+) -> Result<DHTRecordDescriptor> {
     let rc = routing_context().await?;
-    rc.open_dht_record(key.clone(), writer)
+    rc.open_dht_record(key.into_record_key(), writer)
         .await
         .context("failed to open DHT record")
 }
@@ -136,10 +158,15 @@ pub async fn close_record(key: RecordKey) -> Result<()> {
 
 /// Writes `data` to the given subkey after compressing with zstd + dictionary and
 /// encrypting with AEAD. The record must already be open for writing.
-pub async fn store(key: &RecordKey, subkey: u32, data: &[u8], secret: &SharedSecret) -> Result<()> {
+pub async fn store<K: RecordKeyArg>(
+    key: K,
+    subkey: u32,
+    data: &[u8],
+    secret: &SharedSecret,
+) -> Result<()> {
     let encrypted = compress_and_encrypt(data, secret).await?;
     let rc = routing_context().await?;
-    rc.set_dht_value(key.clone(), subkey, encrypted, None)
+    rc.set_dht_value(key.into_record_key(), subkey, encrypted, None)
         .await
         .context("failed to write DHT subkey")?;
     Ok(())
@@ -147,8 +174,8 @@ pub async fn store(key: &RecordKey, subkey: u32, data: &[u8], secret: &SharedSec
 
 /// Reads a subkey value, decrypts, and decompresses it.
 /// Returns `None` if the subkey has never been written.
-pub async fn load_opt(
-    key: &RecordKey,
+pub async fn load_opt<K: RecordKeyArg>(
+    key: K,
     subkey: u32,
     secret: &SharedSecret,
     force_refresh: bool,
@@ -156,28 +183,33 @@ pub async fn load_opt(
 ) -> Result<Option<Vec<u8>>> {
     let rc = routing_context().await?;
     let Some(value) = rc
-        .get_dht_value(key.clone(), subkey, force_refresh)
+        .get_dht_value(key.into_record_key(), subkey, force_refresh)
         .await
         .context("failed to read DHT subkey")?
     else {
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
-    let version = recompression::extract_version(&decrypted);
-    recompression::queue_version_track(version);
-    let decompressed = compression::decompress(decrypted, domain).await?;
+    if matches!(domain, CompressionDomain::Structured) {
+        let version = recompression::extract_version(&decrypted);
+        recompression::queue_version_track(version);
+    }
+    let decompressed = match domain {
+        CompressionDomain::Structured => compression::decompress_structured(decrypted).await?,
+        CompressionDomain::Plain => compression::decompress_plain(decrypted).await?,
+    };
     Ok(Some(decompressed.to_vec()))
 }
 
-/// Writes raw bytes to a subkey **without** encryption (only zstd + dictionary compressed).
+/// Writes raw bytes to a subkey **without** encryption (only zstd compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
 ///
 /// Note: `compressed.to_vec()` is required because `set_dht_value` accepts
 /// `Vec<u8>`, not `Bytes` or `&[u8]`.
-pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: Vec<u8>) -> Result<()> {
-    let compressed = compression::compress(data, CompressionDomain::Plain).await?;
+pub async fn store_unencrypted<K: RecordKeyArg>(key: K, subkey: u32, data: Vec<u8>) -> Result<()> {
+    let compressed = compression::compress_plain(data).await?;
     let rc = routing_context().await?;
-    rc.set_dht_value(key.clone(), subkey, compressed.to_vec(), None)
+    rc.set_dht_value(key.into_record_key(), subkey, compressed.to_vec(), None)
         .await
         .context("failed to write unencrypted DHT subkey")?;
     Ok(())
@@ -185,37 +217,36 @@ pub async fn store_unencrypted(key: &RecordKey, subkey: u32, data: Vec<u8>) -> R
 
 /// Reads raw bytes from a subkey, decompressing with plain zstd (no AEAD decryption).
 /// Counterpart to [`store_unencrypted`]. Returns `None` if the subkey has never been written.
-pub async fn load_unencrypted(
-    key: &RecordKey,
+pub async fn load_unencrypted<K: RecordKeyArg>(
+    key: K,
     subkey: u32,
     force_refresh: bool,
 ) -> Result<Option<Vec<u8>>> {
     let rc = routing_context().await?;
     let Some(value) = rc
-        .get_dht_value(key.clone(), subkey, force_refresh)
+        .get_dht_value(key.into_record_key(), subkey, force_refresh)
         .await
         .context("failed to read unencrypted DHT subkey")?
     else {
         return Ok(None);
     };
-    let decompressed =
-        compression::decompress(value.data().to_vec(), CompressionDomain::Plain).await?;
+    let decompressed = compression::decompress_plain(value.data().to_vec()).await?;
     Ok(Some(decompressed.to_vec()))
 }
 
 /// Writes `data` to the given subkey after encrypting with AEAD but **without**
 /// dictionary compression. Used for dictionary blobs that must not be
 /// dictionary-compressed (to avoid circular dependency).
-pub async fn store_encrypted_no_dict(
-    key: &RecordKey,
+pub async fn store_encrypted_no_dict<K: RecordKeyArg>(
+    key: K,
     subkey: u32,
     data: Vec<u8>,
     secret: &SharedSecret,
 ) -> Result<()> {
-    let compressed = compression::compress(data, CompressionDomain::Plain).await?;
+    let compressed = compression::compress_plain(data).await?;
     let encrypted = encrypt(&compressed, secret).await?;
     let rc = routing_context().await?;
-    rc.set_dht_value(key.clone(), subkey, encrypted, None)
+    rc.set_dht_value(key.into_record_key(), subkey, encrypted, None)
         .await
         .context("failed to write DHT subkey (no dict)")?;
     Ok(())
@@ -223,22 +254,22 @@ pub async fn store_encrypted_no_dict(
 
 /// Reads a subkey value, decrypts, and decompresses it **without** dictionary
 /// decompression. Used for dictionary blobs stored via [`store_encrypted_no_dict`].
-pub async fn load_opt_no_dict(
-    key: &RecordKey,
+pub async fn load_opt_no_dict<K: RecordKeyArg>(
+    key: K,
     subkey: u32,
     secret: &SharedSecret,
     force_refresh: bool,
 ) -> Result<Option<Vec<u8>>> {
     let rc = routing_context().await?;
     let Some(value) = rc
-        .get_dht_value(key.clone(), subkey, force_refresh)
+        .get_dht_value(key.into_record_key(), subkey, force_refresh)
         .await
         .context("failed to read DHT subkey")?
     else {
         return Ok(None);
     };
     let decrypted = decrypt(value.data(), secret).await?;
-    let decompressed = compression::decompress(decrypted, CompressionDomain::Plain).await?;
+    let decompressed = compression::decompress_plain(decrypted).await?;
     Ok(Some(decompressed.to_vec()))
 }
 

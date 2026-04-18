@@ -9,17 +9,16 @@ use tokio::sync::{Mutex, OnceCell, RwLock};
 use veilid_core::TableDB;
 
 use crate::{
-    compression::{
-        codec::{self as compression, CompressionDomain},
-        recompression,
-    },
+    compression::{codec as compression, recompression},
     veilid::core::get_veilid_api,
 };
 
 type TableCacheKey = (String, u32);
 type TableCacheMap = HashMap<TableCacheKey, Arc<TableDB>>;
+type TableOpenLockMap = HashMap<TableCacheKey, Arc<Mutex<()>>>;
 
 static TABLE_CACHE: OnceCell<RwLock<TableCacheMap>> = OnceCell::const_new();
+static TABLE_OPEN_LOCKS: OnceCell<RwLock<TableOpenLockMap>> = OnceCell::const_new();
 
 /// Table name for dictionary storage.
 const DICTS_TABLE: &str = "oo_dicts";
@@ -57,9 +56,7 @@ impl Table {
 
     /// Write a compressed value under `key` in the specified column.
     pub async fn store(&self, column: u32, key: &[u8], value: &[u8]) -> Result<()> {
-        let compressed =
-            compression::compress(Bytes::copy_from_slice(value), CompressionDomain::Structured)
-                .await?;
+        let compressed = compression::compress_structured(Bytes::copy_from_slice(value)).await?;
         self.db
             .store(column, key, &compressed)
             .await
@@ -77,8 +74,7 @@ impl Table {
             return Ok(None);
         };
         recompression::track_version(&compressed);
-        let decompressed =
-            compression::decompress(compressed, CompressionDomain::Structured).await?;
+        let decompressed = compression::decompress_structured(compressed).await?;
         Ok(Some(decompressed.to_vec()))
     }
 
@@ -111,34 +107,47 @@ impl Table {
     }
 }
 
-/// Mutex serialising the slow path of `open_table` to prevent two concurrent
-/// cache-miss openers from both opening the same underlying Veilid table.
-static TABLE_OPEN_LOCK: OnceCell<Mutex<()>> = OnceCell::const_new();
+async fn table_open_lock(cache_key: &TableCacheKey) -> Arc<Mutex<()>> {
+    let locks = TABLE_OPEN_LOCKS
+        .get_or_init(|| async { RwLock::new(HashMap::new()) })
+        .await;
+    {
+        let read = locks.read().await;
+        if let Some(lock) = read.get(cache_key).cloned() {
+            return lock;
+        }
+    }
+
+    let mut write = locks.write().await;
+    write
+        .entry(cache_key.clone())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<TableDB>> {
     let cache = TABLE_CACHE
         .get_or_init(|| async { RwLock::new(HashMap::new()) })
         .await;
     let cache_key = (table_name.to_string(), column_count);
-    // Fast path (shared read lock)
+
     {
         let cache_read = cache.read().await;
         if let Some(db) = cache_read.get(&cache_key).cloned() {
             return Ok(db);
         }
     }
-    // Slow path — serialise opens to prevent duplicate table opens
-    let lock = TABLE_OPEN_LOCK
-        .get_or_init(|| async { Mutex::new(()) })
-        .await;
+
+    let lock = table_open_lock(&cache_key).await;
     let _guard = lock.lock().await;
-    // Re-check after acquiring lock (another task may have opened it)
+
     {
         let cache_read = cache.read().await;
         if let Some(db) = cache_read.get(&cache_key).cloned() {
             return Ok(db);
         }
     }
+
     let api = get_veilid_api().await?;
     let db = api
         .table_store()?
@@ -216,12 +225,11 @@ async fn decode_dict_payload(stored: Vec<u8>) -> Result<Vec<u8>> {
 
     match mode {
         DICT_MODE_RAW => Ok(payload.to_vec()),
-        DICT_MODE_COMPRESSED => Ok(compression::decompress(
-            Bytes::copy_from_slice(payload),
-            CompressionDomain::Plain,
-        )
-        .await?
-        .to_vec()),
+        DICT_MODE_COMPRESSED => Ok(
+            compression::decompress_plain(Bytes::copy_from_slice(payload))
+                .await?
+                .to_vec(),
+        ),
         _ => Err(anyhow::anyhow!("unknown dict payload mode: {mode}")),
     }
 }
@@ -232,8 +240,7 @@ pub async fn store_dict(key: &[u8], value: &[u8]) -> Result<()> {
     let encoded = if value.len() <= DICT_TINY_BYPASS_BYTES {
         wrap_dict_payload(DICT_MODE_RAW, value)
     } else {
-        let compressed =
-            compression::compress(Bytes::copy_from_slice(value), CompressionDomain::Plain).await?;
+        let compressed = compression::compress_plain(Bytes::copy_from_slice(value)).await?;
         wrap_dict_payload(DICT_MODE_COMPRESSED, &compressed)
     };
     open_dicts()

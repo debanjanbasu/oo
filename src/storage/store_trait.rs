@@ -10,6 +10,7 @@ use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     compression::codec::CompressionDomain,
+    helpers::encryption::crypto_system_sync,
     models::pending_operation::OpType,
     storage::{
         automerge::{from_automerge, merge_and_hydrate, reconcile_to_automerge},
@@ -20,6 +21,9 @@ use crate::{
     user::{ctx::UserCtx, sync_models::FeatureId},
     veilid::{store, sync_manager, table_store},
 };
+
+const CURRENTNESS_META_PREFIX: &[u8] = b"\0oo.currentness\0";
+const AUTOMERGE_CURRENT_KIND: u8 = b'a';
 
 /// Loads the user's saved retention policy from `AppState`.
 /// Falls back to default if no user is logged in or load fails.
@@ -32,12 +36,65 @@ async fn load_user_retention_policy() -> RetentionPolicy {
         .map_or_else(|_| RetentionPolicy::default(), |s| s.retention_policy)
 }
 
+fn currentness_meta_key(kind: u8, key: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(CURRENTNESS_META_PREFIX.len() + 1 + key.len());
+    out.extend_from_slice(CURRENTNESS_META_PREFIX);
+    out.push(kind);
+    out.extend_from_slice(key);
+    out
+}
+
+fn snapshot_currentness_marker(snapshot: &[u8]) -> Result<Vec<u8>> {
+    Ok(Vec::from(crypto_system_sync()?.generate_hash(snapshot)))
+}
+
+async fn load_currentness_marker(
+    table: &str,
+    column: u32,
+    key: &[u8],
+    kind: u8,
+) -> Result<Option<Vec<u8>>> {
+    let meta_key = currentness_meta_key(kind, key);
+    table_store::load_opt(table, DUAL_FORMAT_TABLE_COLS, column, &meta_key).await
+}
+
+async fn store_currentness_marker(
+    table: &str,
+    column: u32,
+    key: &[u8],
+    kind: u8,
+    marker: &[u8],
+) -> Result<()> {
+    let meta_key = currentness_meta_key(kind, key);
+    table_store::store(table, DUAL_FORMAT_TABLE_COLS, column, &meta_key, marker).await
+}
+
+async fn load_automerge_current_marker(table: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
+    load_currentness_marker(table, COL_AUTOMERGE, key, AUTOMERGE_CURRENT_KIND).await
+}
+
+async fn store_automerge_current_marker(table: &str, key: &[u8], marker: &[u8]) -> Result<()> {
+    store_currentness_marker(table, COL_AUTOMERGE, key, AUTOMERGE_CURRENT_KIND, marker).await
+}
+
+async fn store_snapshot_and_automerge_current(
+    table: &str,
+    key: &[u8],
+    snapshot: &[u8],
+    automerge: &[u8],
+    marker: &[u8],
+) -> Result<()> {
+    table_store::store(table, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key, snapshot).await?;
+    table_store::store(table, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key, automerge).await?;
+    store_automerge_current_marker(table, key, marker).await
+}
+
 // ── CrdtModel ───────────────────────────────────────────────────────────
 
 /// Column 0: Cap'n Proto snapshot (fast zero-copy reads).
 pub const COL_SNAPSHOT: u32 = 0;
 
-/// Column 1: Automerge document bytes (CRDT merge operations).
+/// Column 1: Automerge document bytes (CRDT merge operations) plus reserved currentness metadata entries.
 pub const COL_AUTOMERGE: u32 = 1;
 
 /// Number of columns in dual-format local tables (snapshot + automerge).
@@ -46,8 +103,8 @@ pub const DUAL_FORMAT_TABLE_COLS: u32 = 2;
 /// A model persisted locally with dual-format storage and synced to DHT.
 ///
 /// **Read path**: Cap'n Proto snapshot (col 0) — zero-copy, fast.
-/// **Write path**: Cap'n Proto snapshot (col 0) only — fast, single write.
-/// **Sync path**: automerge doc (col 1) reconciled on-demand before DHT push/pull.
+/// **Write path**: Cap'n Proto snapshot (col 0) only.
+/// **Sync path**: automerge doc (col 1) reconciled on-demand and marked current by hashing the authoritative snapshot bytes.
 /// **Merge path**: automerge `doc.merge()` (col 1) — true CRDT semantics.
 /// **DHT path**: automerge `reconcile_write` — loads existing, reconciles, stores.
 pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
@@ -150,20 +207,16 @@ pub async fn save_local<T: CrdtModel>(key: &[u8], value: &T) -> Result<()> {
         move || value.pack()
     })
     .await??;
-    table_store::store(
-        &table_name::<T>(),
-        DUAL_FORMAT_TABLE_COLS,
-        COL_SNAPSHOT,
-        key,
-        &snapshot,
-    )
-    .await
+    let name = table_name::<T>();
+
+    table_store::store(&name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key, &snapshot).await
 }
 
 /// Save local + enqueue for background DHT sync.
 pub async fn save_and_enqueue<T: CrdtModel>(key: &[u8], value: &T, ctx: &UserCtx) -> Result<()> {
     save_local::<T>(key, value).await?;
-    ctx.enqueue(T::OP_TYPE, veilid_core::bytes::Bytes::new()).await
+    ctx.enqueue(T::OP_TYPE, veilid_core::bytes::Bytes::new())
+        .await
 }
 
 // ── DHT operations ──────────────────────────────────────────────────────
@@ -188,16 +241,25 @@ async fn ensure_automerge_current<T: CrdtModel>(name: &str, key: &[u8]) -> Resul
         return Ok(None);
     };
 
-    let (current_value, _version) = load_snapshot_with_migration::<T>(name, key, &snapshot_bytes)?;
-    let existing_doc =
+    let snapshot_marker = snapshot_currentness_marker(&snapshot_bytes)?;
+    let mut existing_doc =
         table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key).await?;
 
+    if load_automerge_current_marker(name, key).await?.as_deref()
+        == Some(snapshot_marker.as_slice())
+        && let Some(doc) = existing_doc.take()
+    {
+        return Ok(Some(doc));
+    }
+
+    let (current_value, _version) = load_snapshot_with_migration::<T>(name, key, &snapshot_bytes)?;
     let doc_bytes = crate::helpers::async_utils::spawn_blocking(move || {
         reconcile_to_automerge(existing_doc.as_deref(), &current_value)
     })
     .await??;
 
     table_store::store(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key, &doc_bytes).await?;
+    store_automerge_current_marker(name, key, &snapshot_marker).await?;
 
     if doc_bytes.len() > DEFAULT_COMPACTION_THRESHOLD {
         let key = key.to_vec();
@@ -255,21 +317,14 @@ pub async fn pull_and_merge<T: CrdtModel>(
 
     let changed = local_bytes.as_deref() != Some(merged_bytes.as_slice());
     if changed {
-        table_store::store(
-            &name,
-            DUAL_FORMAT_TABLE_COLS,
-            COL_AUTOMERGE,
-            storage_key,
-            &merged_bytes,
-        )
-        .await?;
         let snapshot = merged_value.pack()?;
-        table_store::store(
+        let snapshot_marker = snapshot_currentness_marker(&snapshot)?;
+        store_snapshot_and_automerge_current(
             &name,
-            DUAL_FORMAT_TABLE_COLS,
-            COL_SNAPSHOT,
             storage_key,
             &snapshot,
+            &merged_bytes,
+            &snapshot_marker,
         )
         .await?;
     }

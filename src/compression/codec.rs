@@ -22,46 +22,57 @@ use zstd::bulk::{Compressor, Decompressor};
 use crate::{compression::recompression, helpers::spawn_blocking, veilid::table_store};
 
 #[cfg(not(target_arch = "wasm32"))]
-mod registry_lock {
-    use super::DictionaryRegistry;
+mod sync_lock {
+    pub(super) type Mutex<T> = parking_lot::Mutex<T>;
+    pub(super) type RwLock<T> = parking_lot::RwLock<T>;
+    pub(super) type RwReadGuard<'a, T> = parking_lot::RwLockReadGuard<'a, T>;
+    pub(super) type RwWriteGuard<'a, T> = parking_lot::RwLockWriteGuard<'a, T>;
 
-    pub(super) type RegistryLock = parking_lot::RwLock<DictionaryRegistry>;
-    pub(super) type ReadGuard = parking_lot::RwLockReadGuard<'static, DictionaryRegistry>;
-    pub(super) type WriteGuard = parking_lot::RwLockWriteGuard<'static, DictionaryRegistry>;
+    pub(super) fn lock<T>(lock: &Mutex<T>) -> parking_lot::MutexGuard<'_, T> {
+        lock.lock()
+    }
 
-    pub(super) fn read(lock: &'static RegistryLock) -> ReadGuard {
+    pub(super) fn read<T>(lock: &RwLock<T>) -> RwReadGuard<'_, T> {
         lock.read()
     }
 
-    pub(super) fn write(lock: &'static RegistryLock) -> WriteGuard {
+    pub(super) fn write<T>(lock: &RwLock<T>) -> RwWriteGuard<'_, T> {
         lock.write()
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-mod registry_lock {
-    use super::DictionaryRegistry;
-    use std::sync::{LockResult, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+mod sync_lock {
+    use std::sync::{
+        LockResult, Mutex as StdMutex, MutexGuard as StdMutexGuard, PoisonError,
+        RwLock as StdRwLock, RwLockReadGuard as StdRwLockReadGuard,
+        RwLockWriteGuard as StdRwLockWriteGuard,
+    };
 
-    pub(super) type RegistryLock = RwLock<DictionaryRegistry>;
-    pub(super) type ReadGuard = RwLockReadGuard<'static, DictionaryRegistry>;
-    pub(super) type WriteGuard = RwLockWriteGuard<'static, DictionaryRegistry>;
+    pub(super) type Mutex<T> = StdMutex<T>;
+    pub(super) type RwLock<T> = StdRwLock<T>;
+    pub(super) type RwReadGuard<'a, T> = StdRwLockReadGuard<'a, T>;
+    pub(super) type RwWriteGuard<'a, T> = StdRwLockWriteGuard<'a, T>;
 
     fn recover_poison<T>(result: LockResult<T>) -> T {
         result.unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn read(lock: &'static RegistryLock) -> ReadGuard {
+    pub(super) fn lock<T>(lock: &Mutex<T>) -> StdMutexGuard<'_, T> {
+        recover_poison(lock.lock())
+    }
+
+    pub(super) fn read<T>(lock: &RwLock<T>) -> RwReadGuard<'_, T> {
         recover_poison(lock.read())
     }
 
-    pub(super) fn write(lock: &'static RegistryLock) -> WriteGuard {
+    pub(super) fn write<T>(lock: &RwLock<T>) -> RwWriteGuard<'_, T> {
         recover_poison(lock.write())
     }
 }
 
-use registry_lock::{
-    ReadGuard as RegistryReadGuard, RegistryLock, WriteGuard as RegistryWriteGuard,
+use sync_lock::{
+    RwLock as SyncRwLock, RwReadGuard as SyncRwReadGuard, RwWriteGuard as SyncRwWriteGuard,
 };
 
 /// Embedded dictionary bytes — loaded at startup on all platforms.
@@ -75,6 +86,9 @@ pub use crate::config::compression::ZSTD_LEVEL;
 /// Number of bytes used for dictionary version header.
 pub const VERSION_HEADER_BYTES: usize = size_of::<u64>();
 
+const ZSTD_FRAME_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+const MAX_IDLE_CONTEXTS_PER_POOL: usize = 4;
+
 use crate::config;
 
 /// Domain tag for dictionary selection.
@@ -86,24 +100,131 @@ pub enum CompressionDomain {
     Plain,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PoolKey {
+    Plain,
+    Structured(u64),
+}
+
+#[derive(Clone)]
+struct StructuredCompressionSnapshot {
+    version: u64,
+    dict: Arc<[u8]>,
+}
+
+struct ContextPool<T> {
+    items: sync_lock::Mutex<Vec<T>>,
+}
+
+impl<T> Default for ContextPool<T> {
+    fn default() -> Self {
+        Self {
+            items: sync_lock::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl<T> ContextPool<T> {
+    fn take(&self) -> Option<T> {
+        sync_lock::lock(&self.items).pop()
+    }
+
+    fn put(&self, value: T) {
+        let mut items = sync_lock::lock(&self.items);
+        if items.len() < MAX_IDLE_CONTEXTS_PER_POOL {
+            items.push(value);
+        }
+    }
+}
+
+struct CodecPools {
+    compressors: SyncRwLock<HashMap<PoolKey, Arc<ContextPool<Compressor<'static>>>>>,
+    decompressors: SyncRwLock<HashMap<PoolKey, Arc<ContextPool<Decompressor<'static>>>>>,
+}
+
+impl Default for CodecPools {
+    fn default() -> Self {
+        Self {
+            compressors: SyncRwLock::new(HashMap::new()),
+            decompressors: SyncRwLock::new(HashMap::new()),
+        }
+    }
+}
+
+impl CodecPools {
+    fn compressor_pool(&self, key: PoolKey) -> Arc<ContextPool<Compressor<'static>>> {
+        if let Some(pool) = sync_lock::read(&self.compressors).get(&key).cloned() {
+            return pool;
+        }
+
+        let mut pools = sync_lock::write(&self.compressors);
+        pools
+            .entry(key)
+            .or_insert_with(|| Arc::new(ContextPool::default()))
+            .clone()
+    }
+
+    fn decompressor_pool(&self, key: PoolKey) -> Arc<ContextPool<Decompressor<'static>>> {
+        if let Some(pool) = sync_lock::read(&self.decompressors).get(&key).cloned() {
+            return pool;
+        }
+
+        let mut pools = sync_lock::write(&self.decompressors);
+        pools
+            .entry(key)
+            .or_insert_with(|| Arc::new(ContextPool::default()))
+            .clone()
+    }
+
+    fn clear(&self) {
+        sync_lock::write(&self.compressors).clear();
+        sync_lock::write(&self.decompressors).clear();
+    }
+
+    fn prune_structured_versions(&self, valid_versions: &[u64]) {
+        sync_lock::write(&self.compressors).retain(|key, _| match *key {
+            PoolKey::Plain => true,
+            PoolKey::Structured(version) => valid_versions.contains(&version),
+        });
+        sync_lock::write(&self.decompressors).retain(|key, _| match *key {
+            PoolKey::Plain => true,
+            PoolKey::Structured(version) => valid_versions.contains(&version),
+        });
+    }
+}
+
+static CODEC_POOLS: OnceLock<CodecPools> = OnceLock::new();
+
+fn codec_pools() -> &'static CodecPools {
+    CODEC_POOLS.get_or_init(CodecPools::default)
+}
+
+fn prune_pool_versions_from_registry() {
+    let versions = {
+        let registry = read_registry();
+        registry.dicts.keys().copied().collect::<Vec<_>>()
+    };
+    codec_pools().prune_structured_versions(&versions);
+}
+
 // ── Dictionary registry (versioned) ──────────────────────────────────────────
 
 /// Global dictionary registry with versioning support.
-static REGISTRY: OnceLock<RegistryLock> = OnceLock::new();
+static REGISTRY: OnceLock<SyncRwLock<DictionaryRegistry>> = OnceLock::new();
 static CURRENT_DICT_VERSION: AtomicU64 = AtomicU64::new(1);
 
-fn get_registry() -> &'static RegistryLock {
-    REGISTRY.get_or_init(|| RegistryLock::new(DictionaryRegistry::default()))
+fn get_registry() -> &'static SyncRwLock<DictionaryRegistry> {
+    REGISTRY.get_or_init(|| SyncRwLock::new(DictionaryRegistry::default()))
 }
 
 /// Acquire a read lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
-pub fn read_registry() -> RegistryReadGuard {
-    registry_lock::read(get_registry())
+pub fn read_registry() -> SyncRwReadGuard<'static, DictionaryRegistry> {
+    sync_lock::read(get_registry())
 }
 
 /// Acquire a write lock (native: `parking_lot`, WASM: `std::sync` with poison recovery).
-fn write_registry() -> RegistryWriteGuard {
-    registry_lock::write(get_registry())
+fn write_registry() -> SyncRwWriteGuard<'static, DictionaryRegistry> {
+    sync_lock::write(get_registry())
 }
 
 /// Registry holding multiple dictionary versions.
@@ -121,20 +242,46 @@ impl DictionaryRegistry {
         }
     }
 
-    pub(crate) fn get_current_dict(&self, domain: CompressionDomain) -> Option<Arc<[u8]>> {
-        self.get_dict(domain, self.current_version)
-    }
-
     fn add_version(&mut self, version: u64, dict: Arc<[u8]>) {
         self.dicts.insert(version, dict);
         while self.dicts.len() > config::compression::MAX_DICT_VERSIONS {
             let Some(oldest) = self.dicts.keys().min().copied() else {
                 break;
             };
-            warn!("Evicting dictionary v{oldest} (max {} versions)", config::compression::MAX_DICT_VERSIONS);
+            warn!(
+                "Evicting dictionary v{oldest} (max {} versions)",
+                config::compression::MAX_DICT_VERSIONS
+            );
             self.dicts.remove(&oldest);
         }
     }
+}
+
+fn structured_snapshot() -> Result<StructuredCompressionSnapshot> {
+    let registry = read_registry();
+    let version = registry.current_version;
+    let dict = registry
+        .get_dict(CompressionDomain::Structured, version)
+        .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
+    drop(registry);
+
+    Ok(StructuredCompressionSnapshot { version, dict })
+}
+
+fn structured_dict_for_version(version: u64) -> Result<Arc<[u8]>> {
+    let registry = read_registry();
+    let current_version = registry.current_version;
+    if version > current_version {
+        return Err(anyhow::anyhow!(
+            "missing dictionary for structured payload version={version} current_version={current_version}",
+        ));
+    }
+
+    registry.get_dict(CompressionDomain::Structured, version).ok_or_else(|| {
+        anyhow::anyhow!(
+            "missing dictionary for structured payload version={version} current_version={current_version}",
+        )
+    })
 }
 
 // ── Initialization ───────────────────────────────────────────────────────────
@@ -146,10 +293,13 @@ pub fn init() {
     guard.add_version(1, Arc::from(embedded::STRUCTURED_ZDICT));
     CURRENT_DICT_VERSION.store(1, Ordering::Relaxed);
     drop(guard);
+    codec_pools().clear();
 }
 
 fn retained_version_start(version: u64) -> u64 {
-    version.saturating_sub(config::compression::MAX_DICT_VERSIONS as u64 - 1).max(1)
+    version
+        .saturating_sub(config::compression::MAX_DICT_VERSIONS as u64 - 1)
+        .max(1)
 }
 
 /// Reload dictionary versions from `TableDB` after Veilid is available.
@@ -168,8 +318,7 @@ pub async fn reload_from_tablestore() -> Result<()> {
 
     let start = retained_version_start(table_version);
 
-    // Load dicts outside the lock to avoid holding it across awaits
-    // SAFETY: Dictionary version range is tiny (retained window); difference fits in usize.
+    // Load dicts outside the lock to avoid holding it across awaits.
     #[allow(clippy::cast_possible_truncation)]
     let mut loaded: Vec<(u64, Vec<u8>)> =
         Vec::with_capacity(table_version.saturating_sub(start) as usize + 1);
@@ -191,72 +340,154 @@ pub async fn reload_from_tablestore() -> Result<()> {
     }
     CURRENT_DICT_VERSION.store(guard.current_version, Ordering::Relaxed);
     drop(guard);
+    prune_pool_versions_from_registry();
 
     Ok(())
 }
 
-// ── Plain zstd compression ───────────────────────────────────────────────────
+// ── Plain/structured compression ─────────────────────────────────────────────
 
-fn compress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
-    let mut compressor =
-        Compressor::new(ZSTD_LEVEL).context("failed to create plain compressor")?;
-    compressor
-        .compress(data)
-        .context("plain compression failed")
+pub async fn compress_structured(data: impl Into<Bytes>) -> Result<Bytes> {
+    compress_bytes(data.into(), CompressionDomain::Structured).await
 }
 
-fn decompress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
-    if data.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut decoder = Decompressor::new().context("failed to create plain decompressor")?;
-    decoder
-        .decompress(data, config::compression::MAX_DECOMPRESSED_BYTES)
-        .map_err(|e| anyhow::anyhow!("plain decompression failed: {e}"))
+pub async fn compress_plain(data: impl Into<Bytes>) -> Result<Bytes> {
+    compress_bytes(data.into(), CompressionDomain::Plain).await
 }
-
-// ── Dictionary-based compression ─────────────────────────────────────────────
 
 pub async fn compress(data: impl Into<Bytes>, domain: CompressionDomain) -> Result<Bytes> {
-    let data = data.into();
-    let version = current_version();
+    compress_bytes(data.into(), domain).await
+}
 
-    let compressed = match domain {
-        CompressionDomain::Structured => {
-            let dict = read_registry()
-                .get_current_dict(domain)
-                .ok_or_else(|| anyhow::anyhow!("dictionary not initialized"))?;
+pub async fn decompress_structured(data: impl Into<Bytes>) -> Result<Bytes> {
+    decompress_bytes(data.into(), CompressionDomain::Structured).await
+}
 
-            spawn_blocking(move || {
-                let mut compressor = Compressor::with_dictionary(ZSTD_LEVEL, &dict)?;
-                compressor.compress(&data).context("compression failed")
-            })
-            .await??
-        }
-        CompressionDomain::Plain => {
-            spawn_blocking(move || compress_plain_blocking(&data)).await??
-        }
-    };
-
-    let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
-    output.extend_from_slice(&version.to_le_bytes());
-    output.extend(compressed);
-    Ok(Bytes::from(output))
+pub async fn decompress_plain(data: impl Into<Bytes>) -> Result<Bytes> {
+    decompress_bytes(data.into(), CompressionDomain::Plain).await
 }
 
 pub async fn decompress(data: impl Into<Bytes>, domain: CompressionDomain) -> Result<Bytes> {
-    let data = data.into();
+    decompress_bytes(data.into(), domain).await
+}
+
+async fn compress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Bytes> {
+    let compressed = spawn_blocking(move || compress_blocking(&data, domain)).await??;
+    Ok(Bytes::from(compressed))
+}
+
+async fn decompress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Bytes> {
     if data.is_empty() {
         return Ok(Bytes::new());
     }
 
-    let decompressed = spawn_blocking(move || decompress_framed_blocking(&data, domain)).await??;
+    let decompressed = spawn_blocking(move || decompress_blocking(&data, domain)).await??;
     Ok(Bytes::from(decompressed))
 }
 
-fn decompress_framed_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {
+pub fn compress_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {
+    match domain {
+        CompressionDomain::Structured => compress_structured_blocking(data),
+        CompressionDomain::Plain => compress_plain_blocking(data),
+    }
+}
+
+pub fn decompress_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {
+    match domain {
+        CompressionDomain::Structured => decompress_structured_framed_blocking(data),
+        CompressionDomain::Plain => {
+            decompress_plain_payload_blocking(strip_legacy_plain_header(data))
+        }
+    }
+}
+
+fn compress_structured_blocking(data: &[u8]) -> Result<Vec<u8>> {
+    compress_structured_with_snapshot_blocking(data, &structured_snapshot()?)
+}
+
+fn compress_structured_with_snapshot_blocking(
+    data: &[u8],
+    snapshot: &StructuredCompressionSnapshot,
+) -> Result<Vec<u8>> {
+    let compressed = compress_with_pool(
+        PoolKey::Structured(snapshot.version),
+        || {
+            Compressor::with_dictionary(ZSTD_LEVEL, snapshot.dict.as_ref())
+                .context("failed to create structured compressor")
+        },
+        data,
+    )?;
+
+    let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
+    output.extend_from_slice(&snapshot.version.to_le_bytes());
+    output.extend_from_slice(&compressed);
+    Ok(output)
+}
+
+fn compress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
+    compress_with_pool(
+        PoolKey::Plain,
+        || Compressor::new(ZSTD_LEVEL).context("failed to create plain compressor"),
+        data,
+    )
+}
+
+fn compress_with_pool(
+    key: PoolKey,
+    create: impl FnOnce() -> Result<Compressor<'static>>,
+    data: &[u8],
+) -> Result<Vec<u8>> {
+    let pool = codec_pools().compressor_pool(key);
+    let mut compressor = match pool.take() {
+        Some(compressor) => compressor,
+        None => create()?,
+    };
+    let compressed = compressor.compress(data).context("compression failed");
+    pool.put(compressor);
+    compressed
+}
+
+fn decompress_structured_framed_blocking(data: &[u8]) -> Result<Vec<u8>> {
     let (version, payload) = decode_framed_payload(data)?;
-    decompress_for_domain_blocking(payload, domain, version)
+    let dict = structured_dict_for_version(version)?;
+
+    decompress_with_pool(
+        PoolKey::Structured(version),
+        || {
+            Decompressor::with_dictionary(dict.as_ref())
+                .context("failed to create structured decompressor")
+        },
+        payload,
+    )
+}
+
+fn decompress_plain_payload_blocking(data: &[u8]) -> Result<Vec<u8>> {
+    if data.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    decompress_with_pool(
+        PoolKey::Plain,
+        || Decompressor::new().context("failed to create plain decompressor"),
+        data,
+    )
+}
+
+fn decompress_with_pool(
+    key: PoolKey,
+    create: impl FnOnce() -> Result<Decompressor<'static>>,
+    data: &[u8],
+) -> Result<Vec<u8>> {
+    let pool = codec_pools().decompressor_pool(key);
+    let mut decompressor = match pool.take() {
+        Some(decompressor) => decompressor,
+        None => create()?,
+    };
+    let decompressed = decompressor
+        .decompress(data, config::compression::MAX_DECOMPRESSED_BYTES)
+        .map_err(|e| anyhow::anyhow!("decompression failed: {e}"));
+    pool.put(decompressor);
+    decompressed
 }
 
 fn decode_framed_payload(data: &[u8]) -> Result<(u64, &[u8])> {
@@ -276,44 +507,18 @@ fn parse_frame_version(data: &[u8]) -> u64 {
         .map_or(1, u64::from_le_bytes)
 }
 
-fn decompress_for_domain_blocking(
-    data: &[u8],
-    domain: CompressionDomain,
-    version: u64,
-) -> Result<Vec<u8>> {
-    match domain {
-        CompressionDomain::Plain => decompress_plain_blocking(data),
-        CompressionDomain::Structured => decompress_with_version_blocking(data, version),
-    }
-}
-
-fn decompress_with_version_blocking(data: &[u8], version: u64) -> Result<Vec<u8>> {
-    let registry = read_registry();
-    let current_version = registry.current_version;
-    if version > current_version {
-        return Err(anyhow::anyhow!(
-            "missing dictionary for structured payload version={version} current_version={current_version}",
-        ));
+fn strip_legacy_plain_header(data: &[u8]) -> &[u8] {
+    if data.starts_with(&ZSTD_FRAME_MAGIC) {
+        return data;
     }
 
-    let dict = registry.get_dict(CompressionDomain::Structured, version);
-    drop(registry);
-
-    if let Some(dict) = dict {
-        return decompress_structured_with_dict(data, &dict)
-            .map_err(|e| anyhow::anyhow!("decompression failed: {e}"));
+    if data.len() > VERSION_HEADER_BYTES
+        && data[VERSION_HEADER_BYTES..].starts_with(&ZSTD_FRAME_MAGIC)
+    {
+        return &data[VERSION_HEADER_BYTES..];
     }
 
-    Err(anyhow::anyhow!(
-        "missing dictionary for structured payload version={version} current_version={current_version}",
-    ))
-}
-
-fn decompress_structured_with_dict(data: &[u8], dict: &[u8]) -> Result<Vec<u8>> {
-    let mut decoder = Decompressor::with_dictionary(dict)?;
-    decoder
-        .decompress(data, config::compression::MAX_DECOMPRESSED_BYTES)
-        .map_err(anyhow::Error::from)
+    data
 }
 
 // ── Dictionary swapping ─────────────────────────────────────────────────────
@@ -338,6 +543,7 @@ pub async fn add_dict_version(version: u64, dict: Vec<u8>) -> Result<()> {
     table_store::store_dict(key.as_bytes(), &dict).await?;
 
     write_registry().add_version(version, Arc::from(dict.into_boxed_slice()));
+    prune_pool_versions_from_registry();
     Ok(())
 }
 
@@ -356,5 +562,3 @@ pub async fn set_current_version(version: u64) -> Result<()> {
     table_store::store_dict(b"current_version", version.to_string().as_bytes()).await?;
     Ok(())
 }
-
-

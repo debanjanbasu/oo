@@ -7,7 +7,7 @@ The compression system provides versioned zstd compression with trained dictiona
 | File | Purpose |
 |------|---------|
 | `build.rs` | Build-time schema compilation, about metadata generation, and embedded structured dictionary bootstrap with cache/empty-corpus skip warnings |
-| `src/compression/codec.rs` | Versioned zstd with trained dictionaries, `DictionaryRegistry`, compress/decompress |
+| `src/compression/codec.rs` | Structured-versioned + plain-raw zstd codec, atomic dictionary snapshots, and per-domain/version context pools |
 | `src/compression/trainer.rs` | Background dictionary training (1hr min interval) |
 | `src/compression/training_queue/mod.rs` | Training queue facade (patterns + persistence + serialization) |
 | `src/compression/training_queue/patterns.rs` | Aggregated pattern CRDT model + training sample conversion |
@@ -35,9 +35,13 @@ There is **one unified dictionary** (`assets/dict/structured.zdict`) trained fro
 
 At build time, `build.rs` filters blank/whitespace-only/comment-only text lines and zero-length binary entries before retraining the embedded dictionary. If the filtered corpus is empty, or if the current sample hash still matches the cached dictionary, the build prints a cargo warning and keeps the existing embedded dictionary instead of failing bootstrap.
 
-## Versioned Blob Format
+## Blob Framing
 
-Every compressed blob carries an 8-byte little-endian version header:
+`Structured` and `Plain` now use different on-wire framing:
+
+### Structured blobs
+
+Every structured blob carries an 8-byte little-endian dictionary-version header:
 
 ```
 ┌────────────────────┬──────────────────────────────┐
@@ -46,9 +50,13 @@ Every compressed blob carries an 8-byte little-endian version header:
 └────────────────────┴──────────────────────────────┘
 ```
 
-The version identifies which dictionary was used to compress the data. This allows any device — even one running an older dictionary — to look up the correct dictionary for decompression.
+The version identifies which dictionary was used to compress the data. Each structured write takes one atomic `(dict_version, dict_bytes)` snapshot before compression so the header and compressor dictionary cannot disagree during a concurrent dictionary swap.
 
-**Constant:** `VERSION_HEADER_BYTES = size_of::<u64>()` (8 bytes).
+### Plain blobs
+
+`Plain` blobs are raw zstd frames with **no** version header and **no** dictionary lookup on the write path. The plain decoder still accepts legacy version-prefixed plain blobs so older stored data can be read during migration.
+
+**Constant:** `VERSION_HEADER_BYTES = size_of::<u64>()` (8 bytes, structured only).
 
 ## Dictionary Registry
 
@@ -67,6 +75,7 @@ pub struct DictionaryRegistry {
 - On startup, embedded dictionary (`assets/dict/structured.zdict`) loads as **v1**.
 - After Veilid is available, `reload_from_tablestore()` loads trained versions from TableDB, scanning from `max(1, current - 7)` to `current`.
 - Thread-safe reads via `read_registry()`, writes via `write_registry()`.
+- Compressor/decompressor contexts are pooled separately by domain + dictionary version (`CODEC_POOLS`) so hot paths reuse zstd contexts without a single global contention lock.
 
 ## Compression Flow
 
@@ -75,14 +84,15 @@ compress(data, domain)
         │
         ├── domain = Structured
         │       │
-        │       ├── read_registry().get_current_dict(domain)
-        │       ├── spawn_blocking: Compressor::with_dictionary(ZSTD_LEVEL=22, &dict)
+        │       ├── read_registry() once → atomic (version, dict) snapshot
+        │       ├── acquire pooled Compressor for Structured(version)
+        │       ├── compress with snapshot dictionary
         │       └── prepend version header → Bytes
         │
         └── domain = Plain
                 │
-                ├── spawn_blocking: Compressor::new(ZSTD_LEVEL=22)
-                └── prepend version header → Bytes
+                ├── acquire pooled plain Compressor
+                └── raw zstd frame → Bytes
 ```
 
 ## Decompression Flow
@@ -92,16 +102,18 @@ decompress(data, domain)
         │
         ├── empty data → return empty Bytes
         │
-        └── require 8-byte version header
+        ├── domain = Plain
+        │       │
+        │       ├── use raw payload as-is
+        │       ├── legacy compat: strip old 8-byte header if present
+        │       └── acquire pooled plain Decompressor
+        │
+        └── domain = Structured
                 │
-                ├── domain = Plain → plain zstd decompress
-                │
-                └── domain = Structured
-                        │
-                        ├── require registry.get_dict(domain, version)
-                        │
-                        └── decompress with exact-version dictionary
-                             (missing version is a hard error)
+                ├── require 8-byte version header
+                ├── require registry.get_dict(domain, version)
+                └── acquire pooled Decompressor for Structured(version)
+                     and decode with the exact-version dictionary
 ```
 
 **Constant:** `MAX_DECOMPRESSED_BYTES = 10 MB` — safety limit for decompression output.
@@ -326,7 +338,7 @@ If you still need a new dictionary-trained domain (e.g., `Media` for media metad
 | Constant | Value | Location | Purpose |
 |----------|-------|----------|---------|
 | `ZSTD_LEVEL` | 22 | `codec.rs` | Maximum compression level |
-| `VERSION_HEADER_BYTES` | 8 | `codec.rs` | Size of version prefix on every blob |
+| `VERSION_HEADER_BYTES` | 8 | `codec.rs` | Size of the structured-dictionary version prefix |
 | `MAX_DICT_VERSIONS` | 8 | `codec.rs` | Max dictionary versions kept in memory |
 | `MAX_DECOMPRESSED_BYTES` | 10 MB | `codec.rs` | Safety limit for decompression output |
 | `LRU_CAPACITY` | 10,000 | `samples.rs` | Max entries per domain in sample collector |
