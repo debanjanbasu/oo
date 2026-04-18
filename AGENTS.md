@@ -234,7 +234,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/background_errors.rs` | Global `BACKGROUND_ERRORS` signal with `ErrorSeverity` + `op_id`/`op_type`/`target_key` fields; non-fatal reporting helpers (`spawn_report`, `report_nonfatal`) |
 | `storage/merge_under_lock.rs` | Shared watcher mutation helper for lock -> load -> merge -> save local storage flows |
 | `storage/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits for dual-format sync + snapshot-hash automerge currentness markers |
-| `storage/snapshots.rs` | Snapshot archive, auto-compaction (16 KB threshold), retention policy, time-travel API |
+| `storage/snapshots.rs` | Snapshot archive, serialized per-model/account index maintenance, auto-compaction (16 KB threshold), retention policy, time-travel API |
 | `storage/sync_status.rs` | `SYNC_STATUS` global signal + queue phase tracking |
 | `storage/training_status.rs` | `TRAINING_STATUS` global signal for dictionary trainer lifecycle |
 | `storage/hydration_status.rs` | `HYDRATION_STATUS` global signal for post-pairing conversation hydration progress + timeout; reset via `clear_hydration_status()` during session cleanup |

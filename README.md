@@ -279,7 +279,7 @@ rows by keeping the newest owner per dedup key, pruning stale duplicates, and dr
 completion / row-cleanup markers that were written to prevent replay or stale-row resurrection
 after partial queue cleanup failures.
 
-Remote updates arrive via DHT `ValueChange` watches (`user/watcher.rs`, `chat/watcher.rs`). Local watch ingress and the secondary change dispatcher both coalesce dirty keys with bounded concurrency; if the secondary dispatcher saturates, it schedules a forced conversation resync sweep instead of dropping events. Conversation watcher pulls now refresh manifest, roster, key ring, feed metadata, and touched head pages incrementally, while archive bodies are backfilled lazily only when feed metadata indicates a gap. Auto-compaction archives snapshots when docs exceed 16 KB.
+Remote updates arrive via DHT `ValueChange` watches (`user/watcher.rs`, `chat/watcher.rs`). Local watch ingress and the secondary change dispatcher both coalesce dirty keys with bounded concurrency; if the secondary dispatcher saturates, it schedules a forced conversation resync sweep instead of dropping events. Conversation watcher pulls now refresh manifest, roster, key ring, feed metadata, and touched head pages incrementally, while archive bodies are backfilled lazily only when feed metadata indicates a gap. Auto-compaction archives snapshots when docs exceed 16 KB. Snapshot maintenance is serialized per `(model, account)`, and retention / hard-cap cleanup only removes index entries after the backing blob delete succeeds.
 
 ---
 
@@ -454,7 +454,7 @@ src/
 │   ├── store_trait.rs         # CrdtModel + DhtSubkey traits for dual-format sync + snapshot-hash currentness markers
 │   ├── background_errors.rs   # BACKGROUND_ERRORS signal + report helpers
 │   ├── merge_under_lock.rs    # Shared lock/load/merge/save helper for watcher-side local merges
-│   ├── snapshots.rs           # Snapshot archive, auto-compaction, retention policy, time-travel API
+│   ├── snapshots.rs           # Snapshot archive, serialized index maintenance, auto-compaction, retention policy, time-travel API
 │   ├── sync_status.rs         # SYNC_STATUS signal + queue phase tracking
 │   ├── training_status.rs     # TRAINING_STATUS signal for dictionary trainer lifecycle
 │   ├── hydration_status.rs     # HYDRATION_STATUS signal for post-pairing hydration progress + reset helper

@@ -4,13 +4,13 @@
 //! Cap'n Proto for fast local reads, automerge docs for CRDT merge.
 //! [`DhtSubkey`] handles simple identity subkeys (profile, security, etc.).
 
-use anyhow::Result;
+use anyhow::{Error, Result};
 use autosurgeon::{Hydrate, Reconcile};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     compression::codec::CompressionDomain,
-    helpers::encryption::crypto_system_sync,
+    helpers::{async_utils::spawn_blocking, encryption::crypto_system_sync},
     models::pending_operation::OpType,
     storage::{
         automerge::{from_automerge, merge_and_hydrate, reconcile_to_automerge},
@@ -253,15 +253,21 @@ async fn ensure_automerge_current<T: CrdtModel>(name: &str, key: &[u8]) -> Resul
     }
 
     let (current_value, _version) = load_snapshot_with_migration::<T>(name, key, &snapshot_bytes)?;
-    let doc_bytes = crate::helpers::async_utils::spawn_blocking(move || {
-        reconcile_to_automerge(existing_doc.as_deref(), &current_value)
+    let (doc_bytes, fresh_doc) = spawn_blocking(move || {
+        let doc_bytes = reconcile_to_automerge(existing_doc.as_deref(), &current_value)?;
+        let fresh_doc = if doc_bytes.len() > DEFAULT_COMPACTION_THRESHOLD {
+            Some(reconcile_to_automerge(None, &current_value)?)
+        } else {
+            None
+        };
+        Ok::<_, Error>((doc_bytes, fresh_doc))
     })
     .await??;
 
     table_store::store(name, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, key, &doc_bytes).await?;
     store_automerge_current_marker(name, key, &snapshot_marker).await?;
 
-    if doc_bytes.len() > DEFAULT_COMPACTION_THRESHOLD {
+    if let Some(fresh_doc) = fresh_doc {
         let key = key.to_vec();
         let snapshot = snapshot_bytes;
         let doc = doc_bytes.clone();
@@ -274,6 +280,7 @@ async fn ensure_automerge_current<T: CrdtModel>(name: &str, key: &[u8]) -> Resul
                     &key,
                     &doc,
                     &snapshot,
+                    &fresh_doc,
                     DEFAULT_COMPACTION_THRESHOLD,
                     policy,
                 )

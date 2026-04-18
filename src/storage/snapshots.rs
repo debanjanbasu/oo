@@ -16,7 +16,7 @@ use autosurgeon::{Hydrate, Reconcile};
 use dioxus::logger::tracing::warn;
 
 use crate::{
-    helpers::async_utils::now_epoch_millis,
+    helpers::{async_utils::now_epoch_millis, store_lock::lock_store},
     veilid::table_store::{self, Table},
 };
 
@@ -109,6 +109,25 @@ fn data_key(model_id: &str, account_key: &[u8], timestamp: u64) -> Vec<u8> {
     key
 }
 
+const SNAPSHOT_INDEX_LOCK_PREFIX: &[u8] = b"\0oo.snapshot-index\0";
+
+fn snapshot_index_lock_key(model_id: &str, account_key: &[u8]) -> Vec<u8> {
+    let mut key = Vec::with_capacity(
+        SNAPSHOT_INDEX_LOCK_PREFIX.len() + model_id.len() + 1 + account_key.len(),
+    );
+    key.extend_from_slice(SNAPSHOT_INDEX_LOCK_PREFIX);
+    key.extend_from_slice(model_id.as_bytes());
+    key.push(0);
+    key.extend_from_slice(account_key);
+    key
+}
+
+fn next_snapshot_timestamp(entries: &[SnapshotEntry], requested: u64) -> u64 {
+    entries.iter().fold(requested, |next, entry| {
+        next.max(entry.timestamp.saturating_add(1))
+    })
+}
+
 // ── Index serialization (simple binary: count + [timestamp, size] pairs) ─
 
 fn serialize_index(entries: &[SnapshotEntry]) -> Vec<u8> {
@@ -176,6 +195,7 @@ pub async fn maybe_compact<T: CrdtModel>(
     account_key: &[u8],
     doc_bytes: &[u8],
     snapshot_bytes: &[u8],
+    fresh_doc: &[u8],
     threshold: usize,
     policy: RetentionPolicy,
 ) -> Result<bool> {
@@ -184,51 +204,46 @@ pub async fn maybe_compact<T: CrdtModel>(
     }
 
     let model_table = format!("oo_{}", T::ID);
-    let now = now_epoch_millis();
-
-    // 1. Archive the current snapshot
-    let dk = data_key(T::ID, account_key, now);
-    table_store::store(
-        SNAPSHOTS_TABLE,
-        SNAPSHOTS_COLS,
-        COL_DATA,
-        &dk,
-        snapshot_bytes,
-    )
-    .await?;
-
-    // 2. Update snapshot index
     let ik = index_key(T::ID, account_key);
-    let mut entries = load_index(&ik).await?;
-    // SAFETY: Individual snapshot sizes are bounded by DHT record limits (~32 KB); well under u32::MAX.
-    #[allow(clippy::cast_possible_truncation)]
-    entries.push(SnapshotEntry {
-        timestamp: now,
-        size: snapshot_bytes.len() as u32,
-    });
+    {
+        let _guard = lock_store(&snapshot_index_lock_key(T::ID, account_key)).await;
+        let mut entries = load_index(&ik).await?;
+        let timestamp = next_snapshot_timestamp(&entries, now_epoch_millis());
+        let dk = data_key(T::ID, account_key, timestamp);
 
-    // 3. Apply retention policy
-    prune_entries::<T>(account_key, &mut entries, policy).await;
-    table_store::store(
-        SNAPSHOTS_TABLE,
-        SNAPSHOTS_COLS,
-        COL_INDEX,
-        &ik,
-        &serialize_index(&entries),
-    )
-    .await?;
+        table_store::store(
+            SNAPSHOTS_TABLE,
+            SNAPSHOTS_COLS,
+            COL_DATA,
+            &dk,
+            snapshot_bytes,
+        )
+        .await?;
 
-    // 4. Replace automerge doc with fresh (no history)
-    let fresh_doc = crate::storage::automerge::reconcile_to_automerge(
-        None,
-        &T::unpack(snapshot_bytes).map(|(v, _)| v)?,
-    )?;
+        // SAFETY: Individual snapshot sizes are bounded by DHT record limits (~32 KB); well under u32::MAX.
+        #[allow(clippy::cast_possible_truncation)]
+        entries.push(SnapshotEntry {
+            timestamp,
+            size: snapshot_bytes.len() as u32,
+        });
+
+        prune_entries::<T>(account_key, &mut entries, policy).await;
+        table_store::store(
+            SNAPSHOTS_TABLE,
+            SNAPSHOTS_COLS,
+            COL_INDEX,
+            &ik,
+            &serialize_index(&entries),
+        )
+        .await?;
+    }
+
     table_store::store(
         &model_table,
         2,
         super::store_trait::COL_AUTOMERGE,
         account_key,
-        &fresh_doc,
+        fresh_doc,
     )
     .await?;
 
@@ -244,42 +259,47 @@ pub async fn list_snapshots<T: CrdtModel>(account_key: &[u8]) -> Result<Vec<Snap
 /// Create a manual snapshot (user-initiated "save backup point").
 pub async fn create_manual_snapshot<T: CrdtModel>(account_key: &[u8], value: &T) -> Result<u64> {
     let snapshot_bytes = value.pack()?;
-    let now = now_epoch_millis();
-    let dk = data_key(T::ID, account_key, now);
-    table_store::store(
-        SNAPSHOTS_TABLE,
-        SNAPSHOTS_COLS,
-        COL_DATA,
-        &dk,
-        &snapshot_bytes,
-    )
-    .await?;
-
     let ik = index_key(T::ID, account_key);
-    let mut entries = load_index(&ik).await?;
-    // SAFETY: Individual snapshot sizes are bounded by DHT record limits (~32 KB); well under u32::MAX.
-    #[allow(clippy::cast_possible_truncation)]
-    entries.push(SnapshotEntry {
-        timestamp: now,
-        size: snapshot_bytes.len() as u32,
-    });
+    let timestamp = {
+        let _guard = lock_store(&snapshot_index_lock_key(T::ID, account_key)).await;
+        let mut entries = load_index(&ik).await?;
+        let timestamp = next_snapshot_timestamp(&entries, now_epoch_millis());
+        let dk = data_key(T::ID, account_key, timestamp);
 
-    enforce_hard_cap::<T>(
-        account_key,
-        &mut entries,
-        "Failed to delete archived snapshot during manual hard-cap cleanup",
-    )
-    .await;
+        table_store::store(
+            SNAPSHOTS_TABLE,
+            SNAPSHOTS_COLS,
+            COL_DATA,
+            &dk,
+            &snapshot_bytes,
+        )
+        .await?;
 
-    table_store::store(
-        SNAPSHOTS_TABLE,
-        SNAPSHOTS_COLS,
-        COL_INDEX,
-        &ik,
-        &serialize_index(&entries),
-    )
-    .await?;
-    Ok(now)
+        // SAFETY: Individual snapshot sizes are bounded by DHT record limits (~32 KB); well under u32::MAX.
+        #[allow(clippy::cast_possible_truncation)]
+        entries.push(SnapshotEntry {
+            timestamp,
+            size: snapshot_bytes.len() as u32,
+        });
+
+        enforce_hard_cap::<T>(
+            account_key,
+            &mut entries,
+            "Failed to delete archived snapshot during manual hard-cap cleanup",
+        )
+        .await;
+
+        table_store::store(
+            SNAPSHOTS_TABLE,
+            SNAPSHOTS_COLS,
+            COL_INDEX,
+            &ik,
+            &serialize_index(&entries),
+        )
+        .await?;
+        timestamp
+    };
+    Ok(timestamp)
 }
 
 /// Immediately applies a retention policy to a model's snapshots.
@@ -288,6 +308,7 @@ pub async fn create_manual_snapshot<T: CrdtModel>(account_key: &[u8], value: &T)
 /// are pruned right away — not deferred until the next compaction event.
 pub async fn apply_retention<T: CrdtModel>(account_key: &[u8], policy: RetentionPolicy) {
     let ik = index_key(T::ID, account_key);
+    let _guard = lock_store(&snapshot_index_lock_key(T::ID, account_key)).await;
     let mut entries = match load_index(&ik).await {
         Ok(e) => e,
         Err(e) => {
@@ -304,15 +325,17 @@ pub async fn apply_retention<T: CrdtModel>(account_key: &[u8], policy: Retention
     }
     let before = entries.len();
     prune_entries::<T>(account_key, &mut entries, policy).await;
-    if entries.len() < before
-        && let Err(e) = table_store::store(
-            SNAPSHOTS_TABLE,
-            SNAPSHOTS_COLS,
-            COL_INDEX,
-            &ik,
-            &serialize_index(&entries),
-        )
-        .await
+    if entries.len() == before {
+        return;
+    }
+    if let Err(e) = table_store::store(
+        SNAPSHOTS_TABLE,
+        SNAPSHOTS_COLS,
+        COL_INDEX,
+        &ik,
+        &serialize_index(&entries),
+    )
+    .await
     {
         report_nonfatal(
             "sync.snapshots",
@@ -373,29 +396,41 @@ async fn load_index(ik: &[u8]) -> Result<Vec<SnapshotEntry>> {
     Ok(entries)
 }
 
+async fn delete_snapshot_blob<T: CrdtModel>(
+    account_key: &[u8],
+    timestamp: u64,
+    context: &'static str,
+) -> bool {
+    let dk = data_key(T::ID, account_key, timestamp);
+    match table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk).await {
+        Ok(()) => true,
+        Err(e) => {
+            report_nonfatal(
+                "sync.snapshots",
+                context,
+                format!(
+                    "model={} timestamp={} error={e}",
+                    T::DISPLAY_NAME,
+                    timestamp
+                ),
+            );
+            false
+        }
+    }
+}
+
 /// Remove the oldest entries beyond `MAX_SNAPSHOTS`, deleting their blobs.
 async fn enforce_hard_cap<T: CrdtModel>(
     account_key: &[u8],
     entries: &mut Vec<SnapshotEntry>,
     context: &'static str,
 ) {
-    if entries.len() > config::storage::MAX_SNAPSHOTS {
-        let to_remove = entries.len() - config::storage::MAX_SNAPSHOTS;
-        for entry in entries.drain(..to_remove) {
-            let dk = data_key(T::ID, account_key, entry.timestamp);
-            if let Err(e) =
-                table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk).await
-            {
-                report_nonfatal(
-                    "sync.snapshots",
-                    context,
-                    format!(
-                        "model={} timestamp={} error={e}",
-                        T::DISPLAY_NAME,
-                        entry.timestamp,
-                    ),
-                );
-            }
+    let mut i = 0;
+    while entries.len() > config::storage::MAX_SNAPSHOTS && i < entries.len() {
+        if delete_snapshot_blob::<T>(account_key, entries[i].timestamp, context).await {
+            entries.remove(i);
+        } else {
+            i += 1;
         }
     }
 }
@@ -413,21 +448,17 @@ async fn prune_entries<T: CrdtModel>(
         let mut i = 0;
         while i < entries.len() {
             if entries[i].timestamp < cutoff {
-                let dk = data_key(T::ID, account_key, entries[i].timestamp);
-                if let Err(e) =
-                    table_store::delete(SNAPSHOTS_TABLE, SNAPSHOTS_COLS, COL_DATA, &dk).await
+                if delete_snapshot_blob::<T>(
+                    account_key,
+                    entries[i].timestamp,
+                    "Failed to delete archived snapshot during retention prune",
+                )
+                .await
                 {
-                    report_nonfatal(
-                        "sync.snapshots",
-                        "Failed to delete archived snapshot during retention prune",
-                        format!(
-                            "model={} timestamp={} error={e}",
-                            T::DISPLAY_NAME,
-                            entries[i].timestamp,
-                        ),
-                    );
+                    entries.remove(i);
+                } else {
+                    i += 1;
                 }
-                entries.remove(i);
             } else {
                 i += 1;
             }
