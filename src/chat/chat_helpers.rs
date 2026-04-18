@@ -1,21 +1,34 @@
 //! Chat helper utilities.
 
-use anyhow::Context;
+use std::{
+    collections::HashSet,
+    sync::{LazyLock, Mutex},
+};
+
+use anyhow::{Context, anyhow};
 
 use crate::{
     chat::{
         contact::{ChatContact, ContactList, ContactStatus},
         conversation::{ConversationEntry, ConversationIndex},
-        record,
+        local_store, record,
+        signal::{self, PeerSignal},
     },
     config,
     helpers::{async_utils::now_epoch_millis, spawn, store_lock::lock_store},
-    models::pending_operation::OpType,
+    models::pending_operation::{OpType, PendingOperation},
     platform::share_urls::{self, ShareUrl},
     storage::{background_errors::report_nonfatal, store_trait},
+    sync::{
+        mutate::{MutationResult, mutate},
+        pending_ops,
+    },
     user::{ctx::UserCtx, validation::validate_username},
     veilid::core::parse_record_key,
 };
+
+static CANCELED_CONTACT_WORK: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /// Errors from parsing contact input strings.
 #[derive(Debug, thiserror::Error)]
@@ -38,6 +51,135 @@ pub enum ChatInputError {
     NoIdentity,
     #[error("Save failed: {0}")]
     SaveFailed(#[from] anyhow::Error),
+}
+
+fn canceled_contact_key(ctx: &UserCtx, dht_key_str: &str) -> String {
+    format!("{}\0{dht_key_str}", ctx.account_id)
+}
+
+fn with_canceled_contact_work<R>(f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
+    let mut guard = match CANCELED_CONTACT_WORK.lock() {
+        Ok(guard) => guard,
+        Err(error) => error.into_inner(),
+    };
+    f(&mut guard)
+}
+
+fn clear_contact_work_cancellation(ctx: &UserCtx, dht_key_str: &str) {
+    let key = canceled_contact_key(ctx, dht_key_str);
+    with_canceled_contact_work(|entries| {
+        entries.remove(&key);
+    });
+}
+
+fn mark_contact_work_canceled(ctx: &UserCtx, dht_key_str: &str) {
+    let key = canceled_contact_key(ctx, dht_key_str);
+    with_canceled_contact_work(|entries| {
+        entries.insert(key);
+    });
+}
+
+fn contact_work_canceled(ctx: &UserCtx, dht_key_str: &str) -> bool {
+    let key = canceled_contact_key(ctx, dht_key_str);
+    with_canceled_contact_work(|entries| entries.contains(&key))
+}
+
+fn invite_retry_payload(ctx: &UserCtx, manifest_key_str: &str) -> Option<Vec<u8>> {
+    let manifest_key = parse_record_key(manifest_key_str).ok()?;
+    let inviter_key = parse_record_key(ctx.dht_key.as_ref()).ok()?;
+    Some(
+        PeerSignal::ConversationInvite {
+            manifest_key,
+            inviter_key,
+        }
+        .to_bytes(),
+    )
+}
+
+fn matches_contact_queue_work(
+    op: &PendingOperation,
+    ctx: &UserCtx,
+    provisional_key: &str,
+    dht_key_str: &str,
+    invite_payload: Option<&[u8]>,
+) -> bool {
+    if op.username.as_ref() != ctx.username.as_ref() {
+        return false;
+    }
+    match op.op_type {
+        OpType::ConvRecordCreate => op.target_key.as_deref() == Some(provisional_key),
+        OpType::ConvInviteSignal => invite_payload.is_some_and(|payload| {
+            op.target_key.as_deref() == Some(dht_key_str) && op.payload.as_ref() == payload
+        }),
+        _ => false,
+    }
+}
+
+async fn cancel_contact_queue_work(
+    ctx: &UserCtx,
+    dht_key_str: &str,
+    manifest_key_str: Option<&str>,
+) -> Result<(), anyhow::Error> {
+    let provisional_key = provisional_conversation_key(ctx, dht_key_str);
+    let invite_payload = manifest_key_str.and_then(|key| invite_retry_payload(ctx, key));
+    let mut queued = pending_ops::list_pending().await?;
+    queued.extend(pending_ops::list_dead_letter().await?);
+
+    for op in queued.into_iter().filter(|op| {
+        matches_contact_queue_work(
+            op,
+            ctx,
+            &provisional_key,
+            dht_key_str,
+            invite_payload.as_deref(),
+        )
+    }) {
+        pending_ops::complete(&op).await?;
+    }
+
+    Ok(())
+}
+
+async fn remove_conversation_entry(
+    ctx: &UserCtx,
+    manifest_key_str: &str,
+) -> Result<(), anyhow::Error> {
+    mutate::<ConversationIndex, ()>(ctx, |index| {
+        let changed = index.conversations.remove(manifest_key_str).is_some();
+        if changed {
+            index.last_updated = now_epoch_millis();
+            Ok(MutationResult::modified(()))
+        } else {
+            Ok(MutationResult::unchanged(()))
+        }
+    })
+    .await
+}
+
+async fn cleanup_local_conversation_state(
+    ctx: &UserCtx,
+    dht_key_str: &str,
+    manifest_key_str: Option<&str>,
+) -> Result<(), anyhow::Error> {
+    let provisional_key = provisional_conversation_key(ctx, dht_key_str);
+    local_store::delete_for_account(ctx.account_id.as_ref(), &provisional_key).await?;
+
+    if let Some(manifest_key_str) = manifest_key_str.filter(|key| !key.is_empty()) {
+        remove_conversation_entry(ctx, manifest_key_str).await?;
+        if manifest_key_str != provisional_key {
+            local_store::delete_for_account(ctx.account_id.as_ref(), manifest_key_str).await?;
+        }
+    }
+
+    Ok(())
+}
+
+fn contact_ready_for_bootstrap(contact_list: &ContactList, dht_key_str: &str) -> bool {
+    contact_list
+        .find_by_dht_key(dht_key_str)
+        .is_some_and(|contact| {
+            contact.status == ContactStatus::Pending && contact.conversation_record_key.is_empty()
+        })
 }
 
 pub fn parse_contact_input(input: &str) -> Result<(String, String), ChatInputError> {
@@ -146,6 +288,7 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
         .persist_and_sync(&ctx)
         .await
         .map_err(ChatInputError::SaveFailed)?;
+    clear_contact_work_cancellation(&ctx, &dht_key_str);
 
     // Build conversation locally and enqueue DHT bootstrap in background.
     if ctx.keypair.is_some() {
@@ -169,21 +312,32 @@ pub async fn add_contact_from_input(input: &str) -> Result<(), ChatInputError> {
 }
 
 fn provisional_conversation_key(ctx: &UserCtx, dht_key_str: &str) -> String {
-    format!("provisional:{}:{}", ctx.account_id, dht_key_str)
+    format!("provisional:{}:{dht_key_str}", ctx.account_id)
 }
 
 /// Undoes a recently added contact by removing it from the local contact list.
 pub async fn undo_add_contact(input: &str) -> anyhow::Result<()> {
-    let (_, dht_key_str) =
-        parse_contact_input(input).map_err(|e| anyhow::anyhow!("parse failed: {e}"))?;
+    let (_, dht_key_str) = parse_contact_input(input).map_err(|e| anyhow!("parse failed: {e}"))?;
+    let ctx = UserCtx::try_current().ok_or_else(|| anyhow!("not logged in"))?;
 
-    let ctx = UserCtx::try_current().ok_or_else(|| anyhow::anyhow!("not logged in"))?;
-    let _guard = lock_store(ctx.storage_key()).await;
+    let manifest_key = {
+        let _guard = lock_store(ctx.storage_key()).await;
+        let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
+        let manifest_key = contact_list
+            .find_by_dht_key(&dht_key_str)
+            .and_then(|contact| {
+                (!contact.conversation_record_key.is_empty())
+                    .then(|| contact.conversation_record_key.clone())
+            });
+        if contact_list.remove_by_dht_key(&dht_key_str) {
+            contact_list.persist_and_sync(&ctx).await?;
+        }
+        mark_contact_work_canceled(&ctx, &dht_key_str);
+        manifest_key
+    };
 
-    let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
-    if contact_list.remove_by_dht_key(&dht_key_str) {
-        contact_list.persist_and_sync(&ctx).await?;
-    }
+    cancel_contact_queue_work(&ctx, &dht_key_str, manifest_key.as_deref()).await?;
+    cleanup_local_conversation_state(&ctx, &dht_key_str, manifest_key.as_deref()).await?;
     Ok(())
 }
 
@@ -203,6 +357,7 @@ pub fn retry_pending_contact(contact: &ChatContact) {
     if ctx.keypair.is_none() {
         return;
     }
+    clear_contact_work_cancellation(&ctx, &contact.dht_key);
     let username = contact.username.clone();
     let dht_key = contact.dht_key.clone();
     spawn(async move {
@@ -229,12 +384,19 @@ async fn setup_conversation_local(
         .keypair
         .as_ref()
         .context("No keypair available for conversation setup")?;
-
     let provisional_key = provisional_conversation_key(ctx, dht_key_str);
-    let existing =
-        crate::chat::local_store::load_for_account(ctx.account_id.as_ref(), &provisional_key)
-            .await?;
+    let _guard = lock_store(ctx.storage_key()).await;
 
+    if contact_work_canceled(ctx, dht_key_str) {
+        return Ok(());
+    }
+
+    let contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
+    if !contact_ready_for_bootstrap(&contact_list, dht_key_str) {
+        return Ok(());
+    }
+
+    let existing = local_store::load_for_account(ctx.account_id.as_ref(), &provisional_key).await?;
     if !existing.has_conv_key() {
         let conv = record::build_local_conversation(
             ctx.username.as_ref(),
@@ -245,12 +407,7 @@ async fn setup_conversation_local(
         )
         .await?;
 
-        crate::chat::local_store::save_for_account(
-            ctx.account_id.as_ref(),
-            &provisional_key,
-            &conv,
-        )
-        .await?;
+        local_store::save_for_account(ctx.account_id.as_ref(), &provisional_key, &conv).await?;
     }
 
     ctx.enqueue_for_target(OpType::ConvRecordCreate, &provisional_key)
@@ -268,37 +425,50 @@ pub async fn finalize_conversation_bootstrap(
     other_username: &str,
     other_dht_key: &str,
 ) -> Result<(), anyhow::Error> {
-    let mut conv_index = store_trait::load_local::<ConversationIndex>(ctx.storage_key())
-        .await
-        .unwrap_or_default();
-    conv_index.add_entry(ConversationEntry::new(
-        manifest_key_str,
-        other_username,
-        other_username,
-    ));
-    conv_index.persist_and_sync(ctx).await?;
+    let finalized = {
+        let _guard = lock_store(ctx.storage_key()).await;
+        if contact_work_canceled(ctx, other_dht_key) {
+            false
+        } else {
+            let mut contact_list =
+                store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
+            if let Some(contact) = contact_list.contacts.get_mut(other_dht_key) {
+                let mut conv_index =
+                    store_trait::load_local::<ConversationIndex>(ctx.storage_key())
+                        .await
+                        .unwrap_or_default();
+                conv_index.add_entry(ConversationEntry::new(
+                    manifest_key_str,
+                    other_username,
+                    other_username,
+                ));
+                conv_index.persist_and_sync(ctx).await?;
 
-    let _guard = lock_store(ctx.storage_key()).await;
-    let mut contact_list = store_trait::load_local::<ContactList>(ctx.storage_key()).await?;
-    if let Some(c) = contact_list
-        .contacts
-        .values_mut()
-        .find(|c| c.username == other_username)
-    {
-        c.conversation_record_key = manifest_key_str.to_string();
-        c.status = ContactStatus::Active;
-        c.updated_at = now_epoch_millis();
-        contact_list.persist_and_sync(ctx).await?;
+                contact.conversation_record_key = manifest_key_str.to_string();
+                contact.status = ContactStatus::Active;
+                contact.updated_at = now_epoch_millis();
+                contact_list.persist_and_sync(ctx).await?;
+                true
+            } else {
+                false
+            }
+        }
+    };
+
+    if !finalized || contact_work_canceled(ctx, other_dht_key) {
+        cleanup_local_conversation_state(ctx, other_dht_key, Some(manifest_key_str)).await?;
+        return Ok(());
     }
 
     if let Ok(manifest_key) = parse_record_key(manifest_key_str)
         && let Ok(my_identity_key) = parse_record_key(ctx.dht_key.as_ref())
     {
-        let signal = crate::chat::signal::PeerSignal::ConversationInvite {
+        let signal = PeerSignal::ConversationInvite {
             manifest_key,
             inviter_key: my_identity_key,
         };
-        if !crate::chat::signal::send_signal(other_dht_key, &signal).await
+        if !signal::send_signal(other_dht_key, &signal).await
+            && !contact_work_canceled(ctx, other_dht_key)
             && let Err(e) = enqueue_invite_retry(ctx, other_dht_key, &signal).await
         {
             report_nonfatal("chat.chat_helpers", "Failed to enqueue invite retry", e);
@@ -312,10 +482,10 @@ pub async fn finalize_conversation_bootstrap(
 async fn enqueue_invite_retry(
     ctx: &UserCtx,
     other_dht_key: &str,
-    signal: &crate::chat::signal::PeerSignal,
+    signal: &PeerSignal,
 ) -> Result<(), anyhow::Error> {
     let mut op = ctx.new_op(OpType::ConvInviteSignal, signal.to_bytes());
     op.target_key = Some(other_dht_key.to_string());
-    crate::sync::pending_ops::enqueue(op).await?;
+    pending_ops::enqueue(op).await?;
     Ok(())
 }

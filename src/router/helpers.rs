@@ -8,9 +8,10 @@ use dioxus_router::RouterConfig;
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,
     helpers::spawn,
-    storage::{background_errors::report_nonfatal, store_trait::{load_local, CrdtModel}},
     models::app_state::AppState,
     router::Route,
+    storage::background_errors::report_nonfatal,
+    sync::mutate::{MutationResult, mutate},
     user::ctx::UserCtx,
 };
 
@@ -33,24 +34,20 @@ fn persist_with_route(last_active_route: String) {
         .collect();
     let theme = THEME.peek().clone();
     spawn(async move {
-        let existing_retention = match load_local::<AppState>(ctx.storage_key()).await {
-            Ok(s) => s.retention_policy,
-            Err(e) => {
-                report_nonfatal(
-                    "router.helpers",
-                    "Failed to load AppState for route persistence",
-                    e,
-                );
-                return;
+        if let Err(e) = mutate::<AppState, ()>(&ctx, |state| {
+            let changed = state.nav_order != nav_order
+                || state.last_active_route != last_active_route
+                || state.theme != theme;
+            if !changed {
+                return Ok(MutationResult::unchanged(()));
             }
-        };
-        let state = AppState {
-            nav_order,
-            last_active_route,
-            theme,
-            retention_policy: existing_retention,
-        };
-        if let Err(e) = state.persist_and_sync(&ctx).await {
+            state.nav_order = nav_order;
+            state.last_active_route = last_active_route;
+            state.theme = theme;
+            Ok(MutationResult::modified(()))
+        })
+        .await
+        {
             report_nonfatal("router.helpers", "Failed to persist AppState", e);
         }
     });

@@ -418,6 +418,21 @@ async fn do_send_message(
         ));
         return;
     }
+    let Some(my_member_subkey) = conv
+        .roster
+        .members
+        .iter()
+        .position(|m| m.identity_key == dht_key.as_ref())
+        .map(record::member_feed_subkey)
+    else {
+        warn!("Cannot send NewData nudge: sender not found in roster for {ck}");
+        send_error.set(Some(
+            "Unable to send in this conversation right now. Please reopen it and try again."
+                .to_string(),
+        ));
+        return;
+    };
+
     let mut meta = conv.my_feed_meta.clone();
     let mut page = conv.as_message_page();
 
@@ -439,21 +454,6 @@ async fn do_send_message(
     if session::is_current(epoch) {
         messages.write().push(msg.clone());
     }
-
-    let Some(my_member_subkey) = conv
-        .roster
-        .members
-        .iter()
-        .position(|m| m.identity_key == dht_key.as_ref())
-        .map(record::member_feed_subkey)
-    else {
-        warn!("Cannot send NewData nudge: sender not found in roster for {ck}");
-        send_error.set(Some(
-            "Unable to send in this conversation right now. Please reopen it and try again."
-                .to_string(),
-        ));
-        return;
-    };
 
     conv.messages = page.messages;
     conv.my_feed_meta = meta;

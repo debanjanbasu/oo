@@ -1,15 +1,8 @@
 //! Conversation view with `DaisyUI` chat bubbles.
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
-use dioxus::html::{
-    MountedData,
-    ScrollBehavior,
-    geometry::PixelsVector2D,
-};
+use dioxus::html::{MountedData, ScrollBehavior, geometry::PixelsVector2D};
 use dioxus::prelude::*;
 
 use crate::{
@@ -17,6 +10,7 @@ use crate::{
     chat::hooks::use_chat_store,
     components::shared::CenteredPage,
     helpers::async_utils::{format_relative_time_at, now_epoch_millis},
+    router::Route,
 };
 
 /// Conversation view showing messages with `DaisyUI` chat bubbles.
@@ -29,7 +23,10 @@ fn scroll_messages_to_bottom(element: Option<Rc<MountedData>>) {
             return;
         };
         let _ = element
-            .scroll(PixelsVector2D::new(0.0, size.height), ScrollBehavior::Instant)
+            .scroll(
+                PixelsVector2D::new(0.0, size.height),
+                ScrollBehavior::Instant,
+            )
             .await;
     });
 }
@@ -88,9 +85,9 @@ pub fn ConversationView(conversation_key: String) -> Element {
             div { class: "w-full max-w-sm flex flex-col h-[calc(100vh-5rem)]",
                 // Header
                 div { class: "flex items-center gap-3 mb-3",
-                    a {
+                    Link {
                         class: "btn btn-sm btn-ghost btn-circle",
-                        href: "/chat",
+                        to: Route::Chat,
                         span { class: "icon-[heroicons--arrow-left]" }
                     }
                     h1 { class: "flex-1", "Chat" }

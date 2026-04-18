@@ -83,6 +83,10 @@ fn parse_route_from_path(path: &str) -> Option<Route> {
     }
 }
 
+const fn should_restore_last_route(current_route: &Route) -> bool {
+    matches!(current_route, Route::Ai)
+}
+
 /// A single draggable navigation link.
 #[component]
 fn NavItem(
@@ -292,12 +296,15 @@ pub fn NavLayout() -> Element {
     let nav = use_navigator();
     let current_route: Route = use_route();
     let current_path = current_route.to_string();
+    let restore_candidate = should_restore_last_route(&current_route);
 
     // One-time route restoration: navigate to the last active route from the
-    // previous session after hydration has populated `LAST_ACTIVE_ROUTE`.
+    // previous session after hydration has populated `LAST_ACTIVE_ROUTE`, but
+    // only when the app entered through the default authenticated route and no
+    // explicit deep-link action is still waiting to be handled.
     let mut restored = use_signal(|| false);
     use_effect(move || {
-        if restored() {
+        if restored() || deep_link::has_pending_action() {
             return;
         }
         let last = LAST_ACTIVE_ROUTE.read().clone();
@@ -305,7 +312,7 @@ pub fn NavLayout() -> Element {
             return;
         }
         restored.set(true);
-        if last == current_path {
+        if !restore_candidate || last == current_path {
             return;
         }
         if let Some(route) = parse_route_from_path(&last) {

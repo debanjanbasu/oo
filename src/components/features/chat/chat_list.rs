@@ -14,6 +14,7 @@ use crate::{
     },
     components::{features::chat::add_contact::AddContact, shared::CenteredPage},
     helpers::spawn,
+    router::Route,
     storage::{background_errors::report_nonfatal, store_trait},
 };
 
@@ -267,9 +268,9 @@ pub fn ChatList() -> Element {
                                 .filter(|contact| matches_filter(contact, filter()))
                             {
                                 {
-                                    let conv_key = &contact.conversation_record_key;
+                                    let conv_key = contact.conversation_record_key.clone();
                                     let (preview, unread) = conv_meta
-                                        .get(conv_key)
+                                        .get(&conv_key)
                                         .cloned()
                                         .unwrap_or((None, 0));
                                     if conv_key.is_empty() {
@@ -306,10 +307,10 @@ pub fn ChatList() -> Element {
                                         }
                                     } else {
                                         rsx! {
-                                            a {
+                                            Link {
                                                 key: "{contact.dht_key}",
                                                 class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
-                                                href: "/chat/{conv_key}",
+                                                to: Route::ChatConversation { conversation_key: conv_key },
                                                 ContactAvatar { display_name: contact.display_name.clone() }
                                                 div { class: "flex-1 min-w-0",
                                                     p { class: "truncate", "{contact.display_name}" }

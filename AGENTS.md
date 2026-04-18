@@ -152,10 +152,10 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `chat/record/sync_ctx.rs` | `ConvSyncCtx`, `conv_sync_preamble`, `conv_target_and_local`, `with_conv_sync_ctx` |
 | `chat/watcher.rs` | Incremental SMPL conversation watcher: manifest/roster/key-ring/feed-meta/head-page refresh, roster-slot sender validation, and lazy archive backfill |
 | `chat/hooks.rs` | `use_chat_store` composition hook: shared chat state + orchestration across send/typing/watch flow modules |
-| `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, sender-signed read/new-data hints, peer-key usage, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
+| `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, sender-signed read/new-data hints, peer-key usage, roster validation before optimistic append, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
 | `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, conversation-scoped typing state updates) |
 | `chat/watch_lifecycle.rs` | Session-guarded chat DHT watch lifecycle flow used by hooks/manager |
-| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, `retry_pending_contact`, `finalize_conversation_bootstrap`, durable invite retry (`ConvInviteSignal`) |
+| `chat/chat_helpers.rs` | Contact input parsing, `add_contact_from_input` flow, undo cleanup/cancellation for provisional conversations + queued bootstrap/invite work, `retry_pending_contact`, `finalize_conversation_bootstrap`, durable invite retry (`ConvInviteSignal`) |
 | `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
 | `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
 | `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) + archive pagination models (ArchiveIndex, SeqRange) |
@@ -175,8 +175,8 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `components/features/calendar.rs` | Calendar page (placeholder) |
 | `components/features/calls.rs` | Voice/video calls page (placeholder) |
 | `components/features/chat/add_contact.rs` | Add contact UI (input parsing + invite flow) |
-| `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index/meta |
-| `components/features/chat/conversation_view.rs` | Conversation timeline UI, typing throttle, and send interactions |
+| `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index/meta, using router navigation for conversation entry |
+| `components/features/chat/conversation_view.rs` | Conversation timeline UI, router-aware back navigation, typing throttle, and send interactions |
 | `components/shared/modal_dialog.rs` | Shared modal shell with native `<dialog>` semantics (backdrop, Escape, focus handoff/return) |
 | `components/shared/qr_acquire_buttons.rs` | Shared camera scan + image-upload QR intake controls |
 | `components/shared/qr_scanner_overlay.rs` | Fullscreen QR scanner overlay (WASM camera + native FFI fallback) |
@@ -209,8 +209,8 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
 | `compression/training_queue/` | Training queue persistence + CRDT sync for cross-device dictionary learning (split: `patterns.rs`, `persistence.rs`, `serialization.rs`) |
 | `router/routes.rs` | `AuthRoute`, `OnboardingRoute`, `Route` enums with route macros |
-| `router/nav_layout.rs` | Reorderable dock navigation (`NavLayout`, `DockSection`, drag-and-drop reorder) |
-| `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) |
+| `router/nav_layout.rs` | Reorderable dock navigation (`NavLayout`, `DockSection`, drag-and-drop reorder) with default-route-only last-route restore that yields to pending deep-link actions |
+| `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) via AppState sync-mutate updates |
 | `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
 | `session/epoch.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
 | `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes, restore account-scoped pending invites during `complete_admission()`, await staged post-admission effects inline, keep `USER`/`SESSION` updates atomic, and centralize logout/account-switch UI resets via `clear_user_scoped_ui_state()` |
@@ -218,7 +218,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
 | `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
 | `platform/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
-| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup capture, pending-route peeks, and single-owner typed claims for nav vs pairing consumers |
+| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup capture, pending-action/route peeks, and single-owner typed claims for nav vs pairing consumers |
 | `platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
 | `platform/device_id.rs` | Persistent app-level device identity (`device_id`, `device_label`, `set_device_label`) |
 | `platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |

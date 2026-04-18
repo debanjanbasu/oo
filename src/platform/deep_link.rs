@@ -149,8 +149,17 @@ pub fn refresh_pending_action_if_empty() {
     consume_pending_action();
 }
 
+/// Returns whether any parsed deep-link action is still queued for its owning
+/// screen.
+pub fn has_pending_action() -> bool {
+    pending_action_guard().is_some()
+}
+
 /// Returns the route that should win over default/startup navigation while the
 /// pending deep link waits for its owning screen to consume it.
+///
+/// Route-less actions (for example add-contact deep links) still count as
+/// pending via [`has_pending_action`].
 pub fn pending_route() -> Option<DeepLinkRoute> {
     pending_action_guard()
         .as_ref()

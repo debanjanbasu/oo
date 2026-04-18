@@ -171,7 +171,8 @@ PostRegister → Set PIN → Accept terms → Enter date of birth
 
 AI (default) · TOTP · Chat · Calendar · Calls · Account settings
 
-- `NavLayout` wraps authenticated routes with a reorderable dock navigation bar
+- `NavLayout` wraps authenticated routes with a reorderable dock navigation bar and only restores the last active route when auth lands on the default `/ai` entry route, so explicit deep links/bookmarks keep control
+- Chat list ↔ conversation transitions use router navigation, so in-app chat moves do not reload the shell
 - Account sub-pages (Profile, Security, Snapshots, Pairing) are nested under `/account` via `#[nest]`
 
 ### Signup Flow
@@ -193,7 +194,7 @@ Check credentials → decrypt keypair → stage remember-me for this admission a
 
 - Pairing intake accepts any of: deep link (`oo://pair?data=...`), canonical landing URL (`https://oo-app.pages.dev/p/{payload}`), legacy fragment landing URL (`https://oo-app.pages.dev/#p/{payload}`), or raw payload.
 - Pairing share and pair actions are explicit submit steps; editing any pairing input immediately supersedes older async work before QR/error/admission state is updated, staged paired-device local effects are discarded until the surviving admission attempt reaches `Authenticated`, and the pairing screen is the single owner that consumes pending pair-link payloads after routers only peek at the pending route target.
-- Add-contact intake accepts compact identity (`oo:username#dht_key`), canonical landing URL (`https://oo-app.pages.dev/c/{username}/{dht_key}`), legacy fragment landing URL (`https://oo-app.pages.dev/#c/{username}/{dht_key}`), encoded deep link (`oo://chat?data=...`), and raw `username|dht_key`.
+- Add-contact intake accepts compact identity (`oo:username#dht_key`), canonical landing URL (`https://oo-app.pages.dev/c/{username}/{dht_key}`), legacy fragment landing URL (`https://oo-app.pages.dev/#c/{username}/{dht_key}`), encoded deep link (`oo://chat?data=...`), and raw `username|dht_key`. Undoing a just-added contact now removes the pending contact, clears provisional local conversation state, and cancels queued bootstrap/invite retry work tied to that add.
 
 ---
 
