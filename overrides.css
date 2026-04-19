@@ -55,10 +55,12 @@ input:-webkit-autofill {
 }
 
 /* Inputs: secondary (orange) accent only for valid-with-content,
-   red for invalid. Empty/untouched inputs keep DaisyUI's neutral border. */
+   including DaisyUI `.input.validator` wrappers (for example date fields).
+   Red for invalid. Empty/untouched inputs keep DaisyUI's neutral border. */
 input:is(:user-valid, :valid:not(:placeholder-shown)),
 textarea:is(:user-valid, :valid:not(:placeholder-shown)),
-select:user-valid {
+select:user-valid,
+.input.validator:is(:has(:user-valid), :has(:valid:not(:placeholder-shown))) {
     --input-color: var(--color-secondary) !important;
 }
 
