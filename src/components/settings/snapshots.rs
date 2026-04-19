@@ -178,22 +178,29 @@ pub fn Snapshots() -> Element {
     rsx! {
         div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
             // ── Header ──
-            ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
+            ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
                 li { class: "list-row",
-                    span { class: "icon-[line-md--cloud-down-twotone]", "aria-hidden": "true" }
+                    span {
+                        class: "icon-[line-md--cloud-down-twotone]",
+                        "aria-hidden": "true",
+                    }
                     div {
                         div { "Data & Backups" }
-                        div { "Local snapshots — review backup history and retention on this device only" }
+                        div {
+                            "Local snapshots — review backup history and retention on this device only"
+                        }
                     }
                 }
             }
 
             // ── Retention policy ──
-            ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
+            ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
                 li { class: "list-row items-center",
                     div { class: "flex-1",
                         div { "Snapshot Retention" }
-                        div { "Automatic backups are created when data compacts. Shorter retention frees storage but permanently removes older local backups." }
+                        div {
+                            "Automatic backups are created when data compacts. Shorter retention frees storage but permanently removes older local backups."
+                        }
                     }
                     select {
                         class: "select select-sm w-32",
@@ -224,11 +231,12 @@ pub fn Snapshots() -> Element {
             // ── Tabs ──
             div { class: "tabs tabs-box justify-center",
                 // C-S4: iterate array instead of repeating identical button blocks.
-                for (label, variant) in [
+                for (label , variant) in [
                     ("TOTP", SnapshotTab::Totp),
                     ("Contacts", SnapshotTab::Contacts),
                     ("Chats", SnapshotTab::Conversations),
-                ] {
+                ]
+                {
                     button {
                         class: if active_tab() == variant { "tab tab-active" } else { "tab" },
                         onclick: move |_| active_tab.set(variant),
@@ -244,7 +252,7 @@ pub fn Snapshots() -> Element {
                     "No snapshots yet. Created automatically when data compacts."
                 }
             } else {
-                ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
+                ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
                     for entry in snapshot_entries.iter().rev() {
                         li { class: "list-row",
                             div { class: "flex-1",
@@ -266,7 +274,10 @@ pub fn Snapshots() -> Element {
                 class: "btn btn-sm btn-outline btn-block",
                 disabled: creating(),
                 onclick: create_snapshot,
-                span { class: "icon-[line-md--download-loop]", "aria-hidden": "true" }
+                span {
+                    class: "icon-[line-md--download-loop]",
+                    "aria-hidden": "true",
+                }
                 "Create Local Backup Now"
             }
         }
