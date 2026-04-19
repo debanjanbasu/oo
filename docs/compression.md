@@ -54,7 +54,7 @@ The version identifies which dictionary was used to compress the data. Each stru
 
 ### Plain blobs
 
-`Plain` blobs are raw zstd frames with **no** version header and **no** dictionary lookup on the write path. The plain decoder still accepts legacy version-prefixed plain blobs so older stored data can be read during migration.
+`Plain` blobs are raw zstd frames with **no** version header and **no** dictionary lookup on either the write or read path.
 
 **Constant:** `VERSION_HEADER_BYTES = size_of::<u64>()` (8 bytes, structured only).
 
@@ -105,7 +105,6 @@ decompress(data, domain)
         ├── domain = Plain
         │       │
         │       ├── use raw payload as-is
-        │       ├── legacy compat: strip old 8-byte header if present
         │       └── acquire pooled plain Decompressor
         │
         └── domain = Structured

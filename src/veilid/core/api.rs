@@ -13,7 +13,6 @@ use crate::{
     sync::queue as sync_queue,
     veilid::{change_dispatcher, config},
 };
-
 use super::updates::{clear_update_ingress, install_update_ingress, update_callback};
 
 /// Clearable API singleton — reset on shutdown so Veilid can restart.

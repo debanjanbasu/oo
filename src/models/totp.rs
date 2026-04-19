@@ -123,6 +123,8 @@ impl TotpTokenData {
             0,
             u64::from(self.period),
             bytes,
+            Some(self.issuer.clone()),
+            self.account_name.clone(),
         )
         .map_err(|e| anyhow::anyhow!("failed to build TOTP: {e}"))
     }

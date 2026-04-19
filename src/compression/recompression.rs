@@ -118,14 +118,14 @@ pub fn track_version(compressed: &[u8]) {
     queue_version_track(extract_version(compressed));
 }
 
-/// Extract version from compressed data header.
+/// Extract version from a structured-compression frame header.
 pub fn extract_version(data: &[u8]) -> u64 {
     if data.len() < VERSION_HEADER_BYTES {
-        return 1; // Legacy version
+        return 0;
     }
-    data[..VERSION_HEADER_BYTES]
-        .try_into()
-        .map_or(1, u64::from_le_bytes)
+    u64::from_le_bytes([
+        data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
+    ])
 }
 
 /// Queue version tracking from extracted metadata.

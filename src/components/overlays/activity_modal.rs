@@ -161,10 +161,7 @@ pub fn ActivityModal() -> Element {
             }
 
             if matches!(queue_state, ActivityQueueView::Loading) {
-                div { class: "mb-4 flex items-center gap-2 text-sm text-base-content/60",
-                    span { class: "loading loading-spinner loading-xs" }
-                    span { "Loading queue activity…" }
-                }
+                div { class: "mb-4 text-sm text-base-content/60", "Loading queue activity…" }
             }
 
             if let ActivityQueueView::Error(err) = queue_state {

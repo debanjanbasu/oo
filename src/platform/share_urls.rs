@@ -14,13 +14,11 @@ const PAIR_PATH_PREFIX: &str = "/p/";
 const CONTACT_SHARE_TOKEN_PREFIXES: &[&str] = &[
     config::deep_link::CHAT_SCHEME,
     "https://oo-app.pages.dev/c/",
-    "https://oo-app.pages.dev/#c/",
     "oo:",
 ];
 const PAIRING_SHARE_TOKEN_PREFIXES: &[&str] = &[
     config::deep_link::PAIR_SCHEME,
     "https://oo-app.pages.dev/p/",
-    "https://oo-app.pages.dev/#p/",
 ];
 
 /// Parsed share URL/deep-link payload.
@@ -255,8 +253,7 @@ fn parse_pairing_deep_link(input: &str) -> Option<Cow<'_, str>> {
 
 /// Parses a contact or pairing share URL/deep link.
 ///
-/// Accepts canonical universal/app-link paths, legacy fragment links during
-/// rollout, and the existing `oo://` scheme URLs.
+/// Accepts canonical universal/app-link paths and the existing `oo://` scheme URLs.
 pub fn parse_share_url(input: &str) -> Option<ShareUrl<'_>> {
     let trimmed = trim_token(input.trim());
 
@@ -280,18 +277,6 @@ pub fn parse_share_url(input: &str) -> Option<ShareUrl<'_>> {
         && let Some(payload) = parse_pairing_path(path)
     {
         return Some(ShareUrl::Pairing { payload });
-    }
-    if let Some(fragment) = rest.split_once('#').map(|(_, value)| value) {
-        if let Some(path) = fragment.strip_prefix(config::deep_link::CONTACT_FRAGMENT)
-            && let Some((username, dht_key)) = parse_contact_path(path)
-        {
-            return Some(ShareUrl::Contact { username, dht_key });
-        }
-        if let Some(path) = fragment.strip_prefix(config::deep_link::PAIR_FRAGMENT)
-            && let Some(payload) = parse_pairing_path(path)
-        {
-            return Some(ShareUrl::Pairing { payload });
-        }
     }
 
     None

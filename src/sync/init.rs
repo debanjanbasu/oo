@@ -10,8 +10,10 @@ use anyhow::Result;
 use crate::{
     chat::{
         chat_helpers, contact::ContactList, conversation::ConversationIndex, record as chat_record,
+        signal::{self, PeerSignal},
     },
     models::{pending_operation::OpType, totp::TotpTokenList},
+    storage::background_errors::{ErrorSeverity, report_nonfatal_with_severity},
     sync::{
         handler::{CtxRequirement, HandlerEntry, init_registry},
         system_ops,
@@ -167,11 +169,21 @@ fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
                         .target_key
                         .as_deref()
                         .ok_or_else(|| anyhow::anyhow!("invite op missing target_key"))?;
-                    let signal = crate::chat::signal::PeerSignal::from_bytes(&op.payload)?;
+                    let signal = match PeerSignal::from_bytes(&op.payload) {
+                        Ok(signal) => signal,
+                        Err(e) => {
+                            report_nonfatal_with_severity(
+                                "sync.init",
+                                ErrorSeverity::ActionRequired,
+                                "Dropping incompatible conversation invite retry payload",
+                                format!("op_id={}: {e}. Clear local app data after the greenfield hard cut.", op.id),
+                            );
+                            return Ok(());
+                        }
+                    };
                     let id = ctx.identity()?;
                     let delivered =
-                        crate::chat::signal::send_signal_as(target, &signal, &id.key, &id.keypair)
-                            .await;
+                        signal::send_signal_as(target, &signal, &id.key, &id.keypair).await;
                     if !crate::sync::pending_ops::is_current(op).await {
                         return Ok(());
                     }

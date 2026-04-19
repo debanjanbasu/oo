@@ -111,9 +111,8 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         if head_loading && message_list.is_empty() {
                             rsx! {
                                 div { class: "text-center text-base-content/50 py-8",
-                                    span { class: "loading loading-spinner loading-md" }
-                                    p { class: "mt-3", "Loading conversation…" }
-                                    p { class: "mt-1 text-sm", "Recent messages will appear first." }
+                                    p { "No messages yet." }
+                                    p { class: "mt-1", "Send a message to start the conversation." }
                                 }
                             }
                         } else if message_list.is_empty() {
@@ -164,9 +163,8 @@ pub fn ConversationView(conversation_key: String) -> Element {
                 }
 
                 if history_loading {
-                    p { class: "text-xs text-base-content/60 mt-2 flex items-center gap-2",
-                        span { class: "loading loading-dots loading-sm" }
-                        "Loading older messages…"
+                    p { class: "text-xs text-base-content/40 mt-2",
+                        "Syncing older messages…"
                     }
                 }
                 if let Some(ref err) = load_error {
@@ -179,7 +177,6 @@ pub fn ConversationView(conversation_key: String) -> Element {
                         class: "textarea textarea-bordered flex-1 resize-none",
                         rows: "2",
                         placeholder: "Type a message...",
-                        disabled: head_loading,
                         value: input_text,
                         oninput: move |ev| {
                             send_internal_error.set(None);
@@ -199,7 +196,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     }
                     button {
                         class: "btn btn-sm btn-secondary self-end",
-                        disabled: head_loading || input_text.read().trim().is_empty(),
+                        disabled: input_text.read().trim().is_empty(),
                         onclick: move |_| do_send.call(()),
                         span { class: "icon-[heroicons--paper-airplane]" }
                     }

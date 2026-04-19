@@ -225,10 +225,9 @@ pub async fn decrypt_pairing_payload(
 /// Extracts the base64 payload from pairing input.
 ///
 /// Accepts multiline share bundles, `oo://pair?data=...`, canonical
-/// universal/app-link paths (`https://oo-app.pages.dev/p/...`), legacy
-/// fragment links during the rollout window, and raw payloads. URL parsing is
-/// delegated to [`share_urls::parse_share_url`] so pairing intake and share
-/// generation stay in sync.
+/// universal/app-link paths (`https://oo-app.pages.dev/p/...`), and raw
+/// payloads. URL parsing is delegated to [`share_urls::parse_share_url`] so
+/// pairing intake and share generation stay in sync.
 #[must_use]
 pub fn extract_pairing_payload(input: &str) -> Option<Cow<'_, str>> {
     let input = input.trim();

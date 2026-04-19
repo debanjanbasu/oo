@@ -8,7 +8,7 @@ Because Veilid private routes keep sender identity anonymous when sender privacy
 
 | File | Purpose |
 |------|---------|
-| `src/chat/signal/wire.rs` | `PeerSignal` enum + mixed-version wire format + sender-proof encoding |
+| `src/chat/signal/wire.rs` | `PeerSignal` enum + sender-proof wire format + sender-proof encoding |
 | `src/chat/signal/dispatch.rs` | Incoming sender-proof verification + roster-validated dispatch |
 | `src/chat/signal/routes.rs` | Route publish/resolve/cache, prepared-payload fanout, and per-identity route expiry for `send_signal()` / `send_prepared_signal()` |
 | `src/chat/message_send_flow.rs` | Read-receipt / new-data send-side integration |
@@ -38,13 +38,13 @@ pub enum PeerSignal {
     },
     ReadUpTo {
         conv_key: RecordKey,
-        sender_identity: Option<RecordKey>,
+        sender_identity: RecordKey,
         timestamp: u64,
         proof: Option<SenderProof>,
     },
     NewData {
         conv_key: RecordKey,
-        sender_identity: Option<RecordKey>,
+        sender_identity: RecordKey,
         member_subkey: u32,
         proof: Option<SenderProof>,
     },
@@ -68,34 +68,13 @@ All **conversation-scoped** signals must prove the sender before mutating local 
 
 | Signal | Binding requirement |
 |---|---|
-| `Typing` / `StopTyping` | valid `proof`, derived sender identity must match the legacy `sender_identity` prefix, and that member must be active in the local roster |
-| `ReadUpTo` | same sender-proof + roster-membership check; unsigned legacy frames are dropped |
+| `Typing` / `StopTyping` | valid `proof`, derived sender identity must match on-wire `sender_identity`, and that member must be active in the local roster |
+| `ReadUpTo` | same sender-proof + roster-membership check |
 | `NewData` | same sender-proof + roster-membership check **plus** `member_subkey` must match the sender's roster slot |
 | `ConversationInvite` | valid `proof`, derived sender identity must match `inviter_key`, then the invite is persisted account-scoped before pending/auto-accept handling |
 | `ConversationInviteAck` | valid `proof`, derived sender identity must match `invitee_key`, and the ack only completes the matching outbound `ConvInviteSignal` work for that `(manifest_key, inviter_key, invitee_key)` |
 
-**Important:** on-wire `sender_identity` is kept for backward compatibility only. Dispatch derives the trusted identity from `proof.sender_public_key` by recomputing the sender's default DFLT(16) identity record key, then checks that the legacy prefix matches.
-
----
-
-## Mixed-Version Wire Compatibility
-
-All conversation-scoped variants keep the old payload prefix and append sender proof after it:
-
-- the **legacy payload stays first**
-- newer senders append `proof` after the old fields
-- older receivers ignore trailing bytes and continue to parse the legacy prefix
-- newer receivers drop conversation-scoped frames that do not carry a valid proof
-
-### Compatibility window
-
-| Sender | Receiver | Result |
-|---|---|---|
-| New | New | Full sender-proved behavior |
-| New | Old | Old receiver accepts the signal and ignores appended proof bytes |
-| Old | New | Conversation-scoped signals are parsed but rejected as unsigned; DHT durability still recovers state |
-
-That keeps durable interoperability during upgrades, but **real-time typing / read receipts / data nudges / invite acks require upgraded senders**.
+Dispatch derives the trusted identity from `proof.sender_public_key` by recomputing the sender's default DFLT(16) identity record key, then checks that the on-wire sender identity matches.
 
 ---
 
@@ -133,22 +112,20 @@ sender_proof
 
 ```text
 Typing / StopTyping
-  [tag][conv_key][sender_identity][sender_proof?]
+  [tag][conv_key][sender_identity][sender_proof]
 
-ReadUpTo (current)
-  [tag][conv_key][timestamp][sender_identity?][sender_proof?]
+ReadUpTo
+  [tag][conv_key][timestamp][sender_identity][sender_proof]
 
-NewData (current)
-  [tag][conv_key][member_subkey][sender_identity?][sender_proof?]
+NewData
+  [tag][conv_key][member_subkey][sender_identity][sender_proof]
 
 ConversationInvite
-  [tag][manifest_key][inviter_key][sender_proof?]
+  [tag][manifest_key][inviter_key][sender_proof]
 
 ConversationInviteAck
-  [tag][manifest_key][inviter_key][invitee_key][sender_proof?]
+  [tag][manifest_key][inviter_key][invitee_key][sender_proof]
 ```
-
-`sender_identity?` is still the backward-compatible prefix for `ReadUpTo` / `NewData`. New senders append `sender_proof` after that prefix.
 
 ---
 
@@ -165,13 +142,13 @@ When a conversation is loaded, `message_send_flow.rs` prepares:
 ```rust
 PeerSignal::ReadUpTo {
     conv_key,
-    sender_identity: Some(my_identity_key),
+    sender_identity: my_identity_key,
     timestamp,
     proof: None,
 }
 ```
 
-`prepare_signal_bytes()` signs the legacy payload with the current user's identity-record keypair and appends the proof bytes on the wire before the bytes fan out to peers or device routes.
+`prepare_signal_bytes()` signs the payload with the current user's identity-record keypair and appends the proof bytes on the wire before the bytes fan out to peers or device routes.
 
 ### New data nudges
 
@@ -181,7 +158,7 @@ After a successful local save + queue enqueue, send-side code fans out:
 PeerSignal::StopTyping { ... , proof: None }
 PeerSignal::NewData {
     conv_key,
-    sender_identity: Some(my_identity_key),
+    sender_identity: my_identity_key,
     member_subkey: my_feed_subkey,
     proof: None,
 }
@@ -205,10 +182,10 @@ Signals still fan out to **all** resolved device routes for the peer identity, b
 `handle_app_message()` verifies sender proof before mutating local state:
 
 1. parse `PeerSignal`
-2. for conversation-scoped variants, require a `SenderProof`
-3. verify the signature over the legacy payload bytes
+2. require a `SenderProof`
+3. verify the signature over the signal payload bytes
 4. derive the sender's identity record key from `proof.sender_public_key`
-5. require that derived identity to match the legacy `sender_identity` prefix
+5. require that derived identity to match the on-wire sender identity
 6. load local conversation state and verify roster membership / active status
 7. for `NewData`, verify `member_subkey` belongs to that same roster slot
 8. only then update typing/read state or trigger `handle_conversation_change()`

@@ -64,7 +64,6 @@ pub fn ChatList() -> Element {
         use_memo(move || USER.read().as_ref().map(crate::user::User::account_id_arc));
 
     let mut reload_trigger = use_signal(|| 0u32);
-    let mut retrying_key = use_signal(|| None::<String>);
 
     // Dedicated list-visible invalidation token. Bumped only when
     // `ConversationIndex` entry fields that affect previews/unread/order change.
@@ -118,7 +117,6 @@ pub fn ChatList() -> Element {
             }
         }
         error.set(load_error);
-        retrying_key.set(None);
     });
 
     let has_filtered_contacts = use_memo(move || {
@@ -201,7 +199,7 @@ pub fn ChatList() -> Element {
                                                         });
                                                     }
                                                 },
-                                                if is_accepting { "Accepting..." } else { "Accept" }
+                                                "Accept"
                                             }
                                             button {
                                                 class: "btn btn-xs btn-ghost",
@@ -270,14 +268,10 @@ pub fn ChatList() -> Element {
                                     if conv_key.is_empty() {
                                         {
                                             let contact_clone = contact.clone();
-                                            let is_retrying = retrying_key()
-                                                .as_ref()
-                                                .is_some_and(|k| k == &contact.dht_key);
                                             rsx! {
                                                 div {
                                                     key: "{contact.dht_key}",
                                                     class: "flex items-center gap-3 p-3 rounded-btn bg-base-200",
-                                                    class: if is_retrying { "opacity-60" },
                                                     ContactAvatar { display_name: contact.display_name.clone() }
                                                     div { class: "flex-1 min-w-0",
                                                         p { class: "truncate", "{contact.display_name}" }
@@ -287,19 +281,12 @@ pub fn ChatList() -> Element {
                                                     button {
                                                         class: "btn btn-sm btn-warning",
                                                         r#type: "button",
-                                                        disabled: is_retrying,
                                                         onclick: move |_| {
-                                                            retrying_key.set(Some(contact_clone.dht_key.clone()));
                                                             retry_pending_contact(&contact_clone);
                                                             reload_trigger += 1;
                                                         },
-                                                        if is_retrying {
-                                                            span { class: "loading loading-spinner loading-xs" }
-                                                            "Retrying…"
-                                                        } else {
-                                                            span { class: "icon-[line-md--rotate-270]" }
-                                                            "Retry"
-                                                        }
+                                                        span { class: "icon-[line-md--rotate-270]" }
+                                                        "Retry"
                                                     }
                                                 }
                                             }

@@ -12,7 +12,12 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bo
 
     // Keep the controlled signal in sync with the upstream memo (e.g. after
     // a successful change from another device).
-    use_effect(move || checked.set(bio_enabled()));
+    use_effect(move || {
+        let enabled = bio_enabled();
+        if checked() != enabled {
+            checked.set(enabled);
+        }
+    });
 
     rsx! {
         ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",

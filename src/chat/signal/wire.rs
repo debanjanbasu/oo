@@ -8,64 +8,44 @@ use crate::{config, veilid::core::get_veilid_api};
 /// Compact binary signal sent via `app_message`. No CRDT, no compression —
 /// these are ephemeral hints, not durable data.
 ///
-/// Conversation-scoped signals carry an appended sender proof because Veilid
-/// private routes do not expose a trusted sender identity when sender privacy
-/// is enabled.
+/// Conversation-scoped signals carry a sender proof because Veilid private
+/// routes do not expose a trusted sender identity when sender privacy is
+/// enabled.
 #[derive(Debug, Clone)]
 pub enum PeerSignal {
     /// Remote user started typing in conversation.
-    ///
-    /// `proof` is appended after `sender_identity` so older receivers still
-    /// parse the legacy prefix and ignore trailing bytes.
     Typing {
         conv_key: RecordKey,
         sender_identity: RecordKey,
         proof: Option<SenderProof>,
     },
     /// Remote user stopped typing.
-    ///
-    /// `proof` is appended after `sender_identity` so older receivers still
-    /// parse the legacy prefix and ignore trailing bytes.
     StopTyping {
         conv_key: RecordKey,
         sender_identity: RecordKey,
         proof: Option<SenderProof>,
     },
     /// Remote user read messages up to `timestamp`.
-    ///
-    /// `sender_identity` stays in the legacy extension slot and `proof` is
-    /// appended after it so newer senders stay wire-compatible with older
-    /// receivers that ignore trailing bytes.
     ReadUpTo {
         conv_key: RecordKey,
-        sender_identity: Option<RecordKey>,
+        sender_identity: RecordKey,
         timestamp: u64,
         proof: Option<SenderProof>,
     },
     /// New data written to conversation DHT record — pull immediately.
-    ///
-    /// `sender_identity` stays in the legacy extension slot and `proof` is
-    /// appended after it so newer senders stay wire-compatible with older
-    /// receivers that ignore trailing bytes.
     NewData {
         conv_key: RecordKey,
-        sender_identity: Option<RecordKey>,
+        sender_identity: RecordKey,
         member_subkey: u32,
         proof: Option<SenderProof>,
     },
     /// Invitation to join a new conversation.
-    ///
-    /// `proof` is appended after `inviter_key` so older receivers still parse
-    /// the legacy prefix and ignore trailing bytes.
     ConversationInvite {
         manifest_key: RecordKey,
         inviter_key: RecordKey,
         proof: Option<SenderProof>,
     },
     /// Invite recipient acknowledges durable receipt of an invite.
-    ///
-    /// `proof` is appended after `invitee_key` so older receivers still parse
-    /// the legacy prefix and ignore trailing bytes.
     ConversationInviteAck {
         manifest_key: RecordKey,
         inviter_key: RecordKey,
@@ -250,9 +230,9 @@ fn sender_proof_to_wire(buf: &mut Vec<u8>, proof: &SenderProof) {
     signature_to_wire(buf, &proof.signature);
 }
 
-fn sender_proof_from_wire(bytes: &[u8]) -> Result<Option<SenderProof>> {
+fn sender_proof_from_wire(bytes: &[u8]) -> Result<SenderProof> {
     if bytes.is_empty() {
-        return Ok(None);
+        bail!("missing sender proof bytes");
     }
     let (sender_public_key, used) = public_key_from_wire(bytes)?;
     let (signature, sig_used) = signature_from_wire(&bytes[used..], sender_public_key.kind())?;
@@ -263,10 +243,10 @@ fn sender_proof_from_wire(bytes: &[u8]) -> Result<Option<SenderProof>> {
             bytes.len().saturating_sub(total_used)
         );
     }
-    Ok(Some(SenderProof {
+    Ok(SenderProof {
         sender_public_key,
         signature,
-    }))
+    })
 }
 
 impl PeerSignal {
@@ -292,12 +272,18 @@ impl PeerSignal {
         }
     }
 
-    pub(crate) const fn sender_identity(&self) -> Option<&RecordKey> {
+    pub(crate) const fn sender_identity(&self) -> &RecordKey {
         match self {
             Self::Typing {
                 sender_identity, ..
             }
             | Self::StopTyping {
+                sender_identity, ..
+            }
+            | Self::ReadUpTo {
+                sender_identity, ..
+            }
+            | Self::NewData {
                 sender_identity, ..
             }
             | Self::ConversationInvite {
@@ -307,13 +293,7 @@ impl PeerSignal {
             | Self::ConversationInviteAck {
                 invitee_key: sender_identity,
                 ..
-            } => Some(sender_identity),
-            Self::ReadUpTo {
-                sender_identity, ..
-            }
-            | Self::NewData {
-                sender_identity, ..
-            } => sender_identity.as_ref(),
+            } => sender_identity,
         }
     }
 
@@ -369,29 +349,26 @@ impl PeerSignal {
             }),
             Self::ReadUpTo {
                 conv_key,
-                sender_identity: Some(sender_identity),
+                sender_identity,
                 timestamp,
                 ..
             } => Ok(Self::ReadUpTo {
                 conv_key: conv_key.clone(),
-                sender_identity: Some(sender_identity.clone()),
+                sender_identity: sender_identity.clone(),
                 timestamp: *timestamp,
                 proof: Some(SenderProof::sign(&self.unsigned_bytes(), keypair).await?),
             }),
             Self::NewData {
                 conv_key,
-                sender_identity: Some(sender_identity),
+                sender_identity,
                 member_subkey,
                 ..
             } => Ok(Self::NewData {
                 conv_key: conv_key.clone(),
-                sender_identity: Some(sender_identity.clone()),
+                sender_identity: sender_identity.clone(),
                 member_subkey: *member_subkey,
                 proof: Some(SenderProof::sign(&self.unsigned_bytes(), keypair).await?),
             }),
-            Self::ReadUpTo { .. } | Self::NewData { .. } => {
-                bail!("conversation signal missing sender identity")
-            }
             Self::ConversationInvite {
                 manifest_key,
                 inviter_key,
@@ -445,19 +422,11 @@ impl PeerSignal {
                 timestamp,
                 ..
             } => {
-                let mut buf = Vec::with_capacity(
-                    1 + config::crypto::RECORD_KEY_WIRE_LEN
-                        + 8
-                        + sender_identity
-                            .as_ref()
-                            .map_or(0, |_| config::crypto::RECORD_KEY_WIRE_LEN),
-                );
+                let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2 + 8);
                 buf.push(SignalTag::ReadUpTo as u8);
                 key_to_wire(&mut buf, conv_key);
                 buf.extend_from_slice(&timestamp.to_le_bytes());
-                if let Some(sender_identity) = sender_identity {
-                    key_to_wire(&mut buf, sender_identity);
-                }
+                key_to_wire(&mut buf, sender_identity);
                 buf
             }
             Self::NewData {
@@ -466,19 +435,11 @@ impl PeerSignal {
                 member_subkey,
                 ..
             } => {
-                let mut buf = Vec::with_capacity(
-                    1 + config::crypto::RECORD_KEY_WIRE_LEN
-                        + 4
-                        + sender_identity
-                            .as_ref()
-                            .map_or(0, |_| config::crypto::RECORD_KEY_WIRE_LEN),
-                );
+                let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2 + 4);
                 buf.push(SignalTag::NewData as u8);
                 key_to_wire(&mut buf, conv_key);
                 buf.extend_from_slice(&member_subkey.to_le_bytes());
-                if let Some(sender_identity) = sender_identity {
-                    key_to_wire(&mut buf, sender_identity);
-                }
+                key_to_wire(&mut buf, sender_identity);
                 buf
             }
             Self::ConversationInvite {
@@ -532,7 +493,7 @@ impl PeerSignal {
                 Ok(Self::Typing {
                     conv_key,
                     sender_identity,
-                    proof,
+                    proof: Some(proof),
                 })
             }
             SignalTag::StopTyping => {
@@ -541,7 +502,7 @@ impl PeerSignal {
                 Ok(Self::StopTyping {
                     conv_key,
                     sender_identity,
-                    proof,
+                    proof: Some(proof),
                 })
             }
             SignalTag::ReadUpTo => {
@@ -552,18 +513,13 @@ impl PeerSignal {
                     .try_into()
                     .context("timestamp bytes")?;
                 let remaining = &bytes[key_end + 8..];
-                let (sender_identity, proof) = if remaining.is_empty() {
-                    (None, None)
-                } else {
-                    let (sender_identity, used) = key_from_wire(remaining)?;
-                    let proof = sender_proof_from_wire(&remaining[used..])?;
-                    (Some(sender_identity), proof)
-                };
+                let (sender_identity, used) = key_from_wire(remaining)?;
+                let proof = sender_proof_from_wire(&remaining[used..])?;
                 Ok(Self::ReadUpTo {
                     conv_key,
                     sender_identity,
                     timestamp: u64::from_le_bytes(ts_bytes),
-                    proof,
+                    proof: Some(proof),
                 })
             }
             SignalTag::NewData => {
@@ -574,18 +530,13 @@ impl PeerSignal {
                     .try_into()
                     .context("member_subkey bytes")?;
                 let remaining = &bytes[key_end + 4..];
-                let (sender_identity, proof) = if remaining.is_empty() {
-                    (None, None)
-                } else {
-                    let (sender_identity, used) = key_from_wire(remaining)?;
-                    let proof = sender_proof_from_wire(&remaining[used..])?;
-                    (Some(sender_identity), proof)
-                };
+                let (sender_identity, used) = key_from_wire(remaining)?;
+                let proof = sender_proof_from_wire(&remaining[used..])?;
                 Ok(Self::NewData {
                     conv_key,
                     sender_identity,
                     member_subkey: u32::from_le_bytes(subkey_bytes),
-                    proof,
+                    proof: Some(proof),
                 })
             }
             SignalTag::ConversationInvite => {
@@ -594,7 +545,7 @@ impl PeerSignal {
                 Ok(Self::ConversationInvite {
                     manifest_key: conv_key,
                     inviter_key,
-                    proof,
+                    proof: Some(proof),
                 })
             }
             SignalTag::ConversationInviteAck => {
@@ -605,7 +556,7 @@ impl PeerSignal {
                     manifest_key: conv_key,
                     inviter_key: owner_key,
                     invitee_key: ack_sender_key,
-                    proof,
+                    proof: Some(proof),
                 })
             }
         }

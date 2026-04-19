@@ -105,9 +105,9 @@ import about from '../../../shared/about.json';
 
       const route = parseShareRoute(window.location);
       if (route?.kind === 'contact') {
-        showContact(route.username, route.dhtKey, route.legacy);
+        showContact(route.username, route.dhtKey);
       } else if (route?.kind === 'pairing') {
-        showPairing(route.payload, route.legacy);
+        showPairing(route.payload);
       } else {
         showHome();
       }
@@ -116,7 +116,7 @@ import about from '../../../shared/about.json';
         homeEl!.classList.remove('hidden');
       }
 
-      function showContact(username: string, dhtKey: string, legacy: boolean) {
+      function showContact(username: string, dhtKey: string) {
         const deepLink = buildContactDeepLink(username, dhtKey);
 
         document.getElementById('display-name')!.textContent = '@' + username;
@@ -124,11 +124,9 @@ import about from '../../../shared/about.json';
           identityInput.value = buildContactIdentity(username, dhtKey);
         }
         clearCopyStatus();
+        statusEl!.textContent = '';
         (document.getElementById('open-app') as HTMLAnchorElement).href = deepLink;
         contactEl!.classList.remove('hidden');
-        statusEl!.textContent = legacy
-          ? 'Legacy fragment invite detected. It still opens during the universal-link rollout.'
-          : '';
 
         document.getElementById('open-app')!.addEventListener('click', function (e) {
           e.preventDefault();
@@ -136,13 +134,11 @@ import about from '../../../shared/about.json';
         });
       }
 
-      function showPairing(payload: string, legacy: boolean) {
+      function showPairing(payload: string) {
         const deepLink = buildPairingDeepLink(payload);
+        statusEl!.textContent = '';
         (document.getElementById('pair-app') as HTMLAnchorElement).href = deepLink;
         pairingEl!.classList.remove('hidden');
-        statusEl!.textContent = legacy
-          ? 'Legacy fragment pairing link detected. It still opens during the universal-link rollout.'
-          : '';
 
         document.getElementById('pair-app')!.addEventListener('click', function (e) {
           e.preventDefault();

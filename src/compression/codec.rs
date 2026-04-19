@@ -86,7 +86,6 @@ pub use crate::config::compression::ZSTD_LEVEL;
 /// Number of bytes used for dictionary version header.
 pub const VERSION_HEADER_BYTES: usize = size_of::<u64>();
 
-const ZSTD_FRAME_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 const MAX_IDLE_CONTEXTS_PER_POOL: usize = 4;
 
 use crate::config;
@@ -450,9 +449,7 @@ pub fn compress_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u
 pub fn decompress_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {
     match domain {
         CompressionDomain::Structured => decompress_structured_framed_blocking(data),
-        CompressionDomain::Plain => {
-            decompress_plain_payload_blocking(strip_legacy_plain_header(data))
-        }
+        CompressionDomain::Plain => decompress_plain_payload_blocking(data),
     }
 }
 
@@ -557,23 +554,9 @@ fn decode_framed_payload(data: &[u8]) -> Result<(u64, &[u8])> {
 }
 
 fn parse_frame_version(data: &[u8]) -> u64 {
-    data[..VERSION_HEADER_BYTES]
-        .try_into()
-        .map_or(1, u64::from_le_bytes)
-}
-
-fn strip_legacy_plain_header(data: &[u8]) -> &[u8] {
-    if data.starts_with(&ZSTD_FRAME_MAGIC) {
-        return data;
-    }
-
-    if data.len() > VERSION_HEADER_BYTES
-        && data[VERSION_HEADER_BYTES..].starts_with(&ZSTD_FRAME_MAGIC)
-    {
-        return &data[VERSION_HEADER_BYTES..];
-    }
-
-    data
+    u64::from_le_bytes([
+        data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
+    ])
 }
 
 // ── Dictionary swapping ─────────────────────────────────────────────────────

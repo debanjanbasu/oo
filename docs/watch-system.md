@@ -96,8 +96,8 @@ The watch path re-checks session currency after awaited DHT work and before loca
 
 `PeerSignal::NewData` remains the low-latency accelerator for member feed pulls, but it is now sender-proved before use:
 
-- signal carries the legacy `sender_identity` prefix plus a signature proof from the sender's identity-record keypair
-- dispatch derives sender identity from that proof before roster checks
+- signal carries the sender's claimed identity plus a signature proof from the sender's identity-record keypair
+- dispatch derives sender identity from that proof before roster checks and requires it to match the on-wire sender identity
 - `member_subkey` must match the sender’s roster slot
 - only then does it trigger a targeted `handle_conversation_change()` pull
 

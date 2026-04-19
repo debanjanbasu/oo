@@ -104,13 +104,21 @@ fn encode_route_entries(entries: &[RouteEntry]) -> Vec<u8> {
 fn decode_route_entries(data: &[u8], source: &str) -> Vec<RouteEntry> {
     let mut entries = Vec::new();
     if data.len() < 4 {
-        return try_decode_legacy(data);
+        report_nonfatal(
+            "chat.signal",
+            "Route blob too short",
+            format!("source={source}: blob {} bytes", data.len()),
+        );
+        return entries;
     }
     let count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
-    // Heuristic: if count is unreasonably large or the data seems like a
-    // legacy single-entry blob, fall back to legacy decode.
-    if count > config::route::MAX_ENTRIES || count == 0 {
-        return try_decode_legacy(data);
+    if count == 0 || count > config::route::MAX_ENTRIES {
+        report_nonfatal(
+            "chat.signal",
+            "Invalid route entry count",
+            format!("source={source}: count={count} blob={} bytes", data.len()),
+        );
+        return entries;
     }
     let mut pos = 4;
     for _ in 0..count {
@@ -158,24 +166,6 @@ fn decode_route_entries(data: &[u8], source: &str) -> Vec<RouteEntry> {
         );
     }
     entries
-}
-
-/// Parse legacy format: `[timestamp: u64 LE][blob]` (pre-P1-37).
-fn try_decode_legacy(data: &[u8]) -> Vec<RouteEntry> {
-    if data.len() <= 8 {
-        return Vec::new();
-    }
-    let ts_bytes: [u8; 8] = data[..8].try_into().unwrap_or_default();
-    let timestamp = u64::from_le_bytes(ts_bytes);
-    // Sanity: timestamp should be a plausible epoch-ms (> year 2020).
-    if timestamp < 1_577_836_800_000 {
-        return Vec::new();
-    }
-    vec![RouteEntry {
-        device_id: Arc::from("legacy"),
-        timestamp,
-        blob: data[8..].to_vec(),
-    }]
 }
 
 // ── Remote route cache (per-identity/per-device) ─────────────────────
@@ -434,10 +424,7 @@ async fn prepare_outbound_signal_for_sender(
     if !signal.requires_sender_proof() || signal.has_sender_proof() {
         return Ok(signal.to_bytes());
     }
-    if signal
-        .sender_identity()
-        .is_some_and(|candidate| candidate != sender_identity)
-    {
+    if signal.sender_identity() != sender_identity {
         bail!("mismatched sender identity");
     }
     Ok(signal.with_sender_proof(keypair).await?.to_bytes())

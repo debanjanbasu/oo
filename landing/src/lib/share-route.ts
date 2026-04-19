@@ -1,8 +1,8 @@
 export type ShareRoute =
-  | { kind: 'contact'; username: string; dhtKey: string; legacy: boolean }
-  | { kind: 'pairing'; payload: string; legacy: boolean };
+  | { kind: 'contact'; username: string; dhtKey: string }
+  | { kind: 'pairing'; payload: string };
 
-export type ShareRouteLocation = Pick<Location, 'pathname' | 'hash'>;
+export type ShareRouteLocation = Pick<Location, 'pathname'>;
 
 const CONTACT_ROUTE = 'c';
 const PAIRING_ROUTE = 'p';
@@ -15,20 +15,18 @@ function safeDecode(segment: string): string {
   }
 }
 
-function parseRouteParts(parts: string[], legacy: boolean): ShareRoute | null {
+function parseRouteParts(parts: string[]): ShareRoute | null {
   if (parts[0] === CONTACT_ROUTE && parts.length >= 3) {
     return {
       kind: 'contact',
       username: safeDecode(parts[1]),
       dhtKey: safeDecode(parts[2]),
-      legacy,
     };
   }
   if (parts[0] === PAIRING_ROUTE && parts.length >= 2) {
     return {
       kind: 'pairing',
       payload: safeDecode(parts[1]),
-      legacy,
     };
   }
   return null;
@@ -39,13 +37,7 @@ function base64UrlEncode(value: string): string {
 }
 
 export function parseShareRoute(locationLike: ShareRouteLocation): ShareRoute | null {
-  const pathRoute = parseRouteParts(locationLike.pathname.split('/').filter(Boolean), false);
-  if (pathRoute) {
-    return pathRoute;
-  }
-
-  const fragment = locationLike.hash.startsWith('#') ? locationLike.hash.slice(1) : '';
-  return parseRouteParts(fragment.split('/').filter(Boolean), true);
+  return parseRouteParts(locationLike.pathname.split('/').filter(Boolean));
 }
 
 export function buildContactIdentity(username: string, dhtKey: string): string {

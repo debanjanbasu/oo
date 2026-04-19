@@ -266,11 +266,7 @@ pub fn Snapshots() -> Element {
                 class: "btn btn-sm btn-outline btn-block",
                 disabled: creating(),
                 onclick: create_snapshot,
-                if creating() {
-                    span { class: "loading loading-spinner loading-xs" }
-                } else {
-                    span { class: "icon-[line-md--download-loop]", "aria-hidden": "true" }
-                }
+                span { class: "icon-[line-md--download-loop]", "aria-hidden": "true" }
                 "Create Local Backup Now"
             }
         }

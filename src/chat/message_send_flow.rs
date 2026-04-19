@@ -468,7 +468,7 @@ async fn load_and_set_messages(
             let peers = signals.peer_keys.peek();
             let sig = PeerSignal::ReadUpTo {
                 conv_key: conv_dht_key,
-                sender_identity: Some(sender_identity),
+                sender_identity,
                 timestamp: last_ts,
                 proof: None,
             };
@@ -521,7 +521,7 @@ async fn enqueue_and_signal(
             peers,
             &PeerSignal::NewData {
                 conv_key: conv_dht_key,
-                sender_identity: Some(sender_identity),
+                sender_identity,
                 member_subkey: my_member_subkey,
                 proof: None,
             },

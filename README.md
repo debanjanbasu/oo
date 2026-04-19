@@ -12,8 +12,8 @@ A local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI pl
 
 - **Authentication** — Username/password signup, remember-me, multi-factor (PIN + biometrics)
 - **TOTP Authenticator** — Add and manage 2FA tokens via QR scan or manual entry
-- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), sender-signed peer signaling (typing, read receipts, message nudges, and proof-verified invites/acks via Veilid `app_message`) with DHT-watch fallback, incremental watcher refresh of manifest/roster/key-ring/feed metadata, durable account-scoped pending invites that survive restart/logout, ack-backed invite delivery retries until durable receipt, and head-first open/accept hydration that renders current head pages first while archive history backfills in a session-scoped background task with inline loading/error state. Contact management still uses QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) while **Share** emits a richer QR + multiline bundle with canonical universal-link landing URLs (`https://oo-app.pages.dev/c/{username}/{dht_key}`); legacy fragment links remain readable during the rollout window
-- **Device Pairing** — Generate a QR code explicitly on the signed-in device, then scan/paste it and submit a 6-digit PIN + account password on the new device to sync identity across devices. Superseded pairing/share attempt tasks are cancelled when inputs change, same-identity re-pairing reuses the existing local account ID, and the paired-device local commit (store-user, remember-me, hydration kickoff) is staged until that exact admission attempt fully authenticates and its awaited admission path applies those effects inline. Eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT) only begins after that winning post-admission commit applies, and the run now shares one bounded DHT-read budget across all member-head and archive pulls instead of stacking nested fan-out per conversation. **Copy** still uses `oo://pair?data=...`; **Share** emits QR image + multiline pairing details with canonical universal-link landing URLs (`https://oo-app.pages.dev/p/{payload}`), while legacy fragment links remain readable during rollout
+- **P2P Chat** — End-to-end encrypted group-capable conversations (1:1 is a 2-member group) using a single SMPL DHT record per conversation (owner subkeys + per-member subkeys), sender-signed peer signaling (typing, read receipts, message nudges, and proof-verified invites/acks via Veilid `app_message`) with DHT-watch fallback, incremental watcher refresh of manifest/roster/key-ring/feed metadata, durable account-scoped pending invites that survive restart/logout, ack-backed invite delivery retries until durable receipt, and head-first open/accept hydration that renders current head pages first while archive history backfills in a session-scoped background task with inline loading/error state. Contact management still uses QR/manual exchange where **Copy** stays compact (`oo:username#dht_key`) while **Share** emits a richer QR + multiline bundle with canonical universal-link landing URLs (`https://oo-app.pages.dev/c/{username}/{dht_key}`)
+- **Device Pairing** — Generate a QR code explicitly on the signed-in device, then scan/paste it and submit a 6-digit PIN + account password on the new device to sync identity across devices. Superseded pairing/share attempt tasks are cancelled when inputs change, same-identity re-pairing reuses the existing local account ID, and the paired-device local commit (store-user, remember-me, hydration kickoff) is staged until that exact admission attempt fully authenticates and its awaited admission path applies those effects inline. Eager conversation hydration (`hydrate_all_conversations` pulls all key rings, manifests, rosters, and message history from DHT) only begins after that winning post-admission commit applies, and the run now shares one bounded DHT-read budget across all member-head and archive pulls instead of stacking nested fan-out per conversation. **Copy** still uses `oo://pair?data=...`; **Share** emits QR image + multiline pairing details with canonical universal-link landing URLs (`https://oo-app.pages.dev/p/{payload}`)
 - **Settings** — Profile (date of birth), Security (PIN, password, biometrics), Account (delete)
 - **Data & Backups** — Local snapshots with auto-compaction (16 KB threshold), configurable retention policy (30/90 days or forever), and backup-history UI
 - **Activity & Recovery** — Activity bar + modal for network quality, queue depth, dead-letter retry/dismiss actions, dictionary training, and recompression progress
@@ -105,6 +105,8 @@ Manual CSS generation (when `assets/tailwind.css` is missing):
 npx @tailwindcss/cli@4 -i tailwind.css -o assets/tailwind.css
 ```
 
+`tailwind.css` in the repo root is the Tailwind v4 source file. The web app loads the compiled output at `assets/tailwind.css`.
+
 ---
 
 ## Architecture
@@ -130,7 +132,8 @@ Veilid stores its on-disk state (protected store, block store, table store) unde
 | macOS | `~/Library/Application Support/com.oo/.veilid/` |
 | Windows | `%APPDATA%\com.oo\.veilid\` |
 | Linux | `$XDG_DATA_HOME/com.oo/.veilid/` (default: `~/.local/share/com.oo/.veilid/`) |
-| iOS / Android | `$HOME/Documents/.veilid/` |
+| iOS | `$CFFIXED_USER_HOME/Library/Application Support/com.oo/.veilid/` |
+| Android | `<app files dir>/.veilid/` (runtime-derived sandbox files dir) |
 | Web (WASM) | `.veilid` (browser-local, Veilid WASM storage) |
 
 See `src/veilid/config.rs` for the resolution logic and `src/config.rs` (`app` module) for the shared constants.
@@ -192,9 +195,9 @@ Check credentials → decrypt keypair → stage remember-me for this admission a
 
 ### Pairing + Contact Input Normalization
 
-- Pairing intake accepts any of: deep link (`oo://pair?data=...`), canonical landing URL (`https://oo-app.pages.dev/p/{payload}`), legacy fragment landing URL (`https://oo-app.pages.dev/#p/{payload}`), or raw payload.
+- Pairing intake accepts any of: deep link (`oo://pair?data=...`), canonical landing URL (`https://oo-app.pages.dev/p/{payload}`), or raw payload.
 - Pairing share and pair actions are explicit submit steps; editing any pairing input immediately supersedes older async work before QR/error/admission state is updated, staged paired-device local effects are discarded until the surviving admission attempt reaches `Authenticated`, and the pairing screen is the single owner that consumes pending pair-link payloads after routers only peek at the pending route target.
-- Add-contact intake accepts compact identity (`oo:username#dht_key`), canonical landing URL (`https://oo-app.pages.dev/c/{username}/{dht_key}`), legacy fragment landing URL (`https://oo-app.pages.dev/#c/{username}/{dht_key}`), encoded deep link (`oo://chat?data=...`), and raw `username|dht_key`. Undoing a just-added contact now removes the pending contact, clears provisional local conversation state, and cancels queued bootstrap/invite-delivery work tied to that add.
+- Add-contact intake accepts compact identity (`oo:username#dht_key`), canonical landing URL (`https://oo-app.pages.dev/c/{username}/{dht_key}`), encoded deep link (`oo://chat?data=...`), and raw `username|dht_key`. Undoing a just-added contact now removes the pending contact, clears provisional local conversation state, and cancels queued bootstrap/invite-delivery work tied to that add.
 
 ---
 
@@ -295,7 +298,7 @@ Two compression domains, both at zstd level 22:
 
 A single trained dictionary serves all structured data. DHT sync now publishes both the current dictionary blob (subkey 6) and a retained recent-version bundle window (subkey 7) so fresh devices can decode older structured payloads before every row has been rewritten. Dictionaries are generated from samples in `src/bin/sample_generator.rs`, versioned for cross-device compatibility, and activated through the same swap path whether they were trained locally or received from another device. At build time, `build.rs` filters blank/whitespace-only/comment-only sample lines before retraining the embedded dictionary; if no usable samples remain or the sample hash is unchanged, it keeps the existing embedded dictionary and prints a cargo warning instead of failing bootstrap. A background trainer (`trainer.rs`) rebuilds dictionaries at minimum 1-hour intervals and also skips if its merged corpus resolves to no usable samples. The recompression manager now recounts remaining old-version rows from local structured tables before each cycle, performs best-effort in-place rewrites under row-level local write locks, and intentionally keeps historical dictionary blobs in local `oo_dicts` storage until end-to-end cleanup is proven safe.
 
-Structured compression now snapshots `(dict_version, dict_bytes)` atomically per write, uses pooled zstd contexts keyed by domain + dictionary version, and still requires a version header plus an exact dictionary-version match at decode time (no structured legacy/frame/plain compatibility fallback). The in-memory registry keeps a hot `MAX_DICT_VERSIONS` window, while older persisted dictionaries are lazy-loaded from `oo_dicts` on demand when older structured payloads are read. Plain compression writes raw zstd frames without a version header, while plain decoders still accept older version-prefixed plain blobs during migration. `CrdtModel` and `LocalConversation` local reads now use snapshot-only fast path and no longer fall back to column-1 automerge bytes when snapshots are missing. Dual-format CRDT tables keep the authoritative snapshot in column 0 and persist a reserved NUL-prefixed column-1 currentness hash derived from those snapshot bytes so `pull_and_merge()` can skip rebuilding column 1 when it already matches the current snapshot.
+Structured compression now snapshots `(dict_version, dict_bytes)` atomically per write, uses pooled zstd contexts keyed by domain + dictionary version, and requires a version header plus an exact dictionary-version match at decode time. The in-memory registry keeps a hot `MAX_DICT_VERSIONS` window, while older persisted dictionaries are lazy-loaded from `oo_dicts` on demand when older structured payloads are read. Plain compression writes and reads raw zstd frames without a version header. `CrdtModel` and `LocalConversation` local reads now use snapshot-only fast path and no longer fall back to column-1 automerge bytes when snapshots are missing. Dual-format CRDT tables keep the authoritative snapshot in column 0 and persist a reserved NUL-prefixed column-1 currentness hash derived from those snapshot bytes so `pull_and_merge()` can skip rebuilding column 1 when it already matches the current snapshot.
 
 ---
 
@@ -576,7 +579,7 @@ src/
     └── learned_samples.capnp
 landing/                       # Astro static site → oo-app.pages.dev
 ├── src/lib/share-route.ts     # Shared landing `/c/*` `/p/*` parsing + deep-link builders
-├── src/pages/                 # /, /privacy/, /terms/ + client-side `/c/*` `/p/*` fallback rendering (legacy `#c/` `#p/` still readable)
+├── src/pages/                 # /, /privacy/, /terms/ + client-side `/c/*` `/p/*` fallback rendering
 ├── public/.well-known/        # Apple/Android app association files
 └── dist/                      # Build output (deployed to Cloudflare Pages)
 ```

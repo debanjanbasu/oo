@@ -62,7 +62,7 @@ async fn verify_claimed_signal_identity(
 ) -> Option<RecordKey> {
     let Some(proof) = signal.sender_proof() else {
         warn!(
-            "Rejected unsigned {} signal for {subject}",
+            "Rejected {} signal without sender proof for {subject}",
             signal.kind_name(),
         );
         return None;
@@ -105,16 +105,8 @@ async fn verify_claimed_signal_identity(
 
 async fn verify_conversation_signal_sender(signal: &PeerSignal) -> Option<RecordKey> {
     let conv_key = signal.conversation_key();
-    let Some(wire_sender_identity) = signal.sender_identity() else {
-        warn!(
-            "Rejected legacy unsigned {} signal for conversation {}",
-            signal.kind_name(),
-            conv_key,
-        );
-        return None;
-    };
     let subject = format!("conversation {conv_key}");
-    verify_claimed_signal_identity(signal, wire_sender_identity, &subject).await
+    verify_claimed_signal_identity(signal, signal.sender_identity(), &subject).await
 }
 
 async fn authenticate_conversation_signal(

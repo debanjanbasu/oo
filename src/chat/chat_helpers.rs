@@ -84,17 +84,29 @@ fn contact_work_canceled(ctx: &UserCtx, dht_key_str: &str) -> bool {
     with_canceled_contact_work(|entries| entries.contains(&key))
 }
 
-fn invite_retry_payload(ctx: &UserCtx, manifest_key_str: &str) -> Option<Vec<u8>> {
-    let manifest_key = parse_record_key(manifest_key_str).ok()?;
-    let inviter_key = parse_record_key(ctx.dht_key.as_ref()).ok()?;
-    Some(
-        PeerSignal::ConversationInvite {
-            manifest_key,
-            inviter_key,
-            proof: None,
-        }
-        .to_bytes(),
-    )
+fn matches_invite_retry_work(
+    op: &PendingOperation,
+    ctx: &UserCtx,
+    manifest_key_str: &str,
+    dht_key_str: &str,
+) -> bool {
+    if op.target_key.as_deref() != Some(dht_key_str) {
+        return false;
+    }
+    let Ok(manifest_key) = parse_record_key(manifest_key_str) else {
+        return false;
+    };
+    let Ok(inviter_key) = parse_record_key(ctx.dht_key.as_ref()) else {
+        return false;
+    };
+    match PeerSignal::from_bytes(&op.payload) {
+        Ok(PeerSignal::ConversationInvite {
+            manifest_key: candidate_manifest,
+            inviter_key: candidate_inviter,
+            ..
+        }) => candidate_manifest == manifest_key && candidate_inviter == inviter_key,
+        _ => false,
+    }
 }
 
 fn matches_contact_queue_work(
@@ -102,16 +114,17 @@ fn matches_contact_queue_work(
     ctx: &UserCtx,
     provisional_key: &str,
     dht_key_str: &str,
-    invite_payload: Option<&[u8]>,
+    manifest_key_str: Option<&str>,
 ) -> bool {
     if op.username.as_ref() != ctx.username.as_ref() {
         return false;
     }
     match op.op_type {
         OpType::ConvRecordCreate => op.target_key.as_deref() == Some(provisional_key),
-        OpType::ConvInviteSignal => invite_payload.is_some_and(|payload| {
-            op.target_key.as_deref() == Some(dht_key_str) && op.payload.as_ref() == payload
-        }),
+        OpType::ConvInviteSignal => manifest_key_str
+            .is_some_and(|manifest_key_str| {
+                matches_invite_retry_work(op, ctx, manifest_key_str, dht_key_str)
+            }),
         _ => false,
     }
 }
@@ -122,18 +135,11 @@ async fn cancel_contact_queue_work(
     manifest_key_str: Option<&str>,
 ) -> Result<(), anyhow::Error> {
     let provisional_key = provisional_conversation_key(ctx, dht_key_str);
-    let invite_payload = manifest_key_str.and_then(|key| invite_retry_payload(ctx, key));
     let mut queued = pending_ops::list_pending().await?;
     queued.extend(pending_ops::list_dead_letter().await?);
 
     for op in queued.into_iter().filter(|op| {
-        matches_contact_queue_work(
-            op,
-            ctx,
-            &provisional_key,
-            dht_key_str,
-            invite_payload.as_deref(),
-        )
+        matches_contact_queue_work(op, ctx, &provisional_key, dht_key_str, manifest_key_str)
     }) {
         pending_ops::complete(&op).await?;
     }
@@ -517,7 +523,14 @@ async fn enqueue_invite_retry(
     other_dht_key: &str,
     signal: &PeerSignal,
 ) -> Result<(), anyhow::Error> {
-    let mut op = ctx.new_op(OpType::ConvInviteSignal, signal.to_bytes());
+    let keypair = ctx
+        .keypair
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("invite retry requires local keypair"))?;
+    let mut op = ctx.new_op(
+        OpType::ConvInviteSignal,
+        signal.with_sender_proof(keypair).await?.to_bytes(),
+    );
     op.target_key = Some(other_dht_key.to_string());
     pending_ops::enqueue(op).await?;
     Ok(())

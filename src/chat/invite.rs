@@ -521,7 +521,7 @@ async fn process_invite(
             &member.identity_key,
             &signal::PeerSignal::NewData {
                 conv_key: manifest_key.clone(),
-                sender_identity: Some(sender_identity.clone()),
+                sender_identity: sender_identity.clone(),
                 member_subkey: my_feed_subkey,
                 proof: None,
             },

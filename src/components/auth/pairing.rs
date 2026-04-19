@@ -37,9 +37,15 @@ fn reset_pair_state(
     mut pair_error: Signal<Option<Cow<'static, str>>>,
     pair_attempt: LatestAttemptController,
 ) {
-    scan_error.set(None);
-    pair_error.set(None);
-    pair_attempt.reset(clear_pending_admission_effects);
+    if scan_error.peek().is_some() {
+        scan_error.set(None);
+    }
+    if pair_error.peek().is_some() {
+        pair_error.set(None);
+    }
+    if pair_attempt.is_busy() {
+        pair_attempt.reset(clear_pending_admission_effects);
+    }
 }
 
 fn pair_attempt_matches_current(
@@ -193,8 +199,12 @@ fn ShareModeSection() -> Element {
                     if !validate_password(&password) {
                         return;
                     }
-                    share_gen_error.set(None);
-                    share_pw_error.set(false);
+                    if share_gen_error.peek().is_some() {
+                        share_gen_error.set(None);
+                    }
+                    if share_pw_error() {
+                        share_pw_error.set(false);
+                    }
                     let attempt_id = share_attempt.begin();
                     share_attempt.replace_task(spawn(async move {
                         let is_current = || {
@@ -385,7 +395,9 @@ fn PairModeSection() -> Element {
                 }
                 let attempt =
                     flow::PairAttempt::new(payload_input(), pin_input(), password_input(), remember_me());
-                pair_error.set(None);
+                if pair_error.peek().is_some() {
+                    pair_error.set(None);
+                }
                 clear_pending_admission_effects();
                 let attempt_id = pair_attempt.begin();
                 pair_attempt.replace_task(spawn(async move {

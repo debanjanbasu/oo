@@ -34,9 +34,11 @@ impl LatestAttemptController {
     pub fn cancel(mut self) {
         if let Some(active_task) = (self.task)() {
             active_task.cancel();
+            self.task.set(None);
         }
-        self.task.set(None);
-        self.active_attempt.set(None);
+        if self.active_attempt.peek().is_some() {
+            self.active_attempt.set(None);
+        }
     }
 
     pub fn reset(self, cleanup: impl FnOnce()) {

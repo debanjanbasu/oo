@@ -51,8 +51,12 @@ fn reset_signup_state(
     mut signup_error: Signal<Option<String>>,
 ) {
     auth_attempt.cancel();
-    signup_attempt.reset(clear_pending_admission_effects);
-    signup_error.set(None);
+    if signup_attempt.is_busy() {
+        signup_attempt.reset(clear_pending_admission_effects);
+    }
+    if signup_error.peek().is_some() {
+        signup_error.set(None);
+    }
 }
 
 /// Combined login / signup form.
@@ -83,15 +87,27 @@ pub fn LoginSignup() -> Element {
     // before mutating auth state.
     use_effect(move || {
         if matches!(*SESSION.read(), SessionPhase::Authenticated(_)) {
-            auth_attempt.cancel();
-            signup_attempt.cancel();
-            last_auth_attempt.set(None);
+            if auth_attempt.is_busy() {
+                auth_attempt.cancel();
+            }
+            if signup_attempt.is_busy() {
+                signup_attempt.cancel();
+            }
+            if last_auth_attempt.peek().is_some() {
+                last_auth_attempt.set(None);
+            }
             return;
         }
         if !is_valid() || signup_attempt.is_busy() {
-            auth_attempt.reset(clear_pending_admission_effects);
-            status.set(None);
-            last_auth_attempt.set(None);
+            if auth_attempt.is_busy() {
+                auth_attempt.reset(clear_pending_admission_effects);
+            }
+            if status.peek().is_some() {
+                status.set(None);
+            }
+            if last_auth_attempt.peek().is_some() {
+                last_auth_attempt.set(None);
+            }
             return;
         }
         let attempt = (username(), password(), remember_me());
@@ -103,7 +119,9 @@ pub fn LoginSignup() -> Element {
         let password_snapshot = attempt.1.clone();
         let remember_snapshot = attempt.2;
         last_auth_attempt.set(Some(attempt.clone()));
-        status.set(None);
+        if status.peek().is_some() {
+            status.set(None);
+        }
         auth_attempt.replace_task(spawn(async move {
             let is_current = || {
                 auth_attempt.is_current(attempt_id)
@@ -199,9 +217,13 @@ pub fn LoginSignup() -> Element {
                                 let username_snapshot = attempt.0.clone();
                                 let password_snapshot = attempt.1.clone();
                                 let remember_snapshot = attempt.2;
-                                auth_attempt.cancel();
+                                if auth_attempt.is_busy() {
+                                    auth_attempt.cancel();
+                                }
                                 clear_pending_admission_effects();
-                                signup_error.set(None);
+                                if signup_error.peek().is_some() {
+                                    signup_error.set(None);
+                                }
                                 let attempt_id = signup_attempt.begin();
                                 signup_attempt.replace_task(spawn(async move {
                                     let is_current = || {

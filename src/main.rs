@@ -48,7 +48,7 @@ use dioxus_router::RouterConfig;
 use veilid_core::VeilidAPIError::NotInitialized;
 
 const FAVICON: Asset = asset!("/assets/favicon.ico");
-const TAILWIND_CSS: Asset = asset!("/tailwind.css");
+const TAILWIND_CSS: Asset = asset!("/assets/tailwind.css");
 const FONT_WOFF2: Asset = asset!("/assets/fonts/3270-Regular.woff2");
 
 /// The currently authenticated user, or `None` if no session is active.

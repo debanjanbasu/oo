@@ -101,7 +101,7 @@ This project uses [Veilid](https://veilid.com) as its decentralized networking a
 * **Conflict Resolution**: Automerge CRDTs via autosurgeon with native `doc.merge()` for cross-device syncing
 * **Security**: End-to-end AEAD encryption. Identity records use password-derived secrets (Argon2 with `OO_APP_PEPPER`). Conversation records use a per-conversation symmetric key distributed via DH-wrapped key ring (manifest subkey 2).
 * **Pipeline**: All data → ZSTD compression (level 22, trained dictionary) → AEAD encryption → storage. Automerge CRDTs for conflict-free sync.
-* **Compression framing policy**: Structured payloads use a version header plus an atomic `(dict_version, dict_bytes)` snapshot and decode with an exact dictionary version (no structured legacy frame fallback or plain-compat fallback). Plain payloads are raw zstd frames without a version header; the plain decoder still accepts legacy version-prefixed plain blobs during migration.
+* **Compression framing policy**: Structured payloads use a version header plus an atomic `(dict_version, dict_bytes)` snapshot and decode with an exact dictionary version. Plain payloads are raw zstd frames without a version header.
 * **Dictionary retention policy**: The in-memory registry keeps only the hot `MAX_DICT_VERSIONS` window, but historical structured dictionaries remain persisted in `oo_dicts`, older versions are lazy-loaded on demand, and DHT sync publishes both the current blob and a retained recent-version bundle so fresh devices can decode older structured payloads.
 * **Local dual-format policy**: Snapshot column is authoritative for local reads; automerge column is maintained for CRDT merge/sync workflows, not migration fallback reads. Dual-format tables keep the authoritative snapshot in column 0 and reserve a NUL-prefixed column-1 currentness hash derived from that snapshot so `pull_and_merge()` can skip rebuilding column 1 when it is already current.
 
@@ -145,7 +145,7 @@ Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `
 | `user/codec.rs` | (private) User model serialization codec |
 | `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
 | `chat/invite.rs` | Durable conversation invite persistence/accept handlers: account-scoped pending-invite restore, proof-verified invite-ack completion, head-first accept hydration, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
-| `chat/signal/` | `PeerSignal` enum + mixed-version wire format, bounded-concurrent route lifecycle/fanout (`send_signal()`, `send_prepared_signal()`, `publish_local_route()`), sender-proof verification in `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
+| `chat/signal/` | `PeerSignal` enum + sender-proof wire format, bounded-concurrent route lifecycle/fanout (`send_signal()`, `send_prepared_signal()`, `publish_local_route()`), sender-proof verification in `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
 | `chat/record/mod.rs` | Public facade, shared constants (`OWNER_SUBKEY_COUNT`, etc.), subkey math |
 | `chat/record/bootstrap.rs` | `build_local_conversation` (local-only; caller-supplied keypair), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
 | `chat/record/feed_sync.rs` | `sync_conv_feed` with idempotent archive rotation/staging, `split_for_rotation`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring` |
@@ -291,7 +291,7 @@ Key directories for coding context:
 | `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression, `training_queue/` |
 | `src/veilid/` | Veilid DHT layer: API lifecycle (`core/`), DHT store, table store, sync manager, dict sync |
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
-| `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing, and `/c/*` `/p/*` universal-link fallback rendering via `src/lib/share-route.ts` (legacy fragments still readable during rollout) |
+| `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing, and `/c/*` `/p/*` universal-link fallback rendering via `src/lib/share-route.ts` |
 | `src/bin/` | Sample generator binary (`sample_generator.rs`) for dictionary training data |
 
 ## Import Paths
@@ -423,6 +423,7 @@ Keep these high-priority rules in mind:
 
 * Prefer static, directly-detectable Tailwind class names (avoid dynamic class-string construction).
 * Prefer native HTML/CSS state (`:checked`, `<details>`, validity selectors) over per-element Rust signal toggles for visual-only state.
+* Root `tailwind.css` is the Tailwind v4 source; the app loads the compiled stylesheet from `assets/tailwind.css`.
 * Keep page-level sizing aligned with the `CenteredPage` convention documented in [docs/ui-conventions.md](docs/ui-conventions.md#page-text-sizing-convention).
 
 ---
@@ -435,7 +436,7 @@ Keep these operational invariants in mind:
 * The queue uses **lane-based parallel execution** for all local users, prioritizing the active user first. Per-lane ordering preserved, cross-lane concurrent. Retries back off and dead-letter (store-first) after max attempts.
 * Squashable queue ops keep a **fresh `id` + `sequence_number` on every enqueue**; dedup atomically points at the newest owner, the drain loop re-checks currentness before dispatch, stale DLQ retries never overwrite a newer pending owner, and failed stale-row cleanup is tombstoned durably so restart cannot silently resurrect discarded residue.
 * `PendingOperation` supports dynamic `OpType::Model(model_id)` IDs. Runtime interning intentionally leaks for stable `&'static str` identity; assume bounded model-ID cardinality. Soft guardrail: one-time warning at 256 distinct dynamic IDs + debug-build `debug_assert!`.
-* Pairing flow: existing device explicitly generates QR/PIN, new device submits PIN+password, superseded pairing tasks clear any staged local commit before remember-me/store-user/hydration side effects can apply, the winning admission path awaits those staged effects inline before returning, same-identity re-pairing reuses the existing local account ID before hydrating identity + conversations from DHT, hydration shares one bounded DHT-read budget across member-head/archive pulls, and canonical share URLs now use `https://oo-app.pages.dev/p/{payload}` / `https://oo-app.pages.dev/c/{username}/{dht_key}` while legacy fragment links remain readable during rollout.
+* Pairing flow: existing device explicitly generates QR/PIN, new device submits PIN+password, superseded pairing tasks clear any staged local commit before remember-me/store-user/hydration side effects can apply, the winning admission path awaits those staged effects inline before returning, same-identity re-pairing reuses the existing local account ID before hydrating identity + conversations from DHT, hydration shares one bounded DHT-read budget across member-head/archive pulls, and canonical share URLs now use `https://oo-app.pages.dev/p/{payload}` / `https://oo-app.pages.dev/c/{username}/{dht_key}`.
 * Peer signaling (`app_message`) is fast and ephemeral; DHT remains the durability path for offline peers.
 * Conversation state is SMPL-record based with per-member feed subkeys and owner subkeys for manifest/roster/key-ring. When a member's head page overflows, `sync_conv_feed` triggers archive rotation into per-member DFLT(16) child records that chain when full; first-overflow allocation stages the archive key locally until the frozen page + index commit succeeds, rollover retries reuse a published `next_archive_key`, and `ConvArchiveSync` is the queue `OpType` for archive writes. Invite delivery uses a sender-proved `ConversationInvite` / `ConversationInviteAck` loop so `ConvInviteSignal` keeps retrying until durable receipt. Invite acceptance and cold-open entry hydrate current head pages first, then backfill archive history in a session-scoped task; full hydration still follows archive chains to reconstruct history and now surfaces corrupt archive indexes explicitly.
 

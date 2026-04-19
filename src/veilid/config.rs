@@ -31,9 +31,7 @@ fn resolve_base_dir() -> PathBuf {
 
     #[cfg(target_os = "android")]
     {
-        return android_runtime_files_dir()
-            .unwrap_or_else(android_legacy_files_dir)
-            .join(VEILID_SUBDIR);
+        return android_runtime_files_dir().join(VEILID_SUBDIR);
     }
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -82,7 +80,7 @@ fn resolve_base_dir() -> PathBuf {
 }
 
 #[cfg(target_os = "android")]
-fn android_runtime_files_dir() -> Option<PathBuf> {
+fn android_runtime_files_dir() -> PathBuf {
     env::var_os("HOME")
         .map(PathBuf::from)
         .and_then(|path| android_app_files_dir(&path))
@@ -91,17 +89,7 @@ fn android_runtime_files_dir() -> Option<PathBuf> {
                 .ok()
                 .and_then(|path| android_app_files_dir(&path))
         })
-}
-
-#[cfg(target_os = "android")]
-fn android_legacy_files_dir() -> PathBuf {
-    let primary = PathBuf::from("/data/user/0").join(APP_ID).join("files");
-    let legacy = PathBuf::from("/data/data").join(APP_ID).join("files");
-    if primary.exists() || !legacy.exists() {
-        primary
-    } else {
-        legacy
-    }
+        .unwrap_or_else(|| PathBuf::from(".").join(APP_ID).join("files"))
 }
 
 #[cfg(target_os = "android")]

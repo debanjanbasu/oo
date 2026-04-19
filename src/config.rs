@@ -234,8 +234,4 @@ pub mod deep_link {
     pub const CHAT_SCHEME: &str = "oo://chat?";
     /// URL scheme prefix for pairing deep links.
     pub const PAIR_SCHEME: &str = "oo://pair?";
-    /// Fragment prefix for contact links.
-    pub const CONTACT_FRAGMENT: &str = "c/";
-    /// Fragment prefix for pairing links.
-    pub const PAIR_FRAGMENT: &str = "p/";
 }

@@ -45,12 +45,10 @@ Production URL: **https://oo-app.pages.dev**
 | `/` | Marketing home + client-side invite/pairing handler |
 | `/c/{username}/{dht_key}` | Canonical contact invite — shows "Connect with @user", opens the app, copyable identity |
 | `/p/{payload}` | Canonical device pairing link — opens the app with `oo://pair?data=...` fallback |
-| `/#c/{username}/{dht_key}` | Legacy contact fragment link kept readable during rollout |
-| `/#p/{payload}` | Legacy pairing fragment link kept readable during rollout |
 | `/privacy/` | Privacy policy |
 | `/terms/` | Terms of service |
 
-Canonical share URLs now use path-based universal/app-link routes (`/c/*`, `/p/*`). `public/_redirects` rewrites those paths to `/` with a `200` response so the landing fallback can preserve the original browser URL while `src/lib/share-route.ts` owns the route/deep-link parsing/building logic used by `src/pages/index.astro`. Legacy fragment links remain readable during the rollout window.
+Canonical share URLs use path-based universal/app-link routes (`/c/*`, `/p/*`). `public/_redirects` rewrites those paths to `/` with a `200` response so the landing fallback can preserve the original browser URL while `src/lib/share-route.ts` owns the route/deep-link parsing/building logic used by `src/pages/index.astro`.
 
 ## Theme
 
@@ -95,7 +93,6 @@ The Dioxus app generates share URLs pointing here:
 - **Contact**: `https://oo-app.pages.dev/c/{username}/{dht_key}` via `share::contact_share_url()`
 - **Pairing**: `https://oo-app.pages.dev/p/{payload}` via `share::pairing_share_url()`
 - **Compact identity**: `oo:{username}#{dht_key}` via `share::compact_identity()` (offline sharing)
-- **Legacy compatibility**: `/#c/...` and `/#p/...` remain readable during rollout, but new shares should use the canonical path forms above
 
 The `SHARE_BASE_URL` constant lives in `src/platform/share_urls.rs`.
 
@@ -114,4 +111,4 @@ App association files in `public/.well-known/` are intentionally blocked for rel
 
 - `apple-app-site-association` currently uses `RELEASE_BLOCKER_APPLE_TEAM_ID.com.oo`. Replace `RELEASE_BLOCKER_APPLE_TEAM_ID` with the real 10-character Apple Team ID for bundle identifier `com.oo` before shipping.
 - `assetlinks.json` currently uses `RELEASE_BLOCKER_ANDROID_SHA256_CERT_FINGERPRINT`. Replace it with the real colon-delimited SHA-256 fingerprint(s) for the production Android signing certificate(s) used to ship package `com.oo` (for Google Play, use the Play App Signing certificate fingerprint).
-- Keep the association path rules on `/c/*` and `/p/*`; fragment patterns like `/#c/*` and `/#p/*` will never verify.
+- Keep the association path rules on `/c/*` and `/p/*`.
