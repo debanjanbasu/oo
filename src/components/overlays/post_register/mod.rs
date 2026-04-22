@@ -6,8 +6,8 @@ mod steps;
 use crate::{
     USER,
     components::shared::CenteredPage,
-    storage::background_errors::report_nonfatal,
     router::Route,
+    storage::background_errors::report_nonfatal,
     user,
     user::validation::{input_to_yyyymmdd, validate_dob, validate_pin, yyyymmdd_to_input},
 };
@@ -90,14 +90,16 @@ pub fn PostRegister() -> Element {
 
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-sm",
+            div {
+                class: "w-full max-w-sm",
                 p { class: "text-base-content/60 text-center mb-4 text-sm",
                     "Welcome, "
                     strong { class: "text-base-content", "{username}" }
                 }
 
-                div { class: "join join-vertical rounded-box shadow-md bg-base-200 w-full",
-            TermsStep { terms, draft, open: terms_open }
+                div {
+                    class: "join join-vertical rounded-box shadow-md bg-base-200 w-full",
+                    TermsStep { terms, draft, open: terms_open }
                     DobStep {
                         dob_confirmed,
                         dob_error: dob_error(),
@@ -147,6 +149,8 @@ fn CompleteSetupButton(
     rsx! {
         button {
             class: "btn btn-sm btn-secondary w-full mt-6",
+            id: "onboarding-complete-button",
+            "aria-label": "Complete setup",
             disabled: !can_continue || submitting(),
             onclick: move |_| {
                 async move {

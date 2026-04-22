@@ -1,4 +1,4 @@
-package com.oo.share
+package com.oo
 
 import android.app.Activity
 import android.content.ClipData

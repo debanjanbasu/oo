@@ -179,10 +179,7 @@ async fn run_recompression_cycle() -> anyhow::Result<()> {
     set_upgrade_status(UpgradeDomain::Structured, old_count);
 
     let result = async {
-        let total_migrated = recompress_table_store(current_version).await?;
-        if total_migrated > 0 {
-            cleanup_old_dictionaries(current_version);
-        }
+        recompress_table_store(current_version).await?;
         let remaining = count_old_version_rows(current_version).await?;
         OLD_VERSION_COUNT.store(remaining, Ordering::Relaxed);
         Ok(())
@@ -283,12 +280,3 @@ async fn maybe_recompress_raw(
     let recompressed = codec::compress(decompressed, domain).await?;
     Ok(Some(recompressed.to_vec()))
 }
-
-// ── Dictionary cleanup ───────────────────────────────────────────────────────
-
-/// Historical dictionary cleanup is intentionally deferred.
-///
-/// Local rows and remote DHT history can still reference older structured
-/// versions, so dictionary blobs remain persisted in `oo_dicts` and are loaded
-/// on demand when older payloads are encountered.
-const fn cleanup_old_dictionaries(_current_version: u64) {}

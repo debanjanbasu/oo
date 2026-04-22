@@ -4,10 +4,8 @@ use anyhow::{Context, Result, anyhow};
 use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
-    helpers::encryption::unwrap_conversation_key,
-    storage::background_errors::report_nonfatal,
-    models::pending_operation::PendingOperation,
-    user::identity_context::IdentityContext,
+    helpers::encryption::unwrap_conversation_key, models::pending_operation::PendingOperation,
+    storage::background_errors::report_nonfatal, user::identity_context::IdentityContext,
     veilid::core::parse_record_key,
 };
 
@@ -34,8 +32,7 @@ async fn conversation_secret(
     {
         let mut updated = conv;
         updated.set_conv_key(&conv_key);
-        if let Err(e) =
-            super::super::storage::save_for_account(account_id, target, &updated).await
+        if let Err(e) = super::super::storage::save_for_account(account_id, target, &updated).await
         {
             report_nonfatal("chat.record", "Failed to re-cache conversation key", e);
         }

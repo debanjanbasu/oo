@@ -10,10 +10,10 @@ use crate::{
         async_utils::now_epoch_millis,
         capnp::{capnp_enum_convert, pack, unpack},
     },
-    storage::store_trait::CrdtModel,
-    user::sync_models::FeatureId,
     models::{generated::chat_capnp, pending_operation::OpType},
+    storage::store_trait::CrdtModel,
     user::ctx::UserCtx,
+    user::sync_models::FeatureId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
@@ -65,14 +65,12 @@ pub struct ContactList {
 
 impl ContactList {
     pub fn add_contact(&mut self, contact: ChatContact) {
-        if let std::collections::hash_map::Entry::Vacant(v) = self.contacts.entry(contact.dht_key.clone()) {
+        if let std::collections::hash_map::Entry::Vacant(v) =
+            self.contacts.entry(contact.dht_key.clone())
+        {
             self.last_updated = now_epoch_millis();
             v.insert(contact);
         }
-    }
-
-    pub fn find_by_username(&self, username: &str) -> Option<&ChatContact> {
-        self.contacts.values().find(|c| c.username == username)
     }
 
     pub fn find_by_dht_key(&self, dht_key: &str) -> Option<&ChatContact> {

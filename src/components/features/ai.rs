@@ -8,8 +8,13 @@ use dioxus::prelude::*;
 pub fn Ai() -> Element {
     rsx! {
         CenteredPage {
-            div { class: "w-full max-w-sm",
-                h1 { class: "text-center mb-6", "AI Assistant" }
+            div {
+                class: "w-full max-w-sm",
+                h1 {
+                    class: "text-center mb-6",
+                    id: "ai-heading",
+                    "AI Assistant"
+                }
 
                 div { class: "opacity-70",
                     h2 { "Welcome to your Decentralized Assistant" }

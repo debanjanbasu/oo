@@ -3,10 +3,10 @@
 
 use crate::{
     helpers::capnp::{pack, unpack},
-    storage::{snapshots::RetentionPolicy, store_trait::CrdtModel},
-    user::sync_models::FeatureId,
     models::{generated::app_state_capnp, pending_operation::OpType},
     router::nav_item::{NavItemData, NavItemId},
+    storage::{snapshots::RetentionPolicy, store_trait::CrdtModel},
+    user::sync_models::FeatureId,
 };
 
 use anyhow::Result;
@@ -77,11 +77,7 @@ fn unpack_app_state(bytes: &[u8]) -> Result<(AppState, u32)> {
         let nav_order: Vec<String> = (0..labels.len())
             .map(|i| Ok(labels.at(i).get().as_str()?.to_owned()))
             .collect::<Result<_>>()?;
-        let last_active_route = root
-            .last_active_route()
-            .get()
-            .as_str()?
-            .to_owned();
+        let last_active_route = root.last_active_route().get().as_str()?.to_owned();
         let theme = match root.theme().get().as_str() {
             Ok(s) if !s.is_empty() => s.to_owned(),
             _ => "system".to_owned(),

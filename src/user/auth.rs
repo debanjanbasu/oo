@@ -1,6 +1,7 @@
 use super::{
     User, generate_account_id, load_user, session_crypto::set_session_crypto, store, store_user,
 };
+
 use crate::{
     helpers::encryption::{app_pepper, derive_dht_secret_from_hash, hash_password_with_pepper},
     session::epoch::SessionGuard,
@@ -86,6 +87,47 @@ pub async fn signup(username: &str, password: &str) -> Result<User> {
     Ok(user)
 }
 
+fn map_login_to_outcome(result: std::result::Result<User, LoginResult>) -> Result<AuthOutcome> {
+    match result {
+        Ok(user) => Ok(AuthOutcome::Authenticated(Box::new(user))),
+        Err(LoginResult::NotFound) => Ok(AuthOutcome::NotFound),
+        Err(LoginResult::Incorrect) => Ok(AuthOutcome::Incorrect),
+        Err(LoginResult::Other(err)) => Err(err),
+    }
+}
+
+async fn try_login(username: &str, password: &str) -> std::result::Result<User, LoginResult> {
+    let user = load_user(username).await?.ok_or(LoginResult::NotFound)?;
+    let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
+    do_login(user, password_hash.as_bytes()).await
+}
+
+async fn do_login(mut user: User, password_hash: &[u8]) -> std::result::Result<User, LoginResult> {
+    let (keypair, shared_secret) = decrypt_keypair(
+        password_hash,
+        &user.encrypted_keypair.ciphertext,
+        &user.encrypted_keypair.nonce,
+    )
+    .await
+    .map_err(|_| LoginResult::Incorrect)?;
+
+    crypto!(crypto);
+    if !crypto
+        .validate_keypair(&keypair.key(), &keypair.secret())
+        .map_err(|e| LoginResult::Other(e.into()))?
+    {
+        return Err(LoginResult::Incorrect);
+    }
+
+    user.runtime.dht_secret = Some(shared_secret);
+    user.runtime.keypair = Some(keypair);
+    match crate::platform::device_id::device_id().await {
+        Ok(dev_id) => user.runtime.device_id = Some(dev_id),
+        Err(e) => report_nonfatal("user.auth", "Failed to load device ID at login", e),
+    }
+    Ok(user)
+}
+
 /// Checks whether the given credentials match a stored user.
 pub async fn check_credentials(username: &str, password: &str) -> Result<AuthOutcome> {
     map_login_to_outcome(try_login(username, password).await)
@@ -114,18 +156,27 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     let Some(password_hash) = store::load_password_hash_opt(&username).await? else {
         return Ok(None);
     };
-    if let Some(user) = map_login_to_user_opt(try_login_with_hash(&username, &password_hash).await)?
-    {
-        touch_last_active(&username).await;
-        return Ok(Some(user));
+
+    let login = match load_user(&username).await? {
+        Some(user) => do_login(user, &password_hash).await,
+        None => Err(LoginResult::NotFound),
+    };
+    match login {
+        Ok(user) => {
+            touch_last_active(&username).await;
+            Ok(Some(user))
+        }
+        Err(LoginResult::Incorrect | LoginResult::NotFound) => {
+            if let Err(e) = store::delete_password_hash(&username).await {
+                report_nonfatal("user.auth", "Failed to delete stale password hash", e);
+            }
+            if let Err(e) = store::clear_last_active().await {
+                report_nonfatal("user.auth", "Failed to clear last active", e);
+            }
+            Ok(None)
+        }
+        Err(LoginResult::Other(err)) => Err(err),
     }
-    if let Err(e) = store::delete_password_hash(&username).await {
-        report_nonfatal("user.auth", "Failed to delete stale password hash", e);
-    }
-    if let Err(e) = store::clear_last_active().await {
-        report_nonfatal("user.auth", "Failed to clear last active", e);
-    }
-    Ok(None)
 }
 
 /// Builds the deferred remember-me update for a just-verified admission
@@ -287,23 +338,6 @@ enum LoginResult {
     Other(#[from] anyhow::Error),
 }
 
-fn map_login_to_user_opt(result: std::result::Result<User, LoginResult>) -> Result<Option<User>> {
-    match result {
-        Ok(user) => Ok(Some(user)),
-        Err(LoginResult::NotFound | LoginResult::Incorrect) => Ok(None),
-        Err(LoginResult::Other(err)) => Err(err),
-    }
-}
-
-fn map_login_to_outcome(result: std::result::Result<User, LoginResult>) -> Result<AuthOutcome> {
-    match result {
-        Ok(user) => Ok(AuthOutcome::Authenticated(Box::new(user))),
-        Err(LoginResult::NotFound) => Ok(AuthOutcome::NotFound),
-        Err(LoginResult::Incorrect) => Ok(AuthOutcome::Incorrect),
-        Err(LoginResult::Other(err)) => Err(err),
-    }
-}
-
 /// Encrypts a Veilid keypair with AEAD using a DHT secret.
 ///
 /// Shared helper used by signup, pairing, and password change flows.
@@ -347,45 +381,4 @@ pub(super) async fn decrypt_keypair(
     let result = KeyPair::from_str(str::from_utf8(&decrypted)?);
     decrypted.zeroize();
     Ok((result?, shared_secret))
-}
-
-async fn try_login(username: &str, password: &str) -> std::result::Result<User, LoginResult> {
-    let user = load_user(username).await?.ok_or(LoginResult::NotFound)?;
-    let password_hash = Zeroizing::new(hash_password_with_pepper(password).await?);
-    do_login(user, password_hash.as_bytes()).await
-}
-
-/// Login with a pre-computed password hash (used by remember-me / hydrate flow).
-async fn try_login_with_hash(
-    username: &str,
-    password_hash: &[u8],
-) -> std::result::Result<User, LoginResult> {
-    let user = load_user(username).await?.ok_or(LoginResult::NotFound)?;
-    do_login(user, password_hash).await
-}
-
-async fn do_login(mut user: User, password_hash: &[u8]) -> std::result::Result<User, LoginResult> {
-    let (keypair, shared_secret) = decrypt_keypair(
-        password_hash,
-        &user.encrypted_keypair.ciphertext,
-        &user.encrypted_keypair.nonce,
-    )
-    .await
-    .map_err(|_| LoginResult::Incorrect)?;
-
-    crypto!(crypto);
-    if !crypto
-        .validate_keypair(&keypair.key(), &keypair.secret())
-        .map_err(|e| LoginResult::Other(e.into()))?
-    {
-        return Err(LoginResult::Incorrect);
-    }
-
-    user.runtime.dht_secret = Some(shared_secret);
-    user.runtime.keypair = Some(keypair);
-    match crate::platform::device_id::device_id().await {
-        Ok(dev_id) => user.runtime.device_id = Some(dev_id),
-        Err(e) => report_nonfatal("user.auth", "Failed to load device ID at login", e),
-    }
-    Ok(user)
 }

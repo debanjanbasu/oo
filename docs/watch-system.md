@@ -17,7 +17,7 @@ The result is eventual recovery without blocking Veilid callback threads or intr
 |---|---|---|
 | `active` | `HashMap<Arc<str>, WatchState>` | Per-conversation watch lifecycle state (`Opening`, `Open`, `Closing`) |
 
-`chat/watch_lifecycle.rs` drives `watch_conversation_if_current()` / `unwatch_conversation_if_current()` with a captured `SessionGuard` plus per-conversation generation invalidation, so rapid conversation switching cannot let stale async tasks reopen a watch that was already replaced.
+`chat/hooks.rs` drives `watch_conversation_if_current()` / `unwatch_conversation_if_current()` with a captured `SessionGuard` plus per-conversation generation invalidation, so rapid conversation switching cannot let stale async tasks reopen a watch that was already replaced.
 
 ## SMPL Coverage
 
@@ -108,7 +108,7 @@ DHT watches remain the durable fallback when `app_message` delivery is missed.
 | File | Responsibility |
 |---|---|
 | `src/chat/manager.rs` | Stateful watch lifecycle (`Opening/Open/Closing`) + session-guarded UI watch wrappers |
-| `src/chat/watch_lifecycle.rs` | Hook-side watch start/stop orchestration with captured `SessionGuard` + generation invalidation for rapid key switches |
+| `src/chat/hooks.rs` | Hook-side watch start/stop orchestration with captured `SessionGuard` + generation invalidation for rapid key switches |
 | `src/chat/watcher.rs` | Incremental manifest/roster/key-ring/feed-meta/page pulls, sender validation, lazy archive backfill, `CONVERSATION_META` feed-update touch |
 | `src/chat/record/hydration.rs` | Single-open head hydration, reusable background archive backfill, shared-budget archive loading, malformed-key progress handling |
 | `src/veilid/core/updates.rs` | Primary dirty-key ingress and forced-resync routing for local watched keys |

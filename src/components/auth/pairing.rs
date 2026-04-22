@@ -1,35 +1,35 @@
-// NOTE: This file is intentionally kept as a single module (~348 LOC) because
-// ShareModeSection and PairModeSection are the only two modes of a single page
-// with shared latest-attempt control and pairing flow logic already extracted.
-// Further splitting would fragment a cohesive two-branch UI without meaningful
-// isolation.
-
 //! Device pairing UI.
 //!
 //! - **Share** (logged in): generates a QR code + pairing PIN.
 //! - **Pair** (not logged in): scan/paste data, enter PIN + password.
 
-#[path = "pairing/flow.rs"]
-mod flow;
+#[path = "pairing/pair_mode.rs"]
+mod pair_mode;
+#[path = "pairing/share_mode.rs"]
+mod share_mode;
 
-use super::attempt_controller::{LatestAttemptController, use_latest_attempt_controller};
+pub(super) use super::attempt_controller::{
+    LatestAttemptController, use_latest_attempt_controller,
+};
 use crate::{
     USER,
-    components::shared::{CenteredPage, OrDividerLink, QrAcquireButtons, QrShareCard},
-    helpers::hooks::use_countdown,
-    platform::{deep_link, share, share_urls},
-    storage::background_errors::report_nonfatal,
-    user::{
-        clear_pending_admission_effects,
-        crypto::{PAIRING_TTL_SECS, admit_user},
-        stage_device_login,
-        validation::{
-            validate_pairing_password, validate_pairing_payload, validate_pairing_pin,
-            validate_password,
-        },
+    components::shared::{CenteredPage, OrDividerLink},
+    platform::{
+        qr::ShareableQrData,
+        share_urls::{pairing_deep_link, pairing_share_url},
     },
+    user::{
+        self, NewDeviceLoginError, clear_pending_admission_effects,
+        crypto::{
+            PairingError, decrypt_pairing_payload, extract_pairing_payload,
+            generate_pairing_payload,
+        },
+        sync_models::SyncAppState,
+    },
+    veilid::core::parse_record_key,
 };
-use dioxus::prelude::*;
+use anyhow::{Context, Result, anyhow};
+use dioxus::prelude::{ReadableExt, *};
 use std::borrow::Cow;
 
 fn reset_pair_state(
@@ -49,7 +49,7 @@ fn reset_pair_state(
 }
 
 fn pair_attempt_matches_current(
-    attempt: &flow::PairAttempt,
+    attempt: &PairAttempt,
     payload: &str,
     pin: &str,
     password: &str,
@@ -66,10 +66,9 @@ fn pair_attempt_matches_current(
 #[component]
 pub fn Pairing() -> Element {
     let is_logged_in = use_memo(move || USER.read().is_some());
-    let logged_in = is_logged_in();
 
     rsx! {
-        if logged_in {
+        if is_logged_in() {
             div { class: "w-full min-h-[calc(100dvh-4rem-env(safe-area-inset-top))] grid place-items-center px-4",
                 PairingFields { is_logged_in: true }
             }
@@ -84,11 +83,12 @@ pub fn Pairing() -> Element {
 #[component]
 fn PairingFields(is_logged_in: bool) -> Element {
     rsx! {
-        fieldset { class: "fieldset w-full max-w-xs mx-auto gap-2",
+        fieldset {
+            class: "fieldset w-full max-w-xs mx-auto gap-2",
             if is_logged_in {
-                ShareModeSection {}
+                share_mode::ShareModeSection {}
             } else {
-                PairModeSection {}
+                pair_mode::PairModeSection {}
             }
             if is_logged_in {
                 OrDividerLink { href: "/account", label: "Back to account" }
@@ -99,358 +99,142 @@ fn PairingFields(is_logged_in: bool) -> Element {
     }
 }
 
-#[component]
-fn ShareModeSection() -> Element {
-    let mut share_data = use_signal(|| None::<flow::PairingShare>);
-    let mut share_password = use_signal(String::new);
-    let mut share_pw_error = use_signal(|| false);
-    let mut share_gen_error = use_signal(|| None::<String>);
-    let mut remaining_secs = use_countdown(0);
-    let share_password_valid = use_memo(move || validate_password(&share_password.read()));
-    let share_attempt = use_latest_attempt_controller();
-    let mut qr_generation = use_signal(|| 0_u32);
+/// Generated pairing payload ready to share with the other device.
+#[derive(Clone)]
+pub(super) struct PairingShare {
+    pub(super) qr: ShareableQrData,
+    pub(super) pin: String,
+    pub(super) deep_link: String,
+}
 
-    use_effect(move || {
-        if remaining_secs() == 0 && share_data.peek().is_some() {
-            share_data.set(None);
-            share_attempt.cancel();
-        }
-    });
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PairAttempt {
+    pub(super) payload: String,
+    pub(super) pin: String,
+    pub(super) password: String,
+    pub(super) remember_me: bool,
+}
 
-    rsx! {
-        if let Some(sd) = share_data.read().clone() {
-            QrShareCard {
-                key: "{qr_generation}",
-                title: "Pairing QR",
-                description: "Share this QR with your other device to log in.",
-                webp: sd.qr.webp,
-                link: sd.qr.link,
-                copy_text: Some(sd.deep_link.clone()),
-                share_text: Some({
-                    share_urls::ShareBundle {
-                        title: Some("Pair your device with oo".to_string()),
-                        username: USER.peek().as_ref().map(|u| u.username().to_owned()),
-                        deep_link: Some(sd.deep_link.clone()),
-                        pin: Some(sd.pin.clone()),
-                        remaining_secs: Some(remaining_secs()),
-                    }
-                    .to_multiline_text()
-                }),
-                download_filename: "oo-pairing.webp",
-                details: {
-                    let pin = sd.pin;
-                    rsx! {
-                        div { class: "flex items-center justify-center gap-3",
-                            button {
-                                class: "badge badge-neutral gap-1 cursor-pointer",
-                                "aria-label": "Copy PIN to clipboard",
-                                onclick: move |_| {
-                                    let pin = pin.clone();
-                                    async move { share::copy_to_clipboard(&pin).await; }
-                                },
-                                span { class: "icon-[heroicons--key]" }
-                                "PIN: {pin}"
-                            }
-                            div { class: "badge badge-outline gap-1",
-                                span { class: "icon-[heroicons--clock]" }
-                                div { class: "countdown font-mono",
-                                    span { style: "--value:{remaining_secs() / 60};" }
-                                }
-                                span { ":" }
-                                div { class: "countdown font-mono",
-                                    span { style: "--value:{remaining_secs() % 60};" }
-                                }
-                            }
-                        }
-                    }
-                },
-            }
-        } else {
-            div {
-                input {
-                    r#type: "password",
-                    class: "input input-sm validator w-full",
-                    placeholder: "Account password",
-                    autocomplete: "current-password",
-                    required: true,
-                    minlength: 8,
-                    maxlength: 256,
-                    value: share_password,
-                    oninput: move |ev| {
-                        share_gen_error.set(None);
-                        share_pw_error.set(false);
-                        share_attempt.cancel();
-                        share_password.set(ev.value());
-                    },
-                }
-                p { class: "validator-hint",
-                    if share_pw_error() {
-                        span { class: "text-error", "Incorrect password" }
-                    } else {
-                        "Required to encrypt pairing payload"
-                    }
-                }
-            }
-            button {
-                class: "btn btn-primary btn-sm w-full mt-2",
-                disabled: !share_password_valid() || share_attempt.is_busy(),
-                onclick: move |_| {
-                    let password = share_password();
-                    if !validate_password(&password) {
-                        return;
-                    }
-                    if share_gen_error.peek().is_some() {
-                        share_gen_error.set(None);
-                    }
-                    if share_pw_error() {
-                        share_pw_error.set(false);
-                    }
-                    let attempt_id = share_attempt.begin();
-                    share_attempt.replace_task(spawn(async move {
-                        let is_current = || {
-                            share_attempt.is_current(attempt_id)
-                                && share_password.peek().as_str() == password
-                                && USER.peek().is_some()
-                        };
-                        let result = flow::generate_share(&password).await;
-                        if !is_current() {
-                            return;
-                        }
-                        match result {
-                            Ok(flow::ShareGenerationResult::WrongPassword) => share_pw_error.set(true),
-                            Ok(flow::ShareGenerationResult::Ready(data)) => {
-                                share_pw_error.set(false);
-                                share_data.set(Some(data));
-                                remaining_secs.set(PAIRING_TTL_SECS);
-                                qr_generation.with_mut(|value| *value = value.wrapping_add(1));
-                            }
-                            Err(e) => {
-                                report_nonfatal(
-                                    "auth.pairing",
-                                    "Failed to generate pairing payload",
-                                    &e,
-                                );
-                                share_gen_error.set(Some(
-                                    "Unable to generate pairing data right now. Please try again."
-                                        .to_string(),
-                                ));
-                            }
-                        }
-                        share_attempt.finish(attempt_id);
-                    }));
-                },
-                if share_attempt.is_busy() { "Generating…" } else { "Generate pairing QR" }
-            }
-            if let Some(ref err) = *share_gen_error.read() {
-                p { class: "text-error text-center", "{err}" }
-            }
+impl PairAttempt {
+    pub(super) const fn new(
+        payload: String,
+        pin: String,
+        password: String,
+        remember_me: bool,
+    ) -> Self {
+        Self {
+            payload,
+            pin,
+            password,
+            remember_me,
         }
     }
 }
 
-#[component]
-fn PairModeSection() -> Element {
-    let mut payload_input = use_signal(String::new);
-    let mut pin_input = use_signal(String::new);
-    let mut password_input = use_signal(String::new);
-    let mut remember_me = use_signal(|| true);
-    let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
-    let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
-    let pair_attempt = use_latest_attempt_controller();
-    let mut claimed_action = deep_link::use_claimed_action(deep_link::DeepLinkOwner::Pairing);
+pub(super) struct PreparedPairing {
+    pub(super) user: user::User,
+    pub(super) dht_key: veilid_core::RecordKey,
+    pub(super) app_state: SyncAppState,
+}
 
-    let payload_valid = use_memo(move || {
-        let payload = payload_input.read();
-        payload.is_empty() || validate_pairing_payload(&payload)
-    });
+pub(super) enum ShareGenerationResult {
+    WrongPassword,
+    Ready(PairingShare),
+}
 
-    let pin_valid = use_memo(move || {
-        let pin = pin_input.read();
-        pin.is_empty() || validate_pairing_pin(&pin)
-    });
+#[derive(Debug, thiserror::Error)]
+pub(super) enum PairDeviceError {
+    #[error(transparent)]
+    Pairing(#[from] PairingError),
+    #[error(transparent)]
+    DeviceLogin(#[from] NewDeviceLoginError),
+}
 
-    let password_valid = use_memo(move || {
-        let pw = password_input.read();
-        pw.is_empty() || validate_pairing_password(&pw)
-    });
+pub(super) fn normalize_pairing_input(input: &str) -> String {
+    extract_pairing_payload(input)
+        .unwrap_or(Cow::Borrowed(input))
+        .into_owned()
+}
 
-    let pair_valid = use_memo(move || {
-        validate_pairing_payload(&payload_input.read())
-            && validate_pairing_pin(&pin_input.read())
-            && validate_pairing_password(&password_input.read())
-    });
+pub(super) async fn generate_share(password: &str) -> Result<ShareGenerationResult> {
+    let (dht_key, keypair, username) = {
+        let user_guard = USER.read();
+        let current_user = user_guard.as_ref().context("Not logged in")?;
+        let dht_key_str = current_user.dht_key();
+        anyhow::ensure!(
+            !dht_key_str.is_empty(),
+            "No DHT identity — complete onboarding first"
+        );
+        let dht_key = parse_record_key(dht_key_str).map_err(|_| anyhow!("Invalid DHT key"))?;
+        let keypair = current_user
+            .runtime
+            .keypair
+            .as_ref()
+            .context("Keypair not decrypted")?
+            .clone();
+        (dht_key, keypair, current_user.username().to_owned())
+    };
 
-    use_effect(move || {
-        let Some(deep_link::DeepLinkAction::Pair { payload }) = claimed_action() else {
-            return;
-        };
-        claimed_action.set(None);
-        reset_pair_state(scan_error, pair_error, pair_attempt);
-        payload_input.set(flow::normalize_pairing_input(payload.as_ref()));
-    });
+    if !user::verify_password(&username, password).await? {
+        return Ok(ShareGenerationResult::WrongPassword);
+    }
 
-    rsx! {
-        div {
-            class: if !payload_valid() && !payload_input.read().is_empty() { "pair-scan-controls join w-full validator-error" } else { "pair-scan-controls join w-full" },
-            input {
-                r#type: "text",
-                class: "input input-sm validator join-item w-full",
-                placeholder: "Paste pairing code, universal link, deep link, or shared message",
-                required: true,
-                value: payload_input,
-                oninput: move |ev| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
-                    payload_input.set(flow::normalize_pairing_input(&ev.value()));
-                },
-            }
-            QrAcquireButtons {
-                on_result: move |result: String| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
-                    payload_input.set(flow::normalize_pairing_input(&result));
-                },
-                on_error: move |msg: String| {
-                    scan_error.set(Some(Cow::from(msg)));
-                },
-                scan_aria_label: "Scan pairing QR code",
-                upload_aria_label: "Upload pairing QR image",
-            }
+    let (payload, pin) = generate_pairing_payload(&dht_key, &keypair, password).await?;
+    let deep_link = pairing_deep_link(&payload);
+    let qr_link = pairing_share_url(&payload);
+    let qr = ShareableQrData::generate(&payload, qr_link).await?;
+
+    Ok(ShareGenerationResult::Ready(PairingShare {
+        qr,
+        pin,
+        deep_link,
+    }))
+}
+
+pub(super) fn pair_error_message(error: &PairDeviceError) -> Cow<'static, str> {
+    match error {
+        PairDeviceError::Pairing(PairingError::Expired) => {
+            "This pairing code has expired. Generate a new one and try again.".into()
         }
-        if let Some(err) = scan_error() {
-            div { class: "text-error", "aria-live": "polite", "{err}" }
-        } else if !payload_valid() && !payload_input.read().is_empty() {
-            p { class: "validator-hint text-error",
-                "Invalid pairing data format. Must be a valid oo:// link, oo-app.pages.dev link, or base64-encoded payload."
-            }
-        } else {
-            p { class: "validator-hint", "Paste a link, scan a QR code, or upload a QR image" }
+        PairDeviceError::Pairing(PairingError::InvalidCredentials) => {
+            "Incorrect pairing PIN or account password.".into()
         }
-        div {
-            class: if !pin_valid() && !pin_input.read().is_empty() { "validator-error" } else { "" },
-            input {
-                r#type: "text",
-                class: "input input-sm validator w-full",
-                placeholder: "Dynamic Pairing PIN (6 digits)",
-                required: true,
-                maxlength: 6,
-                minlength: 6,
-                inputmode: "numeric",
-                pattern: "[0-9]*",
-                value: pin_input,
-                oninput: move |ev| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
-                    pin_input.set(ev.value());
-                },
-            }
-            if !pin_valid() && !pin_input.read().is_empty() {
-                p { class: "validator-hint text-error", "PIN must be exactly 6 digits" }
-            } else {
-                p { class: "validator-hint",
-                    "Temporary pairing PIN (6 digits) from the other device, not your login PIN"
-                }
-            }
+        PairDeviceError::Pairing(
+            PairingError::InvalidBase64Payload(_)
+            | PairingError::PayloadTooShort
+            | PairingError::EmptyPayload
+            | PairingError::UnsupportedVersion(_)
+            | PairingError::MalformedPayload(_)
+            | PairingError::InvalidPayloadBytes
+            | PairingError::PayloadTooLarge,
+        ) => "Invalid pairing data. Re-scan or paste a fresh pairing code.".into(),
+        PairDeviceError::Pairing(PairingError::InvalidPin) => {
+            "PIN must be exactly 6 digits.".into()
         }
-        div {
-            class: if !password_valid() && !password_input.read().is_empty() { "validator-error" } else { "" },
-            input {
-                r#type: "password",
-                class: "input input-sm validator w-full",
-                placeholder: "Account password",
-                autocomplete: "current-password",
-                required: true,
-                minlength: 8,
-                maxlength: 256,
-                value: password_input,
-                oninput: move |ev| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
-                    password_input.set(ev.value());
-                },
-            }
-            if !password_valid() && !password_input.read().is_empty() {
-                p { class: "validator-hint text-error", "8-256 chars, with digit, lower, upper & special" }
-            } else {
-                p { class: "validator-hint", "Your existing account password" }
-            }
+        PairDeviceError::Pairing(PairingError::Internal(_))
+        | PairDeviceError::DeviceLogin(NewDeviceLoginError::Internal(_)) => {
+            "Unable to pair with that data right now. Please verify the details and try again."
+                .into()
         }
-
-        label { class: "label cursor-pointer gap-4 justify-center my-4",
-            input {
-                r#type: "checkbox",
-                class: "checkbox checkbox-xs",
-                checked: remember_me,
-                "aria-label": "Remember on this device",
-                oninput: move |ev| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
-                    remember_me.set(ev.checked());
-                },
-            }
-            "Remember on this device"
-        }
-
-        button {
-            class: "btn btn-primary btn-sm w-full",
-            disabled: !pair_valid() || pair_attempt.is_busy(),
-            onclick: move |_| {
-                if !pair_valid() {
-                    return;
-                }
-                let attempt =
-                    flow::PairAttempt::new(payload_input(), pin_input(), password_input(), remember_me());
-                if pair_error.peek().is_some() {
-                    pair_error.set(None);
-                }
-                clear_pending_admission_effects();
-                let attempt_id = pair_attempt.begin();
-                pair_attempt.replace_task(spawn(async move {
-                    let is_current = || {
-                        pair_attempt.is_current(attempt_id)
-                            && pair_attempt_matches_current(
-                                &attempt,
-                                payload_input.peek().as_str(),
-                                pin_input.peek().as_str(),
-                                password_input.peek().as_str(),
-                                *remember_me.peek(),
-                            )
-                    };
-                    let result = flow::pair_device(&attempt).await;
-                    if !is_current() {
-                        return;
-                    }
-                    match result {
-                        Ok(flow::PreparedPairing {
-                            user,
-                            dht_key,
-                            app_state,
-                        }) => {
-                            let mut user = user;
-                            stage_device_login(
-                                &mut user,
-                                dht_key,
-                                app_state,
-                                &attempt.password,
-                                attempt.remember_me,
-                            )
-                            .await;
-                            if !is_current() {
-                                clear_pending_admission_effects();
-                                return;
-                            }
-                            admit_user(user).await;
-                        }
-                        Err(e) => {
-                            report_nonfatal("auth.pairing", "Pairing failed", &e);
-                            if is_current() {
-                                pair_error.set(Some(flow::pair_error_message(&e)));
-                            }
-                        }
-                    }
-                    pair_attempt.finish(attempt_id);
-                }));
-            },
-            if pair_attempt.is_busy() { "Pairing…" } else { "Pair device" }
-        }
-
-        if let Some(err) = pair_error() {
-            div { class: "text-center text-error", "{err}" }
+        PairDeviceError::DeviceLogin(NewDeviceLoginError::ConflictingLocalUser(username)) => {
+            format!(
+                "This device already has a different local account named '{username}'. Remove that local account from Settings → Account, then try pairing again."
+            )
+            .into()
         }
     }
+}
+
+pub(super) async fn pair_device(
+    attempt: &PairAttempt,
+) -> std::result::Result<PreparedPairing, PairDeviceError> {
+    let (dht_key, keypair) =
+        decrypt_pairing_payload(&attempt.payload, &attempt.pin, &attempt.password).await?;
+    let (user, dht_key, app_state) =
+        user::new_device_login(dht_key, keypair, &attempt.password).await?;
+    Ok(PreparedPairing {
+        user,
+        dht_key,
+        app_state,
+    })
 }

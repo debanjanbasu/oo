@@ -1,4 +1,4 @@
-package com.oo.qrscanner
+package com.oo
 
 import android.app.Activity
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -9,14 +9,14 @@ import java.util.concurrent.TimeUnit
 
 class QRScannerPlugin(private val activity: Activity) {
 
-    /// Returns "true" if the device has a camera.
+    // Returns "true" if the device has a camera.
     fun canScan(): String {
         return if (activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY))
             "true" else "false"
     }
 
-    /// Launches a QR scan prompt and waits for completion.
-    /// Returns the decoded string, or empty string on failure/cancel.
+    // Launches a QR scan prompt and waits for completion.
+    // Returns the decoded string, or empty string on failure/cancel.
     fun scan(): String {
         val latch = CountDownLatch(1)
         var result = ""

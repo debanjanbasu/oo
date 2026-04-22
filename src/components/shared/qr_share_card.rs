@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
+use base64::engine::{Engine, general_purpose::STANDARD};
 use bytes::Bytes;
 use dioxus::prelude::*;
 
-use crate::platform::{qr, share};
+use crate::platform::share;
 
 #[component]
 pub fn QrShareCard(
@@ -22,7 +23,7 @@ pub fn QrShareCard(
 ) -> Element {
     let download_webp = webp.clone();
     let share_webp = webp.clone();
-    let data_url = qr::to_data_url(&webp);
+    let data_url = format!("data:image/webp;base64,{}", STANDARD.encode(&webp));
     let effective_copy: Arc<str> = Arc::from(
         copy_text
             .as_deref()

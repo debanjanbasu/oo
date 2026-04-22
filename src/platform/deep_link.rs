@@ -10,13 +10,11 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 use crate::platform::ffi_boundary::normalize_ffi_result_string;
 use crate::platform::share_urls::{self, ShareUrl};
 use crate::storage::background_errors::report_nonfatal;
 use dioxus::{logger::tracing::warn, prelude::*};
-
-pub const RUNTIME_REFRESH_INTERVAL_MS: u64 = 500;
 
 #[derive(Clone, Copy)]
 struct RuntimeRefreshSignal(Signal<u64>);
@@ -31,9 +29,7 @@ pub fn use_runtime_refresh_signal() -> Signal<u64> {
     use_context::<RuntimeRefreshSignal>().0
 }
 
-// ---------------------------------------------------------------------------
-// iOS / macOS – Swift via ObjC runtime
-// ---------------------------------------------------------------------------
+// iOS / macOS – Swift via ObjC runtime.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 #[manganis::ffi("native/apple")]
 extern "Swift" {
@@ -41,19 +37,15 @@ extern "Swift" {
     pub fn pendingUrl(this: &DeepLinkPlugin) -> String;
 }
 
-// ---------------------------------------------------------------------------
-// Android – Kotlin via JNI
-// ---------------------------------------------------------------------------
+// Android – manual JNI via Activity class loader.
 #[cfg(target_os = "android")]
-#[manganis::ffi("native/android")]
-extern "Kotlin" {
-    pub type DeepLinkPlugin;
-    pub fn pendingUrl(this: &DeepLinkPlugin) -> String;
-}
+#[path = "deep_link_android.rs"]
+mod android_impl;
 
-// ---------------------------------------------------------------------------
-// Fallback (web / desktop)
-// ---------------------------------------------------------------------------
+#[cfg(target_os = "android")]
+use android_impl::*;
+
+// Fallback (web / desktop).
 #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
 mod fallback {
     pub struct DeepLinkPlugin;
@@ -70,19 +62,7 @@ mod fallback {
 #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
 use fallback::*;
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-fn plugin_pending_url(plugin: &DeepLinkPlugin) -> String {
-    normalize_ffi_result_string(pendingUrl(plugin))
-}
-
-#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
-fn plugin_pending_url(plugin: &DeepLinkPlugin) -> String {
-    pendingUrl(plugin)
-}
+// Public API.
 
 /// Returns the URL that opened the app, or an empty string if none.
 /// Consumes the pending URL (subsequent calls return empty until a new one arrives).
@@ -95,7 +75,15 @@ fn pending_url() -> String {
         );
         return String::new();
     };
-    plugin_pending_url(&plugin)
+
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    {
+        normalize_ffi_result_string(pendingUrl(&plugin))
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    {
+        pendingUrl(&plugin)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,6 +148,11 @@ pub fn consume_pending_action() -> bool {
         return false;
     }
     let action = parse_action(&url);
+    match action.as_ref() {
+        Some(DeepLinkAction::AddContact { .. }) => warn!("Queued add-contact deep link action"),
+        Some(DeepLinkAction::Pair { .. }) => warn!("Queued pairing deep link action"),
+        None => warn!("Ignored unsupported deep link: {url}"),
+    }
     let queued = action.is_some();
     *pending_action_guard() = action;
     queued
@@ -222,11 +215,6 @@ pub fn use_claimed_action(owner: DeepLinkOwner) -> Signal<Option<DeepLinkAction>
         }
     });
     claimed_action
-}
-
-/// Compatibility wrapper for older pair-route checks.
-pub fn has_pair_action() -> bool {
-    pending_route() == Some(DeepLinkRoute::Pairing)
 }
 
 fn parse_action(url: &str) -> Option<DeepLinkAction> {

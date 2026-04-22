@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application>
+        <!-- Keep one MainActivity instance per task so warm deep links land in onNewIntent
+             instead of launching a second Wry/NativeActivity instance. -->
+        <activity
+            android:name="dev.dioxus.main.MainActivity"
+            android:launchMode="singleTask"
+            tools:node="merge" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

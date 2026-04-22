@@ -1,0 +1,11 @@
+[package]
+name = "android-veilid-init"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+jni = "0.22.4"
+veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", default-features = false }

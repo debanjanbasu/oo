@@ -11,7 +11,10 @@ use veilid_core::{
 };
 use zeroize::Zeroizing;
 
-use crate::{config, veilid::core::{get_veilid_api, parse_record_key}};
+use crate::{
+    config,
+    veilid::core::{get_veilid_api, parse_record_key},
+};
 
 /// Returns the application pepper bytes, or an error if `OO_APP_PEPPER` was not set at build time.
 /// The pepper is expected to be base64-encoded in the environment variable.

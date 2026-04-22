@@ -113,156 +113,64 @@ See `README.md § DHT Record Structure` for the full subkey map (0–15).
 
 Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `app_message` delivery. Each device publishes its own route entry keyed by `device_id()`. Signals fan out to all non-stale device routes with a 500ms per-route timeout.
 
-## Key Components
+## High-Signal Components
 
-| File | Purpose |
-|------|---------|
-| `config.rs` | Centralized tuning constants: app identity (`APP_ID`, `VEILID_SUBDIR`), validation limits, crypto sizes, timing, compression, sync queue, QR, deep links |
-| `build.rs` | Build-time schema compilation, about metadata generation, and embedded structured dictionary bootstrap; skips retraining with a cargo warning when filtered samples are empty or unchanged |
-| `veilid/core/api.rs` | Veilid API singleton lifecycle (`get_veilid_api`, `veilid_shutdown`), update-ingress install/cleanup, startup recovery |
-| `veilid/core/updates.rs` | Veilid update ingress: bounded app/route workers, latest-state attachment/network coalescing, dirty-key `ValueChange` resync |
-| `veilid/config.rs` | Platform-specific Veilid data directory selection (desktop app data, iOS Application Support, Android app files) |
-| `veilid/startup.rs` | Pre-network initialization (compression + samples) |
-| `veilid/store.rs` | Generic DHT CRUD (compress + encrypt; encrypt-only variants for dict blobs); `reconcile_write` / `reconcile_write_open` for CRDT DHT writes (load existing → reconcile → store) |
-| `veilid/table_store.rs` | Local key-value storage with compression, column-aware handle caching, per-table/per-column-count init locks, and row-level write locks |
-| `veilid/sync_manager.rs` | DHT record open/close lifecycle with timeout |
-| `veilid/dict_sync.rs` | DHT dictionary synchronization (subkeys 5–7: meta + current blob + retained bundle) |
-| `veilid/change_dispatcher.rs` | Secondary bounded dirty-key dispatcher for deferred DHT `ValueChange` events with overflow-triggered conversation resync |
-| `user/record.rs` | Identity-specific layer with automerge; child record management (`resolve_child_key_for_id`) |
-| `user/watcher.rs` | DHT ValueChange watcher for identity record updates |
-| `user/sync_ops.rs` | Identity sync operations (profile, security, children, pointers) |
-| `user/sync_models.rs` | SyncProfile, SyncSecurity automerge CRDT models for DHT sync |
-| `user/sync_bridge.rs` | User sync bridge (local persistence, pending-op enqueue, hydration handoff) |
-| `user/ctx.rs` | `UserCtx` — lightweight user identity snapshot from `USER` signal (`try_current`, `storage_key`, `enqueue`). Domain layers self-resolve user context internally instead of receiving it as a parameter. |
-| `user/validation.rs` | Shared username/password/PIN/DOB validators and pairing validation helpers |
-| `user/crypto.rs` | Session admission (`admit_user`, `log_out`, `delete_current_account`), biometric check/enroll; delegates to `session_phase` for state transitions |
-| `user/pairing_crypto.rs` | Pairing payload encrypt/decrypt (`generate_pairing_payload`, `decrypt_pairing_payload`), `PairingError` enum |
-| `user/pairing.rs` | Device pairing prepare flow (`new_device_login`, `stage_device_login`): DHT hydration, same-identity account-id reuse, and staged post-admission local commit/hydration bootstrap |
-| `user/password.rs` | Password hashing, PIN hashing, password change flow |
-| `user/onboarding.rs` | Post-registration onboarding fields (DOB, PIN, terms, biometrics) + DHT identity creation |
-| `user/session_crypto.rs` | Per-user `SessionCrypto` cache (`set_session_crypto`, `get_session_crypto`, `get_session_dht_secret`) |
-| `user/store.rs` | Local user persistence via Veilid `TableDB` (encrypted load/save/delete/list), double-checked process-local remember-me wrap-key caching, and deleted-account cleanup for queue/snapshot/device rows |
-| `user/codec.rs` | (private) User model serialization codec |
-| `user/identity_context.rs` | Identity sync context (`sync_subkey`, `sync_child_crdt`, `sync_pointers`, `write_keypair`, `publish_dicts`) |
-| `chat/invite.rs` | Durable conversation invite persistence/accept handlers: account-scoped pending-invite restore, proof-verified invite-ack completion, head-first accept hydration, sender-signed `NewData` fan-out, and pending-invite reset helper for session cleanup |
-| `chat/signal/` | `PeerSignal` enum + sender-proof wire format, bounded-concurrent route lifecycle/fanout (`send_signal()`, `send_prepared_signal()`, `publish_local_route()`), sender-proof verification in `handle_app_message()` dispatch (files: `routes.rs`, `wire.rs`, `dispatch.rs`) |
-| `chat/record/mod.rs` | Public facade, shared constants (`OWNER_SUBKEY_COUNT`, etc.), subkey math |
-| `chat/record/bootstrap.rs` | `build_local_conversation` (local-only; caller-supplied keypair), `bootstrap_conversation_dht` (queue handler for `ConvRecordCreate`) |
-| `chat/record/feed_sync.rs` | `sync_conv_feed` with idempotent archive rotation/staging, `split_for_rotation`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring` |
-| `chat/record/hydration.rs` | Single-open head hydration, reusable background archive backfill, `hydrate_conversation`, `hydrate_all_conversations`, `load_archive_chain`, malformed-key-safe progress tracking, failed hydration tracking |
-| `chat/record/sync_ctx.rs` | `ConvSyncCtx`, `conv_sync_preamble`, `conv_target_and_local`, `with_conv_sync_ctx` |
-| `chat/watcher.rs` | Incremental SMPL conversation watcher: manifest/roster/key-ring/feed-meta/head-page refresh, roster-slot sender validation, and lazy archive backfill |
-| `chat/hooks.rs` | `use_chat_store` composition hook: shared chat/head-loading state + orchestration across send/typing/watch flow modules |
-| `chat/message_send_flow.rs` | Message-send flow logic (group-aware signaling, sender-signed read/new-data hints, peer-key usage, roster validation before optimistic append, delivery/persist pipeline, inline send error updates, `enqueue_and_signal` extraction) |
-| `chat/typing_flow.rs` | Typing signal flow (throttled start/stop typing emits, resolving current peers when the cache is cold, conversation-scoped typing state updates) |
-| `chat/watch_lifecycle.rs` | Session-guarded chat DHT watch lifecycle flow used by hooks/manager, with generation invalidation for rapid conversation switches |
-| `chat/chat_helpers.rs` | Contact input parsing, structured add-contact flow + `add_contact_from_input` wrapper, undo cleanup/cancellation for provisional conversations + queued bootstrap/invite work, `retry_pending_contact`, `finalize_conversation_bootstrap`, and durable invite-delivery enqueue (`ConvInviteSignal`) |
-| `chat/models/manifest.rs` | Conversation manifest + roster models (ConversationManifest, ConversationRoster, MemberEntry); `ConvSubkey` marker trait for SMPL record subkey types |
-| `chat/models/manifest.rs` | Conversation key ring (ConversationKeyRing, KeyRingEntry) + conversation key cache |
-| `chat/models/feed.rs` | Participant feed + message page models within SMPL record (ParticipantFeedMeta, MessagePage, FeedMessage) + archive pagination models (ArchiveIndex, SeqRange) |
-| `chat/storage/mod.rs` | Local conversation models (`LocalConversation`, `ConvKey`) + conversation/invite storage re-exports |
-| `chat/storage/codec.rs` | Cap'n Proto pack/unpack for all conversation sub-models |
-| `chat/storage/crud.rs` | Local conversation storage CRUD (load/save/delete with account scoping) |
-| `chat/storage/pending_invites.rs` | Account-scoped pending-invite persistence across restart/logout + account cleanup helpers |
-| `chat/manager.rs` | Conversation manager (`HashMap<Arc<str>, WatchState>`) + session-aware DHT watch lifecycle |
-| `chat/models/conversation.rs` | Conversation model, ConversationIndex, `mutate_entry` helper, domain-owned `CONVERSATION_META` mutation/reset helpers, and the `CONVERSATION_LIST_VERSION` invalidation token |
-| `chat/models/contact.rs` | Contact management and resolution |
-| `components/auth/attempt_controller.rs` | Shared latest-attempt-wins controller for login/signup and pairing async flows (cancel/reset/currentness/task tracking) |
-| `components/auth/login_signup.rs` | Reactive credential check with stale-task cancellation/discard + staged remember-me finalization for the winning admission attempt |
-| `components/auth/pairing.rs` | Device pairing UI: explicit QR generation / pair submit, scan/import entry points, PIN+password verification flow with staged post-admission local commit for the winning attempt |
-| `components/auth/pairing/flow.rs` | Pairing flow logic: share generation, device pairing preparation, error messages, input normalization |
-| `components/auth/pin_gate.rs` | PIN verification gate for session resume with durable cooldown recovery and storage-error handling |
-| `components/features/totp.rs` | TOTP setup/manage UI flow (manual secret + QR enrollment) |
-| `components/features/ai.rs` | AI assistant page (placeholder) |
-| `components/features/calendar.rs` | Calendar page (placeholder) |
-| `components/features/calls.rs` | Voice/video calls page (placeholder) |
-| `components/features/chat/add_contact.rs` | Add contact UI (input parsing + invite flow) |
-| `components/features/chat/chat_list.rs` | Contact filters + conversation preview/unread projection from synced index, using router navigation for conversation entry |
-| `components/features/chat/conversation_view.rs` | Conversation timeline UI, router-aware back navigation, head-first loading/backfill state, typing throttle, and send interactions |
-| `components/shared/modal_dialog.rs` | Shared modal shell with native `<dialog>` semantics (backdrop, Escape, focus handoff/return) |
-| `components/shared/qr_acquire_buttons.rs` | Shared camera scan + image-upload QR intake controls |
-| `components/shared/qr_scanner_overlay.rs` | Fullscreen QR scanner overlay (WASM camera + native FFI fallback) |
-| `components/shared/qr_share_card.rs` | Shared QR card with download, image share, copy, and rich share text actions |
-| `components/shared/shared_widgets.rs` | Shared page primitives (`CenteredPage`, `OrDividerLink`) used across auth and onboarding |
-| `components/shared/theme_dropdown.rs` | Reusable theme dropdown (System/Light/Dark); `compact` prop for icon-only vs icon+label trigger |
-| `components/shared/glitch_text.rs` | Animated glitch-styled text component |
-| `components/shared/placeholder.rs` | Generic placeholder/empty-state widget |
-| `components/shared/page_not_found.rs` | Fallback route UI with glitch-styled 404 rendering |
-| `components/overlays/activity_bar.rs` | Top-right status indicator (network + queue/training/recompression state) |
-| `components/overlays/activity_modal.rs` | Activity detail modal (queue + DLQ timeline + background task state); DLQ bulk actions (`dismiss_all_dead_letters`, `retry_all_dead_letters` — concurrent) |
-| `components/overlays/activity_panels.rs` | Activity sub-panels: `ActivityStats`, `BackgroundTasks`, `EmptyActivityState`, `BackgroundErrorsPanel` |
-| `components/overlays/activity_timeline_row.rs` | Timeline row primitives + dead-letter retry/dismiss actions |
-| `components/overlays/deep_link_toast.rs` | Auto-dismiss success toast with undo for deep-link add-contact actions + explicit reset helper for session cleanup |
-| `components/overlays/error_toast.rs` | Transient error toast notifications |
-| `components/overlays/post_register.rs` | Post-registration orchestrator + route handoff helpers |
-| `components/overlays/post_register/steps.rs` | Onboarding step components (TermsStep, DobStep, PinStep, BiometricsStep, CompleteSetupButton, StepCollapse) |
-| `sync/queue.rs` | Lane-based parallel drain loop (`JoinSet` + `LaneKey`); per-lane serial, cross-lane concurrent; active-user prioritization, pre-dispatch currentness + deleted-account tombstone gating, retry, and DLQ |
-| `sync/queue_policy.rs` | `OpFamily` enum, `LaneKey`, `MAX_CONCURRENT_LANES`, ready window, retry/dead-letter decisions, per-op-type `retry_params` |
-| `sync/pending_ops/` | Queue persistence with per-dedup-key latest-owner semantics, self-healing dedup + username-cleanup indexes, and dead letter queue (split: `indexes.rs`, `storage.rs`) |
-| `sync/orchestrator.rs` | Network-change `Notify` for background tasks |
-| `sync/handler.rs` | Dynamic op + model handler registries (replace monolithic `execute_operation` / `dispatch_model` matches) |
-| `sync/mutate.rs` | Unified mutation API: `mutate()` (lock→load→closure→save→enqueue) and `load()` |
-| `sync/init.rs` | Table-driven handler registration at startup (identity/child/conversation/system groups) |
-| `sync/system_ops.rs` | System-level sync handlers extracted from init (AppState + directory sync) |
-| `compression/codec.rs` | Structured-versioned/plain-raw zstd with atomic dictionary snapshots, lazy-loaded historical dicts, and pooled contexts |
-| `compression/trainer.rs` | Background dictionary training (1hr min interval) |
-| `compression/recompression.rs` | Recount + migrate old-version structured rows while retaining historical dict blobs locally |
-| `compression/samples.rs` | Sample collection for dictionary training |
-| `compression/patterns.rs` | Pattern extraction (n-grams, emojis, templates) |
-| `compression/training_queue/` | Training queue persistence + CRDT sync for cross-device dictionary learning (split: `patterns.rs`, `persistence.rs`, `serialization.rs`) |
-| `router/routes.rs` | `AuthRoute`, `OnboardingRoute`, `Route` enums with route macros |
-| `router/nav_layout.rs` | Reorderable dock navigation (`NavLayout`, `DockSection`, drag-and-drop reorder) with default-route-only last-route restore that yields to pending deep-link actions |
-| `router/helpers.rs` | Route persistence (`route_update_config`, `persist_nav_order`) via AppState sync-mutate updates |
-| `router/nav_item.rs` | `NavItemData` + `NavItemId` enum, static `NAV_ITEMS` array |
-| `session/epoch.rs` | Session epoch guard, `SessionGuard`, `spawn_session_scoped` — stale async task cancellation |
-| `session/phase.rs` | `SessionPhase` state machine (`Anonymous` → `PendingSecondFactor` → `Authenticated`); typed transitions replace ad-hoc signal writes, restore account-scoped pending invites during `complete_admission()`, await staged post-admission effects inline, keep `USER`/`SESSION` updates atomic, and centralize logout/account-switch UI resets via `clear_user_scoped_ui_state()` |
-| `helpers/store_lock.rs` | Per-key async mutex for serializing local record mutations |
-| `storage/signal_mutation.rs` | Shared macros for status-signal mutation patterns (`set_signal_state!`, `mutate_signal_state!`) |
-| `helpers/about.rs` | Build metadata (version, commit hash) from `shared/about.json` |
-| `platform/ffi_boundary.rs` | Shared FFI boundary parsing + result normalization helpers |
-| `platform/deep_link.rs` | Deep link / universal link handling (platform-specific); startup capture, root-driven runtime refresh, pending-action/route peeks, and single-owner typed claims for nav vs pairing consumers with structured add-contact payloads |
-| `platform/qr.rs` | QR rendering bundle (`ShareableQrData`) for SVG/WebP/link generation |
-| `platform/device_id.rs` | Persistent app-level device identity (`device_id`, `device_label`, `set_device_label`) |
-| `platform/qr_scanner.rs` | Cross-platform scanner bridge (WASM camera + native FFI + V4L2 + image decode) |
-| `platform/qr_scanner_linux.rs` | Linux V4L2 camera capture + rqrr QR decode |
-| `platform/qr_scanner_mobile.rs` | iOS/macOS/Android native FFI scanner plugin |
-| `platform/qr_scanner_wasm.rs` | WASM file-picker/camera + canvas decode + rqrr |
-| `platform/qr_scanner_windows.rs` | Windows MediaCapture + rqrr |
-| `platform/share.rs` | Platform I/O: clipboard, download, share sheet |
-| `platform/share_urls.rs` | Share URL builders/parsers (`contact_share_url`, `pairing_share_url`, borrowed-or-owned `ShareUrl<'_>` parsing, `ShareBundle`, token extraction, canonical universal-link formatting, `json_escape`) |
-| `platform/theme.rs` | Root `<html>` theme sync helper (`sync_root_data_theme`) with typed WASM DOM path + native eval fallback |
-| `helpers/hooks.rs` | Reusable Dioxus hooks (countdown timer) |
-| `helpers/network.rs` | Network status monitoring (`NetworkStatus` type, offline-aware utilities) |
-| `storage/automerge.rs` | Automerge document management (reconcile, merge, hydrate) |
-| `storage/background_errors.rs` | Global `BACKGROUND_ERRORS` signal with `ErrorSeverity` + `op_id`/`op_type`/`target_key` fields; non-fatal reporting helpers (`spawn_report`, `report_nonfatal`) |
-| `storage/merge_under_lock.rs` | Shared watcher mutation helper for lock -> load -> merge -> save local storage flows |
-| `storage/store_trait.rs` | `CrdtModel` + `DhtSubkey` traits for dual-format sync + snapshot-hash automerge currentness markers |
-| `storage/snapshots.rs` | Snapshot archive, serialized per-model/account index maintenance, stale-safe auto-compaction (16 KB threshold), retention policy, time-travel API |
-| `storage/sync_status.rs` | `SYNC_STATUS` global signal + queue phase tracking |
-| `storage/training_status.rs` | `TRAINING_STATUS` global signal for dictionary trainer lifecycle |
-| `storage/hydration_status.rs` | `HYDRATION_STATUS` global signal for post-pairing conversation hydration progress + timeout; reset via `clear_hydration_status()` during session cleanup |
-| `storage/upgrade_status.rs` | `UPGRADE_STATUS` global signal for recompression progress |
-| `storage/migration.rs` | Versioned schema migration registry |
-| `helpers/validation/totp.rs` | TOTP URI validation (parse, decode, generate) |
-| `helpers/capnp.rs` | Generic Cap'n Proto pack/unpack helpers using `recapn` with packed encoding |
-| `helpers/totp.rs` | TOTP generation/validation helpers (QR parsing, token generation, encryption) |
-| `helpers/crypto/encryption.rs` | App pepper, AEAD encrypt/decrypt, password-derived DHT secret helpers |
-| `models/app_state.rs` | Persisted UI state (nav order, theme) — dual-format `CrdtModel` (Cap'n Proto + automerge) |
-| `models/pending_operation.rs` | `PendingOperation` model + `OpType` enum for sync queue operations |
-| `helpers/async_utils.rs` | Cross-platform time + sleep helpers (`now_epoch_millis`, `now_epoch_secs`) — WASM-safe |
-| `helpers/time.rs` | Chrono-backed calendar/date helpers (DOB parsing/age math, local timestamp formatting) |
-| `veilid/core/keys.rs` | Record-key parsing helpers (`parse_record_key`) |
-| `components/settings/snapshots.rs` | Data & Backups UI (snapshot history, manual backup, retention settings) |
-| `components/settings/account.rs` | Account management page (delete account + shared confirmation dialog) |
-| `components/settings/profile.rs` | Profile editing page (date of birth) |
-| `components/settings/security/` | Security settings sub-components: `pin_change.rs`, `password_change.rs`, `biometric_toggle.rs` |
+Use this as a fast index. For the full file map, use `README.md § Project Structure`.
+
+### App bootstrap & routing
+- `app/shell.rs` — root app orchestration (startup/theme/hydration/overlays)
+- `app/startup.rs` — adaptive startup retry + runtime nudge integration
+- `app/router.rs` — session-aware route tree selection
+- `router/nav_layout.rs` + `router/nav_layout_dock.rs` — route shell + dock reorder UI
+
+### Veilid lifecycle & DHT plumbing
+- `veilid/core/api.rs` — Veilid singleton lifecycle
+- `veilid/core/updates.rs` + `updates_workers.rs` + `updates_value_change.rs` — update ingress, workers, dirty-key coalescing
+- `veilid/store.rs` — DHT CRUD/reconcile helpers
+- `veilid/change_dispatcher.rs` — secondary dirty-key coalescer + bounded supervisor
+- `veilid/table_store.rs` — local TableDB handle/cache/locks
+
+### User domain
+- `user/auth.rs` — signup/login/logout/delete + remember-me staging
+- `user/crypto.rs` + `user/crypto_biometric.rs` — admission + biometric + pairing crypto
+- `user/record.rs` + `user/record_identity.rs` — identity record CRUD, child-key resolution, reencrypt
+- `user/store.rs` + `store_cleanup.rs` + `store_device_wrap.rs` — local persistence + cleanup + wrap-key cache
+- `user/identity_context.rs` + `user/sync_ops.rs` + `user/sync_models.rs` — identity sync pipeline
+
+### Chat domain
+- `chat/signal/` (`routes*.rs`, `wire.rs`, `wire_io.rs`, `dispatch*.rs`) — peer signaling, route resolution/fanout, sender-proof verification
+- `chat/record/` (`bootstrap.rs`, `feed_sync*.rs`, `hydration*.rs`, `archive_backfill.rs`) — SMPL record sync/hydration/archive flow
+- `chat/watcher.rs` + `watcher_updates*.rs` + `watcher_member.rs` — DHT change ingest + member apply/backfill
+- `chat/message_send_flow.rs` + `message_send_*.rs` — send/cold-open hooks
+- `chat/invite.rs` + `invite_processing.rs` — invite persistence/ack/accept pipeline
+- `chat/storage/codec.rs` + `codec_unpack.rs` — local conversation codec + migration unpack path
+
+### Sync, storage, compression
+- `sync/queue.rs` + `queue_policy.rs` + `queue_wake.rs` + `queue_tombstones.rs` — queue runtime, scheduling, wake, deleted-account gating
+- `sync/pending_ops/` — durable queue rows/indexes/rebuild/query/dead-letter/cleanup
+- `storage/store_trait.rs` + `store_trait_automerge.rs` — dual-format model orchestration + automerge currentness helpers
+- `storage/snapshots.rs` + `snapshots_index.rs` + `snapshots_prune.rs` — snapshot archive/retention
+- `compression/codec.rs` + `codec_*.rs` — zstd encode/decode, pools, registry ops
+- `compression/trainer.rs` + `recompression.rs` + `training_queue/` — dictionary lifecycle
+
+### Platform bridges
+- `platform/deep_link.rs` + `deep_link_android.rs` — deep-link claim/refresh + Android bridge
+- `platform/share.rs` + `share_wasm.rs` — share/copy/download (native + wasm)
+- `platform/qr_scanner.rs` + platform scanners — camera/file QR intake
+- `platform/share_urls.rs` — canonical share URL/parse helpers
+
+### UI hotspots
+- `components/auth/login_signup.rs`, `components/auth/pairing.rs`, `components/auth/pin_gate.rs`
+- `components/features/chat/conversation_view.rs`, `chat_list.rs`, `add_contact.rs`
+- `components/overlays/activity_*` and `deep_link_toast.rs`
+- `components/settings/snapshots.rs`, `settings/security/*`
 
 ## Global State Governance
 
 - **App-level globals** (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`; `CONVERSATION_META` writes/reset should still flow through `chat::conversation` helper APIs.
 - **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/storage/` with domain-specific update helpers.
 - **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) instead of moving into shared utility modules; for example, `chat::conversation` owns the chat-list invalidation token.
-- **`src/user/store.rs`** owns the process-local `DEVICE_WRAP_KEY` cache for remember-me password-hash wrapping; it mirrors `oo_device`, uses a double-checked cache around device-table I/O, and is cleared when final-account cleanup removes device rows.
+- **`src/user/store_device_wrap.rs`** owns the process-local `DEVICE_WRAP_KEY` cache for remember-me password-hash wrapping; it mirrors `oo_device`, uses a double-checked cache around device-table I/O, and is cleared when final-account cleanup removes device rows.
 - **Discoverability index**: keep `README.md § Global State Index` updated whenever adding/removing/renaming statics, signals, or caches, and when ownership/lifecycle semantics change.
 - **When adding a new global/static**:
   - declare it in the narrowest owning module
@@ -278,12 +186,13 @@ Key directories for coding context:
 
 | Directory | What lives here |
 |-----------|----------------|
+| `src/app/` | Root app orchestration split from `main.rs`: startup retry/init (`startup.rs`), app shell/effects (`shell.rs`), and session-aware router selection (`router.rs`) |
 | `src/router/` | Route enums (`AuthRoute`, `OnboardingRoute`, `Route`), nav layout, route persistence |
 | `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` (includes QR primitives + activity overlays) |
 | `src/chat/` | Chat domain: `models/` (conversation, contact, manifest, feed), `signal/` (peer signaling), `storage/` (local conversation store + pending-invite persistence), `record/` (SMPL record CRUD, sync, hydration), hooks, watchers, invite, watch lifecycle |
 | `src/user/` | Unified user domain: `model.rs` (User struct + sub-structs, `Packable` trait), auth, password, pairing, session crypto, identity record CRUD, identity context, watcher, sync ops/models/bridge, validation, crypto helpers, user context |
 | `src/session/` | Session lifecycle: `epoch.rs` (session guard, `spawn_session_scoped`), `phase.rs` (session phase state machine) |
-| `src/sync/` | Sync pipeline: `pending_ops/` (queue persistence + indexes), drain loop, network-change orchestrator, handler registry, unified mutation API |
+| `src/sync/` | Sync pipeline: `pending_ops/` (queue persistence, transition flows, indexes, rebuild/index recovery, dedup-lock/currentness + row-marker cleanup helpers, DLQ retry/dismiss, query helpers, account cleanup), drain loop, network-change orchestrator, handler registry, unified mutation API |
 | `src/storage/` | Cross-domain storage infrastructure: CrdtModel/DhtSubkey traits, automerge helpers, snapshots, migration, sync/training/upgrade status signals, background errors |
 | `src/platform/` | Platform-specific bridges: QR scanner/rendering, native sharing, deep links, FFI boundary helpers |
 | `src/helpers/` | Remaining cross-domain utilities: `crypto/`, `validation/`, hooks, network, store lock, async utils |
@@ -293,6 +202,7 @@ Key directories for coding context:
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
 | `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing, and `/c/*` `/p/*` universal-link fallback rendering via `src/lib/share-route.ts` |
 | `src/bin/` | Sample generator binary (`sample_generator.rs`) for dictionary training data |
+| `docs/` | Architecture and operating docs (`dht-architecture.md`, `sync-pipeline.md`, `watch-system.md`, `peer-signaling.md`, `concurrency.md`, `compression.md`, `ui-conventions.md`) |
 
 ## Import Paths
 
@@ -343,19 +253,27 @@ This project enforces very strict clippy lints. All new code must comply:
 * `large_futures` — Veilid internal types produce 36+ KB futures, unavoidable
 * `volatile_composites` — false positive with Veilid's crypto types
 
-## Temporary Testing Policy (Greenfield Phase)
+## Testing Policy
 
-Until this section is removed, treat the project as a no-new-tests phase:
+Testing is required for behavior changes and bug fixes.
 
-* Do **not** add new unit/integration tests by default.
-* Do **not** require TDD or failing-test-first workflows unless explicitly requested by the user.
-* Verify changes with build/lint/runtime checks instead:
+* Add/update tests near changed code when practical; avoid unrelated test churn.
+* Prioritize high-risk paths (auth, pairing, sync queue, DHT watchers, peer signaling, migrations).
+* Prefer deterministic tests and avoid timing-sensitive flakes.
+* For platform-truth behavior (biometrics, deep links, camera, lifecycle), validate on the target platform before release.
+* Do not claim “fixed” without verification evidence.
+
+## Performance / Benchmarking Policy
+
+Prevent regressions on hot paths (sync queue, watchers, compression, chat open/send).
+
+* Measure before/after for non-trivial performance changes.
+* Prefer representative multi-device/multi-instance scenarios when performance depends on peers.
+* Keep core verification commands green:
   * `cargo check`
   * `cargo clippy -- -D warnings`
   * `dotenvx run -- ~/.cargo/bin/dx build --platform macos`
-  * `dotenvx run -- ~/.cargo/bin/dx build --platform web` (when web behavior is touched)
-* For behavior changes, provide concise manual verification steps in notes.
-* Only add tests when the user explicitly asks for tests, or when extending an existing test suite already present for the target area.
+  * `dotenvx run -- ~/.cargo/bin/dx build --platform web`
 
 ## Dead Code Policy
 
@@ -460,6 +378,13 @@ For architectural details beyond this summary, see `docs/`:
 * **[docs/ui-conventions.md](docs/ui-conventions.md)** — Tailwind/DaisyUI guidance, CSS-first interaction patterns, and page sizing convention
 
 See also: [README.md](README.md) for quick start, features, global signals, and project structure tree.
+
+## Documentation Precision Rules
+
+- Treat `README.md` and `docs/*.md` as the authoritative architecture docs.
+- Keep file/path references exact and current; if a module is merged/renamed/deleted, update docs in the same change.
+- Avoid accumulating ad-hoc review/plan artifacts in `docs/`; remove stale artifacts once findings are incorporated.
+- Prefer concise, high-signal descriptions over historical implementation trivia.
 
 # Async Task Conventions
 

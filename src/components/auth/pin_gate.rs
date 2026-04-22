@@ -258,7 +258,8 @@ pub fn PinGate() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-xs gap-2",
+            fieldset {
+                class: "fieldset w-full max-w-xs gap-2",
                 p { class: "text-center mb-2", "{username}" }
                 div {
                     label {
@@ -270,6 +271,7 @@ pub fn PinGate() -> Element {
                         }
                         input {
                             r#type: "password",
+                            id: "pin-gate-input",
                             inputmode: "numeric",
                             "aria-label": "PIN",
                             placeholder: "PIN",

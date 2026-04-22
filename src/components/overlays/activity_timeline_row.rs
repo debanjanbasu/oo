@@ -4,8 +4,8 @@ use dioxus::prelude::*;
 
 use crate::{
     helpers::async_utils::{format_relative_time, now_epoch_millis},
-    storage::background_errors::report_nonfatal,
     models::pending_operation::OpType,
+    storage::background_errors::report_nonfatal,
     sync::pending_ops,
 };
 
@@ -45,6 +45,7 @@ pub fn DeadLetterTimelineRow(
     created_at: i64,
     last_error: String,
 ) -> Element {
+    let created_at_label = format_relative_time(u64::try_from(created_at).unwrap_or_default());
     rsx! {
         li {
             div { class: "timeline-middle",
@@ -55,7 +56,7 @@ pub fn DeadLetterTimelineRow(
                     div { class: "flex-1 min-w-0",
                         div { class: "flex items-center gap-2",
                             span { "{op_type.display_name()}" }
-                            span { class: "text-base-content/40", "{format_time(created_at)}" }
+                            span { class: "text-base-content/40", "{created_at_label}" }
                         }
                         if !last_error.is_empty() {
                             details { class: "mt-1",
@@ -118,12 +119,6 @@ fn DeadLetterActions(id: u64) -> Element {
             }
         }
     }
-}
-
-fn format_time(timestamp: i64) -> Cow<'static, str> {
-    // SAFETY: `.max(0)` guarantees the value is non-negative, so no sign loss; timestamps fit in u64.
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    format_relative_time(timestamp.max(0) as u64)
 }
 
 fn format_scheduled(scheduled_at: u64) -> Cow<'static, str> {

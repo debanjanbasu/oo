@@ -24,8 +24,6 @@ pub use {
     settings::profile::Profile,
     settings::security::Security,
     settings::snapshots::Snapshots,
-    shared::CenteredPage,
-    shared::glitch_text::GlitchText,
     shared::page_not_found::PageNotFound,
 };
 

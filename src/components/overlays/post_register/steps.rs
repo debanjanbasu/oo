@@ -26,6 +26,8 @@ pub(super) fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, open: bool)
                     input {
                         r#type: "checkbox",
                         class: "checkbox checkbox-xs",
+                        id: "onboarding-terms-checkbox",
+                        "aria-label": "Accept terms",
                         required: true,
                         checked: terms,
                         oninput: move |ev| {
@@ -48,15 +50,30 @@ pub(super) fn DobStep(
     draft: Signal<OnboardingDraft>,
     open: bool,
 ) -> Element {
+    let dob_input_type = if cfg!(target_os = "ios") {
+        "text"
+    } else {
+        "date"
+    };
+
     rsx! {
         StepCollapse {
             title: "Date of Birth",
             open,
             label { class: "input input-sm validator w-full",
                 input {
-                    r#type: "date",
+                    r#type: dob_input_type,
+                    id: "onboarding-dob-input",
+                    "aria-label": "Date of birth",
+                    inputmode: if cfg!(target_os = "ios") { "numeric" } else { "text" },
+                    placeholder: if cfg!(target_os = "ios") { "YYYY-MM-DD" } else { "" },
                     required: true,
                     value: "{draft.read().dob}",
+                    oninput: move |ev| {
+                        let mut d = draft.write();
+                        d.dob = ev.value();
+                        d.dob_confirmed = false;
+                    },
                     onchange: move |ev| {
                         let mut d = draft.write();
                         d.dob = ev.value();
@@ -74,6 +91,8 @@ pub(super) fn DobStep(
                     input {
                         r#type: "checkbox",
                         class: "checkbox checkbox-xs",
+                        id: "onboarding-dob-confirm-checkbox",
+                        "aria-label": "Confirm date of birth",
                         required: true,
                         checked: dob_confirmed,
                         disabled: dob_confirmation_disabled,
@@ -96,6 +115,17 @@ pub(super) fn PinStep(
     draft: Signal<OnboardingDraft>,
     open: bool,
 ) -> Element {
+    let pin_input_type = if cfg!(target_os = "ios") {
+        "text"
+    } else {
+        "password"
+    };
+    let pin_input_style = if cfg!(target_os = "ios") {
+        "-webkit-text-security: disc;"
+    } else {
+        ""
+    };
+
     rsx! {
         StepCollapse {
             title: "Security PIN",
@@ -106,13 +136,19 @@ pub(super) fn PinStep(
                 }
                 label { class: "input input-sm validator w-full",
                     input {
-                        r#type: "password",
-                        inputmode: "numeric",
+                        r#type: pin_input_type,
+                        id: "onboarding-pin-input",
+                        "aria-label": "Security PIN",
+                        inputmode: if cfg!(target_os = "ios") { "text" } else { "numeric" },
                         placeholder: "PIN",
+                        style: pin_input_style,
                         required: true,
                         pattern: "[0-9]{{6,}}",
                         value: "{draft.read().pin}",
                         oninput: move |ev| {
+                            draft.write().pin = ev.value();
+                        },
+                        onchange: move |ev| {
                             draft.write().pin = ev.value();
                         },
                     }
@@ -144,6 +180,8 @@ pub(super) fn BiometricsStep(
                 }
                 button {
                     class: "btn btn-sm btn-secondary btn-circle",
+                    id: "onboarding-biometrics-button",
+                    "aria-label": "Verify identity",
                     disabled: biometric_verified,
                     onclick: move |_| async move {
                         if biometric::authenticate_async("Verify Identity").await {

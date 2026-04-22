@@ -14,12 +14,12 @@ use crate::storage::background_errors::report_nonfatal;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::task::spawn_blocking;
 
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-#[path = "qr_scanner_mobile.rs"]
-mod mobile_impl;
 #[cfg(target_os = "linux")]
 #[path = "qr_scanner_linux.rs"]
 mod linux_impl;
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+#[path = "qr_scanner_mobile.rs"]
+mod mobile_impl;
 #[cfg(target_arch = "wasm32")]
 #[path = "qr_scanner_wasm.rs"]
 mod wasm_impl;
@@ -27,10 +27,10 @@ mod wasm_impl;
 #[path = "qr_scanner_windows.rs"]
 mod windows_impl;
 
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
-use mobile_impl::QRScannerPlugin;
 #[cfg(target_os = "linux")]
 use linux_impl::QRScannerPlugin;
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+use mobile_impl::QRScannerPlugin;
 #[cfg(target_os = "windows")]
 use windows_impl::QRScannerPlugin;
 
@@ -127,7 +127,9 @@ pub async fn scan_async() -> String {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        wasm_impl::pick_and_decode_qr(true).await
+        wasm_impl::pick_file_and_decode(true)
+            .await
+            .unwrap_or_default()
     }
 }
 
@@ -151,4 +153,3 @@ pub fn decode_image_bytes(data: &[u8]) -> Option<String> {
         .into_iter()
         .find_map(|g| g.decode().ok().map(|(_, content)| content))
 }
-

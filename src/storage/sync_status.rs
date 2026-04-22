@@ -52,8 +52,7 @@ impl SyncPhase {
 pub static SYNC_STATUS: GlobalSignal<SyncPhase> = Signal::global(SyncPhase::default);
 
 pub async fn refresh_sync_status() {
-    let pending = pending_ops::count_pending().await;
-    let dead = pending_ops::count_dead_letter().await;
+    let (pending, dead) = pending_ops::queue_counts().await;
     set_signal_state!(SYNC_STATUS, SyncPhase::from_counts(pending, dead));
 }
 

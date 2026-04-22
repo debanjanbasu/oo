@@ -23,7 +23,10 @@ pub fn QrAcquireButtons(
 
     // File upload via <input type="file"> works on web and desktop webviews but
     // not on mobile (iOS/Android) where the Dioxus file bridge cannot deliver bytes.
-    let show_upload = cfg!(target_arch = "wasm32") || cfg!(target_os = "macos") || cfg!(target_os = "linux") || cfg!(target_os = "windows");
+    let show_upload = cfg!(target_arch = "wasm32")
+        || cfg!(target_os = "macos")
+        || cfg!(target_os = "linux")
+        || cfg!(target_os = "windows");
 
     rsx! {
         if can_scan {

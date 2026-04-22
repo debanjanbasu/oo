@@ -13,7 +13,7 @@ use crate::{
     },
     user::{self, User, store::store_user_bytes, sync_models::SyncPointers},
     veilid::core::parse_record_key,
-    veilid::{dict_sync, store},
+    veilid::store,
 };
 
 /// Bundles identity-specific DHT state: record key, writer keypair,
@@ -147,7 +147,10 @@ impl IdentityContext {
         });
 
         if schema_validation {
-            warn!("Stale child record for {}, clearing pointer and persisting", T::DISPLAY_NAME);
+            warn!(
+                "Stale child record for {}, clearing pointer and persisting",
+                T::DISPLAY_NAME
+            );
             let fid = T::feature_id();
             mutate_authenticated_user(|user| {
                 if let Some(ref mut ptrs) = user.runtime.sync_pointers {
@@ -159,8 +162,7 @@ impl IdentityContext {
                     ptrs.remove_feature_record(&fid);
                 }
                 if let Ok(bytes) = persisted_user.to_packed_capnp()
-                    && let Err(persist_err) =
-                        store_user_bytes(self.user.username(), &bytes).await
+                    && let Err(persist_err) = store_user_bytes(self.user.username(), &bytes).await
                 {
                     report_nonfatal(
                         "identity.context",
@@ -189,15 +191,5 @@ impl IdentityContext {
         )
         .await
         .map_err(anyhow::Error::from)
-    }
-
-    /// Write encrypted keypair blob to DHT subkey 3.
-    pub(crate) async fn write_keypair(&self) -> Result<()> {
-        super::record::write_keypair_blob(&self.key, &self.user).await
-    }
-
-    /// Publish trained dictionaries to DHT.
-    pub(crate) async fn publish_dicts(&self) -> Result<()> {
-        dict_sync::publish_to_dht(self.key.clone(), self.keypair.clone(), &self.secret).await
     }
 }

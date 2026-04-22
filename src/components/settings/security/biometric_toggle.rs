@@ -1,8 +1,6 @@
 //! Biometric authentication toggle sub-component.
 
-use crate::{
-    storage::background_errors::report_nonfatal, user, user::crypto::biometric,
-};
+use crate::{storage::background_errors::report_nonfatal, user, user::crypto::biometric};
 use dioxus::prelude::*;
 
 #[component]

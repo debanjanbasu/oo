@@ -8,11 +8,11 @@ use veilid_core::{BareSharedSecret, Nonce, SharedSecret, VALID_CRYPTO_KINDS, byt
 
 use crate::{
     helpers::encryption::crypto_system,
+    models::{app_state::AppState, pending_operation::PendingOperation},
     storage::background_errors::report_nonfatal,
+    sync::pending_ops,
     user::identity_context::IdentityContext,
     user::sync_models::{SyncProfile, SyncSecurity},
-    models::{app_state::AppState, pending_operation::PendingOperation},
-    sync::pending_ops,
     user::{self, get_session_crypto},
     veilid::core::parse_record_key,
 };
@@ -48,13 +48,6 @@ pub async fn sync_profile_and_security(ctx: &IdentityContext) -> Result<()> {
         ctx.sync_subkey::<SyncSecurity>(),
     )?;
     Ok(())
-}
-
-pub async fn sync_profile_and_security_op(
-    _op: &PendingOperation,
-    ctx: &IdentityContext,
-) -> Result<()> {
-    sync_profile_and_security(ctx).await
 }
 
 pub async fn sync_pointers(op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {

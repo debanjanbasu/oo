@@ -5,13 +5,13 @@ use std::collections::HashSet;
 use anyhow::Result;
 
 use super::{
+    AggregatedPatterns, COL_CHAT_PATTERNS, COL_METADATA, COL_STRUCTURED_PATTERNS, SAMPLES_TABLE,
+    SAMPLES_TABLE_COLS, TrainingKeys, TrainingMetadata,
     patterns::{merge_chat_pattern, merge_structured_pattern},
     serialization::{
         deserialize_chat_patterns, deserialize_metadata, deserialize_structured_patterns,
         serialize_chat_patterns, serialize_metadata, serialize_structured_patterns,
     },
-    AggregatedPatterns, TrainingKeys, TrainingMetadata, COL_CHAT_PATTERNS, COL_METADATA,
-    COL_STRUCTURED_PATTERNS, SAMPLES_TABLE, SAMPLES_TABLE_COLS,
 };
 use crate::{
     compression::patterns::{ChatPattern, StructuredPattern},
@@ -35,10 +35,6 @@ async fn load_column_opt(column: u32, key: &[u8]) -> Result<Option<Vec<u8>>> {
 
 async fn store_column(column: u32, key: &[u8], bytes: &[u8]) -> Result<()> {
     table_store::store(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key, bytes).await
-}
-
-async fn delete_column(column: u32, key: &[u8]) -> Result<()> {
-    table_store::delete(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key).await
 }
 
 fn key_for_column(keys: &TrainingKeys, column: u32) -> &[u8] {
@@ -219,7 +215,14 @@ pub async fn reset_after_training() -> Result<()> {
 pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
     let keys = TrainingKeys::for_account(account_id);
     for column in [COL_CHAT_PATTERNS, COL_STRUCTURED_PATTERNS, COL_METADATA] {
-        if let Err(e) = delete_column(column, key_for_column(&keys, column)).await {
+        if let Err(e) = table_store::delete(
+            SAMPLES_TABLE,
+            SAMPLES_TABLE_COLS,
+            column,
+            key_for_column(&keys, column),
+        )
+        .await
+        {
             report_nonfatal(
                 "compression.training_queue",
                 "Failed to delete training column during account cleanup",

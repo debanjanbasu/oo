@@ -33,7 +33,10 @@ pub fn ThemeDropdown(#[props(default = false)] compact: bool) -> Element {
     let (theme_icon, theme_label) = match current_theme.as_str() {
         "light" => ("icon-[line-md--sunny-twotone] text-warning", "Light"),
         "dark" => ("icon-[line-md--moon-twotone] text-secondary", "Dark"),
-        _ => ("icon-[line-md--laptop-twotone] text-base-content/60", "System"),
+        _ => (
+            "icon-[line-md--laptop-twotone] text-base-content/60",
+            "System",
+        ),
     };
 
     let trigger_class = if compact {

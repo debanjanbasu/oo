@@ -24,7 +24,8 @@ use super::patterns::{ChatPattern, StructuredPattern};
 use crate::config;
 
 /// Maximum entries in each LRU cache.
-const LRU_CAPACITY: NonZeroUsize = match NonZeroUsize::new(config::compression::SAMPLE_LRU_CAPACITY) {
+const LRU_CAPACITY: NonZeroUsize = match NonZeroUsize::new(config::compression::SAMPLE_LRU_CAPACITY)
+{
     Some(v) => v,
     None => unreachable!(),
 };

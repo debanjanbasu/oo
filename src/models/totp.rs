@@ -12,9 +12,9 @@ use crate::{
         capnp::{pack, unpack},
         totp::TotpToken,
     },
+    models::{generated::totp_capnp, pending_operation::OpType},
     storage::store_trait::CrdtModel,
     user::sync_models::FeatureId,
-    models::{generated::totp_capnp, pending_operation::OpType},
 };
 
 /// Hash algorithm for TOTP token generation.

@@ -4,7 +4,6 @@
 use std::io::Cursor;
 
 use anyhow::Result;
-use base64::engine::{Engine, general_purpose::STANDARD};
 use bytes::Bytes;
 use image_webp::{ColorType, WebPEncoder};
 use qrcode::{Color, QrCode};
@@ -27,17 +26,11 @@ impl ShareableQrData {
     /// offloaded via `spawn_blocking`.
     pub async fn generate(qr_payload: &str, link: String) -> Result<Self> {
         let payload = qr_payload.to_owned();
-        let webp = spawn_blocking(move || {
-            Ok::<_, anyhow::Error>(Bytes::from(render_webp(&payload, 16)?))
-        })
-        .await??;
+        let webp =
+            spawn_blocking(move || Ok::<_, anyhow::Error>(Bytes::from(render_webp(&payload, 16)?)))
+                .await??;
         Ok(Self { webp, link })
     }
-}
-
-/// Returns a `data:image/webp;base64,…` URL for use in `<img src>`.
-pub fn to_data_url(webp: &[u8]) -> String {
-    format!("data:image/webp;base64,{}", STANDARD.encode(webp))
 }
 
 /// Renders `data` as a QR code WebP (lossless, 8-bit grayscale, scaled up).
@@ -72,6 +65,11 @@ pub fn render_webp(data: &str, scale: u32) -> Result<Vec<u8>> {
     }
 
     let mut buf = Vec::new();
-    WebPEncoder::new(Cursor::new(&mut buf)).encode(&pixels, img_width, img_height, ColorType::L8)?;
+    WebPEncoder::new(Cursor::new(&mut buf)).encode(
+        &pixels,
+        img_width,
+        img_height,
+        ColorType::L8,
+    )?;
     Ok(buf)
 }

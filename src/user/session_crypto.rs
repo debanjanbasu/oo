@@ -1,9 +1,9 @@
+use dioxus::logger::tracing::warn;
 use std::{
     collections::HashMap,
     hint::black_box,
     sync::{Arc, OnceLock, RwLock},
 };
-use dioxus::logger::tracing::warn;
 use veilid_core::{BareKeyPair, BareSharedSecret, KeyPair, SharedSecret, VALID_CRYPTO_KINDS};
 
 /// In-memory crypto context for a user session.

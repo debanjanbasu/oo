@@ -20,8 +20,8 @@ use crate::{
         async_utils::now_epoch_millis,
         capnp::{pack, unpack},
     },
-    storage::migration::migrate_and_unpack,
     models::generated::pending_operation_capnp,
+    storage::migration::migrate_and_unpack,
 };
 
 /// Current schema version for the `PendingOperation` Cap'n Proto struct.
@@ -183,7 +183,9 @@ fn intern_model_id(s: &str) -> &'static str {
             let distinct_dynamic_ids = guard.len();
             if distinct_dynamic_ids >= MAX_DYNAMIC_MODEL_IDS_SOFT {
                 if !DYNAMIC_MODEL_ID_LIMIT_WARNED.swap(true, Ordering::AcqRel) {
-                    warn!("PendingOperation OpType::Model intern pool reached soft limit ({MAX_DYNAMIC_MODEL_IDS_SOFT}); continuing to intern. distinct={distinct_dynamic_ids}, new_id={other}");
+                    warn!(
+                        "PendingOperation OpType::Model intern pool reached soft limit ({MAX_DYNAMIC_MODEL_IDS_SOFT}); continuing to intern. distinct={distinct_dynamic_ids}, new_id={other}"
+                    );
                 }
                 debug_assert!(
                     distinct_dynamic_ids < MAX_DYNAMIC_MODEL_IDS_SOFT,

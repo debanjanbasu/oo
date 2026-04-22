@@ -194,59 +194,10 @@ impl DirtyChangeDispatcher {
             self.notify.notify_one();
         }
     }
-}
 
-pub fn init() {
-    CHANGE_DISPATCHER.get_or_init(|| {
-        let dispatcher = DirtyChangeDispatcher::new();
-        spawn_supervisor(Arc::clone(&dispatcher));
-        dispatcher
-    });
-}
-
-fn spawn_supervisor(dispatcher: Arc<DirtyChangeDispatcher>) {
-    let permits = Arc::new(Semaphore::new(config::dispatcher::MAX_CONCURRENT_HANDLERS));
-    spawn(async move {
-        loop {
-            let Some(job) = dispatcher.take_next() else {
-                dispatcher.notify.notified().await;
-                continue;
-            };
-
-            let permits = Arc::clone(&permits);
-            let dispatcher = Arc::clone(&dispatcher);
-            spawn(async move {
-                let permit = match permits.acquire_owned().await {
-                    Ok(permit) => permit,
-                    Err(e) => {
-                        report_nonfatal(
-                            "veilid.change_dispatcher",
-                            "Failed to acquire change-dispatch permit",
-                            e,
-                        );
-                        match job {
-                            DispatchJob::Key(key, _, _) => dispatcher.finish_key(&key),
-                            DispatchJob::OverflowResync => dispatcher.finish_overflow(),
-                        }
-                        return;
-                    }
-                };
-
-                match job {
-                    DispatchJob::Key(key, change, force_resync) => {
-                        handle_change(*change, force_resync).await;
-                        dispatcher.finish_key(&key);
-                    }
-                    DispatchJob::OverflowResync => {
-                        resync_local_conversations().await;
-                        dispatcher.finish_overflow();
-                    }
-                }
-
-                drop(permit);
-            });
-        }
-    });
+    async fn wait_for_work(&self) {
+        self.notify.notified().await;
+    }
 }
 
 fn needs_forced_resync(change: &VeilidValueChange) -> bool {
@@ -359,6 +310,59 @@ async fn resync_local_conversations() {
             ),
         }
     }
+}
+
+pub fn init() {
+    CHANGE_DISPATCHER.get_or_init(|| {
+        let dispatcher = DirtyChangeDispatcher::new();
+        spawn_supervisor(Arc::clone(&dispatcher));
+        dispatcher
+    });
+}
+
+fn spawn_supervisor(dispatcher: Arc<DirtyChangeDispatcher>) {
+    let permits = Arc::new(Semaphore::new(config::dispatcher::MAX_CONCURRENT_HANDLERS));
+    spawn(async move {
+        loop {
+            let Some(job) = dispatcher.take_next() else {
+                dispatcher.wait_for_work().await;
+                continue;
+            };
+
+            let permits = Arc::clone(&permits);
+            let dispatcher = Arc::clone(&dispatcher);
+            spawn(async move {
+                let permit = match permits.acquire_owned().await {
+                    Ok(permit) => permit,
+                    Err(e) => {
+                        report_nonfatal(
+                            "veilid.change_dispatcher",
+                            "Failed to acquire change-dispatch permit",
+                            e,
+                        );
+                        match job {
+                            DispatchJob::Key(key, _, _) => dispatcher.finish_key(&key),
+                            DispatchJob::OverflowResync => dispatcher.finish_overflow(),
+                        }
+                        return;
+                    }
+                };
+
+                match job {
+                    DispatchJob::Key(key, change, force_resync) => {
+                        handle_change(*change, force_resync).await;
+                        dispatcher.finish_key(&key);
+                    }
+                    DispatchJob::OverflowResync => {
+                        resync_local_conversations().await;
+                        dispatcher.finish_overflow();
+                    }
+                }
+
+                drop(permit);
+            });
+        }
+    });
 }
 
 pub fn enqueue(change: VeilidValueChange) {

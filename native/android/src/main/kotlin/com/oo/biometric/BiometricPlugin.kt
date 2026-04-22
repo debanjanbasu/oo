@@ -1,4 +1,4 @@
-package com.oo.biometric
+package com.oo
 
 import android.app.Activity
 import androidx.biometric.BiometricManager
@@ -12,14 +12,14 @@ class BiometricPlugin(private val activity: Activity) {
 
     private val manager: BiometricManager = BiometricManager.from(activity)
 
-    /// Returns "true" if strong biometric authentication is available and enrolled.
+    // Returns "true" if strong biometric authentication is available and enrolled.
     fun canCheck(): String {
         val result = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
         return if (result == BiometricManager.BIOMETRIC_SUCCESS) "true" else "false"
     }
 
-    /// Prompts for biometric authentication. Blocks the calling thread until
-    /// the user responds. Returns "true" on success, "false" otherwise.
+    // Prompts for biometric authentication. Blocks the calling thread until
+    // the user responds. Returns "true" on success, "false" otherwise.
     fun authenticate(reason: String): String {
         val fragmentActivity = activity as? FragmentActivity
             ?: return "false"

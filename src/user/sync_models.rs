@@ -17,9 +17,7 @@ use autosurgeon::{Hydrate, Reconcile};
 use veilid_core::RecordKey;
 
 use crate::{
-    compression::codec::CompressionDomain,
-    storage::store_trait::DhtSubkey,
-    user::User,
+    compression::codec::CompressionDomain, storage::store_trait::DhtSubkey, user::User,
     veilid::core::parse_record_key,
 };
 

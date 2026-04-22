@@ -80,6 +80,15 @@ windows = { version = "0.62", features = [
     "Storage_Streams",
 ] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Android-only JNI bridge that lets MainActivity seed Veilid's Android globals.
+# This stays in a tiny isolated crate so the main app crate can keep `unsafe_code = deny`.
+android-veilid-init = { path = "native/android/veilid-init-bridge" }
+
+[target.'cfg(any(target_os = "android", target_os = "ios", target_os = "macos"))'.dependencies]
+# Runtime nudge bridge for native→Rust activity/deep-link callbacks.
+runtime-nudge-bridge = { path = "native/runtime-nudge-bridge" }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 zstd = { version = "0.13", features = ["fat-lto", "bindgen", "zdict_builder"] }
 zstd-sys = { version = "2", features = ["no_asm"] }

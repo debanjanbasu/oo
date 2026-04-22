@@ -3,7 +3,9 @@
 
 use crate::{
     helpers::async_utils::format_relative_time,
-    storage::background_errors::{clear_background_errors, dismiss_background_error, BACKGROUND_ERRORS},
+    storage::background_errors::{
+        BACKGROUND_ERRORS, clear_background_errors, dismiss_background_error,
+    },
 };
 use dioxus::prelude::*;
 

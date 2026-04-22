@@ -9,7 +9,10 @@ use anyhow::Result;
 
 use crate::{
     chat::{
-        chat_helpers, contact::ContactList, conversation::ConversationIndex, record as chat_record,
+        chat_helpers,
+        contact::ContactList,
+        conversation::ConversationIndex,
+        record as chat_record,
         signal::{self, PeerSignal},
     },
     models::{pending_operation::OpType, totp::TotpTokenList},
@@ -19,7 +22,8 @@ use crate::{
         system_ops,
     },
     user::sync_models::{SyncProfile, SyncSecurity},
-    user::{ctx::UserCtx, sync_ops},
+    user::{ctx::UserCtx, record as identity_record, sync_ops},
+    veilid::dict_sync,
 };
 
 /// Register all core sync handlers.
@@ -119,18 +123,48 @@ macro_rules! no_ctx_entry {
 }
 
 fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
+    map.insert(
+        OpType::ProfileAndSecurity,
+        HandlerEntry {
+            ctx: CtxRequirement::Identity,
+            run: |_op, ctx| {
+                Box::pin(async move {
+                    let id = ctx.identity()?;
+                    sync_ops::sync_profile_and_security(id).await
+                })
+            },
+        },
+    );
+    map.insert(
+        OpType::Keypair,
+        HandlerEntry {
+            ctx: CtxRequirement::Identity,
+            run: |_op, ctx| {
+                Box::pin(async move {
+                    let id = ctx.identity()?;
+                    identity_record::write_keypair_blob(&id.key, &id.user).await
+                })
+            },
+        },
+    );
+    map.insert(
+        OpType::DictPublish,
+        HandlerEntry {
+            ctx: CtxRequirement::Identity,
+            run: |_op, ctx| {
+                Box::pin(async move {
+                    let id = ctx.identity()?;
+                    dict_sync::publish_to_dht(id.key.clone(), id.keypair.clone(), &id.secret).await
+                })
+            },
+        },
+    );
     insert_entries(
         map,
         [
             identity_sync_entry!(OpType::Profile, sync_subkey::<SyncProfile>),
             identity_sync_entry!(OpType::Security, sync_subkey::<SyncSecurity>),
-            identity_op_entry!(
-                OpType::ProfileAndSecurity,
-                sync_ops::sync_profile_and_security_op
-            ),
             identity_op_entry!(OpType::Pointers, sync_ops::sync_pointers),
-            identity_sync_entry!(OpType::Keypair, write_keypair),
-            identity_sync_entry!(OpType::DictPublish, publish_dicts),
             conv_sync_entry!(OpType::ReencryptSubkeys, sync_ops::reencrypt_subkeys),
         ],
     );
@@ -235,10 +269,21 @@ fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
 }
 
 fn collect_system_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
+    map.insert(
+        OpType::AppState,
+        HandlerEntry {
+            ctx: CtxRequirement::Identity,
+            run: |_op, ctx| {
+                Box::pin(async move {
+                    let id = ctx.identity()?;
+                    system_ops::sync_app_state(id).await
+                })
+            },
+        },
+    );
     insert_entries(
         map,
         [
-            identity_op_entry!(OpType::AppState, system_ops::sync_app_state_op),
             no_ctx_entry!(OpType::Directory, system_ops::sync_directory),
             no_ctx_entry!(OpType::CreateIdentity, sync_ops::create_identity),
         ],

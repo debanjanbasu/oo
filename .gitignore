@@ -8,6 +8,11 @@
 
 # Added in for node and JS dependencies
 /node_modules
+**/node_modules/
+
+# Playwright output
+/tests/web/test-results/
+/tests/web/playwright-report/
 
 # Veilid local data stores
 .veilid/
@@ -24,3 +29,9 @@ native/android/.gradle/
 
 # Generated assets
 /assets/tailwind.css
+
+# Generated native test harness artifacts
+/tests/ios/OOXCUITests/.derivedData/
+/tests/ios/OOXCUITests/.swiftpm/
+/tests/ios/OOXCUITests/*.xcresult/
+/tests/ios/OOXCUITests/OOXCUITestHost.xcodeproj/

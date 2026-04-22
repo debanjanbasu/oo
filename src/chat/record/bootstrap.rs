@@ -18,15 +18,15 @@ use crate::{
         async_utils::now_epoch_millis,
         encryption::{generate_conversation_key, wrap_conversation_key},
     },
-    storage::automerge::reconcile_to_automerge,
     models::pending_operation::PendingOperation,
+    storage::automerge::reconcile_to_automerge,
     sync::pending_ops,
     user::identity_context::IdentityContext,
     veilid::core::parse_record_key,
     veilid::{store, sync_manager},
 };
 
-use super::{identity_to_member_id, member_feed_subkey, MEMBER_SUBKEY_COUNT, OWNER_SUBKEY_COUNT};
+use super::{MEMBER_SUBKEY_COUNT, OWNER_SUBKEY_COUNT, identity_to_member_id, member_feed_subkey};
 
 /// Builds all local conversation state (key ring, manifest, roster) without
 /// any DHT calls. The caller is responsible for persisting the returned
@@ -46,8 +46,7 @@ pub async fn build_local_conversation(
                 my_identity_key.to_owned(),
                 KeyRingEntry {
                     identity_key: my_identity_key.to_owned(),
-                    wrapped_key: wrap_conversation_key(&conv_key, keypair, my_identity_key)
-                        .await?,
+                    wrapped_key: wrap_conversation_key(&conv_key, keypair, my_identity_key).await?,
                 },
             ),
             (

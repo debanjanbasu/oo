@@ -8,9 +8,9 @@
 //! operations cannot keep dispatching DHT side effects after local wipe.
 
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, hash_map::Entry},
     sync::{
-        Mutex, OnceLock, PoisonError,
+        OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -20,11 +20,7 @@ use tokio::sync::Notify;
 
 use crate::{
     NETWORK_STATUS, USER,
-    helpers::{
-        async_utils::{now_epoch_millis, sleep_ms},
-        bounded_concurrency::map_bounded,
-        spawn,
-    },
+    helpers::{async_utils::now_epoch_millis, bounded_concurrency::map_bounded, spawn},
     models::pending_operation::PendingOperation,
     storage::{
         background_errors::{ErrorSeverity, report_nonfatal, report_nonfatal_with_severity},
@@ -37,6 +33,15 @@ use crate::{
         queue_policy::{self, RetryDecision},
     },
 };
+
+#[path = "queue_tombstones.rs"]
+mod tombstones;
+#[path = "queue_wake.rs"]
+mod wake;
+
+use tombstones::is_account_deleted;
+pub use tombstones::{clear_account_deleted, mark_account_deleted};
+pub use wake::start_background_processor;
 
 /// Guard that resets `IS_PROCESSING` flag on drop (panic-safe).
 struct ProcessingGuard;
@@ -55,42 +60,6 @@ enum ExecuteOutcome {
     Dispatched,
     DeletedAccount,
     Stale,
-}
-
-fn deleted_account_tombstones() -> &'static Mutex<HashSet<String>> {
-    DELETED_ACCOUNT_TOMBSTONES.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-fn is_account_deleted(account_id: &str) -> bool {
-    !account_id.is_empty()
-        && deleted_account_tombstones()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(account_id)
-}
-
-/// Mark a local account as deleted so already-loaded queue ops are dropped
-/// before they can dispatch any further DHT side effects.
-pub fn mark_account_deleted(account_id: &str) {
-    if account_id.is_empty() {
-        return;
-    }
-    deleted_account_tombstones()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(account_id.to_string());
-}
-
-/// Clear a deleted-account tombstone when that exact account snapshot is
-/// intentionally reintroduced to the local device.
-pub fn clear_account_deleted(account_id: &str) {
-    if account_id.is_empty() {
-        return;
-    }
-    deleted_account_tombstones()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(account_id);
 }
 
 pub struct SyncQueue {
@@ -112,75 +81,12 @@ impl SyncQueue {
         }
     }
 
-    fn notify(&self) -> &Notify {
-        self.notify.get_or_init(Notify::new)
-    }
-
-    fn wake_notify(&self) -> &Notify {
-        self.wake_notify.get_or_init(Notify::new)
-    }
-
-    fn ensure_wake_worker(&self) {
-        if self.wake_worker_started.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        spawn(async move {
-            loop {
-                let Some(queue) = SYNC_QUEUE.get() else {
-                    return;
-                };
-
-                let scheduled_at = queue.next_wake_ms.load(Ordering::SeqCst);
-                if scheduled_at == 0 {
-                    queue.wake_notify().notified().await;
-                    continue;
-                }
-
-                let delay = scheduled_at.saturating_sub(now_epoch_millis());
-                tokio::select! {
-                    () = sleep_ms(delay) => {
-                        if queue
-                            .next_wake_ms
-                            .compare_exchange(scheduled_at, 0, Ordering::SeqCst, Ordering::SeqCst)
-                            .is_ok()
-                        {
-                            queue.notify().notify_one();
-                        }
-                    }
-                    () = queue.wake_notify().notified() => {}
-                }
-            }
-        });
-    }
-
-    fn schedule_wake_if_earlier(&self, scheduled_at: u64) {
-        let mut current = self.next_wake_ms.load(Ordering::SeqCst);
-        loop {
-            if current != 0 && current <= scheduled_at {
-                return;
-            }
-            match self.next_wake_ms.compare_exchange(
-                current,
-                scheduled_at,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            ) {
-                Ok(_) => {
-                    self.ensure_wake_worker();
-                    self.wake_notify().notify_one();
-                    return;
-                }
-                Err(observed) => current = observed,
-            }
-        }
-    }
-
     async fn check_network_gate(&self) -> bool {
         let (is_attached, public_internet_ready) = {
             let status = NETWORK_STATUS.read();
             (status.is_attached, status.public_internet_ready)
         };
-        if should_process_queue(is_attached, public_internet_ready) {
+        if is_attached && public_internet_ready {
             return true;
         }
         refresh_sync_status().await;
@@ -376,29 +282,6 @@ async fn execute_lane(ops: Vec<PendingOperation>) {
     }
 }
 
-pub fn start_background_processor() {
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    if STARTED.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    spawn(async move {
-        let queue = get_sync_queue();
-        queue.ensure_wake_worker();
-        loop {
-            queue.notify().notified().await;
-            // Drain loop: keep processing while new work arrived during the last run.
-            // The `recheck` flag is set by `notify_enqueue` when we're mid-drain.
-            loop {
-                queue.recheck.store(false, Ordering::SeqCst);
-                queue.process_queue().await;
-                if !queue.recheck.load(Ordering::SeqCst) {
-                    break;
-                }
-            }
-        }
-    });
-}
-
 impl Default for SyncQueue {
     fn default() -> Self {
         Self::new()
@@ -407,7 +290,6 @@ impl Default for SyncQueue {
 
 static SYNC_QUEUE: OnceLock<SyncQueue> = OnceLock::new();
 static IS_PROCESSING: AtomicBool = AtomicBool::new(false);
-static DELETED_ACCOUNT_TOMBSTONES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 pub fn get_sync_queue() -> &'static SyncQueue {
     SYNC_QUEUE.get_or_init(SyncQueue::new)
@@ -418,8 +300,4 @@ pub fn notify_sync() {
     if let Some(queue) = SYNC_QUEUE.get() {
         queue.notify_enqueue();
     }
-}
-
-const fn should_process_queue(is_attached: bool, public_internet_ready: bool) -> bool {
-    is_attached && public_internet_ready
 }

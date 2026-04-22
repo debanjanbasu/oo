@@ -5,9 +5,11 @@ use std::str;
 use anyhow::{Context, Result};
 
 use crate::{
-    storage::store_trait::DhtSubkey,
-    user::{identity_context::IdentityContext, sync_models::SyncAppState, record as identity_record},
     models::{app_state::AppState, pending_operation::PendingOperation},
+    storage::store_trait::DhtSubkey,
+    user::{
+        identity_context::IdentityContext, record as identity_record, sync_models::SyncAppState,
+    },
     veilid::core::parse_record_key,
 };
 
@@ -20,10 +22,6 @@ pub async fn sync_app_state(ctx: &IdentityContext) -> Result<()> {
     };
     sync.write_to(ctx.key.clone(), Some(ctx.keypair.clone()), &ctx.secret)
         .await
-}
-
-pub async fn sync_app_state_op(_op: &PendingOperation, ctx: &IdentityContext) -> Result<()> {
-    sync_app_state(ctx).await
 }
 
 pub async fn sync_directory(op: &PendingOperation) -> Result<()> {

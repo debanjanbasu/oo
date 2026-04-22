@@ -4,6 +4,8 @@
 use super::attempt_controller::{LatestAttemptController, use_latest_attempt_controller};
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
+    platform::deep_link,
+    router::AuthRoute,
     session::phase::{SESSION, SessionPhase},
     storage::background_errors::report_nonfatal,
     user::{
@@ -29,22 +31,6 @@ enum AuthStatus {
 
 type AuthAttempt = (String, String, bool);
 
-fn should_skip_auth_attempt(
-    last_attempt: Option<&AuthAttempt>,
-    current_attempt: &AuthAttempt,
-) -> bool {
-    last_attempt == Some(current_attempt)
-}
-
-fn auth_attempt_matches_current(
-    attempt: &AuthAttempt,
-    username: &str,
-    password: &str,
-    remember_me: bool,
-) -> bool {
-    attempt.0 == username && attempt.1 == password && attempt.2 == remember_me
-}
-
 fn reset_signup_state(
     auth_attempt: LatestAttemptController,
     signup_attempt: LatestAttemptController,
@@ -65,6 +51,8 @@ fn reset_signup_state(
 /// If the user is not found, a "create" button appears to register locally.
 #[component]
 pub fn LoginSignup() -> Element {
+    let nav = use_navigator();
+    let refresh_signal = deep_link::use_runtime_refresh_signal();
     let mut username = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut remember_me = use_signal(|| true);
@@ -78,6 +66,13 @@ pub fn LoginSignup() -> Element {
         validate_username(&username.read()) && validate_password(&password.read())
     });
     let show_create = use_memo(move || matches!(*status.read(), Some(AuthStatus::NotFound)));
+
+    use_effect(move || {
+        let _ = refresh_signal();
+        if deep_link::pending_route() == Some(deep_link::DeepLinkRoute::Pairing) {
+            nav.replace(AuthRoute::Pairing);
+        }
+    });
 
     // Reactive auto-login: whenever username or password changes (and both are
     // valid), spawn a credential check. Superseded auth/signup tasks are
@@ -111,7 +106,7 @@ pub fn LoginSignup() -> Element {
             return;
         }
         let attempt = (username(), password(), remember_me());
-        if should_skip_auth_attempt(last_auth_attempt.read().as_ref(), &attempt) {
+        if last_auth_attempt.read().as_ref() == Some(&attempt) {
             return;
         }
         let attempt_id = auth_attempt.begin();
@@ -125,12 +120,9 @@ pub fn LoginSignup() -> Element {
         auth_attempt.replace_task(spawn(async move {
             let is_current = || {
                 auth_attempt.is_current(attempt_id)
-                    && auth_attempt_matches_current(
-                        &attempt,
-                        username.peek().as_str(),
-                        password.peek().as_str(),
-                        *remember_me.peek(),
-                    )
+                    && attempt.0 == username.peek().as_str()
+                    && attempt.1 == password.peek().as_str()
+                    && attempt.2 == *remember_me.peek()
                     && !matches!(*SESSION.peek(), SessionPhase::Authenticated(_))
             };
             let result = user::check_credentials(&username_snapshot, &password_snapshot).await;
@@ -166,14 +158,17 @@ pub fn LoginSignup() -> Element {
 
     rsx! {
         CenteredPage {
-            fieldset { class: "fieldset w-full max-w-xs gap-2",
+            fieldset {
+                class: "fieldset w-full max-w-xs gap-2",
                 div {
                     input {
                         r#type: "text",
                         class: "input input-sm validator w-full",
+                        id: "login-username-input",
                         value: username,
                         name: "username",
                         autocomplete: "username",
+                        "aria-label": "Login username",
                         placeholder: "Username",
                         required: true,
                         minlength: 3,
@@ -190,9 +185,11 @@ pub fn LoginSignup() -> Element {
                         input {
                             r#type: "password",
                             class: "input input-sm validator join-item w-full",
+                            id: "login-password-input",
                             value: password,
                             name: "password",
                             autocomplete: "current-password",
+                            "aria-label": "Login password",
                             placeholder: "Password",
                             required: true,
                             minlength: 8,
@@ -210,6 +207,7 @@ pub fn LoginSignup() -> Element {
                     if show_create() {
                         button {
                             class: "btn btn-secondary btn-square btn-sm join-item",
+                            id: "create-account-button",
                             "aria-label": "Create local user",
                             disabled: signup_attempt.is_busy(),
                             onclick: move |_| {
@@ -228,12 +226,9 @@ pub fn LoginSignup() -> Element {
                                 signup_attempt.replace_task(spawn(async move {
                                     let is_current = || {
                                         signup_attempt.is_current(attempt_id)
-                                            && auth_attempt_matches_current(
-                                                &attempt,
-                                                username.peek().as_str(),
-                                                password.peek().as_str(),
-                                                *remember_me.peek(),
-                                            )
+                                            && attempt.0 == username.peek().as_str()
+                                            && attempt.1 == password.peek().as_str()
+                                            && attempt.2 == *remember_me.peek()
                                             && !matches!(*SESSION.peek(), SessionPhase::Authenticated(_))
                                     };
                                     match user::signup(&username_snapshot, &password_snapshot).await {
@@ -283,6 +278,7 @@ pub fn LoginSignup() -> Element {
                         input {
                             r#type: "checkbox",
                             class: "checkbox checkbox-xs",
+                            id: "auth-remember-me-checkbox",
                             checked: remember_me,
                             "aria-label": "Remember on this device",
                             oninput: move |ev| {

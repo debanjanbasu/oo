@@ -47,10 +47,6 @@ impl TrainingStatusGuard {
         set_training_in_progress();
         Self { completed: false }
     }
-
-    const fn mark_completed(&mut self) {
-        self.completed = true;
-    }
 }
 
 impl Drop for TrainingStatusGuard {
@@ -108,7 +104,7 @@ async fn maybe_train() -> anyhow::Result<()> {
 
     let mut guard = TrainingStatusGuard::start();
     train_and_swap(&chat_patterns, &structured_patterns).await?;
-    guard.mark_completed();
+    guard.completed = true;
 
     enqueue_dict_publish();
 

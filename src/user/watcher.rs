@@ -14,14 +14,14 @@ use crate::{
         watcher as chat_watcher,
     },
     components::report_overlay_error,
+    models::totp::TotpTokenList,
+    session::epoch as session,
     storage::{
         background_errors::report_nonfatal, merge_under_lock::merge_under_lock,
         store_trait::pull_and_merge, sync_status::refresh_sync_status,
     },
-    session::epoch as session,
-    user::sync_models::{SyncProfile, SyncSecurity},
-    models::totp::TotpTokenList,
     user,
+    user::sync_models::{SyncProfile, SyncSecurity},
     veilid::core::parse_record_key,
     veilid::dict_sync,
 };

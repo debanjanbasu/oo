@@ -7,12 +7,7 @@ use std::{
 
 use crate::config;
 
-use v4l::{
-    Format, FourCC,
-    buffer::Type,
-    io::traits::CaptureStream,
-    prelude::*,
-};
+use v4l::{Format, FourCC, buffer::Type, io::traits::CaptureStream, prelude::*};
 
 pub struct QRScannerPlugin;
 

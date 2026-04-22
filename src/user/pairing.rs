@@ -30,8 +30,6 @@ use dioxus::logger::tracing::warn;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
-type HydratedIdentity = (SyncProfile, SyncSecurity, SyncAppState, SyncPointers);
-
 #[derive(Debug, thiserror::Error)]
 pub enum NewDeviceLoginError {
     #[error(
@@ -61,13 +59,6 @@ fn pending_device_login_slot() -> MutexGuard<'static, Option<PendingDeviceLogin>
             e.into_inner()
         }
     }
-}
-
-async fn hydrate_identity_profile(
-    dht_key: &RecordKey,
-    dht_secret: &SharedSecret,
-) -> Result<HydratedIdentity> {
-    identity_record::sync_from_dht(dht_key.clone(), dht_secret).await
 }
 
 async fn build_local_user(
@@ -230,9 +221,10 @@ pub async fn new_device_login(
     let dht_secret = derive_dht_secret_from_password(password)
         .await
         .map_err(NewDeviceLoginError::from)?;
-    let (profile, security, app_state, pointers) = hydrate_identity_profile(&dht_key, &dht_secret)
-        .await
-        .map_err(NewDeviceLoginError::from)?;
+    let (profile, security, app_state, pointers) =
+        identity_record::sync_from_dht(dht_key.clone(), &dht_secret)
+            .await
+            .map_err(NewDeviceLoginError::from)?;
     let mut user = build_local_user(&dht_key, &keypair, &dht_secret, profile, security, pointers)
         .await
         .map_err(NewDeviceLoginError::from)?;

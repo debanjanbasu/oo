@@ -26,11 +26,6 @@ const fn retention_rank(p: RetentionPolicy) -> u8 {
     }
 }
 
-/// True when the new policy is stricter (shorter) than the current one.
-const fn is_downgrade(from: RetentionPolicy, to: RetentionPolicy) -> bool {
-    retention_rank(to) < retention_rank(from)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotTab {
     Totp,
@@ -215,7 +210,7 @@ pub fn Snapshots() -> Element {
                                 "forever" => RetentionPolicy::Forever,
                                 _ => RetentionPolicy::Days30,
                             };
-                            if is_downgrade(retention(), policy) {
+                            if retention_rank(policy) < retention_rank(retention()) {
                                 pending_policy.set(Some(policy));
                             } else {
                                 apply_retention_policy(policy, &mut retention, reload);

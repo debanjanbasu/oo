@@ -18,6 +18,11 @@ pub struct TotpToken {
 ///
 /// Delegates to `totp_rs::TOTP::from_url` for standards-compliant URI parsing
 /// (percent-decoding, query parameter extraction, issuer resolution).
+///
+/// # Errors
+///
+/// Returns an error when the URI is malformed, not an `otpauth://totp/...`
+/// URI, or contains an invalid/unsupported TOTP payload.
 pub fn parse_totp_uri(uri: &str) -> Result<TotpToken> {
     let totp = TOTP::from_url(uri).map_err(|e| anyhow::anyhow!("{e}"))?;
     let secret_encoded = Secret::Raw(totp.secret.clone()).to_encoded().to_string();

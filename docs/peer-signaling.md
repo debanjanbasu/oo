@@ -12,7 +12,7 @@ Because Veilid private routes keep sender identity anonymous when sender privacy
 | `src/chat/signal/dispatch.rs` | Incoming sender-proof verification + roster-validated dispatch |
 | `src/chat/signal/routes.rs` | Route publish/resolve/cache, prepared-payload fanout, and per-identity route expiry for `send_signal()` / `send_prepared_signal()` |
 | `src/chat/message_send_flow.rs` | Read-receipt / new-data send-side integration |
-| `src/chat/typing_flow.rs` | Typing / stop-typing send-side integration |
+| `src/chat/hooks.rs` | Typing / stop-typing send-side integration inside `use_chat_store` internals |
 | `src/chat/invite.rs` | Durable invite persistence/accept flow, proof-verified invite-ack handling, and sender-signed `NewData` fan-out |
 
 ---
@@ -133,7 +133,7 @@ ConversationInviteAck
 
 ### Typing
 
-`typing_flow.rs` emits `Typing` / `StopTyping` with the local identity key. `prepare_signal_bytes()` attaches the sender proof once, and `send_prepared_signal()` reuses that payload across the bounded route fan-out. Delivery is still best-effort and intentionally lossy.
+`chat/hooks.rs` emits `Typing` / `StopTyping` with the local identity key via its in-module typing flow helpers. `prepare_signal_bytes()` attaches the sender proof once, and `send_prepared_signal()` reuses that payload across the bounded route fan-out. Delivery is still best-effort and intentionally lossy.
 
 ### Read receipts
 

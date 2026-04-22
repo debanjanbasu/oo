@@ -41,6 +41,7 @@ pub enum ShareUrl<'a> {
 ///
 /// Handles backslash, double-quote, control characters (U+0000–U+001F),
 /// and produces valid JSON when wrapped in `"…"`.
+#[must_use]
 pub fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -64,6 +65,7 @@ pub fn json_escape(s: &str) -> String {
 }
 
 /// Wraps a value in JSON double-quotes with proper escaping.
+#[must_use]
 pub fn json_string(s: &str) -> String {
     format!("\"{}\"", json_escape(s))
 }
@@ -149,10 +151,12 @@ pub fn extract_share_token<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a s
         })
 }
 
+#[must_use]
 pub fn extract_contact_share_token(text: &str) -> Option<&str> {
     extract_share_token(text, CONTACT_SHARE_TOKEN_PREFIXES)
 }
 
+#[must_use]
 pub fn extract_pairing_share_token(text: &str) -> Option<&str> {
     extract_share_token(text, PAIRING_SHARE_TOKEN_PREFIXES)
 }
@@ -254,6 +258,7 @@ fn parse_pairing_deep_link(input: &str) -> Option<Cow<'_, str>> {
 /// Parses a contact or pairing share URL/deep link.
 ///
 /// Accepts canonical universal/app-link paths and the existing `oo://` scheme URLs.
+#[must_use]
 pub fn parse_share_url(input: &str) -> Option<ShareUrl<'_>> {
     let trimmed = trim_token(input.trim());
 
@@ -283,6 +288,7 @@ pub fn parse_share_url(input: &str) -> Option<ShareUrl<'_>> {
 }
 
 /// Builds a contact share URL: `https://oo-app.pages.dev/c/{username}/{dht_key}`
+#[must_use]
 pub fn contact_share_url(username: &str, dht_key: &str) -> String {
     format!(
         "{SHARE_BASE_URL}{CONTACT_PATH_PREFIX}{}/{}",
@@ -292,6 +298,7 @@ pub fn contact_share_url(username: &str, dht_key: &str) -> String {
 }
 
 /// Builds a pairing share URL: `https://oo-app.pages.dev/p/{payload}`
+#[must_use]
 pub fn pairing_share_url(payload: &str) -> String {
     format!(
         "{SHARE_BASE_URL}{PAIR_PATH_PREFIX}{}",
@@ -316,6 +323,7 @@ pub fn contact_deep_link(username: &str, dht_key: &str) -> String {
 }
 
 /// Builds the compact identity format: `oo:username#dht_key`
+#[must_use]
 pub fn compact_identity(username: &str, dht_key: &str) -> String {
     format!("oo:{username}#{dht_key}")
 }

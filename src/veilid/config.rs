@@ -1,6 +1,8 @@
 //! Platform-specific Veilid configuration helpers.
 
 #[cfg(target_os = "android")]
+use manganis::{android::with_activity, jni::objects::JString};
+#[cfg(target_os = "android")]
 use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{env, path::PathBuf};
@@ -81,15 +83,32 @@ fn resolve_base_dir() -> PathBuf {
 
 #[cfg(target_os = "android")]
 fn android_runtime_files_dir() -> PathBuf {
-    env::var_os("HOME")
-        .map(PathBuf::from)
-        .and_then(|path| android_app_files_dir(&path))
-        .or_else(|| {
-            env::current_dir()
-                .ok()
-                .and_then(|path| android_app_files_dir(&path))
-        })
-        .unwrap_or_else(|| PathBuf::from(".").join(APP_ID).join("files"))
+    with_activity(|mut env, activity| {
+        let files_dir = env
+            .call_method(activity, "getFilesDir", "()Ljava/io/File;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let path = env
+            .call_method(&files_dir, "getAbsolutePath", "()Ljava/lang/String;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        let path = JString::from(path);
+        let path: String = env.get_string(&path).ok()?.into();
+        Some(PathBuf::from(path))
+    })
+    .or_else(|| {
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .and_then(|path| android_app_files_dir(&path))
+    })
+    .or_else(|| {
+        env::current_dir()
+            .ok()
+            .and_then(|path| android_app_files_dir(&path))
+    })
+    .unwrap_or_else(|| PathBuf::from(".").join(APP_ID).join("files"))
 }
 
 #[cfg(target_os = "android")]

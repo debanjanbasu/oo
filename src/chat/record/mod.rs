@@ -8,6 +8,9 @@ pub mod bootstrap;
 pub mod feed_sync;
 pub mod hydration;
 
+mod archive_backfill;
+mod failed_hydrations;
+mod hydrate_all;
 mod sync_ctx;
 
 use anyhow::Result;
@@ -52,7 +55,8 @@ fn identity_to_member_id(identity_key: &str) -> Result<BareMemberId> {
 // ── Re-exports (preserve public API) ────────────────────────────────────
 
 pub use bootstrap::{bootstrap_conversation_dht, build_local_conversation};
+pub use failed_hydrations::{retry_failed_hydrations, store_failed_hydrations};
 pub use feed_sync::{
     load_roster, sync_conv_feed, sync_conv_key_ring, sync_conv_manifest, sync_conv_roster,
 };
-pub use hydration::{hydrate_all_conversations, retry_failed_hydrations, store_failed_hydrations};
+pub use hydrate_all::hydrate_all_conversations;

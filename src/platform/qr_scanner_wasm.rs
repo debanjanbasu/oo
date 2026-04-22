@@ -6,11 +6,7 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlInputElement, Ima
 
 use crate::config;
 
-pub(crate) async fn pick_and_decode_qr(capture: bool) -> String {
-    pick_file_and_decode(capture).await.unwrap_or_default()
-}
-
-async fn pick_file_and_decode(capture: bool) -> Option<String> {
+pub(crate) async fn pick_file_and_decode(capture: bool) -> Option<String> {
     let decoded: Option<String> = try {
         let window = web_sys::window()?;
         let document = window.document()?;
@@ -112,7 +108,10 @@ pub(crate) fn decode_rgba(rgba: &[u8], w: usize, h: usize) -> Option<String> {
     let mut img = PreparedImage::prepare_from_greyscale(w, h, |x, y| {
         let off = (y * w + x) * 4;
         rgba.get(off..off + 3).map_or(0, |px| {
-            ((u16::from(px[0]) * config::qr::LUMA_R + u16::from(px[1]) * config::qr::LUMA_G + u16::from(px[2]) * config::qr::LUMA_B) >> 8) as u8
+            ((u16::from(px[0]) * config::qr::LUMA_R
+                + u16::from(px[1]) * config::qr::LUMA_G
+                + u16::from(px[2]) * config::qr::LUMA_B)
+                >> 8) as u8
         })
     });
     img.detect_grids()

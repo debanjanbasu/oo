@@ -74,11 +74,6 @@ impl ConversationManager {
             .map(|(k, _)| Arc::clone(k))
             .collect()
     }
-
-    /// Drain all active conversations, returning their keys.
-    pub fn drain_keys(&mut self) -> Vec<Arc<str>> {
-        self.active.drain().map(|(k, _)| k).collect()
-    }
 }
 
 async fn open_and_watch(ctx: &RoutingContext, record_key: RecordKey) -> Result<()> {
@@ -278,7 +273,10 @@ pub async fn renew_watch(key: &str) {
 
 /// Cancel all active DHT watches and clear the tracked set.
 pub async fn cancel_all_watches() {
-    let keys = lock_manager().drain_keys();
+    let keys = {
+        let mut manager = lock_manager();
+        manager.active.drain().map(|(k, _)| k).collect::<Vec<_>>()
+    };
 
     if keys.is_empty() {
         return;

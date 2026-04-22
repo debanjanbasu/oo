@@ -10,8 +10,8 @@ use crate::{
 };
 
 use super::{
-    AggregatedPatterns, TrainingMetadata, CHAT_PATTERNS_SCHEMA_VERSION,
-    STRUCTURED_PATTERNS_SCHEMA_VERSION, TRAINING_METADATA_SCHEMA_VERSION,
+    AggregatedPatterns, CHAT_PATTERNS_SCHEMA_VERSION, STRUCTURED_PATTERNS_SCHEMA_VERSION,
+    TRAINING_METADATA_SCHEMA_VERSION, TrainingMetadata,
 };
 
 pub(super) fn sorted_freq_entries(map: &HashMap<String, u64>) -> Vec<(&String, &u64)> {

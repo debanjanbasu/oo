@@ -4,18 +4,13 @@
 //! dispatch table. Core handlers register at startup; plugins register
 //! via [`register_handler`] at init time.
 
-use std::{
-    collections::HashMap,
-    future::Future,
-    pin::Pin,
-    sync::OnceLock,
-};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::OnceLock};
 
 use anyhow::{Context, Result, anyhow};
 
 use crate::{
-    user::identity_context::IdentityContext,
     models::pending_operation::{OpType, PendingOperation},
+    user::identity_context::IdentityContext,
 };
 
 /// What context a handler needs resolved before dispatch.

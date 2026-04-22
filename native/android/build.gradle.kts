@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.oo.biometric"
+    namespace = "com.oo"
     compileSdk = 36
 
     defaultConfig {

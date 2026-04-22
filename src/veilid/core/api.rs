@@ -8,12 +8,12 @@ use veilid_core::{
     VeilidConfigBlockStore, VeilidConfigProtectedStore, VeilidConfigTableStore, api_startup,
 };
 
+use super::updates::{clear_update_ingress, install_update_ingress, update_callback};
 use crate::{
     config::app::APP_ID,
     sync::queue as sync_queue,
     veilid::{change_dispatcher, config},
 };
-use super::updates::{clear_update_ingress, install_update_ingress, update_callback};
 
 /// Clearable API singleton — reset on shutdown so Veilid can restart.
 static VEILID_API: Mutex<Option<VeilidAPI>> = Mutex::const_new(None);

@@ -6,9 +6,9 @@ use anyhow::Result;
 use veilid_core::TableDB;
 
 use crate::{
-    storage::migration::enqueue_stale_rewrite,
     models::pending_operation::{PENDING_OP_SCHEMA_VERSION, PendingOperation},
     storage::background_errors::report_nonfatal,
+    storage::migration::enqueue_stale_rewrite,
     veilid::table_store,
 };
 
@@ -57,7 +57,11 @@ pub(super) async fn load_pending_opt(id: u64) -> Result<Option<PendingOperation>
             Ok(Some(op))
         }
         Err(e) => {
-            report_nonfatal("sync.pending_ops", "Deleting corrupt pending op", format!("id={id}: {e}"));
+            report_nonfatal(
+                "sync.pending_ops",
+                "Deleting corrupt pending op",
+                format!("id={id}: {e}"),
+            );
             delete_pending(id).await?;
             Ok(None)
         }
@@ -77,7 +81,11 @@ pub(super) async fn load_dead_letter_opt(id: u64) -> Result<Option<PendingOperat
             Ok(Some(op))
         }
         Err(e) => {
-            report_nonfatal("sync.pending_ops", "Deleting corrupt dead-letter op", format!("id={id}: {e}"));
+            report_nonfatal(
+                "sync.pending_ops",
+                "Deleting corrupt dead-letter op",
+                format!("id={id}: {e}"),
+            );
             delete_dead_letter(id).await?;
             Ok(None)
         }

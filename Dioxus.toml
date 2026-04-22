@@ -1,6 +1,7 @@
 [application]
 ios_entitlements = "Entitlements.plist"
 macos_entitlements = "Entitlements.plist"
+android_main_activity = "native/android/src/main/kotlin/dev/dioxus/main/MainActivity.kt"
 
 [bundle]
 identifier = "com.oo"
@@ -24,8 +25,9 @@ keychain-access-groups = ["$(AppIdentifierPrefix)com.oo"]
 info_plist = "Info.plist"
 
 [android]
-min_sdk_version = 26
-target_sdk_version = 37
+min_sdk = 26
+target_sdk = 37
+compile_sdk = 37
 
 [web.app]
 

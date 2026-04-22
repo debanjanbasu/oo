@@ -21,11 +21,7 @@ use std::{
 use anyhow::{Result, anyhow};
 use tokio::sync::mpsc;
 
-use crate::{
-    helpers::spawn,
-    storage::background_errors::report_nonfatal,
-    veilid::table_store,
-};
+use crate::{helpers::spawn, storage::background_errors::report_nonfatal, veilid::table_store};
 
 /// Migration function type: transforms old Cap'n Proto bytes to new bytes.
 pub type MigrationFn = fn(&[u8]) -> Result<Vec<u8>>;
@@ -34,11 +30,7 @@ pub type MigrationFn = fn(&[u8]) -> Result<Vec<u8>>;
 type MigrationKey = (&'static str, u32, u32);
 
 /// Global migration registry initialized at startup.
-pub static MIGRATION_REGISTRY: LazyLock<MigrationRegistry> = LazyLock::new(|| {
-    let mut registry = MigrationRegistry::new();
-    register_migrations(&mut registry);
-    registry
-});
+pub static MIGRATION_REGISTRY: LazyLock<MigrationRegistry> = LazyLock::new(MigrationRegistry::new);
 
 struct RewriteJob {
     table: String,
@@ -219,18 +211,4 @@ impl Default for MigrationRegistry {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Register breaking migrations.
-///
-/// Non-breaking changes (adding/removing fields while preserving ordinal
-/// ordering and type compatibility) are handled by Cap'n Proto natively.
-///
-/// NOTE: recapn requires contiguous ordinals in schema definitions (no holes).
-/// When removing a field, re-pack ordinals and keep model pack/unpack code
-/// aligned in the same change.
-const fn register_migrations(_registry: &mut MigrationRegistry) {
-    // No breaking migrations yet. Example of a future breaking migration:
-    //
-    // _registry.register("User", 1, 2, |data| { ... });
 }
