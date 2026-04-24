@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+pub mod android_plugin;
 pub mod deep_link;
 pub mod device_id;
 pub mod ffi_boundary;

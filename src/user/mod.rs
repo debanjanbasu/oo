@@ -56,6 +56,7 @@ macro_rules! crypto {
     };
 }
 
+mod admission_staging;
 mod auth;
 mod codec;
 pub mod crypto;

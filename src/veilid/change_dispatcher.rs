@@ -6,11 +6,7 @@
 //! - collapsing overflow into a bounded forced-resync sweep instead of
 //!   dropping changes when the dirty-key set is saturated
 
-use std::{
-    collections::{HashMap, VecDeque},
-    mem,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
-};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use tokio::sync::{Notify, Semaphore};
 use veilid_core::{ValueSubkeyRangeSet, VeilidValueChange};
@@ -28,28 +24,13 @@ use crate::{
     session::epoch as session,
     storage::{background_errors::report_nonfatal, store_trait::load_local},
     user::{ctx::UserCtx, watcher as user_watcher},
+    veilid::coalesced_queue::{CoalescedJob, CoalescedState},
 };
 
 static CHANGE_DISPATCHER: OnceLock<Arc<DirtyChangeDispatcher>> = OnceLock::new();
 
-#[derive(Default)]
-struct DirtyChangeState {
-    queue: VecDeque<Arc<str>>,
-    entries: HashMap<Arc<str>, DirtyChangeEntry>,
-    overflow_resync_queued: bool,
-    overflow_resync_in_flight: bool,
-}
-
-#[derive(Default)]
-struct DirtyChangeEntry {
-    pending: Option<VeilidValueChange>,
-    queued: bool,
-    in_flight: bool,
-    force_resync: bool,
-}
-
 struct DirtyChangeDispatcher {
-    state: Mutex<DirtyChangeState>,
+    state: Mutex<CoalescedState<Arc<str>, VeilidValueChange>>,
     notify: Notify,
 }
 
@@ -61,125 +42,53 @@ enum DispatchJob {
 impl DirtyChangeDispatcher {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            state: Mutex::new(DirtyChangeState::default()),
+            state: Mutex::new(CoalescedState::default()),
             notify: Notify::new(),
         })
     }
 
     fn enqueue(&self, change: VeilidValueChange) {
         let key: Arc<str> = change.key.to_string().into();
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut should_notify = false;
-        let mut overflow_started = false;
+        let force_resync = needs_forced_resync(&change);
+        let result = {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.enqueue(
+                key,
+                change,
+                force_resync,
+                Some(config::dispatcher::CHANNEL_CAPACITY),
+                merge_pending_change,
+            )
+        };
 
-        if let Some(entry) = guard.entries.get_mut(&key) {
-            entry.force_resync |= needs_forced_resync(&change);
-            merge_pending_change(&mut entry.pending, change);
-            if !entry.queued && !entry.in_flight {
-                entry.queued = true;
-                guard.queue.push_back(key);
-                should_notify = true;
-            }
-        } else if guard.entries.len() < config::dispatcher::CHANNEL_CAPACITY {
-            let mut entry = DirtyChangeEntry {
-                force_resync: needs_forced_resync(&change),
-                ..DirtyChangeEntry::default()
-            };
-            merge_pending_change(&mut entry.pending, change);
-            entry.queued = true;
-            guard.entries.insert(Arc::clone(&key), entry);
-            guard.queue.push_back(key);
-            should_notify = true;
-        } else if guard.overflow_resync_in_flight {
-            guard.overflow_resync_queued = true;
-        } else if !guard.overflow_resync_queued {
-            guard.overflow_resync_queued = true;
-            should_notify = true;
-            overflow_started = true;
-        }
-
-        drop(guard);
-
-        if overflow_started {
+        if result.overflow_started {
             report_nonfatal(
                 "veilid.change_dispatcher",
                 "Dirty-key capacity exceeded; scheduling forced conversation resync",
                 format!("capacity={}", config::dispatcher::CHANNEL_CAPACITY),
             );
         }
-        if should_notify {
+        if result.notify {
             self.notify.notify_one();
         }
     }
 
     fn take_next(&self) -> Option<DispatchJob> {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-
-        if guard.overflow_resync_queued {
-            guard.overflow_resync_queued = false;
-            guard.overflow_resync_in_flight = true;
-            drop(guard);
-            return Some(DispatchJob::OverflowResync);
+        match guard.take_next()? {
+            CoalescedJob::Item(key, change, force_resync) => {
+                Some(DispatchJob::Key(key, Box::new(change), force_resync))
+            }
+            CoalescedJob::OverflowResync => Some(DispatchJob::OverflowResync),
         }
-
-        while let Some(key) = guard.queue.pop_front() {
-            let mut remove = false;
-            let mut job = None;
-            {
-                let Some(entry) = guard.entries.get_mut(&key) else {
-                    continue;
-                };
-                entry.queued = false;
-                if let Some(change) = entry.pending.take() {
-                    entry.in_flight = true;
-                    job = Some(DispatchJob::Key(
-                        Arc::clone(&key),
-                        Box::new(change),
-                        mem::take(&mut entry.force_resync),
-                    ));
-                } else if !entry.in_flight {
-                    remove = true;
-                }
-            }
-            if remove {
-                guard.entries.remove(&key);
-            }
-            if let Some(job) = job {
-                drop(guard);
-                return Some(job);
-            }
-        }
-
-        drop(guard);
-        None
     }
 
     fn finish_key(&self, key: &Arc<str>) {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut requeue = false;
-        let mut remove = false;
-        {
-            let Some(entry) = guard.entries.get_mut(key) else {
-                return;
-            };
-            entry.in_flight = false;
-            if entry.pending.is_some() {
-                if !entry.queued {
-                    entry.queued = true;
-                    requeue = true;
-                }
-            } else if !entry.queued {
-                remove = true;
-            }
-        }
-        if requeue {
-            guard.queue.push_back(Arc::clone(key));
-        }
-        if remove {
-            guard.entries.remove(key);
-        }
-        drop(guard);
-        if requeue {
+        let should_notify = {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.finish_item(key)
+        };
+        if should_notify {
             self.notify.notify_one();
         }
     }
@@ -187,8 +96,7 @@ impl DirtyChangeDispatcher {
     fn finish_overflow(&self) {
         let should_notify = {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.overflow_resync_in_flight = false;
-            guard.overflow_resync_queued
+            guard.finish_overflow()
         };
         if should_notify {
             self.notify.notify_one();
@@ -204,14 +112,10 @@ fn needs_forced_resync(change: &VeilidValueChange) -> bool {
     change.count == 0 || change.subkeys.is_empty()
 }
 
-fn merge_pending_change(slot: &mut Option<VeilidValueChange>, change: VeilidValueChange) {
-    if let Some(existing) = slot {
-        existing.subkeys = existing.subkeys.union(&change.subkeys);
-        existing.count = existing.count.min(change.count);
-        existing.value = None;
-        return;
-    }
-    *slot = Some(change);
+fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidValueChange) {
+    existing.subkeys = existing.subkeys.union(&change.subkeys);
+    existing.count = existing.count.min(change.count);
+    existing.value = None;
 }
 
 fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {

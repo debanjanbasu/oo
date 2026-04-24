@@ -5,8 +5,10 @@ use crate::{
     helpers::capnp::{pack, unpack},
     models::{generated::app_state_capnp, pending_operation::OpType},
     router::nav_item::{NavItemData, NavItemId},
-    storage::{snapshots::RetentionPolicy, store_trait::CrdtModel},
-    user::sync_models::FeatureId,
+    storage::{
+        snapshots::RetentionPolicy,
+        store_trait::{CrdtModel, impl_crdt_model},
+    },
 };
 
 use anyhow::Result;
@@ -94,21 +96,13 @@ fn unpack_app_state(bytes: &[u8]) -> Result<(AppState, u32)> {
     })
 }
 
-impl CrdtModel for AppState {
-    const ID: &'static str = "app_state";
-    const DISPLAY_NAME: &'static str = "AppState";
-    const OP_TYPE: OpType = OpType::AppState;
-    const SCHEMA_VERSION: u32 = APP_STATE_SCHEMA_VERSION;
-
-    fn feature_id() -> FeatureId {
-        FeatureId::new("app_state")
-    }
-
-    fn pack(&self) -> Result<Vec<u8>> {
-        pack_app_state(self)
-    }
-
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
-        unpack_app_state(bytes)
-    }
-}
+impl_crdt_model!(
+    AppState,
+    id = "app_state",
+    display = "AppState",
+    op = OpType::AppState,
+    schema = APP_STATE_SCHEMA_VERSION,
+    feature = "app_state",
+    pack = pack_app_state,
+    unpack = unpack_app_state,
+);

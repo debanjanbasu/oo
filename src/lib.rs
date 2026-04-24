@@ -1,7 +1,9 @@
 #![recursion_limit = "256"]
 
 pub mod config;
-pub mod pure_validation;
+
+#[path = "user/validation.rs"]
+pub mod validation;
 
 #[path = "helpers/time.rs"]
 pub mod helpers_time;

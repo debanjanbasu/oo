@@ -13,8 +13,7 @@ use crate::{
         totp::TotpToken,
     },
     models::{generated::totp_capnp, pending_operation::OpType},
-    storage::store_trait::CrdtModel,
-    user::sync_models::FeatureId,
+    storage::store_trait::{CrdtModel, impl_crdt_model},
 };
 
 /// Hash algorithm for TOTP token generation.
@@ -256,20 +255,13 @@ fn unpack_totp_list(bytes: &[u8]) -> Result<(TotpTokenList, u32)> {
     })
 }
 
-impl CrdtModel for TotpTokenList {
-    const ID: &'static str = "totp";
-    const DISPLAY_NAME: &'static str = "TotpTokenList";
-    const OP_TYPE: OpType = OpType::Totp;
-    const SCHEMA_VERSION: u32 = TOTP_SCHEMA_VERSION;
-    fn feature_id() -> FeatureId {
-        FeatureId::new("totp")
-    }
-
-    fn pack(&self) -> Result<Vec<u8>> {
-        pack_totp_list(self)
-    }
-
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
-        unpack_totp_list(bytes)
-    }
-}
+impl_crdt_model!(
+    TotpTokenList,
+    id = "totp",
+    display = "TotpTokenList",
+    op = OpType::Totp,
+    schema = TOTP_SCHEMA_VERSION,
+    feature = "totp",
+    pack = pack_totp_list,
+    unpack = unpack_totp_list,
+);

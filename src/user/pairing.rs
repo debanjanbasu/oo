@@ -1,5 +1,6 @@
 use super::{
     User,
+    admission_staging::{PendingSlot, clear_pending, stage_pending, take_pending_if},
     auth::{
         RememberedSessionEffect, apply_remembered_session_effect, build_remembered_session_effect,
         encrypt_keypair,
@@ -26,8 +27,7 @@ use crate::{
     veilid::dict_sync,
 };
 use anyhow::Result;
-use dioxus::logger::tracing::warn;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex};
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 #[derive(Debug, thiserror::Error)]
@@ -48,18 +48,7 @@ struct PendingDeviceLogin {
     remember_effect: RememberedSessionEffect,
 }
 
-static PENDING_DEVICE_LOGIN: LazyLock<Mutex<Option<PendingDeviceLogin>>> =
-    LazyLock::new(|| Mutex::new(None));
-
-fn pending_device_login_slot() -> MutexGuard<'static, Option<PendingDeviceLogin>> {
-    match PENDING_DEVICE_LOGIN.lock() {
-        Ok(slot) => slot,
-        Err(e) => {
-            warn!("pending device login lock poisoned, recovering");
-            e.into_inner()
-        }
-    }
-}
+static PENDING_DEVICE_LOGIN: PendingSlot<PendingDeviceLogin> = LazyLock::new(|| Mutex::new(None));
 
 async fn build_local_user(
     dht_key: &RecordKey,
@@ -268,37 +257,31 @@ pub async fn stage_device_login(
     let admission_id = super::next_admission_id();
     let remember_effect = build_remembered_session_effect(password, remember_me).await;
     user.runtime.admission_id = Some(admission_id);
-    let mut slot = pending_device_login_slot();
-    *slot = Some(PendingDeviceLogin {
-        username: user.username_arc(),
-        admission_id,
-        dht_key,
-        app_state,
-        remember_effect,
-    });
+    stage_pending(
+        &PENDING_DEVICE_LOGIN,
+        "pending device login",
+        PendingDeviceLogin {
+            username: user.username_arc(),
+            admission_id,
+            dht_key,
+            app_state,
+            remember_effect,
+        },
+    );
 }
 
 pub(super) fn clear_pending_device_login() {
-    let mut slot = pending_device_login_slot();
-    *slot = None;
+    clear_pending(&PENDING_DEVICE_LOGIN, "pending device login");
 }
 
 pub(super) async fn apply_pending_device_login(user: &User, guard: &SessionGuard) {
     if !super::authenticated_admission_matches(user, guard) {
         return;
     }
-    let pending = {
-        let mut slot = pending_device_login_slot();
-        match slot.as_ref() {
-            Some(pending)
-                if pending.username.as_ref() == user.username()
-                    && Some(pending.admission_id) == user.runtime.admission_id =>
-            {
-                slot.take()
-            }
-            _ => None,
-        }
-    };
+    let pending = take_pending_if(&PENDING_DEVICE_LOGIN, "pending device login", |pending| {
+        pending.username.as_ref() == user.username()
+            && Some(pending.admission_id) == user.runtime.admission_id
+    });
     let Some(PendingDeviceLogin {
         dht_key,
         app_state,

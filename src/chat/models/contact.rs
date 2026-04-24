@@ -11,9 +11,8 @@ use crate::{
         capnp::{capnp_enum_convert, pack, unpack},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
-    storage::store_trait::CrdtModel,
+    storage::store_trait::{CrdtModel, impl_crdt_model},
     user::ctx::UserCtx,
-    user::sync_models::FeatureId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reconcile, Hydrate)]
@@ -149,18 +148,13 @@ fn unpack_contact_list(bytes: &[u8]) -> Result<(ContactList, u32)> {
     })
 }
 
-impl CrdtModel for ContactList {
-    const ID: &'static str = "contacts";
-    const DISPLAY_NAME: &'static str = "ContactList";
-    const OP_TYPE: OpType = OpType::ChatContacts;
-    const SCHEMA_VERSION: u32 = CONTACT_SCHEMA_VERSION;
-    fn feature_id() -> FeatureId {
-        FeatureId::new("contacts")
-    }
-    fn pack(&self) -> Result<Vec<u8>> {
-        pack_contact_list(self)
-    }
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
-        unpack_contact_list(bytes)
-    }
-}
+impl_crdt_model!(
+    ContactList,
+    id = "contacts",
+    display = "ContactList",
+    op = OpType::ChatContacts,
+    schema = CONTACT_SCHEMA_VERSION,
+    feature = "contacts",
+    pack = pack_contact_list,
+    unpack = unpack_contact_list,
+);

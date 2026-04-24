@@ -71,10 +71,6 @@ fn pairing_key_material(password_hash: &[u8], pin: &str) -> Vec<u8> {
     material
 }
 
-fn validate_pairing_pin(pin: &str) -> bool {
-    crate::user::validation::validate_pairing_pin(pin)
-}
-
 /// V1 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
 /// Raw bytes (no compression, as keys are random and incompressible).
 fn encode_plaintext(dht_key: &RecordKey, keypair: &KeyPair, expires_at: u64) -> Vec<u8> {
@@ -180,7 +176,7 @@ pub async fn decrypt_pairing_payload(
     pin: &str,
     password: &str,
 ) -> Result<(RecordKey, KeyPair), PairingError> {
-    if !validate_pairing_pin(pin) {
+    if !crate::user::validation::validate_pairing_pin(pin) {
         return Err(PairingError::InvalidPin);
     }
 

@@ -12,7 +12,6 @@ pub(crate) mod config;
 mod helpers;
 mod models;
 pub(crate) mod platform;
-mod pure_validation;
 mod router;
 mod session;
 mod storage;

@@ -1,5 +1,9 @@
 use super::{
-    User, generate_account_id, load_user, session_crypto::set_session_crypto, store, store_user,
+    User,
+    admission_staging::{PendingSlot, clear_pending, stage_pending, take_pending_if},
+    generate_account_id, load_user,
+    session_crypto::set_session_crypto,
+    store, store_user,
 };
 
 use crate::{
@@ -9,11 +13,10 @@ use crate::{
     user::validation::{validate_password, validate_username},
 };
 use anyhow::{Result, bail};
-use dioxus::logger::tracing::warn;
 use std::{
     str,
     str::FromStr,
-    sync::{Arc, LazyLock, Mutex, MutexGuard},
+    sync::{Arc, LazyLock, Mutex},
 };
 use veilid_core::{KeyPair, Nonce, SharedSecret};
 use zeroize::{Zeroize, Zeroizing};
@@ -41,18 +44,7 @@ struct PendingLocalAuth {
     remember_effect: RememberedSessionEffect,
 }
 
-static PENDING_LOCAL_AUTH: LazyLock<Mutex<Option<PendingLocalAuth>>> =
-    LazyLock::new(|| Mutex::new(None));
-
-fn pending_local_auth_slot() -> MutexGuard<'static, Option<PendingLocalAuth>> {
-    match PENDING_LOCAL_AUTH.lock() {
-        Ok(slot) => slot,
-        Err(e) => {
-            warn!("pending local auth lock poisoned, recovering");
-            e.into_inner()
-        }
-    }
-}
+static PENDING_LOCAL_AUTH: PendingSlot<PendingLocalAuth> = LazyLock::new(|| Mutex::new(None));
 
 /// Creates a new user: generates a Veilid keypair, encrypts it with the
 /// password-derived secret, and stores the result in the table store.
@@ -209,35 +201,29 @@ pub async fn stage_local_auth(user: &mut User, password: &str, remember_me: bool
     let admission_id = super::next_admission_id();
     let remember_effect = build_remembered_session_effect(password, remember_me).await;
     user.runtime.admission_id = Some(admission_id);
-    let mut slot = pending_local_auth_slot();
-    *slot = Some(PendingLocalAuth {
-        username: user.username_arc(),
-        admission_id,
-        remember_effect,
-    });
+    stage_pending(
+        &PENDING_LOCAL_AUTH,
+        "pending local auth",
+        PendingLocalAuth {
+            username: user.username_arc(),
+            admission_id,
+            remember_effect,
+        },
+    );
 }
 
 pub(super) fn clear_pending_local_auth() {
-    let mut slot = pending_local_auth_slot();
-    *slot = None;
+    clear_pending(&PENDING_LOCAL_AUTH, "pending local auth");
 }
 
 pub(super) async fn apply_pending_local_auth(user: &User, guard: &SessionGuard) {
     if !super::authenticated_admission_matches(user, guard) {
         return;
     }
-    let pending = {
-        let mut slot = pending_local_auth_slot();
-        match slot.as_ref() {
-            Some(pending)
-                if pending.username.as_ref() == user.username()
-                    && Some(pending.admission_id) == user.runtime.admission_id =>
-            {
-                slot.take()
-            }
-            _ => None,
-        }
-    };
+    let pending = take_pending_if(&PENDING_LOCAL_AUTH, "pending local auth", |pending| {
+        pending.username.as_ref() == user.username()
+            && Some(pending.admission_id) == user.runtime.admission_id
+    });
     if let Some(PendingLocalAuth {
         remember_effect, ..
     }) = pending

@@ -18,9 +18,12 @@ use crate::{
         capnp::{pack, unpack},
     },
     models::{generated::chat_capnp, pending_operation::OpType},
-    storage::{background_errors::report_nonfatal, store_trait::CrdtModel},
+    storage::{
+        background_errors::report_nonfatal,
+        store_trait::{CrdtModel, impl_crdt_model},
+    },
     sync::mutate::MutationResult,
-    user::{ctx::UserCtx, sync_models::FeatureId},
+    user::ctx::UserCtx,
 };
 
 /// Lightweight snapshot of conversation metadata for the `CONVERSATION_META`
@@ -219,23 +222,16 @@ fn unpack_conversation_index(bytes: &[u8]) -> Result<(ConversationIndex, u32)> {
     })
 }
 
-impl CrdtModel for ConversationIndex {
-    const ID: &'static str = "conversations";
-    const DISPLAY_NAME: &'static str = "ConversationIndex";
-    const OP_TYPE: OpType = OpType::Chat;
-    const SCHEMA_VERSION: u32 = SCHEMA_VERSION;
-    fn feature_id() -> FeatureId {
-        FeatureId::new("conversations")
-    }
-
-    fn pack(&self) -> Result<Vec<u8>> {
-        pack_conversation_index(self)
-    }
-
-    fn unpack(bytes: &[u8]) -> Result<(Self, u32)> {
-        unpack_conversation_index(bytes)
-    }
-}
+impl_crdt_model!(
+    ConversationIndex,
+    id = "conversations",
+    display = "ConversationIndex",
+    op = OpType::Chat,
+    schema = SCHEMA_VERSION,
+    feature = "conversations",
+    pack = pack_conversation_index,
+    unpack = unpack_conversation_index,
+);
 
 /// Loads the `ConversationIndex` for the current user, finds the entry matching
 /// `conv_key`, applies `f`, saves, enqueues a sync op via the unified mutation

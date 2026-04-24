@@ -25,6 +25,17 @@ fn route_cache() -> &'static RwLock<RouteCache> {
     ROUTE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+async fn release_route_ids(route_ids: Vec<RouteId>) {
+    if route_ids.is_empty() {
+        return;
+    }
+    if let Ok(api) = get_veilid_api().await {
+        for route_id in route_ids {
+            let _ = api.release_private_route(route_id);
+        }
+    }
+}
+
 pub(super) async fn handle_dead_remote_routes(dead_remote: &[RouteId]) {
     if dead_remote.is_empty() {
         return;
@@ -51,11 +62,7 @@ pub(super) async fn handle_dead_remote_routes(dead_remote: &[RouteId]) {
         cache.retain(|_, device_cache| !device_cache.is_empty());
     }
 
-    if let Ok(api) = get_veilid_api().await {
-        for route_id in evicted_route_ids {
-            let _ = api.release_private_route(route_id);
-        }
-    }
+    release_route_ids(evicted_route_ids).await;
 
     if evicted_count > 0 {
         info!("Evicted {evicted_count} dead remote route(s) from cache");
@@ -63,28 +70,25 @@ pub(super) async fn handle_dead_remote_routes(dead_remote: &[RouteId]) {
 }
 
 pub(super) async fn evict_routes_for_identity(identity_key: &str) {
-    let evicted = route_cache()
+    let route_ids = route_cache()
         .write()
         .await
         .remove(identity_key)
-        .unwrap_or_default();
-
-    if let Ok(api) = get_veilid_api().await {
-        for route in evicted.into_values() {
-            let _ = api.release_private_route(route.route_id);
-        }
-    }
+        .unwrap_or_default()
+        .into_values()
+        .map(|route| route.route_id)
+        .collect();
+    release_route_ids(route_ids).await;
 }
 
 pub async fn clear_route_cache() {
-    let drained: Vec<_> = route_cache().write().await.drain().collect();
-    if let Ok(api) = get_veilid_api().await {
-        for (_, routes) in drained {
-            for route in routes.into_values() {
-                let _ = api.release_private_route(route.route_id);
-            }
-        }
-    }
+    let route_ids = route_cache()
+        .write()
+        .await
+        .drain()
+        .flat_map(|(_, routes)| routes.into_values().map(|route| route.route_id))
+        .collect();
+    release_route_ids(route_ids).await;
 }
 
 /// Resolve all non-stale routes for a peer identity from DHT subkey 8.
@@ -158,9 +162,7 @@ pub(super) async fn resolve_peer_routes(identity_key: &str) -> Vec<RouteId> {
         }
     }
 
-    for route_id in evicted_route_ids {
-        let _ = api.release_private_route(route_id);
-    }
+    release_route_ids(evicted_route_ids).await;
 
     routes
 }

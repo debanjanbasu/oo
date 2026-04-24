@@ -26,6 +26,40 @@ use automerge_local::{
 };
 // ── CrdtModel ───────────────────────────────────────────────────────────
 
+macro_rules! impl_crdt_model {
+    (
+        $ty:ty,
+        id = $id:literal,
+        display = $display:literal,
+        op = $op:expr,
+        schema = $schema:expr,
+        feature = $feature:literal,
+        pack = $pack:path,
+        unpack = $unpack:path $(,)?
+    ) => {
+        impl CrdtModel for $ty {
+            const ID: &'static str = $id;
+            const DISPLAY_NAME: &'static str = $display;
+            const OP_TYPE: OpType = $op;
+            const SCHEMA_VERSION: u32 = $schema;
+
+            fn feature_id() -> crate::user::sync_models::FeatureId {
+                crate::user::sync_models::FeatureId::new($feature)
+            }
+
+            fn pack(&self) -> anyhow::Result<Vec<u8>> {
+                $pack(self)
+            }
+
+            fn unpack(bytes: &[u8]) -> anyhow::Result<(Self, u32)> {
+                $unpack(bytes)
+            }
+        }
+    };
+}
+
+pub(crate) use impl_crdt_model;
+
 /// Column 0: Cap'n Proto snapshot (fast zero-copy reads).
 pub const COL_SNAPSHOT: u32 = 0;
 

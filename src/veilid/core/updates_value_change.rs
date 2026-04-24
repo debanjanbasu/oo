@@ -1,8 +1,4 @@
-use std::{
-    collections::{HashMap, VecDeque},
-    mem,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use dioxus::prelude::ReadableExt;
 use tokio::sync::{Notify, Semaphore, watch::Receiver};
@@ -20,53 +16,34 @@ use crate::{
     helpers::spawn,
     storage::background_errors::report_nonfatal,
     user::{ctx::UserCtx, watcher as user_watcher},
-    veilid::change_dispatcher,
+    veilid::{
+        change_dispatcher,
+        coalesced_queue::{CoalescedJob, CoalescedState},
+    },
 };
 
-#[derive(Default)]
-struct DirtyValueState {
-    queue: VecDeque<Arc<str>>,
-    entries: HashMap<Arc<str>, DirtyValueEntry>,
-}
-
-#[derive(Default)]
-struct DirtyValueEntry {
-    pending: Option<VeilidValueChange>,
-    queued: bool,
-    in_flight: bool,
-    force_resync: bool,
-}
-
 pub(super) struct ValueChangeIngress {
-    state: Mutex<DirtyValueState>,
+    state: Mutex<CoalescedState<Arc<str>, VeilidValueChange>>,
     notify: Notify,
 }
 
 impl ValueChangeIngress {
     pub(super) fn new() -> Self {
         Self {
-            state: Mutex::new(DirtyValueState::default()),
+            state: Mutex::new(CoalescedState::default()),
             notify: Notify::new(),
         }
     }
 
     pub(super) fn enqueue(&self, change: VeilidValueChange) {
         let key: Arc<str> = change.key.to_string().into();
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut should_notify = false;
-        {
-            let entry = guard.entries.entry(Arc::clone(&key)).or_default();
-            entry.force_resync |= needs_forced_resync(&change);
-            merge_pending_change(&mut entry.pending, change);
-            if !entry.queued && !entry.in_flight {
-                entry.queued = true;
-                should_notify = true;
-            }
-        }
-        if should_notify {
-            guard.queue.push_back(key);
-        }
-        drop(guard);
+        let force_resync = needs_forced_resync(&change);
+        let should_notify = {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            guard
+                .enqueue(key, change, force_resync, None, merge_pending_change)
+                .notify
+        };
         if should_notify {
             self.notify.notify_one();
         }
@@ -74,58 +51,20 @@ impl ValueChangeIngress {
 
     fn take_next(&self) -> Option<(Arc<str>, VeilidValueChange, bool)> {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        while let Some(key) = guard.queue.pop_front() {
-            let mut remove = false;
-            let mut job = None;
-            {
-                let Some(entry) = guard.entries.get_mut(&key) else {
-                    continue;
-                };
-                entry.queued = false;
-                if let Some(change) = entry.pending.take() {
-                    entry.in_flight = true;
-                    job = Some((Arc::clone(&key), change, mem::take(&mut entry.force_resync)));
-                } else if !entry.in_flight {
-                    remove = true;
-                }
-            }
-            if remove {
-                guard.entries.remove(&key);
-            }
-            if let Some(job) = job {
-                drop(guard);
-                return Some(job);
+        match guard.take_next()? {
+            CoalescedJob::Item(key, change, force_resync) => Some((key, change, force_resync)),
+            CoalescedJob::OverflowResync => {
+                unreachable!("overflow resync is disabled for value-change ingress")
             }
         }
-        None
     }
 
     fn finish(&self, key: &Arc<str>) {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut requeue = false;
-        let mut remove = false;
-        {
-            let Some(entry) = guard.entries.get_mut(key) else {
-                return;
-            };
-            entry.in_flight = false;
-            if entry.pending.is_some() {
-                if !entry.queued {
-                    entry.queued = true;
-                    requeue = true;
-                }
-            } else if !entry.queued {
-                remove = true;
-            }
-        }
-        if requeue {
-            guard.queue.push_back(Arc::clone(key));
-        }
-        if remove {
-            guard.entries.remove(key);
-        }
-        drop(guard);
-        if requeue {
+        let should_notify = {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.finish_item(key)
+        };
+        if should_notify {
             self.notify.notify_one();
         }
     }
@@ -191,14 +130,10 @@ fn needs_forced_resync(change: &VeilidValueChange) -> bool {
     change.count == 0 || change.subkeys.is_empty()
 }
 
-fn merge_pending_change(slot: &mut Option<VeilidValueChange>, change: VeilidValueChange) {
-    if let Some(existing) = slot {
-        existing.subkeys = existing.subkeys.union(&change.subkeys);
-        existing.count = existing.count.min(change.count);
-        existing.value = None;
-        return;
-    }
-    *slot = Some(change);
+fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidValueChange) {
+    existing.subkeys = existing.subkeys.union(&change.subkeys);
+    existing.count = existing.count.min(change.count);
+    existing.value = None;
 }
 
 async fn handle_value_change(change: VeilidValueChange, force_resync: bool) {

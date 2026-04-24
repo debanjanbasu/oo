@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use dioxus::logger::tracing::info;
 use tokio::sync::{
     mpsc,
@@ -19,128 +21,119 @@ use crate::{
     sync::{orchestrator, queue as sync_queue},
 };
 
-pub(super) fn spawn_app_message_worker(
-    mut receiver: mpsc::Receiver<VeilidAppMessage>,
+fn shutdown_requested(
+    shutdown_rx: &mut Receiver<bool>,
+    changed: &Result<(), watch::error::RecvError>,
+) -> bool {
+    changed.is_err() || *shutdown_rx.borrow_and_update()
+}
+
+fn spawn_mpsc_worker<T, F, Fut>(
+    mut receiver: mpsc::Receiver<T>,
     mut shutdown_rx: Receiver<bool>,
-) {
+    mut on_item: F,
+) where
+    T: Send + 'static,
+    F: FnMut(T) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
     spawn(async move {
         loop {
             tokio::select! {
                 changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow_and_update() {
+                    if shutdown_requested(&mut shutdown_rx, &changed) {
                         break;
                     }
                 }
-                maybe_message = receiver.recv() => {
-                    let Some(message) = maybe_message else {
+                maybe_item = receiver.recv() => {
+                    let Some(item) = maybe_item else {
                         break;
                     };
-                    handle_app_message(message.message(), message.sender());
+                    on_item(item).await;
                 }
             }
         }
     });
 }
 
-pub(super) fn spawn_route_change_worker(
-    mut receiver: mpsc::Receiver<VeilidRouteChange>,
+fn spawn_watch_worker<T, F, Fut>(
+    mut receiver: watch::Receiver<Option<T>>,
     mut shutdown_rx: Receiver<bool>,
-) {
+    mut on_update: F,
+) where
+    T: Clone + Send + 'static,
+    F: FnMut(Option<T>) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
     spawn(async move {
         loop {
             tokio::select! {
                 changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow_and_update() {
+                    if shutdown_requested(&mut shutdown_rx, &changed) {
                         break;
                     }
                 }
-                maybe_change = receiver.recv() => {
-                    let Some(change) = maybe_change else {
+                changed = receiver.changed() => {
+                    if changed.is_err() {
                         break;
-                    };
-                    let dead = &change.dead_routes;
-                    let dead_remote = &change.dead_remote_routes;
-                    if !dead.is_empty() || !dead_remote.is_empty() {
-                        handle_dead_routes(dead, dead_remote).await;
                     }
+                    on_update(receiver.borrow_and_update().clone()).await;
                 }
             }
+        }
+    });
+}
+
+pub(super) fn spawn_app_message_worker(
+    receiver: mpsc::Receiver<VeilidAppMessage>,
+    shutdown_rx: Receiver<bool>,
+) {
+    spawn_mpsc_worker(receiver, shutdown_rx, |message| async move {
+        handle_app_message(message.message(), message.sender());
+    });
+}
+
+pub(super) fn spawn_route_change_worker(
+    receiver: mpsc::Receiver<VeilidRouteChange>,
+    shutdown_rx: Receiver<bool>,
+) {
+    spawn_mpsc_worker(receiver, shutdown_rx, |change| async move {
+        let dead = &change.dead_routes;
+        let dead_remote = &change.dead_remote_routes;
+        if !dead.is_empty() || !dead_remote.is_empty() {
+            handle_dead_routes(dead, dead_remote).await;
         }
     });
 }
 
 pub(super) fn spawn_attachment_worker(
-    mut receiver: watch::Receiver<Option<VeilidStateAttachment>>,
-    mut shutdown_rx: Receiver<bool>,
+    receiver: watch::Receiver<Option<VeilidStateAttachment>>,
+    shutdown_rx: Receiver<bool>,
 ) {
-    spawn(async move {
-        loop {
-            tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow_and_update() {
-                        break;
-                    }
-                }
-                changed = receiver.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                    let latest = receiver.borrow_and_update().clone();
-                    if let Some(attachment) = latest {
-                        handle_attachment(attachment).await;
-                    }
-                }
-            }
+    spawn_watch_worker(receiver, shutdown_rx, |latest| async move {
+        if let Some(attachment) = latest {
+            handle_attachment(attachment).await;
         }
     });
 }
 
 pub(super) fn spawn_network_worker(
-    mut receiver: watch::Receiver<Option<VeilidStateNetwork>>,
-    mut shutdown_rx: Receiver<bool>,
+    receiver: watch::Receiver<Option<VeilidStateNetwork>>,
+    shutdown_rx: Receiver<bool>,
 ) {
-    spawn(async move {
-        loop {
-            tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow_and_update() {
-                        break;
-                    }
-                }
-                changed = receiver.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                    let latest = receiver.borrow_and_update().clone();
-                    if let Some(network) = latest {
-                        handle_network(&network);
-                    }
-                }
-            }
+    spawn_watch_worker(receiver, shutdown_rx, |latest| async move {
+        if let Some(network) = latest {
+            handle_network(&network);
         }
     });
 }
 
 pub(super) fn spawn_config_worker(
-    mut receiver: watch::Receiver<Option<VeilidStateConfig>>,
-    mut shutdown_rx: Receiver<bool>,
+    receiver: watch::Receiver<Option<VeilidStateConfig>>,
+    shutdown_rx: Receiver<bool>,
 ) {
-    spawn(async move {
-        loop {
-            tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow_and_update() {
-                        break;
-                    }
-                }
-                changed = receiver.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                    drop(receiver.borrow_and_update().clone());
-                }
-            }
-        }
+    spawn_watch_worker(receiver, shutdown_rx, |latest| async move {
+        drop(latest);
     });
 }
 
