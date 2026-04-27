@@ -41,9 +41,6 @@ async fn handle_conversation_change_inner(
     }
 
     let guard = session::SessionGuard::capture();
-    if !guard.is_current() {
-        return;
-    }
 
     let Ok(manifest_key) = parse_record_key(manifest_key_str) else {
         return;

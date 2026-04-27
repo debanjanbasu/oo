@@ -221,10 +221,6 @@ pub(super) async fn process_invite(
         hydrated.conv.conv_secret(),
     );
 
-    if !guard.is_current() {
-        return Ok(InviteProcessOutcome::Preserved);
-    }
-
     let Some(sender_identity) = parse_record_key(&ctx.dht_key).ok() else {
         return Ok(InviteProcessOutcome::Accepted);
     };

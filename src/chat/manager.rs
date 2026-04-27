@@ -256,9 +256,7 @@ pub async fn renew_watch(key: &str) {
     let Ok(record_key) = parse_record_key(key) else {
         return;
     };
-    if let Err(e) = ctx.watch_dht_values(record_key, None, None, None).await
-        && guard.is_current()
-    {
+    if let Err(e) = ctx.watch_dht_values(record_key, None, None, None).await {
         report_nonfatal(
             "chat.manager",
             "Failed to renew DHT watch",
