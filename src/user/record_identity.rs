@@ -12,7 +12,7 @@ use crate::{
         store_trait::{CrdtModel, DhtSubkey},
     },
     user::sync_models::{ChildPointer, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
-    veilid::{core::get_veilid_api, store, sync_manager},
+    veilid::{core::{ensure_local_api, get_veilid_api}, store, sync_manager},
 };
 
 use crate::user::User;
@@ -23,7 +23,7 @@ const SUBKEY_KEYPAIR: u32 = 3;
 
 /// Creates a mapping from username to identity key in the global directory.
 pub async fn create_directory_entry(username: &str, key: &RecordKey) -> Result<()> {
-    let api = get_veilid_api().await?;
+    let api = ensure_local_api().await?;
     let table = api.table_store()?.open("oo_directory", 1).await?;
     table
         .store(0, username.as_bytes(), key.to_string().as_bytes())

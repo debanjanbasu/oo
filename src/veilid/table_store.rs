@@ -11,7 +11,7 @@ use veilid_core::TableDB;
 use crate::{
     compression::{codec as compression, recompression},
     helpers::{spawn_blocking, store_lock::lock_store},
-    veilid::core::get_veilid_api,
+    veilid::core::ensure_local_api,
 };
 
 type TableCacheKey = (&'static str, u32);
@@ -171,7 +171,7 @@ pub async fn open_table(table_name: &'static str, column_count: u32) -> Result<A
         }
     }
 
-    let api = get_veilid_api().await?;
+    let api = ensure_local_api().await?;
     let db = api
         .table_store()?
         .open(table_name, column_count)

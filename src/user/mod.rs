@@ -38,13 +38,10 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use dioxus::{logger::tracing::warn, prelude::ReadableExt};
+use dioxus::logger::tracing::warn;
 
 use crate::{
-    session::{
-        epoch::SessionGuard,
-        phase::{SESSION, SessionPhase},
-    },
+    session::epoch::SessionGuard,
     storage::background_errors::{ErrorSeverity, report_nonfatal_with_severity},
     storage::migration::{enqueue_stale_rewrite, migrate_and_unpack},
 };
@@ -101,26 +98,22 @@ pub fn clear_pending_admission_effects() {
     pairing::clear_pending_device_login();
 }
 
-pub fn authenticated_admission_matches(user: &User, guard: &SessionGuard) -> bool {
-    guard.is_current()
-        && matches!(
-            &*SESSION.peek(),
-            SessionPhase::Authenticated(current)
-                if current.username() == user.username()
-                    && current.runtime.admission_id == user.runtime.admission_id
-        )
-}
-
-pub async fn apply_pending_admission_effects(user: User) {
-    let guard = SessionGuard::capture();
-    if !authenticated_admission_matches(&user, &guard) {
+/// Applies staged admission effects (remember-me, pairing) for the user being admitted.
+///
+/// Called from `complete_admission` BEFORE setting `USER`/`SESSION` signals to avoid
+/// component-scoped task cancellation: setting those signals triggers router navigation
+/// which unmounts the login component and drops its spawned tasks.
+///
+/// Uses epoch-only guard (SESSION is not yet set at call time).
+pub async fn apply_pending_admission_effects(user: &User, guard: &SessionGuard) {
+    if !guard.is_current() {
         return;
     }
-    auth::apply_pending_local_auth(&user, &guard).await;
-    if !authenticated_admission_matches(&user, &guard) {
+    auth::apply_pending_local_auth(user, guard).await;
+    if !guard.is_current() {
         return;
     }
-    pairing::apply_pending_device_login(&user, &guard).await;
+    pairing::apply_pending_device_login(user, guard).await;
 }
 
 pub async fn load_guest_theme_opt() -> Result<Option<String>> {

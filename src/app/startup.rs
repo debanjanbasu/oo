@@ -4,17 +4,21 @@ use std::{
 };
 
 use anyhow::Context;
-use dioxus::{logger::tracing::warn, prelude::ReadableExt};
+use dioxus::logger::tracing::{info, warn};
+use dioxus::prelude::ReadableExt;
 
 use crate::{
     LAST_ACTIVE_ROUTE, NAV_BAR_ITEMS, THEME,
-    helpers::async_utils::timeout,
+    helpers::{async_utils::timeout, spawn},
     models::app_state::AppState,
     platform::{deep_link, device_id},
     router::nav_item::NAV_ITEMS,
     sync::{init::register_all_handlers, orchestrator, pending_ops},
     user::{self, crypto::admit_user},
-    veilid::{core::get_veilid_api, startup::init as init_veilid_startup},
+    veilid::{
+        core::{attach_network, ensure_local_api},
+        startup::init as init_veilid_startup,
+    },
 };
 
 const STARTUP_RETRY_FAST_ATTEMPTS: u32 = 3;
@@ -91,8 +95,10 @@ fn bootstrap_app() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run_runtime_init_once() -> anyhow::Result<()> {
-    drop(get_veilid_api().await.context("Initialize Veilid API")?);
+/// Phase 1: Local-first initialization. Requires only `api_startup()` (no
+/// network). Provides `TableDB`, `Crypto`, session hydration, theme, etc.
+async fn run_local_init() -> anyhow::Result<()> {
+    drop(ensure_local_api().await.context("Initialize Veilid local API")?);
     deep_link::consume_pending_action();
     device_id::device_id().await.context("Load device id")?;
     device_id::ensure_device_label()
@@ -124,6 +130,31 @@ async fn run_runtime_init_once() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Phase 2: Network attachment. Runs in the background — can fail and retry
+/// without blocking local-first operations or session restoration.
+async fn run_network_attach() {
+    let mut attempt = 0_u32;
+    let mut previous_delay_ms = 0_u64;
+    loop {
+        attempt = attempt.saturating_add(1);
+        match attach_network().await {
+            Ok(()) => {
+                info!("Veilid network attached successfully");
+                return;
+            }
+            Err(err) => {
+                sleep_before_startup_retry(
+                    attempt,
+                    &mut previous_delay_ms,
+                    "Network attach",
+                    &err,
+                )
+                .await;
+            }
+        }
+    }
+}
+
 pub fn hydrate_app_state_signals(state: &AppState) {
     let new_nav = state.reconcile_nav(&NAV_ITEMS);
     if *NAV_BAR_ITEMS.peek() != new_nav {
@@ -142,6 +173,7 @@ pub fn hydrate_app_state_signals(state: &AppState) {
 }
 
 pub async fn run_app_init() {
+    // Phase 1: Local-first initialization (retries until local API is available)
     let mut attempt = 0_u32;
     let mut previous_delay_ms = 0_u64;
     loop {
@@ -150,10 +182,15 @@ pub async fn run_app_init() {
             sleep_before_startup_retry(attempt, &mut previous_delay_ms, "Bootstrap", &err).await;
             continue;
         }
-        if let Err(err) = run_runtime_init_once().await {
-            sleep_before_startup_retry(attempt, &mut previous_delay_ms, "Runtime", &err).await;
+        if let Err(err) = run_local_init().await {
+            sleep_before_startup_retry(attempt, &mut previous_delay_ms, "Local init", &err).await;
             continue;
         }
-        return;
+        break;
     }
+
+    // Phase 2: Network attachment (background, non-blocking)
+    spawn(async {
+        run_network_attach().await;
+    });
 }

@@ -6,6 +6,13 @@
 //!
 //! [`SessionGuard`] provides cooperative cancellation via a `watch` channel
 //! that fires when the epoch advances.
+//!
+//! **WASM compatibility note**: `watch::Sender::subscribe()` on the
+//! single-threaded WASM runtime may return a receiver whose `borrow()` still
+//! reflects the channel's *initial* value rather than the most recently sent
+//! value. Therefore `is_current()` compares against the global atomic instead
+//! of the watch receiver, and `spawn_session_scoped` marks the receiver as
+//! seen before selecting on `changed()`.
 
 use std::{
     future::Future,
@@ -63,16 +70,21 @@ impl SessionGuard {
     /// is called.
     #[must_use]
     pub fn capture() -> Self {
-        Self {
-            epoch: current_epoch(),
-            rx: session_tx().subscribe(),
-        }
+        let epoch = current_epoch();
+        let mut rx = session_tx().subscribe();
+        // Mark the current value as seen so `changed()` only fires on *future*
+        // sends, not on the stale initial value that WASM subscribe returns.
+        rx.borrow_and_update();
+        Self { epoch, rx }
     }
 
     /// Returns `true` if the session has not changed since capture.
+    ///
+    /// Compares against the global atomic rather than the watch receiver
+    /// because `subscribe()` on WASM may return a receiver with a stale value.
     #[must_use]
     pub fn is_current(&self) -> bool {
-        *self.rx.borrow() == self.epoch
+        self.epoch == SESSION_EPOCH.load(Ordering::SeqCst)
     }
 
     /// Execute `f` only if the guard is still current. Returns whether `f` ran.

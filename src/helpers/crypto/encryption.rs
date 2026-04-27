@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     config,
-    veilid::core::{get_veilid_api, parse_record_key},
+    veilid::core::{ensure_local_api, parse_record_key},
 };
 
 /// Returns the application pepper bytes, or an error if `OO_APP_PEPPER` was not set at build time.
@@ -64,7 +64,7 @@ static CRYPTO: OnceCell<VeilidComponentGuard<'static, Crypto>> = OnceCell::const
 pub async fn get_cached_crypto_system() -> Result<CryptoSystemGuard<'static>> {
     // Ensure the API handle is cached first (provides the 'static lifetime).
     CRYPTO_API
-        .get_or_try_init(|| async { Ok::<_, anyhow::Error>(get_veilid_api().await?) })
+        .get_or_try_init(|| async { Ok::<_, anyhow::Error>(ensure_local_api().await?) })
         .await?;
 
     let crypto = CRYPTO

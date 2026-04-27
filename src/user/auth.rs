@@ -213,7 +213,7 @@ pub(super) fn clear_pending_local_auth() {
 }
 
 pub(super) async fn apply_pending_local_auth(user: &User, guard: &SessionGuard) {
-    if !super::authenticated_admission_matches(user, guard) {
+    if !guard.is_current() {
         return;
     }
     let pending = take_pending_if(&PENDING_LOCAL_AUTH, "pending local auth", |pending| {
@@ -233,7 +233,7 @@ pub(super) async fn apply_remembered_session_effect(
     remember_effect: RememberedSessionEffect,
     guard: &SessionGuard,
 ) {
-    if !super::authenticated_admission_matches(user, guard) {
+    if !guard.is_current() {
         return;
     }
     let username = user.username();
@@ -246,7 +246,7 @@ pub(super) async fn apply_remembered_session_effect(
         }
         RememberedSessionEffect::Skip => {}
     }
-    if !super::authenticated_admission_matches(user, guard) {
+    if !guard.is_current() {
         return;
     }
     touch_last_active(username).await;

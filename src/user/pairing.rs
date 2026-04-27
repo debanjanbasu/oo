@@ -259,7 +259,7 @@ pub(super) fn clear_pending_device_login() {
 }
 
 pub(super) async fn apply_pending_device_login(user: &User, guard: &SessionGuard) {
-    if !super::authenticated_admission_matches(user, guard) {
+    if !guard.is_current() {
         return;
     }
     let pending = take_pending_if(&PENDING_DEVICE_LOGIN, "pending device login", |pending| {
@@ -282,7 +282,7 @@ pub(super) async fn apply_pending_device_login(user: &User, guard: &SessionGuard
     }
 
     apply_remembered_session_effect(user, remember_effect, guard).await;
-    if !super::authenticated_admission_matches(user, guard) {
+    if !guard.is_current() {
         return;
     }
     post_pairing_hydration(

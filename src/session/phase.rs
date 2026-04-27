@@ -70,11 +70,17 @@ pub fn enter_second_factor(user: User) {
     SESSION.with_mut(|s| *s = SessionPhase::PendingSecondFactor(user));
 }
 
-/// Complete admission: install crypto, promote to `Authenticated`,
-/// sync `USER` convenience signal, then await any staged post-admission
-/// side effects for the winning auth or pairing attempt before returning.
+/// Complete admission: install crypto, apply staged post-admission side
+/// effects, then promote to `Authenticated` (which triggers router
+/// navigation and may cancel the calling task).
+///
+/// Admission effects (remember-me storage, pairing finalization) are applied
+/// BEFORE setting `USER`/`SESSION` signals because those signal writes
+/// trigger reactive router navigation that unmounts the login component —
+/// dropping any component-scoped task mid-execution.
 pub async fn complete_admission(user: User) {
     session::advance_epoch();
+    let guard = session::SessionGuard::capture();
     // Account deletion installs a queue tombstone keyed by account_id; clear it
     // only when the exact account is intentionally re-admitted.
     clear_account_deleted(user.account_id());
@@ -83,15 +89,19 @@ pub async fn complete_admission(user: User) {
         set_session_crypto(user.username(), keypair.clone(), secret.clone());
     }
 
-    let admitted = user.clone();
+    // Apply staged admission effects (remember-me, pairing) BEFORE setting
+    // navigation-triggering signals. Uses epoch-only guard since SESSION is
+    // not yet in Authenticated state.
+    apply_pending_admission_effects(&user, &guard).await;
 
     // Set USER first (derived convenience signal), then transition phase.
+    // WARNING: These writes trigger reactive navigation. Any `.await` after
+    // this point may never execute if the calling task is component-scoped
+    // and the originating component unmounts.
     USER.with_mut(|state| *state = Some(user.clone()));
     SESSION.with_mut(|s| *s = SessionPhase::Authenticated(user));
 
     crate::nonfatal!("session.phase", "Failed to restore pending invites for the admitted account", restore_pending_invites_for_current_session().await);
-
-    apply_pending_admission_effects(admitted).await;
 
     let should_sync = {
         let status = NETWORK_STATUS.peek();
