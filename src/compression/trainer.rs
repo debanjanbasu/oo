@@ -21,7 +21,6 @@ use crate::{
     models::pending_operation::OpType,
     session::epoch::spawn_session_scoped,
     storage::{
-        background_errors::report_nonfatal,
         training_status::{set_training_idle, set_training_in_progress},
     },
     sync::orchestrator,
@@ -68,9 +67,7 @@ pub fn spawn_trainer() {
                 () = orchestrator::NETWORK_CHANGED.notified() => {}
                 () = sleep_ms(config::compression::TRAINING_INTERVAL_MS) => {}
             }
-            if let Err(e) = maybe_train().await {
-                report_nonfatal("compression.trainer", "Dictionary training failed", e);
-            }
+            crate::nonfatal!("compression.trainer", "Dictionary training failed", maybe_train().await);
         }
     });
 }
@@ -242,8 +239,6 @@ fn enqueue_dict_publish() {
     }
 
     spawn(async move {
-        if let Err(e) = ctx.enqueue(OpType::DictPublish, Vec::<u8>::new()).await {
-            report_nonfatal("compression.trainer", "Failed to enqueue DictPublish", e);
-        }
+        crate::nonfatal!("compression.trainer", "Failed to enqueue DictPublish", ctx.enqueue(OpType::DictPublish, Vec::<u8>::new()).await);
     });
 }

@@ -41,7 +41,9 @@ pub(super) fn snapshot_currentness_marker(snapshot: &[u8]) -> Result<Vec<u8>> {
 
 pub async fn load_automerge_current_marker(table: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
     let meta_key = currentness_meta_key(AUTOMERGE_CURRENT_KIND, key);
-    table_store::load_opt(table, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, &meta_key).await
+    table_store::load_opt(table, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, &meta_key)
+        .await
+        .map(|opt| opt.map(|b| b.to_vec()))
 }
 
 async fn store_automerge_current_marker(table: &str, key: &[u8], marker: &[u8]) -> Result<()> {
@@ -121,7 +123,7 @@ pub(super) async fn ensure_automerge_current<T: CrdtModel>(
         == Some(snapshot_marker.as_slice())
         && let Some(doc) = existing_doc.take()
     {
-        return Ok(Some(doc));
+        return Ok(Some(doc.to_vec()));
     }
 
     let (current_value, _version) = load_snapshot_with_migration::<T>(name, key, &snapshot_bytes)?;

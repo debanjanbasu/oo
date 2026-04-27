@@ -17,7 +17,6 @@ use crate::{
     config,
     session::epoch::spawn_session_scoped,
     storage::{
-        background_errors::report_nonfatal,
         store_trait::DUAL_FORMAT_TABLE_COLS,
         upgrade_status::{
             UpgradeDomain, clear_upgrade_status, increment_upgrade_progress, set_upgrade_status,
@@ -159,9 +158,7 @@ pub fn spawn_recompressor() {
                 () = RECOMPRESS_NOTIFY.notified() => {}
                 () = crate::helpers::async_utils::sleep_ms(config::compression::RECOMPRESSION_INTERVAL_MS) => {}
             }
-            if let Err(e) = run_recompression_cycle().await {
-                report_nonfatal("compression.recompression", "Recompression cycle failed", e);
-            }
+            crate::nonfatal!("compression.recompression", "Recompression cycle failed", run_recompression_cycle().await);
         }
     });
 }

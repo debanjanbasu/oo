@@ -17,7 +17,6 @@ use crate::{
         signal::{handle_app_message, handle_dead_routes, publish_local_route},
     },
     helpers::{network::NetworkStatus as AppNetworkStatus, spawn},
-    storage::background_errors::report_nonfatal,
     sync::{orchestrator, queue as sync_queue},
 };
 
@@ -155,13 +154,7 @@ async fn handle_attachment(attachment: VeilidStateAttachment) {
 
     if attachment.state.is_attached() && attachment.public_internet_ready {
         // Auto-retry dead-lettered ops on network reconnect (D6 fix).
-        if let Err(e) = crate::sync::pending_ops::retry_all_dead_letters().await {
-            report_nonfatal(
-                "veilid.core.updates",
-                "Failed to retry dead-lettered ops on reconnect",
-                e,
-            );
-        }
+        crate::nonfatal!("veilid.core.updates", "Failed to retry dead-lettered ops on reconnect", crate::sync::pending_ops::retry_all_dead_letters().await);
         // Retry conversations that failed to hydrate during pairing (D5 fix).
         crate::chat::record::retry_failed_hydrations().await;
         sync_queue::get_sync_queue().notify_enqueue();

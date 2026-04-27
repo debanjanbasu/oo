@@ -14,7 +14,7 @@ use crate::{
     },
     helpers::{async_utils::now_epoch_millis, spawn, store_lock::lock_store},
     models::pending_operation::{OpType, PendingOperation},
-    storage::{background_errors::report_nonfatal, store_trait},
+    storage::store_trait,
     sync::{
         mutate::{MutationResult, mutate},
         pending_ops,
@@ -232,13 +232,7 @@ pub fn retry_pending_contact(contact: &ChatContact) {
     let username = contact.username.clone();
     let dht_key = contact.dht_key.clone();
     spawn(async move {
-        if let Err(e) = setup_conversation_local(&ctx, &username, &dht_key).await {
-            report_nonfatal(
-                "chat.chat_helpers",
-                "Retry: failed to set up local conversation",
-                e,
-            );
-        }
+        crate::nonfatal!("chat.chat_helpers", "Retry: failed to set up local conversation", setup_conversation_local(&ctx, &username, &dht_key).await);
     });
 }
 
@@ -313,9 +307,7 @@ pub async fn finalize_conversation_bootstrap(
             inviter_key: my_identity_key,
             proof: None,
         };
-        if let Err(e) = enqueue_invite_retry(ctx, other_dht_key, &signal).await {
-            report_nonfatal("chat.chat_helpers", "Failed to enqueue invite retry", e);
-        }
+        crate::nonfatal!("chat.chat_helpers", "Failed to enqueue invite retry", enqueue_invite_retry(ctx, other_dht_key, &signal).await);
     }
     Ok(())
 }

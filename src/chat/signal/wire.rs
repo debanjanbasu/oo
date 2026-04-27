@@ -135,6 +135,74 @@ impl TryFrom<u8> for SignalTag {
 }
 
 impl PeerSignal {
+    /// Attach a sender proof to this signal, consuming `self`.
+    /// Returns the same variant with the `proof` field set.
+    #[must_use]
+    pub(crate) fn set_proof(self, proof: SenderProof) -> Self {
+        match self {
+            Self::Typing {
+                conv_key,
+                sender_identity,
+                ..
+            } => Self::Typing {
+                conv_key,
+                sender_identity,
+                proof: Some(proof),
+            },
+            Self::StopTyping {
+                conv_key,
+                sender_identity,
+                ..
+            } => Self::StopTyping {
+                conv_key,
+                sender_identity,
+                proof: Some(proof),
+            },
+            Self::ReadUpTo {
+                conv_key,
+                sender_identity,
+                timestamp,
+                ..
+            } => Self::ReadUpTo {
+                conv_key,
+                sender_identity,
+                timestamp,
+                proof: Some(proof),
+            },
+            Self::NewData {
+                conv_key,
+                sender_identity,
+                member_subkey,
+                ..
+            } => Self::NewData {
+                conv_key,
+                sender_identity,
+                member_subkey,
+                proof: Some(proof),
+            },
+            Self::ConversationInvite {
+                manifest_key,
+                inviter_key,
+                ..
+            } => Self::ConversationInvite {
+                manifest_key,
+                inviter_key,
+                proof: Some(proof),
+            },
+            Self::ConversationInviteAck {
+                manifest_key,
+                inviter_key,
+                invitee_key,
+                ..
+            } => Self::ConversationInviteAck {
+                manifest_key,
+                inviter_key,
+                invitee_key,
+                proof: Some(proof),
+            },
+        }
+    }
+
     pub(crate) const fn kind_name(&self) -> &'static str {
         match self {
             Self::Typing { .. } => "Typing",

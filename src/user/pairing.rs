@@ -131,23 +131,9 @@ fn post_pairing_hydration(
                     &session.keypair
                 ),
             );
-            if let Err(e) = totp_res {
-                report_nonfatal("user.pairing", "Failed to pull TOTP list after pairing", e);
-            }
-            if let Err(e) = contacts_res {
-                report_nonfatal(
-                    "user.pairing",
-                    "Failed to pull contact list after pairing",
-                    e,
-                );
-            }
-            if let Err(e) = conv_res {
-                report_nonfatal(
-                    "user.pairing",
-                    "Failed to pull conversation index after pairing",
-                    e,
-                );
-            }
+            crate::nonfatal!("user.pairing", "Failed to pull TOTP list after pairing", totp_res);
+            crate::nonfatal!("user.pairing", "Failed to pull contact list after pairing", contacts_res);
+            crate::nonfatal!("user.pairing", "Failed to pull conversation index after pairing", conv_res);
 
             // Eagerly hydrate ALL conversations — pull key rings, manifests,
             // rosters, and message history from DHT before the old device goes offline.
@@ -188,9 +174,7 @@ fn post_pairing_hydration(
                 );
             }
 
-            if let Err(e) = dict_sync::check_and_sync(dht_key, &session.dht_secret).await {
-                report_nonfatal("user.pairing", "Dict sync check failed after pairing", e);
-            }
+            crate::nonfatal!("user.pairing", "Dict sync check failed after pairing", dict_sync::check_and_sync(dht_key, &session.dht_secret).await);
             Ok(())
         },
     );

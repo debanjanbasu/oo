@@ -1,5 +1,7 @@
 //! Identity sync context — DHT operations for identity DFLT records.
 
+use std::sync::Arc;
+
 use anyhow::{Context, Result, anyhow};
 use dioxus::logger::tracing::warn;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
@@ -21,7 +23,7 @@ use crate::{
 /// record operations (profile, security, pointers, child records).
 #[derive(Clone)]
 pub struct IdentityContext {
-    pub user: User,
+    pub user: Arc<User>,
     pub key: RecordKey,
     pub keypair: KeyPair,
     pub secret: SharedSecret,
@@ -58,7 +60,7 @@ impl IdentityContext {
         };
 
         Ok(Self {
-            user: user.clone(),
+            user: Arc::new(user.clone()),
             key,
             keypair,
             secret,
@@ -94,7 +96,7 @@ impl IdentityContext {
             .context("No DHT secret available")?;
 
         Ok(Self {
-            user,
+            user: Arc::new(user),
             key,
             keypair,
             secret,

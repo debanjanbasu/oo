@@ -30,7 +30,9 @@ const STRUCTURED_PATTERNS_SCHEMA_VERSION: u32 = 1;
 const TRAINING_METADATA_SCHEMA_VERSION: u32 = 1;
 
 async fn load_column_opt(column: u32, key: &[u8]) -> Result<Option<Vec<u8>>> {
-    table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key).await
+    table_store::load_opt(SAMPLES_TABLE, SAMPLES_TABLE_COLS, column, key)
+        .await
+        .map(|opt| opt.map(|b| b.to_vec()))
 }
 
 async fn store_column(column: u32, key: &[u8], bytes: &[u8]) -> Result<()> {

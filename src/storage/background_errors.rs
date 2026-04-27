@@ -65,6 +65,22 @@ pub fn report_nonfatal(domain: &'static str, context: &'static str, error: impl 
     push_with_severity(domain, ErrorSeverity::Notice, format!("{context}: {error}"));
 }
 
+/// Concise macro for non-fatal error reporting. Replaces the 3-line
+/// `if let Err(e) = expr { report_nonfatal(...); }` pattern.
+///
+/// Usage:
+/// ```ignore
+/// nonfatal!("domain", "context message", some_fallible_expr);
+/// ```
+#[macro_export]
+macro_rules! nonfatal {
+    ($domain:expr, $msg:expr, $expr:expr) => {
+        if let Err(e) = $expr {
+            $crate::storage::background_errors::report_nonfatal($domain, $msg, e);
+        }
+    };
+}
+
 pub fn report_nonfatal_with_severity(
     domain: &'static str,
     severity: ErrorSeverity,

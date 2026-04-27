@@ -149,9 +149,9 @@ pub async fn open_record<K: RecordKeyArg>(
 }
 
 /// Closes a previously opened DHT record.
-pub async fn close_record(key: RecordKey) -> Result<()> {
+pub async fn close_record<K: RecordKeyArg>(key: K) -> Result<()> {
     let rc = routing_context().await?;
-    rc.close_dht_record(key)
+    rc.close_dht_record(key.into_record_key())
         .await
         .context("failed to close DHT record")
 }

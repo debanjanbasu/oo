@@ -83,7 +83,7 @@ impl Table {
     }
 
     /// Load a compressed value by key. Returns `None` if the key does not exist.
-    pub async fn load_opt(&self, column: u32, key: &[u8]) -> Result<Option<Vec<u8>>> {
+    pub async fn load_opt(&self, column: u32, key: &[u8]) -> Result<Option<Bytes>> {
         let Some(compressed) = self
             .db
             .load(column, key)
@@ -94,7 +94,7 @@ impl Table {
         };
         recompression::track_version(&compressed);
         let decompressed = compression::decompress_structured(compressed).await?;
-        Ok(Some(decompressed.to_vec()))
+        Ok(Some(decompressed))
     }
 
     /// Delete a value in the specified column.
@@ -207,7 +207,7 @@ pub async fn load_opt(
     column_count: u32,
     column: u32,
     key: &[u8],
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<Bytes>> {
     let table = Table::open(table_name, column_count).await?;
     debug_assert_eq!(table.name(), table_name);
     debug_assert_eq!(table.columns(), column_count);

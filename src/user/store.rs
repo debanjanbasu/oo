@@ -37,6 +37,7 @@ pub async fn load_user_bytes_opt(username: &str) -> Result<Option<Vec<u8>>> {
         .await?
         .load_opt(COL_USER, username.as_bytes())
         .await
+        .map(|opt| opt.map(|b| b.to_vec()))
 }
 
 pub async fn store_user_bytes(username: &str, bytes: &[u8]) -> Result<()> {
@@ -92,7 +93,7 @@ pub async fn load_last_active() -> Result<Option<String>> {
     else {
         return Ok(None);
     };
-    Ok(Some(String::from_utf8(bytes)?))
+    Ok(Some(String::from_utf8(bytes.to_vec())?))
 }
 
 pub async fn clear_last_active() -> Result<()> {
@@ -110,7 +111,7 @@ pub async fn load_guest_theme_opt() -> Result<Option<String>> {
     else {
         return Ok(None);
     };
-    let theme = String::from_utf8(bytes)?;
+    let theme = String::from_utf8(bytes.to_vec())?;
     if !is_supported_theme(&theme) {
         bail!("unsupported persisted theme value: {theme}");
     }

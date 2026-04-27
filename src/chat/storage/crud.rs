@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 
 use crate::{
     storage::{
-        background_errors::report_nonfatal,
         migration::{enqueue_stale_rewrite, migrate_and_unpack},
         store_trait::{COL_AUTOMERGE, COL_SNAPSHOT, DUAL_FORMAT_TABLE_COLS},
     },
@@ -113,13 +112,7 @@ pub async fn delete_for_account(account_id: &str, manifest_key: &str) -> Result<
     let table = Table::open(CONV_TABLE, DUAL_FORMAT_TABLE_COLS).await?;
     table.delete(COL_SNAPSHOT, &key).await?;
     // Best-effort clean automerge column as well.
-    if let Err(e) = table.delete(COL_AUTOMERGE, &key).await {
-        report_nonfatal(
-            "chat.local_store",
-            "Failed to delete automerge column for conversation",
-            e,
-        );
-    }
+    crate::nonfatal!("chat.local_store", "Failed to delete automerge column for conversation", table.delete(COL_AUTOMERGE, &key).await);
     Ok(())
 }
 
@@ -133,20 +126,8 @@ pub async fn delete_all_for_account(account_id: &str) -> Result<()> {
     prefix.push(0);
     for key in raw.get_keys(0).await? {
         if key.starts_with(&prefix) {
-            if let Err(e) = raw.delete(COL_SNAPSHOT, &key).await {
-                report_nonfatal(
-                    "chat.local_store",
-                    "Failed to delete LocalConversation snapshot row",
-                    e,
-                );
-            }
-            if let Err(e) = raw.delete(COL_AUTOMERGE, &key).await {
-                report_nonfatal(
-                    "chat.local_store",
-                    "Failed to delete LocalConversation automerge row",
-                    e,
-                );
-            }
+            crate::nonfatal!("chat.local_store", "Failed to delete LocalConversation snapshot row", raw.delete(COL_SNAPSHOT, &key).await);
+            crate::nonfatal!("chat.local_store", "Failed to delete LocalConversation automerge row", raw.delete(COL_AUTOMERGE, &key).await);
         }
     }
     Ok(())

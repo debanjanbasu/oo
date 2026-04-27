@@ -5,7 +5,6 @@ use crate::{
     helpers::spawn,
     router::helpers::persist_nav_order,
     session::phase::{SESSION, SessionPhase},
-    storage::background_errors::report_nonfatal,
 };
 use dioxus::prelude::*;
 
@@ -14,9 +13,7 @@ fn persist_theme(theme: &str) {
     if matches!(*SESSION.peek(), SessionPhase::Anonymous) {
         let theme = theme.to_string();
         spawn(async move {
-            if let Err(e) = crate::user::store_guest_theme(&theme).await {
-                report_nonfatal("theme", "Failed to persist guest theme", e);
-            }
+            crate::nonfatal!("theme", "Failed to persist guest theme", crate::user::store_guest_theme(&theme).await);
         });
     } else {
         persist_nav_order();

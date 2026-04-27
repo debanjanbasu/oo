@@ -95,12 +95,8 @@ async fn open_and_watch(ctx: &RoutingContext, record_key: RecordKey) -> Result<(
 }
 
 async fn cancel_and_close(ctx: &RoutingContext, record_key: RecordKey) {
-    if let Err(e) = ctx.cancel_dht_watch(record_key.clone(), None).await {
-        report_nonfatal("chat.manager", "Failed to cancel DHT watch", e);
-    }
-    if let Err(e) = ctx.close_dht_record(record_key).await {
-        report_nonfatal("chat.manager", "Failed to close DHT record", e);
-    }
+    crate::nonfatal!("chat.manager", "Failed to cancel DHT watch", ctx.cancel_dht_watch(record_key.clone(), None).await);
+    crate::nonfatal!("chat.manager", "Failed to close DHT record", ctx.close_dht_record(record_key).await);
 }
 
 async fn routing_context_opt() -> Option<RoutingContext> {

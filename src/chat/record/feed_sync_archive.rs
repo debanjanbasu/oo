@@ -61,6 +61,30 @@ pub(super) fn split_for_rotation(page: &MessagePage) -> Option<RotationResult> {
 
 const PENDING_ARCHIVE_TABLE: &str = "oo_pending_archives";
 
+/// Load an `ArchiveIndex` from subkey 0 of an archive record.
+async fn load_archive_index(
+    archive_key: &RecordKey,
+    keypair: &KeyPair,
+    conv_secret: &SharedSecret,
+    error_context: &'static str,
+) -> Result<ArchiveIndex> {
+    sync_manager::with_record(archive_key.clone(), Some(keypair.clone()), |key| {
+        let secret = conv_secret.clone();
+        async move {
+            let index_bytes =
+                store::load_opt(&key, 0, &secret, false, CompressionDomain::Structured).await?;
+            let index = index_bytes.map_or_else(ArchiveIndex::default, |b| {
+                from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
+                    report_nonfatal("chat.record", error_context, e);
+                    ArchiveIndex::default()
+                })
+            });
+            Ok(index)
+        }
+    })
+    .await
+}
+
 fn pending_archive_key(account_id: &str, manifest_key_str: &str, member_index: usize) -> Vec<u8> {
     format!("{account_id}\0{manifest_key_str}\0{member_index}").into_bytes()
 }
@@ -80,7 +104,7 @@ async fn load_pending_archive_key(
     else {
         return Ok(None);
     };
-    let key = String::from_utf8(bytes)
+    let key = String::from_utf8(bytes.to_vec())
         .map_err(|e| anyhow::anyhow!("invalid UTF-8 in staged archive key: {e}"))?;
     Ok(Some(parse_record_key(&key).map_err(|e| {
         anyhow::anyhow!("invalid staged archive key: {e}")
@@ -122,7 +146,7 @@ async fn create_archive_record(keypair: &KeyPair) -> Result<RecordKey> {
     let schema = DHTSchema::dflt(16)
         .map_err(|e| anyhow::anyhow!("failed to create archive DFLT schema: {e}"))?;
     let key = store::create_record_with_keypair(schema, keypair.clone()).await?;
-    if let Err(e) = store::close_record(key.clone()).await {
+    if let Err(e) = store::close_record(&key).await {
         warn!("Failed to close newly created archive record: {e}");
     }
     Ok(key)
@@ -156,8 +180,8 @@ pub(super) async fn write_archive_page(
     } else {
         load_pending_archive_key(account_id, manifest_key_str, member_index).await?
     };
-    let mut current_archive_key = if let Some(staged_archive_key) = staged_archive_key.clone() {
-        staged_archive_key
+    let mut current_archive_key = if let Some(staged) = staged_archive_key {
+        staged
     } else if had_published_archive {
         parse_record_key(&feed_meta.archive_key)
             .map_err(|e| anyhow::anyhow!("invalid archive_key in feed_meta: {e}"))?
@@ -167,38 +191,18 @@ pub(super) async fn write_archive_page(
         key
     };
 
-    let mut index = sync_manager::with_record(
-        current_archive_key.clone(),
-        Some(keypair.clone()),
-        |key| async move {
-            let index_bytes =
-                store::load_opt(&key, 0, conv_secret, false, CompressionDomain::Structured).await?;
-            let index: ArchiveIndex = index_bytes.map_or_else(ArchiveIndex::default, |b| {
-                from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
-                    report_nonfatal(
-                        "chat.record",
-                        "Corrupt ArchiveIndex in write_archive_page, using default",
-                        e,
-                    );
-                    ArchiveIndex::default()
-                })
-            });
-            Ok(index)
-        },
+    let mut index = load_archive_index(
+        &current_archive_key,
+        keypair,
+        conv_secret,
+        "Corrupt ArchiveIndex in write_archive_page, using default",
     )
     .await?;
 
     if !had_published_archive && archive_page_already_written(&index, archive_page) {
         feed_meta.archive_key = current_archive_key.to_string();
         feed_meta.archive_page_count = feed_meta.archive_page_count.max(index.page_count);
-        if let Err(e) = clear_pending_archive_key(account_id, manifest_key_str, member_index).await
-        {
-            report_nonfatal(
-                "chat.record",
-                "Failed to clear staged archive key after reuse",
-                e,
-            );
-        }
+        crate::nonfatal!("chat.record", "Failed to clear staged archive key after reuse", clear_pending_archive_key(account_id, manifest_key_str, member_index).await);
         return Ok(());
     }
 
@@ -224,25 +228,11 @@ pub(super) async fn write_archive_page(
         };
         final_archive_key_str = next_archive_key.to_string();
         current_archive_key = next_archive_key;
-        let loaded_index = sync_manager::with_record(
-            current_archive_key.clone(),
-            Some(keypair.clone()),
-            |key| async move {
-                let index_bytes =
-                    store::load_opt(&key, 0, conv_secret, false, CompressionDomain::Structured)
-                        .await?;
-                let index = index_bytes.map_or_else(ArchiveIndex::default, |b| {
-                    from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
-                        report_nonfatal(
-                            "chat.record",
-                            "Corrupt chained ArchiveIndex in write_archive_page, using default",
-                            e,
-                        );
-                        ArchiveIndex::default()
-                    })
-                });
-                Ok(index)
-            },
+        let loaded_index = load_archive_index(
+            &current_archive_key,
+            keypair,
+            conv_secret,
+            "Corrupt chained ArchiveIndex in write_archive_page, using default",
         )
         .await?;
         if archive_page_already_written(&loaded_index, archive_page) {

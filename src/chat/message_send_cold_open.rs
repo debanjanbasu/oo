@@ -137,9 +137,7 @@ async fn refresh_local_roster(
             .set(resolve_peer_keys(&roster, &ctx.dht_key));
         let mut updated = conv;
         updated.roster = roster;
-        if let Err(e) = local_store::save(ck, updated).await {
-            report_nonfatal("chat.hooks", "Failed to save roster locally", e);
-        }
+        crate::nonfatal!("chat.hooks", "Failed to save roster locally", local_store::save(ck, updated).await);
     }
 }
 

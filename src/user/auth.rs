@@ -159,12 +159,8 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
             Ok(Some(user))
         }
         Err(LoginResult::Incorrect | LoginResult::NotFound) => {
-            if let Err(e) = store::delete_password_hash(&username).await {
-                report_nonfatal("user.auth", "Failed to delete stale password hash", e);
-            }
-            if let Err(e) = store::clear_last_active().await {
-                report_nonfatal("user.auth", "Failed to clear last active", e);
-            }
+            crate::nonfatal!("user.auth", "Failed to delete stale password hash", store::delete_password_hash(&username).await);
+            crate::nonfatal!("user.auth", "Failed to clear last active", store::clear_last_active().await);
             Ok(None)
         }
         Err(LoginResult::Other(err)) => Err(err),
@@ -243,18 +239,10 @@ pub(super) async fn apply_remembered_session_effect(
     let username = user.username();
     match remember_effect {
         RememberedSessionEffect::Store(password_hash) => {
-            if let Err(e) = store::store_password_hash(username, password_hash.as_slice()).await {
-                report_nonfatal(
-                    "user.auth",
-                    "Failed to store password hash for remember-me",
-                    e,
-                );
-            }
+            crate::nonfatal!("user.auth", "Failed to store password hash for remember-me", store::store_password_hash(username, password_hash.as_slice()).await);
         }
         RememberedSessionEffect::Delete => {
-            if let Err(e) = store::delete_password_hash(username).await {
-                report_nonfatal("user.auth", "Failed to delete password hash", e);
-            }
+            crate::nonfatal!("user.auth", "Failed to delete password hash", store::delete_password_hash(username).await);
         }
         RememberedSessionEffect::Skip => {}
     }
@@ -265,9 +253,7 @@ pub(super) async fn apply_remembered_session_effect(
 }
 
 async fn touch_last_active(username: &str) {
-    if let Err(e) = store::store_last_active(username).await {
-        report_nonfatal("user.auth", "Failed to store last active", e);
-    }
+    crate::nonfatal!("user.auth", "Failed to store last active", store::store_last_active(username).await);
 }
 
 /// Clears the remembered session for the given user (password hash + last-active).
@@ -277,9 +263,7 @@ pub async fn logout(username: &str) {
     // NOTE: Password hash is intentionally NOT deleted here — the background
     // sync queue uses it as a fallback to resolve crypto for pending ops.
     // It is only deleted on explicit account deletion (delete_account).
-    if let Err(e) = store::clear_last_active().await {
-        report_nonfatal("user.auth", "Failed to clear last active on logout", e);
-    }
+    crate::nonfatal!("user.auth", "Failed to clear last active on logout", store::clear_last_active().await);
 }
 
 /// Permanently deletes all local data for a user and attempts to close DHT records.

@@ -6,7 +6,6 @@ use crate::{
     compression::samples::collect_fields,
     helpers::store_lock::lock_store,
     models::pending_operation::OpType,
-    storage::background_errors::report_nonfatal,
     user::validation::{validate_dob, validate_pin},
 };
 use anyhow::{Result, bail};
@@ -76,13 +75,7 @@ pub async fn update_onboarding(
         return Ok(user);
     }
 
-    if let Err(e) = store::delete_password_hash(username).await {
-        report_nonfatal(
-            "user.onboarding",
-            "Failed to clear invalid remembered password hash",
-            e,
-        );
-    }
+    crate::nonfatal!("user.onboarding", "Failed to clear invalid remembered password hash", store::delete_password_hash(username).await);
     if let Some(session) = get_session_crypto(username) {
         let mut user = require_user(username).await?;
         user.runtime.keypair = Some(session.keypair.clone());

@@ -40,7 +40,7 @@ where
     // Ensure close happens regardless of outcome
     let result = timeout(duration, f(key.clone())).await;
 
-    if let Err(e) = store::close_record(key).await {
+    if let Err(e) = store::close_record(&key).await {
         warn!("Failed to close DHT record: {e}");
     }
 

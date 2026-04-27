@@ -102,13 +102,7 @@ pub async fn create_identity(op: &PendingOperation) -> Result<()> {
         let key = super::record::create_identity_record(&user, &app_state, &secret).await?;
         let mut updated_op = op.clone();
         updated_op.payload = Bytes::copy_from_slice(key.to_string().as_bytes());
-        if let Err(e) = pending_ops::update_op(updated_op).await {
-            report_nonfatal(
-                "identity.sync_ops",
-                "Failed to persist create-identity provisional key payload",
-                e,
-            );
-        }
+        crate::nonfatal!("identity.sync_ops", "Failed to persist create-identity provisional key payload", pending_ops::update_op(updated_op).await);
         key
     };
 

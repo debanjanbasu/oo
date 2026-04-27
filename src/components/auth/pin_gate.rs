@@ -13,7 +13,6 @@ use crate::{
         epoch as session,
         phase::{SESSION, abandon_second_factor},
     },
-    storage::background_errors::report_nonfatal,
     user::{
         self, User,
         crypto::finalize_admission,
@@ -136,13 +135,7 @@ fn set_pin_internal_error(
 }
 
 async fn wipe_pending_session() {
-    if let Err(e) = store::clear_last_active().await {
-        report_nonfatal(
-            "auth.pin_gate",
-            "Failed to clear last-active during PIN wipe",
-            e,
-        );
-    }
+    crate::nonfatal!("auth.pin_gate", "Failed to clear last-active during PIN wipe", store::clear_last_active().await);
     abandon_second_factor();
 }
 

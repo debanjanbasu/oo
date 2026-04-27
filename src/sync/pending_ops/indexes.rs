@@ -29,6 +29,7 @@ pub(super) const fn pending_entry(op: &PendingOperation) -> (u64, u64, u64) {
     (op.scheduled_at, op.sequence_number, op.id)
 }
 
+#[derive(Default)]
 pub(super) struct Indexes {
     /// Pending operations sorted by (`scheduled_at`, `sequence_number`, id).
     /// Ready ops (`scheduled_at=0`) always sort before future-scheduled ones,
@@ -52,19 +53,6 @@ pub(super) struct Indexes {
 }
 
 impl Indexes {
-    pub(super) fn new() -> Self {
-        Self {
-            pending: BTreeSet::new(),
-            pending_by_id: HashMap::new(),
-            pending_by_username: HashMap::new(),
-            pending_username_by_id: HashMap::new(),
-            dead_letter: BTreeSet::new(),
-            dead_letter_by_username: HashMap::new(),
-            dead_letter_username_by_id: HashMap::new(),
-            dedup: HashMap::new(),
-            dedup_by_id: HashMap::new(),
-        }
-    }
 
     fn insert_username_id(
         index: &mut HashMap<Arc<str>, BTreeSet<u64>>,
@@ -178,7 +166,7 @@ impl Indexes {
 
 pub(super) fn indexes() -> &'static RwLock<Indexes> {
     static INSTANCE: OnceLock<RwLock<Indexes>> = OnceLock::new();
-    INSTANCE.get_or_init(|| RwLock::new(Indexes::new()))
+    INSTANCE.get_or_init(|| RwLock::new(Indexes::default()))
 }
 
 pub(super) async fn with_indexes_mut<R>(f: impl FnOnce(&mut Indexes) -> R) -> R {

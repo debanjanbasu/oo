@@ -19,7 +19,6 @@ use crate::{
     helpers::spawn,
     session::epoch as session,
     storage::{
-        background_errors::report_nonfatal,
         hydration_status::clear_hydration_status,
         sync_status::{SYNC_STATUS, SyncPhase},
         upgrade_status::clear_upgrade_status,
@@ -90,13 +89,7 @@ pub async fn complete_admission(user: User) {
     USER.with_mut(|state| *state = Some(user.clone()));
     SESSION.with_mut(|s| *s = SessionPhase::Authenticated(user));
 
-    if let Err(e) = restore_pending_invites_for_current_session().await {
-        report_nonfatal(
-            "session.phase",
-            "Failed to restore pending invites for the admitted account",
-            e,
-        );
-    }
+    crate::nonfatal!("session.phase", "Failed to restore pending invites for the admitted account", restore_pending_invites_for_current_session().await);
 
     apply_pending_admission_effects(admitted).await;
 

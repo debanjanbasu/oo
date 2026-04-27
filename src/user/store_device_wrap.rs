@@ -57,8 +57,7 @@ async fn get_or_create_device_key() -> Result<SharedSecret> {
         let kind = match table.load_opt(0, DEVICE_KEY_KIND_KEY).await? {
             Some(kind) if kind.len() == config::crypto::CRYPTO_KIND_LEN => {
                 veilid_core::CryptoKind::new(
-                    kind.as_slice()
-                        .try_into()
+                    <[u8; 4]>::try_from(&kind[..])
                         .map_err(|_| anyhow::anyhow!("invalid stored device-key kind"))?,
                 )
             }

@@ -6,7 +6,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::{helpers::async_utils::now_epoch_millis, storage::background_errors::report_nonfatal};
+use crate::helpers::async_utils::now_epoch_millis;
 use autosurgeon::{Hydrate, Reconcile};
 
 // ── Enums ──────────────────────────────────────────────────────────────────
@@ -134,7 +134,5 @@ pub struct SeqRange {
 
 pub fn record_chat_sample(sender: &str, content: &str) {
     let pattern = crate::compression::patterns::extract_chat_pattern(sender, content);
-    if let Err(e) = crate::compression::samples::collect_chat(pattern) {
-        report_nonfatal("chat.feed", "Chat sample collection failed", e);
-    }
+    crate::nonfatal!("chat.feed", "Chat sample collection failed", crate::compression::samples::collect_chat(pattern));
 }

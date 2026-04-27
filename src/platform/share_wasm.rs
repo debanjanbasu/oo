@@ -120,13 +120,7 @@ pub fn download_bytes(bytes: &[u8], filename: &str, mime: &str) {
             return;
         }
     };
-    if let Err(e) = download_blob(&blob, filename, &window) {
-        report_nonfatal(
-            "helpers.platform.share",
-            "Failed to trigger byte download",
-            e,
-        );
-    }
+    crate::nonfatal!("helpers.platform.share", "Failed to trigger byte download", download_blob(&blob, filename, &window));
 }
 
 /// Attempts `navigator.share()` with text + title.

@@ -16,7 +16,6 @@ use std::{
 };
 
 use crate::helpers::spawn;
-use crate::storage::background_errors::report_nonfatal;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -222,9 +221,7 @@ fn with_collector(f: impl FnOnce(&mut SampleCollector)) -> Result<()> {
         if pending_count() >= config::compression::SAMPLE_FLUSH_THRESHOLD {
             drop(guard);
             spawn(async {
-                if let Err(e) = flush().await {
-                    report_nonfatal("compression.samples", "Auto-flush failed", e);
-                }
+                crate::nonfatal!("compression.samples", "Auto-flush failed", flush().await);
             });
         }
     }
@@ -244,15 +241,9 @@ pub fn collect_structured(pattern: StructuredPattern) -> Result<()> {
 /// Convenience: extract a structured pattern from field names and collect it.
 /// Logs and swallows errors — this is a non-critical training side-effect.
 pub fn collect_fields(keys: &[&str]) {
-    if let Err(e) = collect_structured(crate::compression::patterns::extract_structured_pattern(
+    crate::nonfatal!("compression.samples", "Structured sample collection failed", collect_structured(crate::compression::patterns::extract_structured_pattern(
         keys,
-    )) {
-        report_nonfatal(
-            "compression.samples",
-            "Structured sample collection failed",
-            e,
-        );
-    }
+    )));
 }
 
 /// Flush all collected samples to the training queue and notify the trainer.

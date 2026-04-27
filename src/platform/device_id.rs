@@ -21,7 +21,7 @@ pub async fn device_id() -> Result<Arc<str>> {
     DEVICE_ID
         .get_or_try_init(|| async {
             if let Some(bytes) = table_store::load_opt(DEVICE_TABLE, 1, 0, DEVICE_KEY).await?
-                && let Ok(id) = String::from_utf8(bytes)
+                && let Ok(id) = String::from_utf8(bytes.to_vec())
                 && id.len() == 32
             {
                 return Ok(Arc::from(id));
@@ -37,7 +37,7 @@ pub async fn device_id() -> Result<Arc<str>> {
 /// Returns the user-assigned device label, if any.
 pub async fn device_label() -> Result<Option<String>> {
     if let Some(bytes) = table_store::load_opt(DEVICE_TABLE, 1, 0, LABEL_KEY).await?
-        && let Ok(label) = String::from_utf8(bytes)
+        && let Ok(label) = String::from_utf8(bytes.to_vec())
         && !label.is_empty()
     {
         return Ok(Some(label));

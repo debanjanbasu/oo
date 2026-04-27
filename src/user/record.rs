@@ -88,9 +88,8 @@ pub async fn resolve_child_key_for_id(
 
         if is_current_user {
             crate::session::phase::mutate_authenticated_user(|user| {
-                let mut current = user.runtime.sync_pointers.clone().unwrap_or(updated);
+                let current = user.runtime.sync_pointers.get_or_insert(updated);
                 current.set_pointer_for(fid, cp_clone);
-                user.set_sync_pointers(current);
             });
         }
     }

@@ -139,7 +139,7 @@ pub async fn bootstrap_conversation_dht(
             .context("Failed to persist DHT key into ConvRecordCreate op payload")?;
 
         // Close the freshly created record — with_record below will re-open it.
-        if let Err(e) = store::close_record(key.clone()).await {
+        if let Err(e) = store::close_record(&key).await {
             warn!("Failed to close newly created SMPL record: {e}");
         }
 

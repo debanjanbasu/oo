@@ -56,13 +56,7 @@ fn apply_retention_policy(
             }
         };
         state.retention_policy = policy;
-        if let Err(e) = state.persist_and_sync(&ctx).await {
-            report_nonfatal(
-                "settings.snapshots",
-                "Failed to persist retention policy",
-                e,
-            );
-        }
+        crate::nonfatal!("settings.snapshots", "Failed to persist retention policy", state.persist_and_sync(&ctx).await);
         let key = ctx.storage_key();
         snapshots::apply_retention::<TotpTokenList>(key, policy).await;
         snapshots::apply_retention::<ContactList>(key, policy).await;

@@ -41,7 +41,7 @@ async fn load_failed_hydrations(account_id: &str) -> Result<Vec<String>> {
     let Some(bytes) = bytes else {
         return Ok(Vec::new());
     };
-    let text = String::from_utf8(bytes).map_err(|e| {
+    let text = String::from_utf8(bytes.to_vec()).map_err(|e| {
         report_nonfatal(
             "chat.record",
             "Corrupt failed-hydration tracker (invalid UTF-8)",

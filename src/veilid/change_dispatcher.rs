@@ -132,9 +132,8 @@ fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
     ))
 }
 
-async fn handle_change(change: VeilidValueChange, force_resync: bool) {
+async fn handle_change(key: Arc<str>, change: VeilidValueChange, force_resync: bool) {
     let guard = session::SessionGuard::capture();
-    let key: Arc<str> = change.key.to_string().into();
 
     if let Some(ctx) = UserCtx::try_current() {
         match local_store::load_for_account(&ctx.account_id, &key).await {
@@ -254,7 +253,7 @@ fn spawn_supervisor(dispatcher: Arc<DirtyChangeDispatcher>) {
 
                 match job {
                     DispatchJob::Key(key, change, force_resync) => {
-                        handle_change(*change, force_resync).await;
+                        handle_change(Arc::clone(&key), *change, force_resync).await;
                         dispatcher.finish_key(&key);
                     }
                     DispatchJob::OverflowResync => {

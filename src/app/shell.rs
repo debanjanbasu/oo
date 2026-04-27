@@ -94,9 +94,7 @@ pub fn App() -> Element {
             return;
         }
         spawn(async move {
-            if let Err(e) = crate::user::store_guest_theme(&theme).await {
-                report_nonfatal("main", "Failed to persist guest theme", e);
-            }
+            crate::nonfatal!("main", "Failed to persist guest theme", crate::user::store_guest_theme(&theme).await);
         });
     });
 

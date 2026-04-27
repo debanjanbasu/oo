@@ -248,7 +248,7 @@ fn prune_dedup_rebuild_rows(state: &mut RebuildState) {
 }
 
 fn build_rebuilt_indexes(state: &RebuildState) -> Indexes {
-    let mut rebuilt = Indexes::new();
+    let mut rebuilt = Indexes::default();
 
     for op in state.pending.values() {
         rebuilt.upsert_pending(op, None);

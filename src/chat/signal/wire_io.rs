@@ -125,68 +125,8 @@ pub(super) async fn with_sender_proof(
     }
 
     let unsigned = unsigned_bytes(signal);
-    match signal {
-        PeerSignal::Typing {
-            conv_key,
-            sender_identity,
-            ..
-        } => Ok(PeerSignal::Typing {
-            conv_key: conv_key.clone(),
-            sender_identity: sender_identity.clone(),
-            proof: Some(SenderProof::sign(&unsigned, keypair).await?),
-        }),
-        PeerSignal::StopTyping {
-            conv_key,
-            sender_identity,
-            ..
-        } => Ok(PeerSignal::StopTyping {
-            conv_key: conv_key.clone(),
-            sender_identity: sender_identity.clone(),
-            proof: Some(SenderProof::sign(&unsigned, keypair).await?),
-        }),
-        PeerSignal::ReadUpTo {
-            conv_key,
-            sender_identity,
-            timestamp,
-            ..
-        } => Ok(PeerSignal::ReadUpTo {
-            conv_key: conv_key.clone(),
-            sender_identity: sender_identity.clone(),
-            timestamp: *timestamp,
-            proof: Some(SenderProof::sign(&unsigned, keypair).await?),
-        }),
-        PeerSignal::NewData {
-            conv_key,
-            sender_identity,
-            member_subkey,
-            ..
-        } => Ok(PeerSignal::NewData {
-            conv_key: conv_key.clone(),
-            sender_identity: sender_identity.clone(),
-            member_subkey: *member_subkey,
-            proof: Some(SenderProof::sign(&unsigned, keypair).await?),
-        }),
-        PeerSignal::ConversationInvite {
-            manifest_key,
-            inviter_key,
-            ..
-        } => Ok(PeerSignal::ConversationInvite {
-            manifest_key: manifest_key.clone(),
-            inviter_key: inviter_key.clone(),
-            proof: Some(SenderProof::sign(&unsigned, keypair).await?),
-        }),
-        PeerSignal::ConversationInviteAck {
-            manifest_key,
-            inviter_key,
-            invitee_key,
-            ..
-        } => Ok(PeerSignal::ConversationInviteAck {
-            manifest_key: manifest_key.clone(),
-            inviter_key: inviter_key.clone(),
-            invitee_key: invitee_key.clone(),
-            proof: Some(SenderProof::sign(&unsigned, keypair).await?),
-        }),
-    }
+    let proof = SenderProof::sign(&unsigned, keypair).await?;
+    Ok(signal.clone().set_proof(proof))
 }
 
 pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
