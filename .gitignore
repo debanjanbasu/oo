@@ -17,6 +17,9 @@
 # Veilid local data stores
 .veilid/
 
+# agentmemory local data
+/data/
+
 # Local environment overrides
 .env
 .env.local

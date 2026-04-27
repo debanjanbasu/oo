@@ -7,7 +7,9 @@ use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{env, path::PathBuf};
 
-use crate::config::app::{APP_ID, VEILID_SUBDIR};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::config::app::APP_ID;
+use crate::config::app::VEILID_SUBDIR;
 
 pub fn get_base_dir() -> String {
     #[cfg(target_arch = "wasm32")]

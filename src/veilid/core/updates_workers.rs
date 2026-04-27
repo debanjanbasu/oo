@@ -34,8 +34,8 @@ fn spawn_mpsc_worker<T, F, Fut>(
     mut on_item: F,
 ) where
     T: Send + 'static,
-    F: FnMut(T) -> Fut + Send + 'static,
-    Fut: Future<Output = ()> + Send + 'static,
+    F: FnMut(T) -> Fut + 'static,
+    Fut: Future<Output = ()> + 'static,
 {
     spawn(async move {
         loop {
@@ -62,8 +62,8 @@ fn spawn_watch_worker<T, F, Fut>(
     mut on_update: F,
 ) where
     T: Clone + Send + 'static,
-    F: FnMut(Option<T>) -> Fut + Send + 'static,
-    Fut: Future<Output = ()> + Send + 'static,
+    F: FnMut(Option<T>) -> Fut + 'static,
+    Fut: Future<Output = ()> + 'static,
 {
     spawn(async move {
         loop {

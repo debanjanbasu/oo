@@ -31,8 +31,8 @@ fn spawn_authenticated_conversation_signal<F, Fut>(
     require_active_watch: bool,
     on_authenticated: F,
 ) where
-    F: FnOnce(AuthenticatedConversationSignal, u64) -> Fut + Send + 'static,
-    Fut: Future<Output = ()> + Send + 'static,
+    F: FnOnce(AuthenticatedConversationSignal, u64) -> Fut + 'static,
+    Fut: Future<Output = ()> + 'static,
 {
     let conv_key_str = conv_key.to_string();
     if require_active_watch && !is_watched_conversation(&conv_key_str) {

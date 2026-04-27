@@ -1,5 +1,6 @@
 //! Cross-platform theme attribute synchronization.
 
+#[cfg(not(target_arch = "wasm32"))]
 use dioxus::prelude::*;
 
 /// Applies `DaisyUI` `data-theme` onto the document root when supported.

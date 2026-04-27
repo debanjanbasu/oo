@@ -40,6 +40,11 @@ cp .env.example .env
 ### Development
 
 ```bash
+# Start agentmemory server (separate terminal)
+npm run memory
+```
+
+```bash
 # Desktop
 dotenvx run -- ~/.cargo/bin/dx serve --platform macos
 dotenvx run -- ~/.cargo/bin/dx serve --platform windows --target x86_64-pc-windows-msvc
@@ -340,6 +345,7 @@ src/
   helpers/             # crypto primitives, validation, async/time/network, locks
   models/              # app_state, pending_operation, totp models
   schemas/             # capnp schema definitions
+data/                  # agentmemory local state (gitignored)
 native/
   android/veilid-init-bridge/  # JNI bridge for Veilid Android globals
   runtime-nudge-bridge/        # Android/Apple runtime nudge bridge
