@@ -163,14 +163,23 @@ impl IdentityContext {
                 if let Some(ref mut ptrs) = persisted_user.runtime.sync_pointers {
                     ptrs.remove_feature_record(&fid);
                 }
-                if let Ok(bytes) = persisted_user.to_packed_capnp()
-                    && let Err(persist_err) = store_user_bytes(self.user.username(), &bytes).await
-                {
-                    report_nonfatal(
+                match persisted_user.to_packed_capnp() {
+                    Ok(bytes) => {
+                        if let Err(persist_err) =
+                            store_user_bytes(self.user.username(), &bytes).await
+                        {
+                            report_nonfatal(
+                                "identity.context",
+                                "Failed to persist cleared sync pointer after schema validation fallback",
+                                persist_err,
+                            );
+                        }
+                    }
+                    Err(e) => report_nonfatal(
                         "identity.context",
-                        "Failed to persist cleared sync pointer after schema validation fallback",
-                        persist_err,
-                    );
+                        "Failed to serialize user for sync pointer cleanup (schema corruption)",
+                        e,
+                    ),
                 }
             }
         }

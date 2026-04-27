@@ -81,8 +81,9 @@ pub fn Snapshots() -> Element {
         let Some(ctx) = UserCtx::try_current() else {
             return;
         };
-        if let Ok(state) = load_local::<AppState>(ctx.storage_key()).await {
-            retention.set(state.retention_policy);
+        match load_local::<AppState>(ctx.storage_key()).await {
+            Ok(state) => retention.set(state.retention_policy),
+            Err(e) => report_nonfatal("settings.snapshots", "Failed to load retention policy", e),
         }
     });
 

@@ -31,8 +31,9 @@ type HydrationBudget = Arc<Semaphore>;
 pub fn collect_messages(pages: Vec<Option<Vec<u8>>>) -> Vec<FeedMessage> {
     let mut messages = Vec::new();
     for raw in pages.into_iter().flatten() {
-        if let Ok(page) = from_automerge::<MessagePage>(&raw) {
-            messages.extend(page.messages);
+        match from_automerge::<MessagePage>(&raw) {
+            Ok(page) => messages.extend(page.messages),
+            Err(e) => report_nonfatal("chat.hydration", "Failed to decode message page (corrupt data)", e),
         }
     }
     messages

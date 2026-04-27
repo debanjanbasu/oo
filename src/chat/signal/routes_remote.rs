@@ -7,7 +7,10 @@ use dioxus::logger::tracing::info;
 use tokio::sync::RwLock;
 use veilid_core::RouteId;
 
-use crate::{config, helpers::async_utils::now_epoch_millis, veilid::core::get_veilid_api};
+use crate::{
+    config, helpers::async_utils::now_epoch_millis,
+    storage::background_errors::report_nonfatal, veilid::core::get_veilid_api,
+};
 
 use super::routes_dht::load_routes_from_dht;
 
@@ -29,10 +32,17 @@ async fn release_route_ids(route_ids: Vec<RouteId>) {
     if route_ids.is_empty() {
         return;
     }
-    if let Ok(api) = get_veilid_api().await {
-        for route_id in route_ids {
-            let _ = api.release_private_route(route_id);
+    match get_veilid_api().await {
+        Ok(api) => {
+            for route_id in route_ids {
+                let _ = api.release_private_route(route_id);
+            }
         }
+        Err(e) => report_nonfatal(
+            "chat.signal.routes",
+            "Failed to get Veilid API for route release (routes may leak)",
+            e,
+        ),
     }
 }
 
@@ -125,20 +135,27 @@ pub(super) async fn resolve_peer_routes(identity_key: &str) -> Vec<RouteId> {
                     }
                 }
 
-                if let Ok(route_id) = api.import_remote_private_route(entry.blob.clone()) {
-                    let replaced = identity_routes.insert(
-                        Arc::clone(&entry.device_id),
-                        CachedRoute {
-                            route_id: route_id.clone(),
-                            fetched_at: now,
-                        },
-                    );
-                    if let Some(old) = replaced
-                        && old.route_id != route_id
-                    {
-                        evicted_route_ids.push(old.route_id);
+                match api.import_remote_private_route(entry.blob.clone()) {
+                    Ok(route_id) => {
+                        let replaced = identity_routes.insert(
+                            Arc::clone(&entry.device_id),
+                            CachedRoute {
+                                route_id: route_id.clone(),
+                                fetched_at: now,
+                            },
+                        );
+                        if let Some(old) = replaced
+                            && old.route_id != route_id
+                        {
+                            evicted_route_ids.push(old.route_id);
+                        }
+                        routes.push(route_id);
                     }
-                    routes.push(route_id);
+                    Err(e) => report_nonfatal(
+                        "chat.signal.routes",
+                        "Failed to import remote private route (stale or corrupt blob)",
+                        e,
+                    ),
                 }
             }
 

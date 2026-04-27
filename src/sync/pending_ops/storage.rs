@@ -28,15 +28,18 @@ pub(super) fn queue_stale_pending_rewrite(
     if version >= PENDING_OP_SCHEMA_VERSION {
         return;
     }
-    if let Ok(cleaned) = op.to_bytes() {
-        enqueue_stale_rewrite(
-            PENDING_OPS_TABLE,
-            PENDING_OPS_COLS,
-            column,
-            key.to_vec(),
-            cleaned,
-            PENDING_OP_TYPE_NAME,
-        );
+    match op.to_bytes() {
+        Ok(cleaned) => {
+            enqueue_stale_rewrite(
+                PENDING_OPS_TABLE,
+                PENDING_OPS_COLS,
+                column,
+                key.to_vec(),
+                cleaned,
+                PENDING_OP_TYPE_NAME,
+            );
+        }
+        Err(e) => report_nonfatal("sync.pending_ops", "Failed to serialize pending op for stale rewrite (schema corruption)", e),
     }
 }
 

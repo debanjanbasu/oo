@@ -145,6 +145,11 @@ pub async fn share_text_and_image(text: &str, image_bytes: &[u8]) -> ShareResult
     if let Some(result) = try_share_with_image(text, image_bytes).await {
         return result;
     }
+    report_nonfatal(
+        "platform.share",
+        "Share with image failed (browser API rejected), falling back to text-only",
+        "Image file construction or Web Share API call was rejected by the browser",
+    );
     if share_with_title(text, "oo").await {
         return ShareResult::TextOnly;
     }

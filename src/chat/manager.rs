@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, MutexGuard, PoisonError},
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use veilid_core::{RecordKey, RoutingContext};
 
 use crate::{
@@ -99,8 +99,12 @@ async fn cancel_and_close(ctx: &RoutingContext, record_key: RecordKey) {
     crate::nonfatal!("chat.manager", "Failed to close DHT record", ctx.close_dht_record(record_key).await);
 }
 
-async fn routing_context_opt() -> Option<RoutingContext> {
-    get_veilid_api().await.ok()?.routing_context().ok()
+async fn routing_context() -> Result<RoutingContext> {
+    get_veilid_api()
+        .await
+        .context("Veilid API not available")?
+        .routing_context()
+        .context("Failed to create routing context")
 }
 
 // ── Watch lifecycle ─────────────────────────────────────────────────
@@ -118,9 +122,13 @@ async fn watch_conversation_inner(key: &str, guard: Option<&session::SessionGuar
         mgr.set_state(key, WatchState::Opening);
     }
 
-    let Some(ctx) = routing_context_opt().await else {
-        lock_manager().remove(key);
-        return;
+    let ctx = match routing_context().await {
+        Ok(ctx) => ctx,
+        Err(e) => {
+            report_nonfatal("chat.manager", "Failed to get routing context for watch", e);
+            lock_manager().remove(key);
+            return;
+        }
     };
     if guard.is_some_and(|guard| !guard.is_current()) {
         lock_manager().remove(key);
@@ -140,8 +148,9 @@ async fn watch_conversation_inner(key: &str, guard: Option<&session::SessionGuar
 
     if guard.is_some_and(|guard| !guard.is_current()) {
         lock_manager().remove(key);
-        if let Ok(record_key) = parse_record_key(key) {
-            cancel_and_close(&ctx, record_key).await;
+        match parse_record_key(key) {
+            Ok(record_key) => cancel_and_close(&ctx, record_key).await,
+            Err(e) => report_nonfatal("chat.manager", "Failed to parse own record key during cleanup", e),
         }
         return;
     }
@@ -197,7 +206,7 @@ async fn unwatch_conversation_inner(key: &str, guard: Option<&session::SessionGu
     };
 
     if should_cancel
-        && let Some(ctx) = routing_context_opt().await
+        && let Ok(ctx) = routing_context().await
         && let Ok(record_key) = parse_record_key(key)
     {
         if guard.is_some_and(|guard| !guard.is_current()) {
@@ -221,8 +230,12 @@ pub async fn reestablish_watches() {
         return;
     }
 
-    let Some(ctx) = routing_context_opt().await else {
-        return;
+    let ctx = match routing_context().await {
+        Ok(ctx) => ctx,
+        Err(e) => {
+            report_nonfatal("chat.manager", "Failed to get routing context for re-watch", e);
+            return;
+        }
     };
     if !guard.is_current() {
         return;
@@ -247,8 +260,12 @@ pub async fn reestablish_watches() {
 /// Renews an expired watch for a conversation record.
 pub async fn renew_watch(key: &str) {
     let guard = session::SessionGuard::capture();
-    let Some(ctx) = routing_context_opt().await else {
-        return;
+    let ctx = match routing_context().await {
+        Ok(ctx) => ctx,
+        Err(e) => {
+            report_nonfatal("chat.manager", "Failed to get routing context for renew", e);
+            return;
+        }
     };
     if !guard.is_current() {
         return;
@@ -276,10 +293,11 @@ pub async fn cancel_all_watches() {
         return;
     }
 
-    if let Some(ctx) = routing_context_opt().await {
+    if let Ok(ctx) = routing_context().await {
         for key_str in &keys {
-            if let Ok(record_key) = parse_record_key(key_str) {
-                cancel_and_close(&ctx, record_key).await;
+            match parse_record_key(key_str) {
+                Ok(record_key) => cancel_and_close(&ctx, record_key).await,
+                Err(e) => report_nonfatal("chat.manager", "Failed to parse own record key during cancel", e),
             }
         }
     }

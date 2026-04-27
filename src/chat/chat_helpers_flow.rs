@@ -14,7 +14,7 @@ use crate::{
     },
     helpers::{async_utils::now_epoch_millis, spawn, store_lock::lock_store},
     models::pending_operation::{OpType, PendingOperation},
-    storage::store_trait,
+    storage::{background_errors::report_nonfatal, store_trait},
     sync::{
         mutate::{MutationResult, mutate},
         pending_ops,
@@ -298,10 +298,21 @@ pub async fn finalize_conversation_bootstrap(
         return Ok(());
     }
 
-    if let Ok(manifest_key) = parse_record_key(manifest_key_str)
-        && let Ok(my_identity_key) = parse_record_key(ctx.dht_key.as_ref())
-        && !contact_work_canceled(ctx, other_dht_key)
-    {
+    let manifest_key = match parse_record_key(manifest_key_str) {
+        Ok(k) => k,
+        Err(e) => {
+            report_nonfatal("chat.chat_helpers", "Failed to parse manifest key for invite retry (bug)", e);
+            return Ok(());
+        }
+    };
+    let my_identity_key = match parse_record_key(ctx.dht_key.as_ref()) {
+        Ok(k) => k,
+        Err(e) => {
+            report_nonfatal("chat.chat_helpers", "Failed to parse own identity key for invite retry (bug)", e);
+            return Ok(());
+        }
+    };
+    if !contact_work_canceled(ctx, other_dht_key) {
         let signal = PeerSignal::ConversationInvite {
             manifest_key,
             inviter_key: my_identity_key,

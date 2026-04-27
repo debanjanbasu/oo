@@ -55,12 +55,15 @@ fn use_message_reload_on_meta_change(
         let identity = identity_memo();
         let epoch = session::current_epoch();
         session::spawn_session_scoped(async move {
-            if let Ok(conv) = local_store::load(&ck).await {
-                let my_dht = identity.as_ref().map_or("", |id| id.dht_key.as_ref());
-                let resolved = resolve_peer_keys(&conv.roster, my_dht);
-                if key_is_current(&current_key, &ck, epoch) {
-                    peer_keys.set(resolved);
+            match local_store::load(&ck).await {
+                Ok(conv) => {
+                    let my_dht = identity.as_ref().map_or("", |id| id.dht_key.as_ref());
+                    let resolved = resolve_peer_keys(&conv.roster, my_dht);
+                    if key_is_current(&current_key, &ck, epoch) {
+                        peer_keys.set(resolved);
+                    }
                 }
+                Err(e) => report_nonfatal("chat.hooks", "Failed to load conversation for peer key resolution", e),
             }
 
             match load_all_feed_messages(&ck).await {

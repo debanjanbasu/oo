@@ -128,16 +128,19 @@ async fn refresh_local_roster(
             .set(resolve_peer_keys(&conv.roster, &ctx.dht_key));
     }
     let secret = conv.conv_secret();
-    if let Ok(roster) = record::load_roster(manifest_key.clone(), &secret).await {
-        if !guard.is_current() || !signals.is_current(ck, epoch) {
-            return;
+    match record::load_roster(manifest_key.clone(), &secret).await {
+        Ok(roster) => {
+            if !guard.is_current() || !signals.is_current(ck, epoch) {
+                return;
+            }
+            signals
+                .peer_keys
+                .set(resolve_peer_keys(&roster, &ctx.dht_key));
+            let mut updated = conv;
+            updated.roster = roster;
+            crate::nonfatal!("chat.hooks", "Failed to save roster locally", local_store::save(ck, updated).await);
         }
-        signals
-            .peer_keys
-            .set(resolve_peer_keys(&roster, &ctx.dht_key));
-        let mut updated = conv;
-        updated.roster = roster;
-        crate::nonfatal!("chat.hooks", "Failed to save roster locally", local_store::save(ck, updated).await);
+        Err(e) => report_nonfatal("chat.cold_open", "Failed to load roster from DHT during cold-open", e),
     }
 }
 
