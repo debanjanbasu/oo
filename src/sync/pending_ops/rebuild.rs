@@ -76,34 +76,33 @@ const fn row_rank(row: &QueuedRow) -> (u64, u8, u64) {
     )
 }
 
-async fn scan_pending_rows(table: &Arc<TableDB>, state: &mut RebuildState) -> Result<()> {
-    for key in table.get_keys(COL_PENDING).await? {
+async fn scan_column(
+    table: &Arc<TableDB>,
+    column: u32,
+    state: &mut RebuildState,
+    error_context: &'static str,
+) -> Result<()> {
+    for key in table.get_keys(column).await? {
         let Some(id) = key_to_id(&key) else {
-            table.delete(COL_PENDING, &key).await?;
+            table.delete(column, &key).await?;
             continue;
         };
         let Some(bytes) =
-            table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_PENDING, &key).await?
+            table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, column, &key).await?
         else {
             continue;
         };
         match PendingOperation::from_bytes_with_version(&bytes) {
             Ok((op, version)) => {
-                queue_stale_pending_rewrite(COL_PENDING, &key, &op, version);
+                queue_stale_pending_rewrite(column, &key, &op, version);
                 state.record(id, &op);
                 if is_completion_marker(&op) {
                     state.completion_marker_ids.insert(id);
-                    state.mark_stale(
-                        COL_PENDING,
-                        op,
-                        "Removing completed-op marker from pending column during rebuild",
-                    );
+                    state.mark_stale(column, op, error_context);
                 } else if is_row_cleanup_marker(&op) {
-                    state.mark_stale(
-                        COL_PENDING,
-                        op,
-                        "Removing row-cleanup marker from pending column during rebuild",
-                    );
+                    state.mark_stale(column, op, error_context);
+                } else if column == COL_DEAD_LETTER {
+                    state.dead_letter.insert(id, op);
                 } else {
                     state.pending.insert(id, op);
                 }
@@ -111,56 +110,10 @@ async fn scan_pending_rows(table: &Arc<TableDB>, state: &mut RebuildState) -> Re
             Err(error) => {
                 report_nonfatal(
                     "sync.pending_ops",
-                    "Deleting corrupt pending op at init",
-                    format!("id={id}: {error}"),
+                    "Deleting corrupt op at init",
+                    format!("col={column} id={id}: {error}"),
                 );
-                table.delete(COL_PENDING, &key).await?;
-            }
-        }
-    }
-    Ok(())
-}
-
-async fn scan_dead_letter_rows(table: &Arc<TableDB>, state: &mut RebuildState) -> Result<()> {
-    for key in table.get_keys(COL_DEAD_LETTER).await? {
-        let Some(id) = key_to_id(&key) else {
-            table.delete(COL_DEAD_LETTER, &key).await?;
-            continue;
-        };
-        let Some(bytes) =
-            table_store::load_opt(PENDING_OPS_TABLE, PENDING_OPS_COLS, COL_DEAD_LETTER, &key)
-                .await?
-        else {
-            continue;
-        };
-        match PendingOperation::from_bytes_with_version(&bytes) {
-            Ok((op, version)) => {
-                queue_stale_pending_rewrite(COL_DEAD_LETTER, &key, &op, version);
-                state.record(id, &op);
-                if is_completion_marker(&op) {
-                    state.completion_marker_ids.insert(id);
-                    state.mark_stale(
-                        COL_DEAD_LETTER,
-                        op,
-                        "Removing completed-op marker from dead-letter column during rebuild",
-                    );
-                } else if is_row_cleanup_marker(&op) {
-                    state.mark_stale(
-                        COL_DEAD_LETTER,
-                        op,
-                        "Removing row-cleanup marker from dead-letter column during rebuild",
-                    );
-                } else {
-                    state.dead_letter.insert(id, op);
-                }
-            }
-            Err(error) => {
-                report_nonfatal(
-                    "sync.pending_ops",
-                    "Deleting corrupt dead-letter op at init",
-                    format!("id={id}: {error}"),
-                );
-                table.delete(COL_DEAD_LETTER, &key).await?;
+                table.delete(column, &key).await?;
             }
         }
     }
@@ -291,8 +244,20 @@ pub async fn init_indexes() -> Result<()> {
     let table = open_table().await?;
     let mut state = RebuildState::new();
 
-    scan_pending_rows(&table, &mut state).await?;
-    scan_dead_letter_rows(&table, &mut state).await?;
+    scan_column(
+        &table,
+        COL_PENDING,
+        &mut state,
+        "Removing stale marker from pending column during rebuild",
+    )
+    .await?;
+    scan_column(
+        &table,
+        COL_DEAD_LETTER,
+        &mut state,
+        "Removing stale marker from dead-letter column during rebuild",
+    )
+    .await?;
     prune_shadowed_rebuild_rows(&mut state);
     prune_dedup_rebuild_rows(&mut state);
 

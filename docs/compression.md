@@ -218,8 +218,8 @@ A background task spawned via `spawn_trainer()` that loops on three wake sources
 
 **Guards before training:**
 - Network must not be `Offline`.
-- At least 1,000 total samples (`MIN_SAMPLES`).
-- At least 1 hour since last training (`MIN_INTERVAL_SECS`).
+- At least 1,000 total samples (`MIN_TRAINING_SAMPLES`).
+- At least 1 hour since last training (`MIN_TRAINING_INTERVAL_SECS`).
 
 **Training (`train_and_swap`):**
 1. Load base samples from embedded text file (`assets/dict/samples/structured.txt`) containing the unified structured + chat corpus, ignoring blank/whitespace-only/comment-only lines.
@@ -337,19 +337,21 @@ If you still need a new dictionary-trained domain (e.g., `Media` for media metad
 
 ## Constants Reference
 
-| Constant | Value | Location | Purpose |
-|----------|-------|----------|---------|
-| `ZSTD_LEVEL` | 22 | `codec.rs` | Maximum compression level |
+All tunable constants are centralized in `src/config.rs` (`config::compression` module) unless noted otherwise.
+
+| Constant | Value | Canonical Location | Purpose |
+|----------|-------|-------------------|---------|
+| `ZSTD_LEVEL` | 22 | `config.rs` | Maximum compression level |
 | `VERSION_HEADER_BYTES` | 8 | `codec.rs` | Size of the structured-dictionary version prefix |
-| `MAX_DICT_VERSIONS` | 8 | `codec.rs` | Max hot dictionary versions kept in memory |
-| `MAX_DECOMPRESSED_BYTES` | 10 MB | `codec.rs` | Safety limit for decompression output |
-| `LRU_CAPACITY` | 10,000 | `samples.rs` | Max entries per domain in sample collector |
-| `FLUSH_THRESHOLD` | 100 | `samples.rs` | Pending samples before auto-flush |
-| `MIN_SAMPLES` | 1,000 | `trainer.rs` | Minimum samples before training runs |
-| `MIN_INTERVAL_SECS` | 3,600 | `trainer.rs` | Minimum seconds between training runs |
-| `DICT_SIZE` | 16,384 | `trainer.rs` | Target dictionary size in bytes |
-| `MIN_IMPROVEMENT_PERCENT` | 1.0% | `trainer.rs` | Minimum improvement to swap dictionaries |
-| `MIN_OLD_ITEMS` | 50 | `recompression.rs` | Old-version items before recompression triggers |
+| `MAX_DICT_VERSIONS` | 8 | `config.rs` | Max hot dictionary versions kept in memory |
+| `MAX_DECOMPRESSED_BYTES` | 10 MB | `config.rs` | Safety limit for decompression output |
+| `SAMPLE_LRU_CAPACITY` | 10,000 | `config.rs` | Max entries per domain in sample collector |
+| `SAMPLE_FLUSH_THRESHOLD` | 100 | `config.rs` | Pending samples before auto-flush |
+| `MIN_TRAINING_SAMPLES` | 1,000 | `config.rs` | Minimum samples before training runs |
+| `MIN_TRAINING_INTERVAL_SECS` | 3,600 | `config.rs` | Minimum seconds between training runs |
+| `DICT_SIZE` | 16,384 | `config.rs` | Target dictionary size in bytes |
+| `MIN_IMPROVEMENT_PERCENT` | 1.0% | `config.rs` | Minimum improvement to swap dictionaries |
+| `MIN_OLD_ITEMS_FOR_RECOMPRESSION` | 50 | `config.rs` | Old-version items before recompression triggers |
 | `SUBKEY_DICT_META` | 5 | `dict_sync.rs` | DHT subkey for dictionary version metadata |
 | `SUBKEY_DICT_BLOB` | 6 | `dict_sync.rs` | DHT subkey for the current dictionary blob |
 | `SUBKEY_DICT_BUNDLE` | 7 | `dict_sync.rs` | DHT subkey for the retained dictionary bundle |

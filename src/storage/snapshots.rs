@@ -167,11 +167,11 @@ pub async fn maybe_compact<T: CrdtModel>(
         return Ok(false);
     }
 
-    let model_table = format!("oo_{}", T::ID);
+    let model_table = T::TABLE_NAME;
     let _account_guard = lock_store(account_key).await;
 
     let Some(current_snapshot) = table_store::load_opt(
-        &model_table,
+        model_table,
         DUAL_FORMAT_TABLE_COLS,
         COL_SNAPSHOT,
         account_key,
@@ -185,7 +185,7 @@ pub async fn maybe_compact<T: CrdtModel>(
     }
 
     let Some(current_doc) = table_store::load_opt(
-        &model_table,
+        model_table,
         DUAL_FORMAT_TABLE_COLS,
         COL_AUTOMERGE,
         account_key,
@@ -198,7 +198,7 @@ pub async fn maybe_compact<T: CrdtModel>(
         return Ok(false);
     }
 
-    if load_automerge_current_marker(&model_table, account_key)
+    if load_automerge_current_marker(model_table, account_key)
         .await?
         .as_deref()
         != Some(expected_marker)
@@ -209,7 +209,7 @@ pub async fn maybe_compact<T: CrdtModel>(
     append_snapshot_entry::<T>(account_key, &current_snapshot, Some(policy), None).await?;
 
     table_store::store(
-        &model_table,
+        model_table,
         DUAL_FORMAT_TABLE_COLS,
         COL_AUTOMERGE,
         account_key,

@@ -194,8 +194,8 @@ Signals still fan out to **all** resolved device routes for the peer identity, b
 
 | Variant | Post-verification action |
 |---|---|
-| `Typing` | Update `CONVERSATION_META.typing_peers` only if the conversation is currently watched |
-| `StopTyping` | Remove that proved peer from `typing_peers` |
+| `Typing` | Update `CONVERSATION_META.typing_at` timestamp and add peer to `typing_peers` set, only if the conversation is currently watched |
+| `StopTyping` | Remove that proved peer from `typing_peers`; clear `typing_at` when set empties |
 | `ReadUpTo` | Clamp and advance `read_up_to` / `read_at` |
 | `NewData` | Trigger a targeted single-member watcher pull |
 | `ConversationInvite` | Verify `inviter_key`, persist the invite, ack receipt, then auto-accept known contacts or leave a durable pending invite for manual retry |

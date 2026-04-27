@@ -16,7 +16,7 @@ use autosurgeon::{Hydrate, Reconcile};
 use std::{collections::HashSet, str::FromStr};
 
 /// Current schema version for the `AppState` Cap'n Proto struct.
-const APP_STATE_SCHEMA_VERSION: u32 = 2;
+const APP_STATE_SCHEMA_VERSION: u32 = 1;
 
 /// Application-level UI state persisted per user.
 ///

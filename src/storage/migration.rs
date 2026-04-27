@@ -33,7 +33,7 @@ type MigrationKey = (&'static str, u32, u32);
 pub static MIGRATION_REGISTRY: LazyLock<MigrationRegistry> = LazyLock::new(MigrationRegistry::new);
 
 struct RewriteJob {
-    table: String,
+    table: &'static str,
     cols: u32,
     col: u32,
     key: Vec<u8>,
@@ -49,7 +49,7 @@ fn rewrite_queue() -> &'static mpsc::UnboundedSender<RewriteJob> {
         spawn(async move {
             while let Some(job) = rx.recv().await {
                 if let Err(e) =
-                    table_store::store(&job.table, job.cols, job.col, &job.key, &job.bytes).await
+                    table_store::store(job.table, job.cols, job.col, &job.key, &job.bytes).await
                 {
                     report_nonfatal(
                         "helpers.migration",
@@ -64,7 +64,7 @@ fn rewrite_queue() -> &'static mpsc::UnboundedSender<RewriteJob> {
 }
 
 pub fn enqueue_stale_rewrite(
-    table: impl Into<String>,
+    table: &'static str,
     cols: u32,
     col: u32,
     key: Vec<u8>,
@@ -72,7 +72,7 @@ pub fn enqueue_stale_rewrite(
     type_name: &'static str,
 ) {
     if let Err(e) = rewrite_queue().send(RewriteJob {
-        table: table.into(),
+        table,
         cols,
         col,
         key,

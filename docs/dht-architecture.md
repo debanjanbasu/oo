@@ -44,15 +44,14 @@ Each user has exactly one identity record with 16 subkeys. The record is created
 | 8 | Route Blob | Unencrypted | None | None | Active route entries for `app_message` delivery: `[entry_count: u32 LE][device_id_len: u16 LE][device_id][timestamp_ms: u64 LE][blob_len: u32 LE][route_blob]...` |
 | 9–15 | Reserved | — | — | — | Future use |
 
-**Subkey constants** are defined in `user/record.rs`:
+**Subkey constants** are defined across multiple files:
 
-```rust
-const SUBKEY_PROFILE:   u32 = 0;
-const SUBKEY_SECURITY:  u32 = 1;
-const SUBKEY_APP_STATE: u32 = 2;
-const SUBKEY_KEYPAIR:   u32 = 3;
-const SUBKEY_POINTERS:  u32 = 4;
-```
+| Subkeys | Defined via | Location |
+|---------|------------|----------|
+| 0–2, 4 | `DhtSubkey` trait impls (`SyncProfile::SUBKEY`, etc.) | `user/sync_models.rs` |
+| 3 | `const SUBKEY_KEYPAIR: u32 = 3` | `user/record_identity.rs` |
+| 5–7 | `SUBKEY_DICT_META/BLOB/BUNDLE` | `veilid/dict_sync.rs` |
+| 8 | `SUBKEY_ROUTE` | `chat/signal/routes_dht.rs` |
 
 ### Special Subkeys
 
@@ -262,12 +261,12 @@ pub struct IdentityContext {
 ```
 
 Dispatch uses a **handler registry** (`sync/handler.rs`): `handler::dispatch()` looks up the `OpType` in a global registry populated at startup by `register_all_handlers()` in `sync/init.rs`.
-Registration is explicit by group:
+Registration is explicit by group (internal `collect_*` functions called from `register_all_handlers()`):
 
-- `register_identity_handlers()` — profile/security/app-state/pointers/keypair/dictionary/re-encryption
-- `register_child_handlers()` — `Totp`, `Chat`, `ChatContacts` via `sync_child_crdt::<T>()`
-- `register_conv_handlers()` — conversation SMPL writes
-- `register_system_handlers()` — directory + create-identity free functions
+- `collect_identity_handlers()` — profile/security/app-state/pointers/keypair/dictionary/re-encryption
+- `collect_child_handlers()` — `Totp`, `Chat`, `ChatContacts` via `sync_child_crdt::<T>()`
+- `collect_conv_handlers()` — conversation SMPL writes
+- `collect_system_handlers()` — directory + create-identity free functions
 
 Core `IdentityContext` dispatch methods:
 

@@ -4,8 +4,8 @@
 
 The watch system subscribes to Veilid DHT `ValueChange` notifications for conversation SMPL records so open conversations can merge remote changes without polling. A single watch still covers the whole SMPL record, but local processing is now split into two bounded stages:
 
-1. **Update ingress (`veilid/core/updates.rs`)** — coalesces local dirty keys, marks forced-resync when Veilid reports `count == 0` / empty subkeys, and dispatches with bounded concurrency.
-2. **Change dispatcher (`veilid/change_dispatcher.rs`)** — coalesces deferred keys behind a second bounded dirty-key map. When that map saturates, it does **not** drop events; it schedules one forced resync sweep across locally known conversations.
+1. **Update ingress** — `ValueChangeIngress` struct (`veilid/core/updates_value_change.rs`) coalesces dirty keys via `CoalescedState`, marks forced-resync when Veilid reports `count == 0` / empty subkeys, triages local vs non-local keys (forwarding the latter to the change dispatcher), and dispatches with bounded concurrency via a `Semaphore(MAX_CONCURRENT_HANDLERS = 4)`.
+2. **Change dispatcher** — `DirtyChangeDispatcher` struct (`veilid/change_dispatcher.rs`) coalesces deferred keys behind a second bounded `CoalescedState` (capacity `CHANNEL_CAPACITY = 256`). When that map saturates, it does **not** drop events; it schedules one forced resync sweep across locally known conversations. Also dispatches with bounded concurrency via `Semaphore(MAX_CONCURRENT_HANDLERS = 4)`.
 
 The result is eventual recovery without blocking Veilid callback threads or introducing unbounded buffers.
 
@@ -110,6 +110,9 @@ DHT watches remain the durable fallback when `app_message` delivery is missed.
 | `src/chat/manager.rs` | Stateful watch lifecycle (`Opening/Open/Closing`) + session-guarded UI watch wrappers |
 | `src/chat/hooks.rs` | Hook-side watch start/stop orchestration with captured `SessionGuard` + generation invalidation for rapid key switches |
 | `src/chat/watcher.rs` | Incremental manifest/roster/key-ring/feed-meta/page pulls, sender validation, lazy archive backfill, `CONVERSATION_META` feed-update touch |
+| `src/chat/watcher_updates.rs` | Sub-module: owner subkey change handlers (manifest, roster, key-ring updates) |
+| `src/chat/watcher_member.rs` | Sub-module: member feed-meta and head-page change handlers, archive backfill triggers |
 | `src/chat/record/hydration.rs` | Single-open head hydration, reusable background archive backfill, shared-budget archive loading, malformed-key progress handling |
-| `src/veilid/core/updates.rs` | Primary dirty-key ingress and forced-resync routing for local watched keys |
-| `src/veilid/change_dispatcher.rs` | Secondary bounded dirty-key coalescer + overflow-triggered conversation resync sweep |
+| `src/veilid/core/updates_value_change.rs` | `ValueChangeIngress` struct: primary dirty-key coalescer + bounded semaphore-based supervisor dispatch for local watched keys |
+| `src/veilid/change_dispatcher.rs` | `DirtyChangeDispatcher` struct: secondary bounded dirty-key coalescer + overflow-triggered conversation resync sweep |
+| `src/veilid/coalesced_queue.rs` | `CoalescedState` / `CoalescedJob` — shared coalescing primitive used by both stages |

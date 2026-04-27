@@ -17,8 +17,10 @@
 # Veilid local data stores
 .veilid/
 
-# agentmemory local data
-/data/
+# Graphify local-only files
+graphify-out/cache/
+graphify-out/manifest.json
+graphify-out/cost.json
 
 # Local environment overrides
 .env

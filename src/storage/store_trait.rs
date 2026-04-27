@@ -39,6 +39,7 @@ macro_rules! impl_crdt_model {
     ) => {
         impl CrdtModel for $ty {
             const ID: &'static str = $id;
+            const TABLE_NAME: &'static str = concat!("oo_", $id);
             const DISPLAY_NAME: &'static str = $display;
             const OP_TYPE: OpType = $op;
             const SCHEMA_VERSION: u32 = $schema;
@@ -80,6 +81,9 @@ pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
     /// Unique identifier. Core: `"totp"`, `"contacts"`, `"conversations"`.
     const ID: &'static str;
 
+    /// `TableDB` table name derived from ID (`"oo_<ID>"`). Zero-alloc on access.
+    const TABLE_NAME: &'static str;
+
     /// Human-readable name for logs.
     const DISPLAY_NAME: &'static str;
 
@@ -111,9 +115,9 @@ pub trait CrdtModel: Default + Clone + Send + Reconcile + Hydrate + 'static {
     }
 }
 
-/// Derive the `TableDB` table name from model ID.
-fn table_name<T: CrdtModel>() -> String {
-    format!("oo_{}", T::ID)
+/// Table name for model — zero-alloc, uses compile-time const.
+const fn table_name<T: CrdtModel>() -> &'static str {
+    T::TABLE_NAME
 }
 
 // ── Read operations ─────────────────────────────────────────────────────
@@ -125,9 +129,9 @@ pub async fn load_local<T: CrdtModel>(key: &[u8]) -> Result<T> {
 
     // Fast path: Cap'n Proto snapshot
     if let Some(bytes) =
-        table_store::load_opt(&name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key).await?
+        table_store::load_opt(name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key).await?
     {
-        let (value, _version) = load_snapshot_with_migration::<T>(&name, key, &bytes)?;
+        let (value, _version) = load_snapshot_with_migration::<T>(name, key, &bytes)?;
         return Ok(value);
     }
 
@@ -141,14 +145,10 @@ pub async fn load_local<T: CrdtModel>(key: &[u8]) -> Result<T> {
 /// The automerge doc (col 1) is reconciled on-demand when needed for
 /// DHT sync (see [`ensure_automerge_current`] / [`pull_and_merge`]).
 pub async fn save_local<T: CrdtModel>(key: &[u8], value: &T) -> Result<()> {
-    let snapshot = crate::helpers::async_utils::spawn_blocking({
-        let value = value.clone();
-        move || value.pack()
-    })
-    .await??;
-    let name = table_name::<T>();
-
-    table_store::store(&name, DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key, &snapshot).await
+    // Cap'n Proto packing is fast (sub-microsecond for typical models) — inline it
+    // to avoid clone + spawn_blocking overhead.
+    let snapshot = value.pack()?;
+    table_store::store(table_name::<T>(), DUAL_FORMAT_TABLE_COLS, COL_SNAPSHOT, key, &snapshot).await
 }
 
 /// Save local + enqueue for background DHT sync.
@@ -176,6 +176,16 @@ pub async fn pull_and_merge<T: CrdtModel>(
     secret: &SharedSecret,
     keypair: &KeyPair,
 ) -> Result<bool> {
+    let remote_bytes = fetch_remote::<T>(user_key, secret, keypair).await?;
+    merge_remote_into_local::<T>(account_id, &remote_bytes).await
+}
+
+/// Resolve child record and fetch remote automerge doc bytes from DHT.
+pub async fn fetch_remote<T: CrdtModel>(
+    user_key: &RecordKey,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> Result<Vec<u8>> {
     let child_key = crate::user::record::resolve_child_key_for_id(
         user_key.clone(),
         secret,
@@ -184,25 +194,31 @@ pub async fn pull_and_merge<T: CrdtModel>(
         T::CHILD_SUBKEYS,
     )
     .await?;
-    let remote_bytes = load_from_dht::<T>(child_key, secret).await?;
+    load_from_dht::<T>(child_key, secret).await
+}
+
+/// Merge remote automerge bytes into local state. Returns `true` if local state changed.
+pub async fn merge_remote_into_local<T: CrdtModel>(
+    account_id: &str,
+    remote_bytes: &[u8],
+) -> Result<bool> {
     let storage_key = account_id.as_bytes();
     let _guard = crate::helpers::store_lock::lock_store(storage_key).await;
 
     let name = table_name::<T>();
 
     // Bring local automerge doc up to date with current snapshot before merging.
-    // The doc may be stale since save_local only writes the snapshot.
-    let local_bytes = ensure_automerge_current::<T>(&name, storage_key).await?;
+    let local_bytes = ensure_automerge_current::<T>(name, storage_key).await?;
 
     let (merged_bytes, merged_value): (Vec<u8>, T) =
-        merge_and_hydrate(local_bytes.as_deref(), &remote_bytes)?;
+        merge_and_hydrate(local_bytes.as_deref(), remote_bytes)?;
 
     let changed = local_bytes.as_deref() != Some(merged_bytes.as_slice());
     if changed {
         let snapshot = merged_value.pack()?;
         let snapshot_marker = snapshot_currentness_marker(&snapshot)?;
         store_snapshot_and_automerge_current(
-            &name,
+            name,
             storage_key,
             &snapshot,
             &merged_bytes,

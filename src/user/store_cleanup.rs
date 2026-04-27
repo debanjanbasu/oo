@@ -19,15 +19,12 @@ use super::{
     COL_PASSWORD_HASH, COL_USER, LAST_ACTIVE_KEY, SESSION_COL, pin_key, session_table, users_table,
 };
 
-/// Account-ID-keyed `CrdtModel` tables.
-///
-/// IDs derive from the canonical `CrdtModel::ID` impls so account cleanup does
-/// not maintain a second string registry.
-const ACCOUNT_SCOPED_CRDT_MODEL_IDS: [&str; 4] = [
-    AppState::ID,
-    TotpTokenList::ID,
-    ContactList::ID,
-    ConversationIndex::ID,
+/// Account-ID-keyed `CrdtModel` table names for account cleanup.
+const ACCOUNT_SCOPED_TABLE_NAMES: [&str; 4] = [
+    AppState::TABLE_NAME,
+    TotpTokenList::TABLE_NAME,
+    ContactList::TABLE_NAME,
+    ConversationIndex::TABLE_NAME,
 ];
 
 const STORE_CTX: &str = "models.user.store";
@@ -49,7 +46,7 @@ async fn delete_table_row_nonfatal(
 }
 
 async fn delete_table_store_row_nonfatal(
-    table: &str,
+    table: &'static str,
     cols: u32,
     col: u32,
     key: &[u8],
@@ -124,10 +121,9 @@ async fn cleanup_username_tables(username: &str, ukey: &[u8]) {
 }
 
 async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
-    for id in ACCOUNT_SCOPED_CRDT_MODEL_IDS {
-        let table = format!("oo_{id}");
+    for table in ACCOUNT_SCOPED_TABLE_NAMES {
         delete_table_store_row_nonfatal(
-            &table,
+            table,
             DUAL_FORMAT_TABLE_COLS,
             0,
             akey,
@@ -136,7 +132,7 @@ async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
         )
         .await;
         delete_table_store_row_nonfatal(
-            &table,
+            table,
             DUAL_FORMAT_TABLE_COLS,
             1,
             akey,

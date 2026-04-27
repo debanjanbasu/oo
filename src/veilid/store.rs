@@ -17,7 +17,7 @@ use crate::{
         recompression,
     },
     helpers::{
-        encryption::{crypto_system, decrypt_with_nonce, encrypt_with_nonce},
+        encryption::{decrypt_with_nonce, encrypt_with_nonce},
         spawn_blocking,
     },
     storage::automerge::{AutomergeSyncError, reconcile_to_automerge},
@@ -62,13 +62,15 @@ fn set_cached_routing_context(value: Option<Arc<RoutingContext>>) {
     *recover_poison(routing_context_cache().write()) = value;
 }
 
-async fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
-    crypto_system!(crypto);
+fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
+    let crypto = crate::helpers::encryption::crypto_system_sync()
+        .context("crypto system not available")?;
     encrypt_with_nonce(data, secret, &crypto)
 }
 
-async fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
-    crypto_system!(crypto);
+fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
+    let crypto = crate::helpers::encryption::crypto_system_sync()
+        .context("crypto system not available")?;
     decrypt_with_nonce(data, secret, &crypto)
 }
 
@@ -189,7 +191,7 @@ pub async fn load_opt<K: RecordKeyArg>(
     else {
         return Ok(None);
     };
-    let decrypted = decrypt(value.data(), secret).await?;
+    let decrypted = decrypt(value.data(), secret)?;
     if matches!(domain, CompressionDomain::Structured) {
         let version = recompression::extract_version(&decrypted);
         recompression::queue_version_track(version);
@@ -244,7 +246,7 @@ pub async fn store_encrypted_no_dict<K: RecordKeyArg>(
     secret: &SharedSecret,
 ) -> Result<()> {
     let compressed = compression::compress_plain(data).await?;
-    let encrypted = encrypt(&compressed, secret).await?;
+    let encrypted = encrypt(&compressed, secret)?;
     let rc = routing_context().await?;
     rc.set_dht_value(key.into_record_key(), subkey, encrypted, None)
         .await
@@ -268,7 +270,7 @@ pub async fn load_opt_no_dict<K: RecordKeyArg>(
     else {
         return Ok(None);
     };
-    let decrypted = decrypt(value.data(), secret).await?;
+    let decrypted = decrypt(value.data(), secret)?;
     let decompressed = compression::decompress_plain(decrypted).await?;
     Ok(Some(decompressed.to_vec()))
 }

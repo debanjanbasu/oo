@@ -224,12 +224,12 @@ let hash = spawn_blocking(move || argon2_hash(&password)).await?;
 ### `spawn_session_scoped` — session-scoped tasks
 
 ```rust
-pub fn spawn_session_scoped<F, Fut>(f: F)
+pub fn spawn_session_scoped<F>(future: F)
 where
     F: Future<Output = ()> + 'static,
 ```
 
-Captures a `SessionGuard` at spawn time and races the task against epoch-change notifications. Use `SessionGuard::capture().commit(...)` at critical post-await write points.
+Captures a `SessionGuard` at spawn time (including a `watch::Receiver<u64>` channel for cooperative cancellation via `tokio::select!`). The task is raced against epoch-change notifications — when the epoch advances, the receiver fires and the task is dropped. Use `SessionGuard::capture().commit(...)` at critical post-await write points within the task.
 
 **Use for:** Long-running tasks that should not survive a session change — identity syncs, feed watchers, background polling tied to a specific user session.
 
@@ -250,18 +250,21 @@ Captures a `SessionGuard` at spawn time and races the task against epoch-change 
 
 ### Signal inventory
 
-| Signal | Type | Purpose |
-|--------|------|---------|
-| `USER` | `GlobalSignal<Option<User>>` | Current authenticated user |
-| `PENDING_USER` | `GlobalSignal<Option<User>>` | User awaiting PIN verification |
-| `NAV_BAR_ITEMS` | `GlobalSignal<Vec<NavItemData>>` | Reorderable nav bar |
-| `LAST_ACTIVE_ROUTE` | `GlobalSignal<String>` | Route restoration across sessions |
-| `NETWORK_STATUS` | `GlobalSignal<NetworkStatus>` | Veilid attachment status |
-| `CONVERSATION_META` | `GlobalSignal<HashMap<Arc<str>, ConversationMetaSnapshot>>` | Live conversation metadata keyed by conversation record key |
-| `SYNC_STATUS` | `GlobalSignal<SyncPhase>` | Queue status (`Idle`, `Processing`, `Drained`) + pending/DLQ counts |
-| `TRAINING_STATUS` | `GlobalSignal<TrainingState>` | Dictionary trainer lifecycle status |
-| `UPGRADE_STATUS` | `GlobalSignal<UpgradeState>` | Recompression migration progress (`domain`, `total`, `completed`) |
-| `SHOW_ACTIVITY_MODAL` | `GlobalSignal<bool>` | UI-local activity modal visibility (`components/overlays/mod.rs`) |
+| Signal | Type | Location | Purpose |
+|--------|------|----------|---------|
+| `USER` | `GlobalSignal<Option<User>>` | `main.rs` | Current authenticated user (convenience mirror of `SESSION`) |
+| `SESSION` | `GlobalSignal<SessionPhase>` | `session/phase.rs` | Session state machine (`Anonymous`, `PendingSecondFactor(User)`, `Authenticated(User)`) |
+| `NAV_BAR_ITEMS` | `GlobalSignal<Vec<NavItemData>>` | `main.rs` | Reorderable nav bar |
+| `LAST_ACTIVE_ROUTE` | `GlobalSignal<String>` | `main.rs` | Route restoration across sessions |
+| `NETWORK_STATUS` | `GlobalSignal<NetworkStatus>` | `main.rs` | Veilid attachment status |
+| `CONVERSATION_META` | `GlobalSignal<HashMap<Arc<str>, ConversationMetaSnapshot>>` | `main.rs` | Live conversation metadata keyed by conversation record key |
+| `CONVERSATION_LIST_VERSION` | `GlobalSignal<u64>` | `chat/models/conversation.rs` | Invalidation token for chat list re-renders |
+| `SYNC_STATUS` | `GlobalSignal<SyncPhase>` | `storage/sync_status.rs` | Queue status (`Idle`, `Processing`, `Drained`) + pending/DLQ counts |
+| `TRAINING_STATUS` | `GlobalSignal<TrainingState>` | `storage/training_status.rs` | Dictionary trainer lifecycle status |
+| `UPGRADE_STATUS` | `GlobalSignal<UpgradeState>` | `storage/upgrade_status.rs` | Recompression migration progress (`domain`, `total`, `completed`) |
+| `HYDRATION_STATUS` | `GlobalSignal<HydrationState>` | `storage/hydration_status.rs` | Conversation hydration lifecycle status |
+| `BACKGROUND_ERRORS` | `GlobalSignal<Vec<BackgroundError>>` | `storage/background_errors.rs` | Non-fatal background errors surfaced in Activity modal |
+| `SHOW_ACTIVITY_MODAL` | `GlobalSignal<bool>` | `components/overlays/mod.rs` | UI-local activity modal visibility |
 
 ### Rules
 

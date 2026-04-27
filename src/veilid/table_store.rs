@@ -14,7 +14,7 @@ use crate::{
     veilid::core::get_veilid_api,
 };
 
-type TableCacheKey = (String, u32);
+type TableCacheKey = (&'static str, u32);
 type TableCacheMap = HashMap<TableCacheKey, Arc<TableDB>>;
 type TableOpenLockMap = HashMap<TableCacheKey, Arc<Mutex<()>>>;
 
@@ -41,8 +41,7 @@ const DICT_MODE_COMPRESSED: u8 = 1;
 /// eliminating the need to repeat these parameters on every operation.
 #[derive(Clone)]
 pub struct Table {
-    name: String,
-    columns: u32,
+    name: &'static str,
     db: Arc<TableDB>,
 }
 
@@ -61,21 +60,30 @@ pub async fn lock_row(table_name: &str, column: u32, key: &[u8]) -> OwnedMutexGu
     lock_store(&table_row_lock_key(table_name, column, key)).await
 }
 
+/// Below this size, call `compress_blocking` directly to avoid `Bytes::copy_from_slice`.
+const INLINE_COMPRESS_THRESHOLD: usize = 1024;
+
 impl Table {
     /// Open a table and cache the handle.
-    pub async fn open(table_name: &str, column_count: u32) -> Result<Self> {
+    pub async fn open(table_name: &'static str, column_count: u32) -> Result<Self> {
         let db = open_table(table_name, column_count).await?;
         Ok(Self {
-            name: table_name.to_string(),
-            columns: column_count,
+            name: table_name,
             db,
         })
     }
 
     /// Write a compressed value under `key` in the specified column.
     pub async fn store(&self, column: u32, key: &[u8], value: &[u8]) -> Result<()> {
-        let compressed = compression::compress_structured(Bytes::copy_from_slice(value)).await?;
-        let _guard = lock_row(&self.name, column, key).await;
+        let compressed = if value.len() < INLINE_COMPRESS_THRESHOLD {
+            Bytes::from(compression::compress_blocking(
+                value,
+                compression::CompressionDomain::Structured,
+            )?)
+        } else {
+            compression::compress_structured(Bytes::copy_from_slice(value)).await?
+        };
+        let _guard = lock_row(self.name, column, key).await;
         self.db
             .store(column, key, &compressed)
             .await
@@ -93,13 +101,20 @@ impl Table {
             return Ok(None);
         };
         recompression::track_version(&compressed);
-        let decompressed = compression::decompress_structured(compressed).await?;
+        let decompressed = if compressed.len() < INLINE_COMPRESS_THRESHOLD {
+            Bytes::from(compression::decompress_blocking(
+                &compressed,
+                compression::CompressionDomain::Structured,
+            )?)
+        } else {
+            compression::decompress_structured(compressed).await?
+        };
         Ok(Some(decompressed))
     }
 
     /// Delete a value in the specified column.
     pub async fn delete(&self, column: u32, key: &[u8]) -> Result<()> {
-        let _guard = lock_row(&self.name, column, key).await;
+        let _guard = lock_row(self.name, column, key).await;
         self.db
             .delete(column, key)
             .await
@@ -112,18 +127,6 @@ impl Table {
     #[must_use]
     pub fn raw(&self) -> Arc<TableDB> {
         self.db.clone()
-    }
-
-    /// Table name this handle was opened with.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Column count this handle was opened with.
-    #[must_use]
-    pub const fn columns(&self) -> u32 {
-        self.columns
     }
 }
 
@@ -140,16 +143,16 @@ async fn table_open_lock(cache_key: &TableCacheKey) -> Arc<Mutex<()>> {
 
     let mut write = locks.write().await;
     write
-        .entry(cache_key.clone())
+        .entry(*cache_key)
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone()
 }
 
-pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<TableDB>> {
+pub async fn open_table(table_name: &'static str, column_count: u32) -> Result<Arc<TableDB>> {
     let cache = TABLE_CACHE
         .get_or_init(|| async { RwLock::new(HashMap::new()) })
         .await;
-    let cache_key = (table_name.to_string(), column_count);
+    let cache_key = (table_name, column_count);
 
     {
         let cache_read = cache.read().await;
@@ -180,38 +183,38 @@ pub async fn open_table(table_name: &str, column_count: u32) -> Result<Arc<Table
 }
 
 /// Deletes the value stored under `key` in the specified table and column.
-pub async fn delete(table_name: &str, column_count: u32, column: u32, key: &[u8]) -> Result<()> {
-    let table = Table::open(table_name, column_count).await?;
-    debug_assert_eq!(table.name(), table_name);
-    debug_assert_eq!(table.columns(), column_count);
-    table.delete(column, key).await
+pub async fn delete(table_name: &'static str, column_count: u32, column: u32, key: &[u8]) -> Result<()> {
+    Table::open(table_name, column_count)
+        .await?
+        .delete(column, key)
+        .await
 }
 
 /// Writes `value` under `key`, zstd + dictionary compressed, in the specified table and column.
 pub async fn store(
-    table_name: &str,
+    table_name: &'static str,
     column_count: u32,
     column: u32,
     key: &[u8],
     value: &[u8],
 ) -> Result<()> {
-    let table = Table::open(table_name, column_count).await?;
-    debug_assert_eq!(table.name(), table_name);
-    debug_assert_eq!(table.columns(), column_count);
-    table.store(column, key, value).await
+    Table::open(table_name, column_count)
+        .await?
+        .store(column, key, value)
+        .await
 }
 
 /// Loads a value by key, decompressing with structured dictionary. Returns `None` if the key does not exist.
 pub async fn load_opt(
-    table_name: &str,
+    table_name: &'static str,
     column_count: u32,
     column: u32,
     key: &[u8],
 ) -> Result<Option<Bytes>> {
-    let table = Table::open(table_name, column_count).await?;
-    debug_assert_eq!(table.name(), table_name);
-    debug_assert_eq!(table.columns(), column_count);
-    table.load_opt(column, key).await
+    Table::open(table_name, column_count)
+        .await?
+        .load_opt(column, key)
+        .await
 }
 
 // ── Dictionary blob storage (plain zstd, no dictionary) ──────────────────────

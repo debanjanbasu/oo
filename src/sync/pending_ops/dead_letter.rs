@@ -29,7 +29,7 @@ async fn retry_from_dead_letter_inner(
                 let idx = indexes().read().await;
                 (
                     idx.dedup.get(&dedup_key).copied(),
-                    idx.pending_by_id.contains_key(&id),
+                    idx.pending.by_id.contains_key(&id),
                 )
             };
             let displaced_pending = indexed_pending || stored_pending.is_some();
@@ -107,7 +107,7 @@ pub async fn retry_from_dead_letter(id: u64) -> Result<()> {
 /// Moves ALL dead-lettered ops back to the pending queue for retry.
 /// Called on network reconnect so stale failures get a fresh chance.
 pub async fn retry_all_dead_letters() -> Result<u32> {
-    let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
+    let ids: Vec<u64> = indexes().read().await.dead_letter.entries.iter().copied().collect();
     let retried = bulk_dead_letter_op(ids.clone(), "Failed to retry dead-lettered op", |id| {
         retry_from_dead_letter_inner(id, false, false)
     })
@@ -134,7 +134,7 @@ pub async fn dismiss_from_dead_letter(id: u64) -> Result<()> {
 }
 
 pub async fn dismiss_all_dead_letters() -> Result<u32> {
-    let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
+    let ids: Vec<u64> = indexes().read().await.dead_letter.entries.iter().copied().collect();
     let dismissed = bulk_dead_letter_op(ids.clone(), "Failed to dismiss dead-lettered op", |id| {
         dismiss_from_dead_letter_inner(id, false)
     })

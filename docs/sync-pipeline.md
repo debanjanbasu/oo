@@ -32,8 +32,10 @@ local save → enqueue (TableDB) → notify → drain loop → IdentityContext /
 | `src/storage/upgrade_status.rs` | `UPGRADE_STATUS` for recompression migration progress |
 | `src/storage/automerge.rs` | Core automerge ops: `reconcile_doc`, `from_automerge`, `merge_docs`, `merge_and_hydrate` |
 | `src/sync/handler.rs` | Dynamic handler registry — `dispatch()` replaces `execute_operation` match arm |
-| `src/sync/init.rs` | Handler registration — `register_all_handlers()` + free functions (`sync_directory`, `create_identity`, `reencrypt_subkeys`) |
-| `src/sync/mutate.rs` | Unified mutation API: `mutate()` and `load()` |
+| `src/sync/init.rs` | Handler registration — `register_all_handlers()` + `collect_*` group helpers |
+| `src/sync/system_ops.rs` | System sync handlers: `sync_app_state`, `sync_directory` |
+| `src/user/sync_ops.rs` | Identity sync handlers: `create_identity`, `reencrypt_subkeys` |
+| `src/sync/mutate.rs` | Unified mutation API: `mutate()` |
 | `src/components/overlays/activity_bar.rs` | Compact network/sync/training/recompression status indicator |
 | `src/components/overlays/activity_modal.rs` | Queue + dead-letter + background task detail surface |
 | `src/veilid/sync_manager.rs` | `with_record` — opens/closes DHT records with 30s timeout |
@@ -106,18 +108,18 @@ Handlers access identity methods via `ctx.identity()?`, which unwraps the `Optio
 
 Dispatch uses a **handler registry** (`sync/handler.rs`) instead of a monolithic match arm. At startup, `register_all_handlers()` in `sync/init.rs` populates the registry. The drain loop calls `handler::dispatch(&op)` which looks up the handler by `OpType`.
 
-**Handler groups:**
+**Handler groups** (internal `collect_*` functions called from `register_all_handlers()`):
 
-- **Identity handlers** (`register_identity_handlers`) — profile/security/app-state/pointers/keypair/dictionary + re-encryption paths.
-- **Child-record handlers** (`register_child_handlers`) — `Totp`, `Chat`, and `ChatContacts` call `ctx.sync_child_crdt::<T>()`.
-- **Conversation handlers** (`register_conv_handlers`) — `sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`.
-- **System handlers** (`register_system_handlers`) — `sync_directory` + `create_identity` free functions.
+- **Identity handlers** (`collect_identity_handlers`) — profile/security/app-state/pointers/keypair/dictionary + re-encryption paths.
+- **Child-record handlers** (`collect_child_handlers`) — `Totp`, `Chat`, and `ChatContacts` call `ctx.sync_child_crdt::<T>()`.
+- **Conversation handlers** (`collect_conv_handlers`) — `sync_conv_feed`, `sync_conv_manifest`, `sync_conv_roster`, `sync_conv_key_ring`.
+- **System handlers** (`collect_system_handlers`) — `sync_directory` + `create_identity` free functions.
 
 | OpType | Handler | Notes |
 |--------|---------|-------|
-| `AppState` | System handler | Loads local `AppState`, maps to `SyncAppState`, writes to identity subkey 2 via `DhtSubkey::write_to()` |
-| `Directory` | `sync_directory(op)` | Free function in `sync/init.rs` |
-| `CreateIdentity` | `create_identity(op)` | Free function in `sync/init.rs` |
+| `AppState` | `sync_app_state(id)` | Identity-context handler in `sync/system_ops.rs`: loads local `AppState`, maps to `SyncAppState`, writes to identity subkey 2 via `DhtSubkey::write_to()` |
+| `Directory` | `system_ops::sync_directory(op)` | Free function in `sync/system_ops.rs` |
+| `CreateIdentity` | `sync_ops::create_identity(op)` | Free function in `user/sync_ops.rs` |
 | `Profile` | `ctx.sync_subkey::<SyncProfile>()` | Automerge reconcile with DHT |
 | `Security` | `ctx.sync_subkey::<SyncSecurity>()` | Automerge reconcile with DHT |
 | `ProfileAndSecurity` | `tokio::try_join!(sync_subkey::<SyncProfile>, sync_subkey::<SyncSecurity>)` | Both subkeys in one op |
@@ -126,7 +128,7 @@ Dispatch uses a **handler registry** (`sync/handler.rs`) instead of a monolithic
 | `Chat` | `ctx.sync_child_crdt::<ConversationIndex>()` | Child record via `CrdtModel` |
 | `ChatContacts` | `ctx.sync_child_crdt::<ContactList>()` | Child record via `CrdtModel` |
 | `Keypair` | `ctx.write_keypair()` | Encrypted keypair blob |
-| `ReencryptSubkeys` | `reencrypt_subkeys(op, &ctx)` | Free function in `sync/init.rs` |
+| `ReencryptSubkeys` | `sync_ops::reencrypt_subkeys(op, &ctx)` | Free function in `user/sync_ops.rs` |
 | `DictPublish` | `ctx.publish_dicts()` | Compression dictionaries |
 | `ConvFeedSync` | `chat_record::sync_conv_feed(op, &ctx)` | Writes head page + feed meta to SMPL record |
 | `ConvManifestSync` | `chat_record::sync_conv_manifest(op, &ctx)` | Writes manifest owner subkey |
@@ -142,8 +144,8 @@ Failed ops (via `queue_policy::retry_decision`):
 
 1. Increment `attempts` counter.
 2. Get exponential backoff via `queue_policy::retry_params(op_type)`:
-   - **Default**: `2^attempts × 1s`, capped at 1 hour, 5 max retries.
-   - **`ConvInviteSignal`**: `2^attempts × 1min`, capped at 2 hours, 8 max retries (1m→2m→4m→…→2hr).
+    - **Default**: `2^attempts × 1s`, capped at 1 hour, 5 max retries.
+    - **`ConvInviteSignal`**: `2^attempts × 1min`, capped at 2 hours, **indefinite retries** (`max_retries == 0`). Invites keep retrying until delivered or manually dismissed.
 3. `scheduled_at` is set to the future retry time.
 4. The queue's next wake time accounts for the earliest scheduled op — no busy-waiting.
 
@@ -244,7 +246,7 @@ Archived snapshots are stored in the `oo_snapshots` TableDB table (2 columns: in
 
 1. **Implement `CrdtModel`** for your type (see `storage/store_trait.rs` for the trait definition — requires `ID`, `DISPLAY_NAME`, `OP_TYPE`, `feature_id()`, `pack()`, `unpack()`).
 2. **Choose an `OpType`** for `YourType::OP_TYPE` (new variant in `pending_operation.rs`, or a `Model("...")` entry if you use model IDs).
-3. **Register a child handler** in `sync/init.rs` (`register_child_handlers()`), mapping that `OpType` to `ctx.identity()?.sync_child_crdt::<YourType>().await`.
+3. **Register a child handler** in `sync/init.rs` (inside `collect_child_handlers()`), mapping that `OpType` to `ctx.identity()?.sync_child_crdt::<YourType>().await`.
 4. **Use `mutate::<YourType, _>(&ctx, ...)`** from `sync/mutate.rs` for mutations. It handles lock → load → closure → save → enqueue.
 5. **Update docs**: Add your type to the dispatch table above and the child record table in `dht-architecture.md`.
 
@@ -254,5 +256,5 @@ Archived snapshots are stored in the `oo_snapshots` TableDB table (2 columns: in
 2. **Implement the handler** — either as a method on `IdentityContext`, a standalone function under `chat/record/`, or a free function in `sync/init.rs`.
 3. **Register the handler** in `sync/init.rs` inside `register_all_handlers()`.
 4. **Decide on squashing**: Chat-like ops (each instance is unique) should be excluded from squashing. Most other ops should squash, and each new enqueue should keep its own fresh queue identity while dedup points at the latest owner.
-5. **Enqueue from your mutation site**: Call `enqueue_user_sync(username, dht_key, YourOpType, payload)`, or `enqueue_with_target` for conversation records.
+5. **Enqueue from your mutation site**: Use `ctx.enqueue(YourOpType, payload)` or `ctx.enqueue_for_target(YourOpType, target_key)` from `UserCtx`, or the `mutate::<T>()` API which handles enqueue automatically.
 6. **Update docs**: Add to the dispatch table above and `README.md` if it uses a new subkey.

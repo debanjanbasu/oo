@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use bytes::Bytes;
 
 use crate::veilid::table_store::Table;
 
@@ -32,12 +33,11 @@ pub(super) async fn session_table() -> Result<Table> {
     Table::open(SESSION_TABLE, 1).await
 }
 
-pub async fn load_user_bytes_opt(username: &str) -> Result<Option<Vec<u8>>> {
+pub async fn load_user_bytes_opt(username: &str) -> Result<Option<Bytes>> {
     users_table()
         .await?
         .load_opt(COL_USER, username.as_bytes())
         .await
-        .map(|opt| opt.map(|b| b.to_vec()))
 }
 
 pub async fn store_user_bytes(username: &str, bytes: &[u8]) -> Result<()> {
@@ -111,11 +111,11 @@ pub async fn load_guest_theme_opt() -> Result<Option<String>> {
     else {
         return Ok(None);
     };
-    let theme = String::from_utf8(bytes.to_vec())?;
-    if !is_supported_theme(&theme) {
+    let theme = std::str::from_utf8(&bytes)?;
+    if !is_supported_theme(theme) {
         bail!("unsupported persisted theme value: {theme}");
     }
-    Ok(Some(theme))
+    Ok(Some(theme.to_owned()))
 }
 
 pub async fn store_guest_theme(theme: &str) -> Result<()> {

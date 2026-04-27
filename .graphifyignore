@@ -1,0 +1,9 @@
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.gemini/
+.opencode/
+landing/
+target/
+node_modules/
+assets/tailwind.css

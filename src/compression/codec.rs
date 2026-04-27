@@ -234,7 +234,14 @@ pub async fn decompress(data: impl Into<Bytes>, domain: CompressionDomain) -> Re
     decompress_bytes(data.into(), domain).await
 }
 
+/// Below this size, compress/decompress inline without `spawn_blocking`.
+/// Avoids task-spawn overhead for small payloads (most app data).
+const INLINE_THRESHOLD: usize = 1024;
+
 async fn compress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Bytes> {
+    if data.len() < INLINE_THRESHOLD {
+        return Ok(Bytes::from(compress_blocking(&data, domain)?));
+    }
     let compressed = spawn_blocking(move || compress_blocking(&data, domain)).await??;
     Ok(Bytes::from(compressed))
 }
@@ -259,6 +266,10 @@ async fn decompress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Byte
                 current_version(),
             ));
         }
+    }
+
+    if data.len() < INLINE_THRESHOLD {
+        return Ok(Bytes::from(decompress_blocking(&data, domain)?));
     }
 
     let decompressed = spawn_blocking(move || decompress_blocking(&data, domain)).await??;

@@ -9,13 +9,13 @@ use super::{COL_DEAD_LETTER, COL_PENDING, indexes, is_current_locked, load_ops_b
 pub async fn queue_counts() -> (u32, u32) {
     let indexes = indexes().read().await;
     (
-        indexes.pending.len() as u32,
-        indexes.dead_letter.len() as u32,
+        indexes.pending.entries.len() as u32,
+        indexes.dead_letter.entries.len() as u32,
     )
 }
 
 pub async fn list_dead_letter() -> Result<Vec<PendingOperation>> {
-    let ids: Vec<u64> = indexes().read().await.dead_letter.iter().copied().collect();
+    let ids: Vec<u64> = indexes().read().await.dead_letter.entries.iter().copied().collect();
     load_ops_by_ids(&ids, COL_DEAD_LETTER).await
 }
 
@@ -24,6 +24,7 @@ pub async fn list_pending() -> Result<Vec<PendingOperation>> {
         .read()
         .await
         .pending
+        .entries
         .iter()
         .map(|(_, _, id)| *id)
         .collect();
@@ -37,7 +38,7 @@ pub async fn list_ready_pending(now: u64) -> Result<(Vec<PendingOperation>, Opti
         let idx = indexes().read().await;
         let mut ids = Vec::new();
         let mut next_wake_at = None;
-        for (scheduled_at, _, id) in &idx.pending {
+        for (scheduled_at, _, id) in &idx.pending.entries {
             if *scheduled_at > now {
                 next_wake_at = Some(*scheduled_at);
                 break;

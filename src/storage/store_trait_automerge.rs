@@ -39,14 +39,14 @@ pub(super) fn snapshot_currentness_marker(snapshot: &[u8]) -> Result<Vec<u8>> {
     Ok(Vec::from(crypto_system_sync()?.generate_hash(snapshot)))
 }
 
-pub async fn load_automerge_current_marker(table: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
+pub async fn load_automerge_current_marker(table: &'static str, key: &[u8]) -> Result<Option<Vec<u8>>> {
     let meta_key = currentness_meta_key(AUTOMERGE_CURRENT_KIND, key);
     table_store::load_opt(table, DUAL_FORMAT_TABLE_COLS, COL_AUTOMERGE, &meta_key)
         .await
-        .map(|opt| opt.map(|b| b.to_vec()))
+        .map(|opt| opt.map(Into::into))
 }
 
-async fn store_automerge_current_marker(table: &str, key: &[u8], marker: &[u8]) -> Result<()> {
+async fn store_automerge_current_marker(table: &'static str, key: &[u8], marker: &[u8]) -> Result<()> {
     let meta_key = currentness_meta_key(AUTOMERGE_CURRENT_KIND, key);
     table_store::store(
         table,
@@ -59,7 +59,7 @@ async fn store_automerge_current_marker(table: &str, key: &[u8], marker: &[u8]) 
 }
 
 pub(super) async fn store_snapshot_and_automerge_current(
-    table: &str,
+    table: &'static str,
     key: &[u8],
     snapshot: &[u8],
     automerge: &[u8],
@@ -70,7 +70,7 @@ pub(super) async fn store_snapshot_and_automerge_current(
     store_automerge_current_marker(table, key, marker).await
 }
 
-fn queue_stale_snapshot_rewrite<T: CrdtModel>(table: &str, key: &[u8], value: &T) -> Result<()> {
+fn queue_stale_snapshot_rewrite<T: CrdtModel>(table: &'static str, key: &[u8], value: &T) -> Result<()> {
     let cleaned = value.pack()?;
     migration::enqueue_stale_rewrite(
         table,
@@ -84,7 +84,7 @@ fn queue_stale_snapshot_rewrite<T: CrdtModel>(table: &str, key: &[u8], value: &T
 }
 
 pub(super) fn load_snapshot_with_migration<T: CrdtModel>(
-    table: &str,
+    table: &'static str,
     key: &[u8],
     snapshot_bytes: &[u8],
 ) -> Result<(T, u32)> {
@@ -106,7 +106,7 @@ pub(super) fn load_snapshot_with_migration<T: CrdtModel>(
 /// a fresh doc if none exists), saves the updated doc, and returns its bytes.
 /// Returns `None` if no snapshot exists.
 pub(super) async fn ensure_automerge_current<T: CrdtModel>(
-    name: &str,
+    name: &'static str,
     key: &[u8],
 ) -> Result<Option<Vec<u8>>> {
     let snapshot_bytes =
@@ -123,7 +123,7 @@ pub(super) async fn ensure_automerge_current<T: CrdtModel>(
         == Some(snapshot_marker.as_slice())
         && let Some(doc) = existing_doc.take()
     {
-        return Ok(Some(doc.to_vec()));
+        return Ok(Some(doc.into()));
     }
 
     let (current_value, _version) = load_snapshot_with_migration::<T>(name, key, &snapshot_bytes)?;

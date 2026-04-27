@@ -108,7 +108,8 @@ async fn lock_related_dedup_keys(
 
 fn is_current_locked(idx: &Indexes, op: &PendingOperation) -> bool {
     let current_version = idx
-        .pending_by_id
+        .pending
+        .by_id
         .get(&op.id)
         .is_some_and(|(_, seq, _)| *seq == op.sequence_number);
     if !current_version {
