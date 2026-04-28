@@ -77,7 +77,7 @@ pub fn Account() -> Element {
                     }
                     div {
                         div { "Data & Backups" }
-                        div { "Local snapshots · Retention" }
+                        div { "Export · Restore · Snapshots" }
                     }
                 }
                 Link { to: Route::Pairing, class: "list-row",

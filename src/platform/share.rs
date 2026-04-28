@@ -5,7 +5,10 @@
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use base64::engine::{Engine, general_purpose::STANDARD};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "ios", target_os = "macos", target_os = "android"))
+))]
 use dioxus::logger::tracing::warn;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,6 +39,7 @@ extern "Swift" {
     pub type SharePlugin;
     pub fn shareText(this: &SharePlugin, text: String) -> String;
     pub fn copyText(this: &SharePlugin, text: String) -> String;
+    pub fn shareFile(this: &SharePlugin, input: String) -> String;
 }
 
 #[cfg(target_os = "android")]
@@ -44,6 +48,7 @@ extern "Kotlin" {
     pub type SharePlugin;
     pub fn shareText(this: &SharePlugin, text: String) -> String;
     pub fn copyText(this: &SharePlugin, text: String) -> String;
+    pub fn shareFile(this: &SharePlugin, input: String) -> String;
 }
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
@@ -143,7 +148,35 @@ pub async fn copy_to_clipboard(text: &str) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+pub fn download_bytes(bytes: &[u8], filename: &str, _mime: &str) {
+    let Ok(plugin) = SharePlugin::new() else {
+        report_nonfatal(
+            "platform.share",
+            "Native share plugin unavailable for file export",
+            "plugin init failed",
+        );
+        return;
+    };
+    let b64 = STANDARD.encode(bytes);
+    let payload = format!(
+        "{{\"filename\":{},\"data\":\"{}\"}}",
+        json_string(filename),
+        b64
+    );
+    if !parse_ffi_bool_result(shareFile(&plugin, payload)) {
+        report_nonfatal(
+            "platform.share",
+            "Native file share failed",
+            "shareFile returned false",
+        );
+    }
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "ios", target_os = "macos", target_os = "android"))
+))]
 pub fn download_bytes(_bytes: &[u8], filename: &str, _mime: &str) {
     warn!("download_bytes is not supported on this platform (requested: {filename})");
 }

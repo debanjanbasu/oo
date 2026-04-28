@@ -1,6 +1,6 @@
-use std::future::Future;
+use std::{future::Future, sync::atomic::{AtomicU64, Ordering::Relaxed}};
 
-use dioxus::logger::tracing::info;
+use dioxus::logger::tracing::{debug, info};
 use tokio::sync::{
     mpsc,
     watch::{self, Receiver},
@@ -136,14 +136,34 @@ pub(super) fn spawn_config_worker(
     });
 }
 
+/// Last network snapshot for dedup (started + peer count).
+static LAST_NETWORK_SNAPSHOT: AtomicU64 = AtomicU64::new(u64::MAX);
+
 fn handle_network(network: &VeilidStateNetwork) {
-    info!(
-        "Network state update: started={}, bps_down={}, bps_up={}, peers={}",
-        network.started,
-        network.bps_down.as_u64(),
-        network.bps_up.as_u64(),
-        network.peers.len(),
-    );
+    // Cheap change detection: only log when started or peer count changes.
+    let peers = network.peers.len();
+    let snapshot = (u64::from(network.started) << 32) | (peers as u64);
+
+    let prev = LAST_NETWORK_SNAPSHOT.swap(snapshot, Relaxed);
+    if prev == snapshot {
+        return; // No meaningful change — skip log entirely.
+    }
+
+    if prev == u64::MAX {
+        info!(
+            "Network state: started={}, bps_down={}, bps_up={}, peers={peers}",
+            network.started,
+            network.bps_down.as_u64(),
+            network.bps_up.as_u64(),
+        );
+    } else {
+        debug!(
+            "Network state: started={}, bps_down={}, bps_up={}, peers={peers}",
+            network.started,
+            network.bps_down.as_u64(),
+            network.bps_up.as_u64(),
+        );
+    }
 }
 
 async fn handle_attachment(attachment: VeilidStateAttachment) {

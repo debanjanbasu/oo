@@ -126,6 +126,78 @@ public final class SharePlugin: NSObject {
 #endif
     }
 
+    /// Shares a file via the native share sheet.
+    ///
+    /// Input is JSON: `{"filename":"name.ext","data":"<base64>"}`.
+    /// Writes to a temp directory and presents the share sheet with the file URL.
+    @objc(shareFile:)
+    public func shareFile(_ input: String) -> String {
+        guard let jsonData = input.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: String],
+              let filename = json["filename"],
+              let b64 = json["data"],
+              let fileData = Data(base64Encoded: b64)
+        else {
+            return "false"
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("oo_exports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let fileURL = tempDir.appendingPathComponent(filename)
+        do {
+            try fileData.write(to: fileURL)
+        } catch {
+            return "false"
+        }
+
+#if os(iOS)
+        @MainActor
+        func presentFileSheet() -> Bool {
+            guard let presenter = Self.topViewController() else {
+                return false
+            }
+
+            let sheet = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+
+            if let popover = sheet.popoverPresentationController {
+                popover.sourceView = presenter.view
+                popover.sourceRect = CGRect(
+                    x: presenter.view.bounds.midX,
+                    y: presenter.view.bounds.midY,
+                    width: 1,
+                    height: 1
+                )
+                popover.permittedArrowDirections = []
+            }
+
+            presenter.present(sheet, animated: true)
+            return true
+        }
+
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { presentFileSheet() ? "true" : "false" }
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        let started = SendableStringBox()
+        DispatchQueue.main.async { @MainActor in
+            started.value = presentFileSheet() ? "true" : "false"
+            semaphore.signal()
+        }
+        _ = semaphore.wait(timeout: .now() + 2.0)
+        return started.value
+#elseif os(macOS)
+        let services = NSSharingService.sharingServices(forItems: [fileURL])
+        guard let service = services.first else {
+            return "false"
+        }
+        service.perform(withItems: [fileURL])
+        return "true"
+#else
+        return "false"
+#endif
+    }
+
 #if os(iOS)
     @MainActor
     private static func topViewController() -> UIViewController? {

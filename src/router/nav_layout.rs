@@ -10,7 +10,7 @@ use crate::{
     components::{ErrorToast, report_overlay_error},
     helpers::spawn,
     platform::{deep_link, share_urls},
-    router::Route,
+    router::{Route, helpers::use_persist_app_state},
     storage::background_errors::report_nonfatal,
 };
 
@@ -25,26 +25,27 @@ pub fn NavLayout() -> Element {
     let nav = use_navigator();
     let current_route: Route = use_route();
     let current_path = current_route.to_string();
-    let restore_candidate = current_route == Route::default();
     let refresh_signal = deep_link::use_runtime_refresh_signal();
+
+    // Persist AppState (route, nav order, theme) reactively from this stable scope.
+    use_persist_app_state();
 
     let mut restored = use_signal(|| false);
     use_effect(move || {
         if restored() || deep_link::has_pending_action() {
             return;
         }
-        let last = LAST_ACTIVE_ROUTE.read().clone();
-        if last.is_empty() {
-            return;
-        }
         restored.set(true);
-        if !restore_candidate || last == current_path {
+        crate::router::helpers::mark_route_restored();
+        let last = LAST_ACTIVE_ROUTE.read().clone();
+        if last.is_empty() || last == current_path {
             return;
         }
-        if let Ok(route) = last.parse::<Route>()
-            && !matches!(route, Route::PageNotFound { .. })
-        {
-            nav.replace(route);
+        match last.parse::<Route>() {
+            Ok(route) if !matches!(route, Route::PageNotFound { .. }) => {
+                nav.replace(route);
+            }
+            _ => {}
         }
     });
 

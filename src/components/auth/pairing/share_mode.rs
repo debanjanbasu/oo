@@ -104,7 +104,7 @@ pub(super) fn ShareModeSection() -> Element {
                 }
             }
             button {
-                class: "btn btn-primary btn-sm w-full mt-2",
+                class: "btn btn-secondary btn-sm w-full mt-2",
                 disabled: !share_password_valid() || share_attempt.is_busy(),
                 onclick: move |_| {
                     let password = share_password();
@@ -130,6 +130,12 @@ pub(super) fn ShareModeSection() -> Element {
                         }
                         match result {
                             Ok(ShareGenerationResult::WrongPassword) => share_pw_error.set(true),
+                            Ok(ShareGenerationResult::NotOnboarded) => {
+                                share_gen_error.set(Some(
+                                    "Your identity hasn't been published to the network yet. Connect online to complete setup before pairing."
+                                        .to_string(),
+                                ));
+                            }
                             Ok(ShareGenerationResult::Ready(data)) => {
                                 share_pw_error.set(false);
                                 share_data.set(Some(data));

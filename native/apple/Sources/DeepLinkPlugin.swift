@@ -9,11 +9,17 @@ import UIKit
 import AppKit
 #endif
 
-@_silgen_name("oo_notify_app_activity_changed")
-private func oo_notify_app_activity_changed()
+private func oo_notify_app_activity_changed() {
+    typealias Fn = @convention(c) () -> Void
+    guard let sym = dlsym(dlopen(nil, RTLD_LAZY), "oo_notify_app_activity_changed") else { return }
+    unsafeBitCast(sym, to: Fn.self)()
+}
 
-@_silgen_name("oo_notify_deep_link_changed")
-private func oo_notify_deep_link_changed()
+private func oo_notify_deep_link_changed() {
+    typealias Fn = @convention(c) () -> Void
+    guard let sym = dlsym(dlopen(nil, RTLD_LAZY), "oo_notify_deep_link_changed") else { return }
+    unsafeBitCast(sym, to: Fn.self)()
+}
 
 /// Stores the pending deep link URL received by the app via URL scheme.
 /// Thread-safe via serial queue.
@@ -29,7 +35,7 @@ public class DeepLinkPlugin: NSObject {
     #endif
 
     #if os(iOS) || os(macOS)
-    private static var lifecycleObserverToken: NSObjectProtocol?
+    nonisolated(unsafe) private static var lifecycleObserverToken: NSObjectProtocol?
     private static let lifecycleObserverInstalled: Void = {
         installLifecycleObserver()
     }()

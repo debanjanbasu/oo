@@ -139,6 +139,7 @@ pub(super) struct PreparedPairing {
 
 pub(super) enum ShareGenerationResult {
     WrongPassword,
+    NotOnboarded,
     Ready(PairingShare),
 }
 
@@ -161,10 +162,9 @@ pub(super) async fn generate_share(password: &str) -> Result<ShareGenerationResu
         let user_guard = USER.read();
         let current_user = user_guard.as_ref().context("Not logged in")?;
         let dht_key_str = current_user.dht_key();
-        anyhow::ensure!(
-            !dht_key_str.is_empty(),
-            "No DHT identity — complete onboarding first"
-        );
+        if dht_key_str.is_empty() {
+            return Ok(ShareGenerationResult::NotOnboarded);
+        }
         let dht_key = parse_record_key(dht_key_str).map_err(|_| anyhow!("Invalid DHT key"))?;
         let keypair = current_user
             .runtime

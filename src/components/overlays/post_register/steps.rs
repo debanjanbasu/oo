@@ -50,23 +50,15 @@ pub(super) fn DobStep(
     draft: Signal<OnboardingDraft>,
     open: bool,
 ) -> Element {
-    let dob_input_type = if cfg!(target_os = "ios") {
-        "text"
-    } else {
-        "date"
-    };
-
     rsx! {
         StepCollapse {
             title: "Date of Birth",
             open,
             label { class: "input input-sm validator w-full",
                 input {
-                    r#type: dob_input_type,
+                    r#type: "date",
                     id: "onboarding-dob-input",
                     "aria-label": "Date of birth",
-                    inputmode: if cfg!(target_os = "ios") { "numeric" } else { "text" },
-                    placeholder: if cfg!(target_os = "ios") { "YYYY-MM-DD" } else { "" },
                     required: true,
                     value: "{draft.read().dob}",
                     oninput: move |ev| {

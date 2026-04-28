@@ -26,7 +26,9 @@ pub(super) fn hide_activity_modal() {
     *SHOW_ACTIVITY_MODAL.write() = false;
 }
 
+/// Reports a non-fatal background error. The error is added to the
+/// `BACKGROUND_ERRORS` list and the activity bar badge updates, but the modal
+/// is NOT forced open — the user opens it at their discretion.
 pub fn report_overlay_error(domain: &'static str, message: impl Into<String>) {
     push_background_error(domain, message);
-    show_activity_modal();
 }

@@ -3,20 +3,18 @@
 use crate::{
     THEME,
     helpers::spawn,
-    router::helpers::persist_nav_order,
     session::phase::{SESSION, SessionPhase},
 };
 use dioxus::prelude::*;
 
-/// Persists the current theme — guest store for anonymous, `AppState` for authenticated.
-fn persist_theme(theme: &str) {
+/// Persists the current theme — guest store for anonymous users.
+/// Authenticated users get auto-persisted via `use_persist_app_state` in `NavLayout`.
+fn persist_theme_guest(theme: &str) {
     if matches!(*SESSION.peek(), SessionPhase::Anonymous) {
         let theme = theme.to_string();
         spawn(async move {
             crate::nonfatal!("theme", "Failed to persist guest theme", crate::user::store_guest_theme(&theme).await);
         });
-    } else {
-        persist_nav_order();
     }
 }
 
@@ -63,7 +61,7 @@ pub fn ThemeDropdown(#[props(default = false)] compact: bool) -> Element {
                         class: if *current_theme == "system" { "btn-active" },
                         onclick: move |_| {
                             "system".clone_into(&mut THEME.write());
-                            persist_theme("system");
+                            persist_theme_guest("system");
                         },
                         span { class: "icon-[line-md--laptop-twotone]" }
                         "System"
@@ -75,7 +73,7 @@ pub fn ThemeDropdown(#[props(default = false)] compact: bool) -> Element {
                         class: if *current_theme == "light" { "btn-active" },
                         onclick: move |_| {
                             "light".clone_into(&mut THEME.write());
-                            persist_theme("light");
+                            persist_theme_guest("light");
                         },
                         span { class: "icon-[line-md--sunny-twotone]" }
                         "Light"
@@ -87,7 +85,7 @@ pub fn ThemeDropdown(#[props(default = false)] compact: bool) -> Element {
                         class: if *current_theme == "dark" { "btn-active" },
                         onclick: move |_| {
                             "dark".clone_into(&mut THEME.write());
-                            persist_theme("dark");
+                            persist_theme_guest("dark");
                         },
                         span { class: "icon-[line-md--moon-twotone]" }
                         "Dark"

@@ -161,7 +161,7 @@ pub(super) fn PairModeSection() -> Element {
         }
 
         button {
-            class: "btn btn-primary btn-sm w-full",
+            class: "btn btn-secondary btn-sm w-full",
             disabled: !pair_valid() || pair_attempt.is_busy(),
             onclick: move |_| {
                 if !pair_valid() {

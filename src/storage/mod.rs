@@ -2,6 +2,7 @@
 
 pub mod automerge;
 pub mod background_errors;
+pub mod backup;
 pub mod hydration_status;
 pub mod merge_under_lock;
 pub mod migration;

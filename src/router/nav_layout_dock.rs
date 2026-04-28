@@ -4,10 +4,7 @@ use crate::{
     NAV_BAR_ITEMS,
     chat::invite::PENDING_INVITES,
     helpers::spawn,
-    router::{
-        helpers::persist_nav_order,
-        nav_item::{NavItemData, NavItemId},
-    },
+    router::nav_item::{NavItemData, NavItemId},
 };
 
 /// Maximum number of items shown directly in the dock; extras go into a "More" popup.
@@ -68,10 +65,7 @@ fn NavItem(
 
     let end_touch = move |_: TouchEvent| {
         touch_start.set(None);
-        if is_dragging() {
-            is_dragging.set(false);
-            persist_nav_order();
-        }
+        is_dragging.set(false);
     };
 
     rsx! {
@@ -95,7 +89,6 @@ fn NavItem(
             },
             ondrop: move |_| {
                 is_dragging.set(false);
-                persist_nav_order();
             },
             ondragend: move |_| is_dragging.set(false),
             ontouchstart: {

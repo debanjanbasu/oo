@@ -1,20 +1,26 @@
-//! CRDT snapshot browser — review local backups and retention settings.
+//! Data & Backups — export encrypted backups, restore on another device, and
+//! manage automatic snapshot retention.
 //!
-//! Accessible from Account → Data & Backups. Users can review snapshot
-//! timestamps and sizes, tune retention, and create manual local backups.
+//! Accessible from Account → Data & Backups.
 
 use crate::{
+    USER,
     chat::{contact::ContactList, conversation::ConversationIndex},
     components::shared::{ModalDialog, close_modal_dialog, use_modal_dialog_id},
     helpers::{async_utils::now_epoch_millis, spawn, time::format_local_ymdhm_from_millis},
     models::{app_state::AppState, totp::TotpTokenList},
+    platform::share::download_bytes,
     storage::{
+        automerge::reconcile_to_automerge,
         background_errors::report_nonfatal,
+        backup::{self, BackupSection},
         snapshots::{self, RetentionPolicy},
-        store_trait::{CrdtModel, load_local},
+        store_trait::{CrdtModel, load_local, merge_remote_into_local, save_local},
     },
-    user::ctx::UserCtx,
+    user::{ctx::UserCtx, mutate_user, session_crypto::get_session_dht_secret},
 };
+use anyhow::Result;
+use bytes::Bytes;
 use dioxus::prelude::*;
 
 /// Returns a numeric rank for retention strictness (lower = stricter).
@@ -31,6 +37,20 @@ enum SnapshotTab {
     Totp,
     Contacts,
     Conversations,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportMode {
+    Full,
+    Totp,
+    Contacts,
+    Conversations,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestoreMode {
+    Replace,
+    Merge,
 }
 
 /// Persists the new policy, prunes snapshots, and refreshes the list.
@@ -66,7 +86,7 @@ fn apply_retention_policy(
     });
 }
 
-/// Snapshot browser and retention settings page.
+/// Data & Backups page — export, restore, and snapshot management.
 #[component]
 pub fn Snapshots() -> Element {
     let retention_dialog_id = use_modal_dialog_id("snapshot-retention-dialog");
@@ -76,6 +96,21 @@ pub fn Snapshots() -> Element {
     let mut pending_policy = use_signal(|| None::<RetentionPolicy>);
     let mut create_error = use_signal(|| None::<String>);
     let mut creating = use_signal(|| false);
+
+    // Export state (no password prompt — uses session dht_secret directly)
+    let mut export_error = use_signal(|| None::<String>);
+    let mut exporting = use_signal(|| false);
+
+    // Import state
+    let import_dialog_id = use_modal_dialog_id("backup-import-dialog");
+    let import_merge_dialog_id = use_modal_dialog_id("backup-merge-dialog");
+    let mut import_file_bytes = use_signal(|| None::<Vec<u8>>);
+    let mut import_password = use_signal(String::new);
+    let mut import_error = use_signal(|| None::<String>);
+    let mut importing = use_signal(|| false);
+    // Decrypted sections awaiting merge/replace decision.
+    let mut import_sections = use_signal(|| None::<Vec<(String, Vec<u8>)>>);
+    let mut import_success = use_signal(|| false);
 
     use_resource(move || async move {
         let Some(ctx) = UserCtx::try_current() else {
@@ -162,6 +197,191 @@ pub fn Snapshots() -> Element {
         creating.set(false);
     };
 
+    // Export handler — one-tap, uses session dht_secret (no password prompt).
+    let do_export = move |mode: ExportMode| async move {
+        if exporting() {
+            return;
+        }
+        exporting.set(true);
+        export_error.set(None);
+
+        let result: Result<(), String> = async {
+            let ctx = UserCtx::try_current().ok_or_else(|| "No active session".to_string())?;
+            let secret = get_session_dht_secret(&ctx.username)
+                .ok_or_else(|| "Session secret unavailable".to_string())?;
+            let key = ctx.storage_key();
+
+            let mut sections = Vec::new();
+            let filename;
+
+            match mode {
+                ExportMode::Full => {
+                    // Include identity + keypair for full disaster recovery.
+                    let identity_data = build_identity_section(&ctx)
+                        .map_err(|e| format!("Failed to build identity section: {e}"))?;
+                    sections.push(BackupSection {
+                        model_id: backup::IDENTITY_SECTION_ID,
+                        data: identity_data,
+                    });
+
+                    let totp = load_local::<TotpTokenList>(key).await.map_err(|e| e.to_string())?;
+                    sections.push(BackupSection { model_id: TotpTokenList::ID, data: totp.pack().map_err(|e| e.to_string())? });
+
+                    let contacts = load_local::<ContactList>(key).await.map_err(|e| e.to_string())?;
+                    sections.push(BackupSection { model_id: ContactList::ID, data: contacts.pack().map_err(|e| e.to_string())? });
+
+                    let convos = load_local::<ConversationIndex>(key).await.map_err(|e| e.to_string())?;
+                    sections.push(BackupSection { model_id: ConversationIndex::ID, data: convos.pack().map_err(|e| e.to_string())? });
+
+                    filename = "oo-backup.oobk";
+                }
+                ExportMode::Totp => {
+                    let v = load_local::<TotpTokenList>(key).await.map_err(|e| e.to_string())?;
+                    sections.push(BackupSection { model_id: TotpTokenList::ID, data: v.pack().map_err(|e| e.to_string())? });
+                    filename = "oo-totp.oobk";
+                }
+                ExportMode::Contacts => {
+                    let v = load_local::<ContactList>(key).await.map_err(|e| e.to_string())?;
+                    sections.push(BackupSection { model_id: ContactList::ID, data: v.pack().map_err(|e| e.to_string())? });
+                    filename = "oo-contacts.oobk";
+                }
+                ExportMode::Conversations => {
+                    let v = load_local::<ConversationIndex>(key).await.map_err(|e| e.to_string())?;
+                    sections.push(BackupSection { model_id: ConversationIndex::ID, data: v.pack().map_err(|e| e.to_string())? });
+                    filename = "oo-chats.oobk";
+                }
+            }
+
+            let bytes = backup::export_backup(&secret, sections)
+                .await
+                .map_err(|e| e.to_string())?;
+
+            download_bytes(&bytes, filename, "application/octet-stream");
+            Ok(())
+        }
+        .await;
+
+        exporting.set(false);
+        if let Err(msg) = result {
+            report_nonfatal("settings.backup", "Export failed", &msg);
+            export_error.set(Some(msg));
+        }
+    };
+
+    // ── Import handlers ──
+
+    // File selected → store bytes → show password prompt.
+    let on_import_file = move |e: Event<FormData>| {
+        let files = e.files();
+        spawn(async move {
+            let Some(first) = files.first() else {
+                return;
+            };
+            let Ok(bytes) = first.read_bytes().await else {
+                import_error.set(Some("Failed to read the selected file".to_string()));
+                return;
+            };
+            import_file_bytes.set(Some(bytes.to_vec()));
+            import_password.set(String::new());
+            import_error.set(None);
+        });
+    };
+
+    // Decrypt the file with the entered password.
+    let do_import_decrypt = move |_| async move {
+        let password = import_password.read().clone();
+        if password.is_empty() {
+            import_error.set(Some("Password is required".to_string()));
+            return;
+        }
+        let Some(ref file_bytes) = *import_file_bytes.read() else {
+            import_error.set(Some("No file loaded".to_string()));
+            return;
+        };
+        importing.set(true);
+        import_error.set(None);
+
+        match backup::import_backup(&password, file_bytes).await {
+            Ok(sections) => {
+                import_sections.set(Some(sections));
+            }
+            Err(e) => {
+                let msg = if e.to_string().contains("decrypt") || e.to_string().contains("AEAD") {
+                    "Wrong password or corrupted file".to_string()
+                } else {
+                    format!("Import failed: {e}")
+                };
+                import_error.set(Some(msg));
+            }
+        }
+        importing.set(false);
+    };
+
+    // Apply restored sections (replace mode — clean overwrite).
+    let apply_restore = move |mode: RestoreMode| {
+        spawn(async move {
+            let Some(ctx) = UserCtx::try_current() else {
+                import_error.set(Some("No active session".to_string()));
+                return;
+            };
+            let Some(sections) = import_sections.take() else {
+                return;
+            };
+            let key = ctx.storage_key();
+            let mut errors = Vec::new();
+
+            for (model_id, data) in &sections {
+                let result = match model_id.as_str() {
+                    backup::IDENTITY_SECTION_ID => {
+                        restore_identity(&ctx, data, mode).await
+                    }
+                    "totp" => restore_section::<TotpTokenList>(key, data, mode).await,
+                    "contacts" => restore_section::<ContactList>(key, data, mode).await,
+                    "conversations" => restore_section::<ConversationIndex>(key, data, mode).await,
+                    other => {
+                        errors.push(format!("Unknown section: {other}"));
+                        continue;
+                    }
+                };
+                if let Err(e) = result {
+                    errors.push(format!("{model_id}: {e}"));
+                }
+            }
+
+            if errors.is_empty() {
+                import_success.set(true);
+            } else {
+                let msg = format!("Partial restore — {} error(s): {}", errors.len(), errors.join("; "));
+                report_nonfatal("settings.backup", "Restore had errors", &msg);
+                import_error.set(Some(msg));
+            }
+
+            // Reset state
+            import_file_bytes.set(None);
+            import_password.set(String::new());
+            reload.with_mut(|r| *r = r.wrapping_add(1));
+        });
+    };
+
+    // Close modals on successful import.
+    let import_dialog_id_for_effect = import_dialog_id.clone();
+    let import_merge_dialog_id_for_effect = import_merge_dialog_id.clone();
+    use_effect(move || {
+        if import_success() {
+            close_modal_dialog(&import_dialog_id_for_effect);
+            close_modal_dialog(&import_merge_dialog_id_for_effect);
+            import_file_bytes.set(None);
+            import_sections.set(None);
+            import_success.set(false);
+        }
+    });
+
+    // Show file picker only on platforms with webview file input support.
+    let show_import = cfg!(target_arch = "wasm32")
+        || cfg!(target_os = "macos")
+        || cfg!(target_os = "linux")
+        || cfg!(target_os = "windows");
+
     let snapshot_entries = entries().unwrap_or_default();
     let now = now_epoch_millis();
 
@@ -177,98 +397,188 @@ pub fn Snapshots() -> Element {
                     div {
                         div { "Data & Backups" }
                         div {
-                            "Local snapshots — review backup history and retention on this device only"
+                            "Transfer your data between devices or keep an offline copy."
                         }
                     }
                 }
             }
 
-            // ── Retention policy ──
+            // ── Export backup ──
             ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
-                li { class: "list-row items-center",
+                li { class: "list-row",
                     div { class: "flex-1",
-                        div { "Snapshot Retention" }
-                        div {
-                            "Automatic backups are created when data compacts. Shorter retention frees storage but permanently removes older local backups."
+                        div { class: "font-medium", "Export" }
+                        div { "Encrypted with your account password. Requires it to restore on another device." }
+                    }
+                }
+                if let Some(ref err) = export_error() {
+                    li { class: "list-row",
+                        p { class: "text-error text-xs w-full", "{err}" }
+                    }
+                }
+                li { class: "list-row",
+                    button {
+                        class: "btn btn-sm btn-secondary btn-block",
+                        disabled: exporting(),
+                        onclick: move |_| do_export(ExportMode::Full),
+                        if exporting() {
+                            span { class: "loading loading-spinner loading-xs" }
+                        } else {
+                            span {
+                                class: "icon-[line-md--download-loop]",
+                                "aria-hidden": "true",
+                            }
+                        }
+                        "Export Full Backup"
+                    }
+                }
+                li { class: "list-row",
+                    div { class: "flex flex-wrap gap-2 w-full",
+                        button {
+                            class: "btn btn-xs btn-outline flex-1",
+                            disabled: exporting(),
+                            onclick: move |_| do_export(ExportMode::Totp),
+                            "TOTP only"
+                        }
+                        button {
+                            class: "btn btn-xs btn-outline flex-1",
+                            disabled: exporting(),
+                            onclick: move |_| do_export(ExportMode::Contacts),
+                            "Contacts only"
+                        }
+                        button {
+                            class: "btn btn-xs btn-outline flex-1",
+                            disabled: exporting(),
+                            onclick: move |_| do_export(ExportMode::Conversations),
+                            "Chats only"
                         }
                     }
-                    select {
-                        class: "select select-sm w-32",
-                        value: match retention() {
-                            RetentionPolicy::Days30 => "30",
-                            RetentionPolicy::Days90 => "90",
-                            RetentionPolicy::Forever => "forever",
-                        },
-                        onchange: move |e: Event<FormData>| {
-                            let policy = match e.value().as_str() {
-                                "90" => RetentionPolicy::Days90,
-                                "forever" => RetentionPolicy::Forever,
-                                _ => RetentionPolicy::Days30,
-                            };
-                            if retention_rank(policy) < retention_rank(retention()) {
-                                pending_policy.set(Some(policy));
-                            } else {
-                                apply_retention_policy(policy, &mut retention, reload);
+                }
+            }
+
+            // ── Restore backup ──
+            ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
+                li { class: "list-row",
+                    div { class: "flex-1",
+                        div { class: "font-medium", "Restore" }
+                        div { "Import a backup file. You\u{2019}ll enter your password and choose to replace or merge." }
+                    }
+                }
+                li { class: "list-row",
+                    if show_import {
+                        label {
+                            class: "btn btn-sm btn-outline btn-block",
+                            input {
+                                r#type: "file",
+                                accept: ".oobk",
+                                class: "hidden",
+                                onchange: on_import_file,
                             }
-                        },
-                        option { value: "30", "30 days" }
-                        option { value: "90", "90 days" }
-                        option { value: "forever", "Forever" }
+                            span {
+                                class: "icon-[line-md--upload-loop]",
+                                "aria-hidden": "true",
+                            }
+                            "Import Backup File"
+                        }
+                    } else {
+                        button {
+                            class: "btn btn-sm btn-outline btn-block",
+                            disabled: true,
+                            span {
+                                class: "icon-[line-md--upload-loop]",
+                                "aria-hidden": "true",
+                            }
+                            "Import (not available on this device)"
+                        }
                     }
                 }
             }
 
-            // ── Tabs ──
-            div { class: "tabs tabs-box justify-center",
-                // C-S4: iterate array instead of repeating identical button blocks.
-                for (label , variant) in [
-                    ("TOTP", SnapshotTab::Totp),
-                    ("Contacts", SnapshotTab::Contacts),
-                    ("Chats", SnapshotTab::Conversations),
-                ]
-                {
-                    button {
-                        class: if active_tab() == variant { "tab tab-active" } else { "tab" },
-                        onclick: move |_| active_tab.set(variant),
-                        {label}
+            // ── Snapshot history (advanced) ──
+            details { class: "collapse collapse-arrow bg-base-200 rounded-box shadow-md",
+                summary { class: "collapse-title text-[0.75rem] font-medium",
+                    "Snapshot History"
+                }
+                div { class: "collapse-content space-y-4 text-[0.75rem]",
+                    p { class: "text-base-content/60",
+                        "Auto-created when data compacts. Local to this device only."
                     }
-                }
-            }
 
-            // ── Snapshot list ──
-            if snapshot_entries.is_empty() {
-                div { class: "text-center text-base-content/50 py-8",
-                    span { class: "icon-[line-md--cloud-off-outline-loop] block mb-2" }
-                    "No snapshots yet. Created automatically when data compacts."
-                }
-            } else {
-                ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
-                    for entry in snapshot_entries.iter().rev() {
-                        li { class: "list-row",
-                            div { class: "flex-1",
-                                div { "{format_local_ymdhm_from_millis(entry.timestamp)}" }
-                                div { class: "text-base-content/60",
-                                    "{format_bytes(entry.size)} · {format_age(now, entry.timestamp)}"
+                    // ── Retention policy ──
+                    div { class: "flex items-center gap-2",
+                        span { class: "flex-1", "Retention" }
+                        select {
+                            class: "select select-sm w-32",
+                            value: match retention() {
+                                RetentionPolicy::Days30 => "30",
+                                RetentionPolicy::Days90 => "90",
+                                RetentionPolicy::Forever => "forever",
+                            },
+                            onchange: move |e: Event<FormData>| {
+                                let policy = match e.value().as_str() {
+                                    "90" => RetentionPolicy::Days90,
+                                    "forever" => RetentionPolicy::Forever,
+                                    _ => RetentionPolicy::Days30,
+                                };
+                                if retention_rank(policy) < retention_rank(retention()) {
+                                    pending_policy.set(Some(policy));
+                                } else {
+                                    apply_retention_policy(policy, &mut retention, reload);
+                                }
+                            },
+                            option { value: "30", "30 days" }
+                            option { value: "90", "90 days" }
+                            option { value: "forever", "Forever" }
+                        }
+                    }
+
+                    // ── Tabs ──
+                    div { class: "tabs tabs-box justify-center",
+                        for (label , variant) in [
+                            ("TOTP", SnapshotTab::Totp),
+                            ("Contacts", SnapshotTab::Contacts),
+                            ("Chats", SnapshotTab::Conversations),
+                        ]
+                        {
+                            button {
+                                class: if active_tab() == variant { "tab tab-active" } else { "tab" },
+                                onclick: move |_| active_tab.set(variant),
+                                {label}
+                            }
+                        }
+                    }
+
+                    // ── Snapshot list ──
+                    if snapshot_entries.is_empty() {
+                        div { class: "text-center text-base-content/50 py-4",
+                            "No snapshots yet"
+                        }
+                    } else {
+                        ul { class: "list bg-base-100 rounded-box",
+                            for entry in snapshot_entries.iter().rev() {
+                                li { class: "list-row",
+                                    div { class: "flex-1",
+                                        div { "{format_local_ymdhm_from_millis(entry.timestamp)}" }
+                                        div { class: "text-base-content/60",
+                                            "{format_bytes(entry.size)} · {format_age(now, entry.timestamp)}"
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // ── Manual snapshot ──
-            if let Some(msg) = create_error() {
-                div { class: "text-error text-xs text-center", "{msg}" }
-            }
-            button {
-                class: "btn btn-sm btn-outline btn-block",
-                disabled: creating(),
-                onclick: create_snapshot,
-                span {
-                    class: "icon-[line-md--download-loop]",
-                    "aria-hidden": "true",
+                    // ── Manual snapshot ──
+                    if let Some(msg) = create_error() {
+                        div { class: "text-error text-xs text-center", "{msg}" }
+                    }
+                    button {
+                        class: "btn btn-sm btn-outline btn-block",
+                        disabled: creating(),
+                        onclick: create_snapshot,
+                        "Create Snapshot"
+                    }
                 }
-                "Create Local Backup Now"
             }
         }
 
@@ -309,6 +619,106 @@ pub fn Snapshots() -> Element {
                 }
             }
         }
+
+        // ── Import password modal ──
+        if import_file_bytes().is_some() && import_sections().is_none() {
+            ModalDialog {
+                dialog_id: import_dialog_id.clone(),
+                title: "Enter backup password",
+                on_close: move |()| {
+                    import_file_bytes.set(None);
+                    import_error.set(None);
+                },
+
+                div { class: "space-y-3",
+                    label { class: "input input-sm w-full",
+                        input {
+                            r#type: "password",
+                            placeholder: "Password used when exporting",
+                            value: "{import_password}",
+                            oninput: move |ev| import_password.set(ev.value()),
+                        }
+                    }
+                    if let Some(ref err) = import_error() {
+                        p { class: "text-error text-xs", "{err}" }
+                    }
+                }
+                div { class: "modal-action",
+                    button {
+                        class: "btn btn-sm",
+                        onclick: {
+                            #[allow(clippy::redundant_clone)]
+                            let dialog_id = import_dialog_id.clone();
+                            move |_| {
+                                close_modal_dialog(&dialog_id);
+                                import_file_bytes.set(None);
+                                import_error.set(None);
+                            }
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        class: "btn btn-sm btn-primary",
+                        disabled: importing() || import_password.read().is_empty(),
+                        onclick: do_import_decrypt,
+                        if importing() {
+                            span { class: "loading loading-spinner loading-xs" }
+                        }
+                        "Decrypt"
+                    }
+                }
+            }
+        }
+
+        // ── Import merge/replace choice modal ──
+        if import_sections().is_some() {
+            ModalDialog {
+                dialog_id: import_merge_dialog_id.clone(),
+                title: "Restore backup",
+                on_close: move |()| {
+                    import_sections.set(None);
+                    import_file_bytes.set(None);
+                },
+
+                div { class: "space-y-2",
+                    p { class: "text-sm",
+                        "How should the restored data be applied?"
+                    }
+                    div { class: "text-xs text-base-content/60 space-y-1",
+                        p { strong { "Replace" } " — Overwrites current data entirely with the backup." }
+                        p { strong { "Merge" } " — Adds backup items that don\u{2019}t already exist." }
+                    }
+                    if let Some(ref err) = import_error() {
+                        p { class: "text-error text-xs", "{err}" }
+                    }
+                }
+                div { class: "modal-action flex gap-2",
+                    button {
+                        class: "btn btn-sm",
+                        onclick: {
+                            #[allow(clippy::redundant_clone)]
+                            let dialog_id = import_merge_dialog_id.clone();
+                            move |_| {
+                                close_modal_dialog(&dialog_id);
+                                import_sections.set(None);
+                                import_file_bytes.set(None);
+                            }
+                        },
+                        "Cancel"
+                    }
+                    button {
+                        class: "btn btn-sm btn-warning",
+                        onclick: move |_| apply_restore(RestoreMode::Replace),
+                        "Replace"
+                    }
+                    button {
+                        class: "btn btn-sm btn-primary",
+                        onclick: move |_| apply_restore(RestoreMode::Merge),
+                        "Merge"
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -331,4 +741,79 @@ fn format_age(now: u64, timestamp: u64) -> String {
         let days = hours / 24;
         format!("{days}d ago")
     }
+}
+
+/// Restore a single model section from backup bytes.
+///
+/// - `Replace`: overwrite local data entirely.
+/// - `Merge`: CRDT merge via automerge (additive).
+async fn restore_section<T: CrdtModel>(key: &[u8], data: &[u8], mode: RestoreMode) -> Result<()> {
+    let (value, _version) = T::unpack(data)?;
+    match mode {
+        RestoreMode::Replace => {
+            save_local(key, &value).await?;
+        }
+        RestoreMode::Merge => {
+            // Convert restored value to an automerge doc, then merge with local.
+            let remote_automerge = reconcile_to_automerge(None, &value)
+                .map_err(|e| anyhow::anyhow!("Failed to reconcile for merge: {e}"))?;
+            let account_id = std::str::from_utf8(key)?;
+            merge_remote_into_local::<T>(account_id, &remote_automerge).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Build the identity backup section from the current session's User record.
+fn build_identity_section(ctx: &UserCtx) -> Result<Vec<u8>> {
+    let user = USER.with(Clone::clone);
+    let user = user.ok_or_else(|| anyhow::anyhow!("No user in session"))?;
+
+    // Verify the keypair ciphertext is populated (user has completed login).
+    anyhow::ensure!(
+        !user.keypair_encrypted().is_empty(),
+        "Encrypted keypair not available — user may not be fully authenticated"
+    );
+
+    let identity = backup::IdentityBackup {
+        username: ctx.username.to_string(),
+        dht_key: ctx.dht_key.to_string(),
+        account_id: ctx.account_id.to_string(),
+        keypair_nonce: user.nonce().try_into()
+            .map_err(|_| anyhow::anyhow!("Invalid keypair nonce length"))?,
+        keypair_ciphertext: user.keypair_encrypted().to_vec(),
+    };
+    Ok(identity.encode())
+}
+
+/// Restore identity keypair from a backup section.
+///
+/// - **Replace**: Overwrites the current user's encrypted keypair with the backup's.
+///   This is the disaster-recovery path — the user had a previous keypair they want back.
+/// - **Merge**: No-op for identity (keypair is atomic, not mergeable).
+async fn restore_identity(ctx: &UserCtx, data: &[u8], mode: RestoreMode) -> Result<()> {
+    if mode == RestoreMode::Merge {
+        // Identity can't be merged — it's atomic. Skip silently.
+        return Ok(());
+    }
+
+    let backup_identity = backup::IdentityBackup::decode(data)?;
+
+    // Safety check: the backup must belong to the same account.
+    anyhow::ensure!(
+        backup_identity.account_id == ctx.account_id.as_ref(),
+        "Backup identity belongs to a different account ({} vs {})",
+        backup_identity.account_id,
+        ctx.account_id
+    );
+
+    // Replace the encrypted keypair in the local user record.
+    mutate_user(&ctx.username, |user| {
+        user.encrypted_keypair.nonce = backup_identity.keypair_nonce;
+        user.encrypted_keypair.ciphertext = Bytes::from(backup_identity.keypair_ciphertext.clone());
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
 }
