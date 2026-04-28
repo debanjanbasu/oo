@@ -1,5 +1,4 @@
 use anyhow::Result;
-use dioxus::logger::tracing::warn;
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -146,9 +145,7 @@ async fn create_archive_record(keypair: &KeyPair) -> Result<RecordKey> {
     let schema = DHTSchema::dflt(16)
         .map_err(|e| anyhow::anyhow!("failed to create archive DFLT schema: {e}"))?;
     let key = store::create_record_with_keypair(schema, keypair.clone()).await?;
-    if let Err(e) = store::close_record(&key).await {
-        warn!("Failed to close newly created archive record: {e}");
-    }
+    crate::nonfatal!("chat.record", "Failed to close newly created archive record", store::close_record(&key).await);
     Ok(key)
 }
 

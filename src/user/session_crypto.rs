@@ -2,7 +2,7 @@ use dioxus::logger::tracing::warn;
 use std::{
     collections::HashMap,
     hint::black_box,
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 use veilid_core::{BareKeyPair, BareSharedSecret, KeyPair, SharedSecret, VALID_CRYPTO_KINDS};
 
@@ -37,21 +37,30 @@ impl Drop for SessionCrypto {
     }
 }
 
-static SESSION_CRYPTO: OnceLock<RwLock<HashMap<Arc<str>, SessionCrypto>>> = OnceLock::new();
+type CryptoMap = HashMap<Arc<str>, SessionCrypto>;
 
-fn session_crypto_map() -> &'static RwLock<HashMap<Arc<str>, SessionCrypto>> {
+static SESSION_CRYPTO: OnceLock<RwLock<CryptoMap>> = OnceLock::new();
+
+fn session_crypto_map() -> &'static RwLock<CryptoMap> {
     SESSION_CRYPTO.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+fn read_map() -> RwLockReadGuard<'static, CryptoMap> {
+    session_crypto_map().read().unwrap_or_else(|e| {
+        warn!("session_crypto read lock poisoned, recovering");
+        e.into_inner()
+    })
+}
+
+fn write_map() -> RwLockWriteGuard<'static, CryptoMap> {
+    session_crypto_map().write().unwrap_or_else(|e| {
+        warn!("session_crypto write lock poisoned, recovering");
+        e.into_inner()
+    })
+}
+
 pub fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSecret) {
-    let mut map = match session_crypto_map().write() {
-        Ok(m) => m,
-        Err(e) => {
-            warn!("session_crypto write lock poisoned, recovering");
-            e.into_inner()
-        }
-    };
-    map.insert(
+    write_map().insert(
         Arc::from(username),
         SessionCrypto {
             keypair,
@@ -62,13 +71,7 @@ pub fn set_session_crypto(username: &str, keypair: KeyPair, dht_secret: SharedSe
 
 /// Get an owned snapshot of session crypto for a username.
 pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
-    let map = match session_crypto_map().read() {
-        Ok(m) => m,
-        Err(e) => {
-            warn!("session_crypto read lock poisoned, recovering");
-            e.into_inner()
-        }
-    };
+    let map = read_map();
     let snapshot = map.get(username)?.snapshot();
     drop(map);
     Some(snapshot)
@@ -76,42 +79,17 @@ pub fn get_session_crypto(username: &str) -> Option<SessionCrypto> {
 
 /// Get only the DHT secret for a username, without cloning the keypair.
 pub fn get_session_dht_secret(username: &str) -> Option<SharedSecret> {
-    let map = match session_crypto_map().read() {
-        Ok(m) => m,
-        Err(e) => {
-            warn!("session_crypto read lock poisoned, recovering");
-            e.into_inner()
-        }
-    };
+    let map = read_map();
     let secret = map.get(username)?.dht_secret.clone();
     drop(map);
     Some(secret)
 }
 
 pub(super) fn clear_session_crypto(username: &str) {
-    // Recover from poison: even if a thread panicked holding this lock,
-    // we must still clear key material to prevent leaking it past logout.
-    let mut map = match session_crypto_map().write() {
-        Ok(m) => m,
-        Err(e) => {
-            warn!("session_crypto write lock poisoned, recovering");
-            e.into_inner()
-        }
-    };
-    map.remove(username);
+    write_map().remove(username);
 }
 
 /// Clear all session crypto entries. Used during account deletion.
 pub(super) fn clear_all_sessions() {
-    // Recover from poison: even if a thread panicked holding this lock,
-    // we must still clear key material to prevent leaking it past logout.
-    let mut map = match session_crypto_map().write() {
-        Ok(m) => m,
-        Err(e) => {
-            warn!("session_crypto write lock poisoned, recovering");
-            e.into_inner()
-        }
-    };
-    // Each entry is dropped as HashMap clears
-    map.clear();
+    write_map().clear();
 }

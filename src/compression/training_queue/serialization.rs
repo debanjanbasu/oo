@@ -67,10 +67,9 @@ pub(super) fn deserialize_chat_patterns(bytes: &[u8]) -> Result<(AggregatedPatte
         }
 
         let templates_reader = root.templates().get();
-        let mut templates = Vec::with_capacity(templates_reader.len() as usize);
-        for i in 0..templates_reader.len() {
-            templates.push(templates_reader.at(i).get().as_str()?.to_string());
-        }
+        let templates = (0..templates_reader.len())
+            .map(|i| Ok(templates_reader.at(i).get().as_str()?.to_string()))
+            .collect::<Result<Vec<_>>>()?;
 
         let emojis = root.emoji_freq().get();
         let mut emoji_freq = HashMap::with_capacity(emojis.len() as usize);

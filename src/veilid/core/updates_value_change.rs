@@ -36,7 +36,7 @@ impl ValueChangeIngress {
     }
 
     pub(super) fn enqueue(&self, change: VeilidValueChange) {
-        let key: Arc<str> = change.key.to_string().into();
+        let key: Arc<str> = Arc::from(change.key.to_string());
         let force_resync = needs_forced_resync(&change);
         let should_notify = {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -137,7 +137,7 @@ fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidValueCh
 }
 
 async fn handle_value_change(change: VeilidValueChange, force_resync: bool) {
-    let key: Arc<str> = change.key.to_string().into();
+    let key: Arc<str> = Arc::from(change.key.to_string());
     if !is_local_value_change(&key) {
         change_dispatcher::enqueue(change);
         return;

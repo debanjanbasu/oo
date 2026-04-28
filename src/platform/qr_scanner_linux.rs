@@ -57,16 +57,11 @@ fn scan_loop() -> Option<String> {
 
 /// Convert YUYV (4:2:2) to greyscale by extracting the Y channel.
 fn yuyv_to_luma(yuyv: &[u8], width: usize, height: usize) -> Vec<u8> {
-    let pixel_count = width * height;
-    let mut luma = Vec::with_capacity(pixel_count);
     // YUYV packs two pixels in 4 bytes: [Y0, U, Y1, V]
-    for chunk in yuyv.chunks_exact(4) {
-        luma.push(chunk[0]);
-        if luma.len() < pixel_count {
-            luma.push(chunk[2]);
-        }
-    }
-    luma
+    yuyv.chunks_exact(4)
+        .flat_map(|chunk| [chunk[0], chunk[2]])
+        .take(width * height)
+        .collect()
 }
 
 fn decode_qr(pixels: &[u8], width: usize, height: usize) -> Option<String> {

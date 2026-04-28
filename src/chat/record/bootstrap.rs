@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::warn;
 use veilid_core::{DHTSchema, DHTSchemaSMPLMember, KeyPair, bytes::Bytes};
 
 use crate::{
@@ -139,9 +138,7 @@ pub async fn bootstrap_conversation_dht(
             .context("Failed to persist DHT key into ConvRecordCreate op payload")?;
 
         // Close the freshly created record — with_record below will re-open it.
-        if let Err(e) = store::close_record(&key).await {
-            warn!("Failed to close newly created SMPL record: {e}");
-        }
+        crate::nonfatal!("chat.record", "Failed to close newly created SMPL record", store::close_record(&key).await);
 
         key
     } else {
@@ -185,9 +182,7 @@ pub async fn bootstrap_conversation_dht(
     super::super::storage::save_for_account(account_id, &final_key, &conv).await?;
 
     // Best-effort delete the provisional local row.
-    if let Err(e) = super::super::storage::delete_for_account(account_id, provisional_key).await {
-        warn!("Failed to delete provisional conversation row {provisional_key}: {e}");
-    }
+    crate::nonfatal!("chat.record", "Failed to delete provisional conversation row", super::super::storage::delete_for_account(account_id, provisional_key).await);
 
     Ok(final_key)
 }

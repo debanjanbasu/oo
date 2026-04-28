@@ -48,7 +48,7 @@ impl DirtyChangeDispatcher {
     }
 
     fn enqueue(&self, change: VeilidValueChange) {
-        let key: Arc<str> = change.key.to_string().into();
+        let key: Arc<str> = Arc::from(change.key.to_string());
         let force_resync = needs_forced_resync(&change);
         let result = {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);

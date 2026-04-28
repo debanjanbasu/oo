@@ -105,8 +105,8 @@ pub(super) async fn authenticate_conversation_signal(
     let guard = session::SessionGuard::capture();
     let ctx = UserCtx::try_current()?;
 
-    let conv_key_str: Arc<str> = conv_key.to_string().into();
-    let sender_identity_str: Arc<str> = sender_identity.to_string().into();
+    let conv_key_str: Arc<str> = Arc::from(conv_key.to_string());
+    let sender_identity_str: Arc<str> = Arc::from(sender_identity.to_string());
     let conv = match local_store::load_for_account(&ctx.account_id, &conv_key_str).await {
         Ok(conv) if conv.has_conv_key() => conv,
         _ => return None,

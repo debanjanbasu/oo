@@ -78,10 +78,10 @@ pub fn QrAcquireButtons(
 
         if show_scanner() {
             QrScannerOverlay {
-                on_result: move |result: String| {
+                on_result: move |result: Option<String>| {
                     show_scanner.set(false);
-                    if !result.is_empty() {
-                        on_result_scan.call(result);
+                    if let Some(content) = result {
+                        on_result_scan.call(content);
                     }
                 }
             }

@@ -50997,8 +50997,8 @@
       "source_file": "src/sync/pending_ops/storage.rs",
       "source_location": "L42",
       "weight": 1.0,
-      "_src": "storage_queue_stale_pending_rewrite",
-      "_tgt": "background_errors_report_nonfatal",
+      "_src": "background_errors_report_nonfatal",
+      "_tgt": "storage_queue_stale_pending_rewrite",
       "source": "background_errors_report_nonfatal",
       "target": "storage_queue_stale_pending_rewrite"
     },

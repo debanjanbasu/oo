@@ -38,7 +38,6 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use dioxus::logger::tracing::warn;
 
 use crate::{
     session::epoch::SessionGuard,
@@ -140,9 +139,7 @@ pub async fn load_user(username: &str) -> Result<Option<User>> {
 
     let (_, preview_version) = User::from_packed_capnp(&bytes)?;
     if preview_version > USER_SCHEMA_VERSION {
-        if let Err(e) = store::quarantine_user_blob(username, &bytes).await {
-            warn!("Failed to quarantine user blob: {e}");
-        }
+        crate::nonfatal!("user.mod", "Failed to quarantine user blob", store::quarantine_user_blob(username, &bytes).await);
         report_nonfatal_with_severity(
             "user.mod",
             ErrorSeverity::ActionRequired,

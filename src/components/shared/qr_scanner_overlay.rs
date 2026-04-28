@@ -188,10 +188,10 @@ fn stop_stream_tracks(stream: Signal<Option<MediaStream>>) {
 
 /// Fullscreen camera overlay that scans for QR codes.
 ///
-/// Calls `on_result(decoded_string)` on success, or `on_result("")` on
+/// Calls `on_result(Some(decoded_string))` on success, or `on_result(None)` on
 /// cancel / camera error.
 #[component]
-pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
+pub fn QrScannerOverlay(on_result: EventHandler<Option<String>>) -> Element {
     // On native targets, delegate to the existing FFI scanner immediately.
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -201,21 +201,22 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
             let result = qr_scanner::scan_async().await;
             if !*done.peek() {
                 done.set(true);
-                on_result.call(result);
+                let value = if result.is_empty() { None } else { Some(result) };
+                on_result.call(value);
             }
         });
 
         let cancel_click = move |_| {
             if !*done.peek() {
                 done.set(true);
-                on_result.call(String::new());
+                on_result.call(None);
             }
         };
 
         let cancel_key = move |e: KeyboardEvent| {
             if e.key() == Key::Escape && !*done.peek() {
                 done.set(true);
-                on_result.call(String::new());
+                on_result.call(None);
             }
         };
 
@@ -279,7 +280,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
                 if let Some(content) = decode_from_video_frame(&canvas, &ctx) {
                     if !done() {
                         done.set(true);
-                        on_result.call(content);
+                        on_result.call(Some(content));
                     }
                     break;
                 }
@@ -297,7 +298,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
             if !done() {
                 done.set(true);
                 stop_tracks();
-                on_result.call(String::new());
+                on_result.call(None);
             }
         };
 
@@ -305,7 +306,7 @@ pub fn QrScannerOverlay(on_result: EventHandler<String>) -> Element {
             if e.key() == Key::Escape && !done() {
                 done.set(true);
                 stop_tracks();
-                on_result.call(String::new());
+                on_result.call(None);
             }
         };
 

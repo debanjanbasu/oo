@@ -117,7 +117,6 @@ async fn load_member_head_state(
     manifest_key_str: &str,
     budget: &HydrationBudget,
 ) -> Result<(Vec<Option<Vec<u8>>>, Vec<Option<ParticipantFeedMeta>>)> {
-    let mut loaded = Vec::with_capacity(member_count);
     let (results, dropped) = map_bounded_with_semaphore(0..member_count, Arc::clone(budget), {
         let key = key.clone();
         let manifest_key_str = manifest_key_str.to_owned();
@@ -159,17 +158,13 @@ async fn load_member_head_state(
     if dropped > 0 {
         bail!("member hydration task dropped before completion: {dropped}");
     }
-    for result in results {
-        loaded.push(result?);
-    }
+    let mut loaded = results.into_iter().collect::<Result<Vec<_>>>()?;
     loaded.sort_unstable_by_key(|(member_index, _, _)| *member_index);
 
-    let mut pages = Vec::with_capacity(member_count);
-    let mut feed_metas = Vec::with_capacity(member_count);
-    for (_, page, feed_meta) in loaded {
-        pages.push(page);
-        feed_metas.push(feed_meta);
-    }
+    let (pages, feed_metas) = loaded
+        .into_iter()
+        .map(|(_, page, feed_meta)| (page, feed_meta))
+        .unzip();
     Ok((pages, feed_metas))
 }
 
