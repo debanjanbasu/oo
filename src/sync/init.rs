@@ -122,18 +122,33 @@ macro_rules! no_ctx_entry {
     };
 }
 
-fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
-    map.insert(
-        OpType::ProfileAndSecurity,
-        HandlerEntry {
-            ctx: CtxRequirement::Identity,
-            run: |_op, ctx| {
-                Box::pin(async move {
-                    let id = ctx.identity()?;
-                    sync_ops::sync_profile_and_security(id).await
-                })
+macro_rules! identity_no_op_entry {
+    ($op:expr, $handler:path) => {
+        (
+            $op,
+            HandlerEntry {
+                ctx: CtxRequirement::Identity,
+                run: |_op, ctx| {
+                    Box::pin(async move {
+                        let id = ctx.identity()?;
+                        $handler(id).await
+                    })
+                },
             },
-        },
+        )
+    };
+}
+
+fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
+    insert_entries(
+        map,
+        [
+            identity_sync_entry!(OpType::Profile, sync_subkey::<SyncProfile>),
+            identity_sync_entry!(OpType::Security, sync_subkey::<SyncSecurity>),
+            identity_no_op_entry!(OpType::ProfileAndSecurity, sync_ops::sync_profile_and_security),
+            identity_op_entry!(OpType::Pointers, sync_ops::sync_pointers),
+            conv_sync_entry!(OpType::ReencryptSubkeys, sync_ops::reencrypt_subkeys),
+        ],
     );
     map.insert(
         OpType::Keypair,
@@ -158,15 +173,6 @@ fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
                 })
             },
         },
-    );
-    insert_entries(
-        map,
-        [
-            identity_sync_entry!(OpType::Profile, sync_subkey::<SyncProfile>),
-            identity_sync_entry!(OpType::Security, sync_subkey::<SyncSecurity>),
-            identity_op_entry!(OpType::Pointers, sync_ops::sync_pointers),
-            conv_sync_entry!(OpType::ReencryptSubkeys, sync_ops::reencrypt_subkeys),
-        ],
     );
 }
 
@@ -269,21 +275,10 @@ fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
 }
 
 fn collect_system_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
-    map.insert(
-        OpType::AppState,
-        HandlerEntry {
-            ctx: CtxRequirement::Identity,
-            run: |_op, ctx| {
-                Box::pin(async move {
-                    let id = ctx.identity()?;
-                    system_ops::sync_app_state(id).await
-                })
-            },
-        },
-    );
     insert_entries(
         map,
         [
+            identity_no_op_entry!(OpType::AppState, system_ops::sync_app_state),
             no_ctx_entry!(OpType::Directory, system_ops::sync_directory),
             no_ctx_entry!(OpType::CreateIdentity, sync_ops::create_identity),
         ],

@@ -35,6 +35,16 @@ fn pending_user_matches(expected: &str) -> bool {
 
 const PIN_INTERNAL_ERROR_MESSAGE: &str = "Unable to verify PIN right now. Please try again.";
 
+/// Unified error state for the PIN gate — replaces separate `error: bool` +
+/// `internal_error: Option<String>` signals.
+#[derive(Clone)]
+enum PinError {
+    /// User entered the wrong PIN.
+    Incorrect,
+    /// System-level failure (crypto unavailable, storage error, etc.).
+    Internal(String),
+}
+
 #[derive(Clone, Copy)]
 struct PinGateViewState {
     attempts: u32,
@@ -104,14 +114,16 @@ impl PinGateViewState {
 fn apply_pin_gate_view_state(
     state: PinGateViewState,
     mut pin: Signal<String>,
-    mut error: Signal<bool>,
-    mut internal_error: Signal<Option<String>>,
+    mut pin_error: Signal<Option<PinError>>,
     mut attempts: Signal<u32>,
     mut lock_remaining: Signal<u64>,
 ) -> bool {
     attempts.set(state.attempts);
-    error.set(state.show_incorrect);
-    internal_error.set(None);
+    pin_error.set(if state.show_incorrect {
+        Some(PinError::Incorrect)
+    } else {
+        None
+    });
     lock_remaining.set(state.lock_remaining);
     if state.clear_pin {
         pin.set(String::new());
@@ -122,12 +134,12 @@ fn apply_pin_gate_view_state(
 fn set_pin_internal_error(
     clear_pin: bool,
     mut pin: Signal<String>,
-    mut error: Signal<bool>,
-    mut internal_error: Signal<Option<String>>,
+    mut pin_error: Signal<Option<PinError>>,
     mut lock_remaining: Signal<u64>,
 ) {
-    error.set(false);
-    internal_error.set(Some(PIN_INTERNAL_ERROR_MESSAGE.to_string()));
+    pin_error.set(Some(PinError::Internal(
+        PIN_INTERNAL_ERROR_MESSAGE.to_string(),
+    )));
     lock_remaining.set(0);
     if clear_pin {
         pin.set(String::new());
@@ -143,8 +155,7 @@ async fn wipe_pending_session() {
 #[component]
 pub fn PinGate() -> Element {
     let mut pin = use_signal(String::new);
-    let mut error = use_signal(|| false);
-    let mut internal_error = use_signal(|| None::<String>);
+    let mut pin_error = use_signal(|| None::<PinError>);
     let attempts = use_signal(|| 0u32);
     let lock_remaining = use_countdown(0);
     let mut verifying = use_signal(|| false);
@@ -167,8 +178,7 @@ pub fn PinGate() -> Element {
                     if apply_pin_gate_view_state(
                         PinGateViewState::from_status(status),
                         pin,
-                        error,
-                        internal_error,
+                        pin_error,
                         attempts,
                         lock_remaining,
                     ) {
@@ -184,7 +194,7 @@ pub fn PinGate() -> Element {
                         "Failed to load PIN attempt state for {}: {e:#}",
                         name.as_ref()
                     );
-                    set_pin_internal_error(false, pin, error, internal_error, lock_remaining);
+                    set_pin_internal_error(false, pin, pin_error, lock_remaining);
                 }
             }
         });
@@ -205,8 +215,7 @@ pub fn PinGate() -> Element {
         let name = pending.username().to_string();
         let epoch = session::current_epoch();
         let attempt = pin();
-        error.set(false);
-        internal_error.set(None);
+        pin_error.set(None);
         verifying.set(true);
         spawn(async move {
             let result = user::verify_pin(&name, &attempt).await;
@@ -226,8 +235,7 @@ pub fn PinGate() -> Element {
                         && apply_pin_gate_view_state(
                             view_state,
                             pin,
-                            error,
-                            internal_error,
+                            pin_error,
                             attempts,
                             lock_remaining,
                         )
@@ -238,7 +246,7 @@ pub fn PinGate() -> Element {
                 }
                 Err(e) => {
                     warn!("Failed to verify PIN for {name}: {e:#}");
-                    set_pin_internal_error(true, pin, error, internal_error, lock_remaining);
+                    set_pin_internal_error(true, pin, pin_error, lock_remaining);
                 }
             }
             verifying.set(false);
@@ -248,6 +256,7 @@ pub fn PinGate() -> Element {
     let remaining = lock_remaining();
     let is_locked = remaining > 0;
     let current_attempts = attempts();
+    let is_incorrect = matches!(pin_error(), Some(PinError::Incorrect));
 
     rsx! {
         CenteredPage {
@@ -257,7 +266,7 @@ pub fn PinGate() -> Element {
                 div {
                     label {
                         class: "input input-sm validator w-full",
-                        class: if error() { "validator-error" },
+                        class: if is_incorrect { "validator-error" },
                         span {
                             class: "icon-[line-md--hash-small]",
                             "aria-hidden": "true",
@@ -274,18 +283,17 @@ pub fn PinGate() -> Element {
                             pattern: "[0-9]{{6,}}",
                             autofocus: true,
                             oninput: move |ev| {
-                                error.set(false);
-                                internal_error.set(None);
+                                pin_error.set(None);
                                 pin.set(ev.value());
                             },
                         }
                     }
                     p { class: "validator-hint",
-                        if let Some(err) = internal_error() {
+                        if let Some(PinError::Internal(ref err)) = pin_error() {
                             span { class: "text-error", "{err}" }
                         } else if is_locked {
                             "Too many attempts. Try again in {remaining}s"
-                        } else if error() {
+                        } else if is_incorrect {
                             "Incorrect PIN"
                         } else {
                             "6 or more digits"

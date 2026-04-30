@@ -158,28 +158,41 @@ pub async fn close_record<K: RecordKeyArg>(key: K) -> Result<()> {
         .context("failed to close DHT record")
 }
 
-/// Writes `data` to the given subkey after compressing with zstd + dictionary and
-/// encrypting with AEAD. The record must already be open for writing.
-pub async fn store<K: RecordKeyArg>(
+// ── Unified store/load with mode ────────────────────────────────────
+
+/// Internal write: compress (with mode-appropriate domain) then optionally encrypt.
+async fn store_with_mode<K: RecordKeyArg>(
     key: K,
     subkey: u32,
     data: &[u8],
-    secret: &SharedSecret,
+    secret: Option<&SharedSecret>,
+    domain: CompressionDomain,
 ) -> Result<()> {
-    let encrypted = compress_and_encrypt(data, secret).await?;
+    let payload = if let Some(s) = secret.filter(|_| matches!(domain, CompressionDomain::Structured)) {
+        // Pipeline both in one blocking task for structured+encrypted (hot path).
+        compress_and_encrypt(data, s).await?
+    } else {
+        let compressed = match domain {
+            CompressionDomain::Structured => compression::compress_structured(data.to_vec()).await?,
+            CompressionDomain::Plain => compression::compress_plain(data.to_vec()).await?,
+        };
+        match secret {
+            Some(s) => encrypt(&compressed, s)?,
+            None => compressed.to_vec(),
+        }
+    };
     let rc = routing_context().await?;
-    rc.set_dht_value(key.into_record_key(), subkey, encrypted, None)
+    rc.set_dht_value(key.into_record_key(), subkey, payload, None)
         .await
         .context("failed to write DHT subkey")?;
     Ok(())
 }
 
-/// Reads a subkey value, decrypts, and decompresses it.
-/// Returns `None` if the subkey has never been written.
-pub async fn load_opt<K: RecordKeyArg>(
+/// Internal read: fetch, optionally decrypt, decompress with mode-appropriate domain.
+async fn load_opt_with_mode<K: RecordKeyArg>(
     key: K,
     subkey: u32,
-    secret: &SharedSecret,
+    secret: Option<&SharedSecret>,
     force_refresh: bool,
     domain: CompressionDomain,
 ) -> Result<Option<Vec<u8>>> {
@@ -191,30 +204,50 @@ pub async fn load_opt<K: RecordKeyArg>(
     else {
         return Ok(None);
     };
-    let decrypted = decrypt(value.data(), secret)?;
+    let after_decrypt = match secret {
+        Some(s) => decrypt(value.data(), s)?,
+        None => value.data().to_vec(),
+    };
     if matches!(domain, CompressionDomain::Structured) {
-        let version = recompression::extract_version(&decrypted);
+        let version = recompression::extract_version(&after_decrypt);
         recompression::queue_version_track(version);
     }
     let decompressed = match domain {
-        CompressionDomain::Structured => compression::decompress_structured(decrypted).await?,
-        CompressionDomain::Plain => compression::decompress_plain(decrypted).await?,
+        CompressionDomain::Structured => compression::decompress_structured(after_decrypt).await?,
+        CompressionDomain::Plain => compression::decompress_plain(after_decrypt).await?,
     };
     Ok(Some(decompressed.to_vec()))
 }
 
-/// Writes raw bytes to a subkey **without** encryption (only zstd compressed).
+// ── Convenience wrappers (stable public API) ────────────────────────
+
+/// Writes `data` to the given subkey after compressing with zstd + dictionary and
+/// encrypting with AEAD. The record must already be open for writing.
+pub async fn store<K: RecordKeyArg>(
+    key: K,
+    subkey: u32,
+    data: &[u8],
+    secret: &SharedSecret,
+) -> Result<()> {
+    store_with_mode(key, subkey, data, Some(secret), CompressionDomain::Structured).await
+}
+
+/// Reads a subkey value, decrypts, and decompresses it.
+/// Returns `None` if the subkey has never been written.
+pub async fn load_opt<K: RecordKeyArg>(
+    key: K,
+    subkey: u32,
+    secret: &SharedSecret,
+    force_refresh: bool,
+    domain: CompressionDomain,
+) -> Result<Option<Vec<u8>>> {
+    load_opt_with_mode(key, subkey, Some(secret), force_refresh, domain).await
+}
+
+/// Writes raw bytes to a subkey **without** encryption (only zstd plain-compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
-///
-/// Note: `compressed.to_vec()` is required because `set_dht_value` accepts
-/// `Vec<u8>`, not `Bytes` or `&[u8]`.
 pub async fn store_unencrypted<K: RecordKeyArg>(key: K, subkey: u32, data: Vec<u8>) -> Result<()> {
-    let compressed = compression::compress_plain(data).await?;
-    let rc = routing_context().await?;
-    rc.set_dht_value(key.into_record_key(), subkey, compressed.to_vec(), None)
-        .await
-        .context("failed to write unencrypted DHT subkey")?;
-    Ok(())
+    store_with_mode(key, subkey, &data, None, CompressionDomain::Plain).await
 }
 
 /// Reads raw bytes from a subkey, decompressing with plain zstd (no AEAD decryption).
@@ -224,34 +257,18 @@ pub async fn load_unencrypted<K: RecordKeyArg>(
     subkey: u32,
     force_refresh: bool,
 ) -> Result<Option<Vec<u8>>> {
-    let rc = routing_context().await?;
-    let Some(value) = rc
-        .get_dht_value(key.into_record_key(), subkey, force_refresh)
-        .await
-        .context("failed to read unencrypted DHT subkey")?
-    else {
-        return Ok(None);
-    };
-    let decompressed = compression::decompress_plain(value.data().to_vec()).await?;
-    Ok(Some(decompressed.to_vec()))
+    load_opt_with_mode(key, subkey, None, force_refresh, CompressionDomain::Plain).await
 }
 
 /// Writes `data` to the given subkey after encrypting with AEAD but **without**
-/// dictionary compression. Used for dictionary blobs that must not be
-/// dictionary-compressed (to avoid circular dependency).
+/// dictionary compression. Used for dictionary blobs (avoids circular dependency).
 pub async fn store_encrypted_no_dict<K: RecordKeyArg>(
     key: K,
     subkey: u32,
     data: Vec<u8>,
     secret: &SharedSecret,
 ) -> Result<()> {
-    let compressed = compression::compress_plain(data).await?;
-    let encrypted = encrypt(&compressed, secret)?;
-    let rc = routing_context().await?;
-    rc.set_dht_value(key.into_record_key(), subkey, encrypted, None)
-        .await
-        .context("failed to write DHT subkey (no dict)")?;
-    Ok(())
+    store_with_mode(key, subkey, &data, Some(secret), CompressionDomain::Plain).await
 }
 
 /// Reads a subkey value, decrypts, and decompresses it **without** dictionary
@@ -262,17 +279,7 @@ pub async fn load_opt_no_dict<K: RecordKeyArg>(
     secret: &SharedSecret,
     force_refresh: bool,
 ) -> Result<Option<Vec<u8>>> {
-    let rc = routing_context().await?;
-    let Some(value) = rc
-        .get_dht_value(key.into_record_key(), subkey, force_refresh)
-        .await
-        .context("failed to read DHT subkey")?
-    else {
-        return Ok(None);
-    };
-    let decrypted = decrypt(value.data(), secret)?;
-    let decompressed = compression::decompress_plain(decrypted).await?;
-    Ok(Some(decompressed.to_vec()))
+    load_opt_with_mode(key, subkey, Some(secret), force_refresh, CompressionDomain::Plain).await
 }
 
 // ── Automerge reconcile-write helpers ────────────────────────────────

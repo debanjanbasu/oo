@@ -386,3 +386,7 @@ Never commit the pepper.
 ## Contributing
 
 See [AGENTS.md](AGENTS.md) for coding policy, architecture constraints, and workflow standards.
+
+### Knowledge Graph
+
+This project uses [graphify](https://github.com/safishamsi/graphify) for codebase navigation. The knowledge graph lives in `graphify-out/` and should be consulted before grep/glob for architecture questions. After code changes, run `graphify update .` to keep it current.

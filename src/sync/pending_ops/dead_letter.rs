@@ -3,6 +3,7 @@ use anyhow::Result;
 use crate::{
     config,
     helpers::bounded_concurrency::map_bounded,
+    models::pending_operation::PendingOperation,
     storage::{background_errors::report_nonfatal, sync_status::refresh_sync_status},
 };
 
@@ -11,6 +12,56 @@ use super::{
     indexes, load_dead_letter_opt, load_pending_opt, lock_related_dedup_keys, run_transition,
     should_squash, store_pending, with_indexes_mut,
 };
+
+/// Handles the case where a retried DLQ op has been superseded by a newer pending
+/// owner for the same dedup key. Cleans up the stale DLQ row and displaced pending
+/// row, updates indexes, and optionally refreshes the sync status signal.
+///
+/// Returns `true` if a conflict was found and resolved (caller should return early).
+async fn resolve_ownership_conflict(
+    id: u64,
+    op: &PendingOperation,
+    owner_id: Option<u64>,
+    displaced_pending: bool,
+    stored_pending: Option<&PendingOperation>,
+    refresh_status: bool,
+) -> bool {
+    let Some(owner) = owner_id else {
+        return false;
+    };
+    // This op's dedup key already has a newer pending owner — discard the retry.
+    let dead_letter_cleared = delete_row_or_mark_cleanup(
+        COL_DEAD_LETTER,
+        op,
+        "Stored durable dead-letter cleanup marker after stale retry rejection",
+        "Failed to durably clean stale dead-letter row rejected by newer pending owner",
+    )
+    .await;
+    let pending_cleared = if displaced_pending && owner != id {
+        delete_row_or_mark_cleanup(
+            COL_PENDING,
+            op,
+            "Stored durable pending cleanup marker after stale retry rejection",
+            "Failed to durably clean displaced pending row rejected by newer pending owner",
+        )
+        .await
+    } else {
+        false
+    };
+    with_indexes_mut(|idx| {
+        if dead_letter_cleared {
+            idx.remove_dead_letter(id, Some(op));
+        }
+        if displaced_pending && owner != id && pending_cleared {
+            idx.remove_pending_and_dedup(id, stored_pending);
+        }
+    })
+    .await;
+    if refresh_status {
+        refresh_sync_status().await;
+    }
+    true
+}
 
 async fn retry_from_dead_letter_inner(
     id: u64,
@@ -33,37 +84,16 @@ async fn retry_from_dead_letter_inner(
                 )
             };
             let displaced_pending = indexed_pending || stored_pending.is_some();
-            if owner_id.is_some() {
-                let dead_letter_cleared = delete_row_or_mark_cleanup(
-                    COL_DEAD_LETTER,
-                    &op,
-                    "Stored durable dead-letter cleanup marker after stale retry rejection",
-                    "Failed to durably clean stale dead-letter row rejected by newer pending owner",
-                )
-                .await;
-                let pending_cleared = if displaced_pending && owner_id != Some(id) {
-                    delete_row_or_mark_cleanup(
-                        COL_PENDING,
-                        &op,
-                        "Stored durable pending cleanup marker after stale retry rejection",
-                        "Failed to durably clean displaced pending row rejected by newer pending owner",
-                    )
-                    .await
-                } else {
-                    false
-                };
-                with_indexes_mut(|idx| {
-                    if dead_letter_cleared {
-                        idx.remove_dead_letter(id, Some(&op));
-                    }
-                    if displaced_pending && owner_id != Some(id) && pending_cleared {
-                        idx.remove_pending_and_dedup(id, stored_pending.as_ref());
-                    }
-                })
-                .await;
-                if refresh_status {
-                    refresh_sync_status().await;
-                }
+            if resolve_ownership_conflict(
+                id,
+                &op,
+                owner_id,
+                displaced_pending,
+                stored_pending.as_ref(),
+                refresh_status,
+            )
+            .await
+            {
                 return Ok(());
             }
         }

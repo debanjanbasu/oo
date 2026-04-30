@@ -1,5 +1,27 @@
 When installing any tool or dependency, ALWAYS search the internet for the latest version first. Do not rely on stale snippets or outdated documentation.
 
+# Graphify Knowledge Graph (MANDATORY — use BEFORE grep/glob)
+
+This project has a knowledge graph at `graphify-out/`. **Always prefer graphify over raw file search for architecture and relationship questions.**
+
+## When to use graphify
+
+| Question type | Command | Why |
+|---------------|---------|-----|
+| Architecture / "how does X work" | `graphify query "<question>"` | BFS/DFS traversal of extracted + inferred edges |
+| Cross-module relationships | `graphify path "<A>" "<B>"` | Shortest path between two nodes |
+| "What is X and what connects to it" | `graphify explain "<concept>"` | Node + neighbor summary |
+| Before any codebase exploration | Read `graphify-out/GRAPH_REPORT.md` | God nodes, community clusters, entry points |
+
+## Rules
+
+1. **Before answering architecture or codebase questions**, read `graphify-out/GRAPH_REPORT.md` for god nodes and community structure.
+2. **For cross-module "how does X relate to Y" questions**, prefer `graphify query/path/explain` over grep — these traverse the graph's EXTRACTED + INFERRED edges instead of scanning files.
+3. **After modifying code files in this session**, run `graphify update .` to keep the graph current (AST-only, no API cost).
+4. **Only fall back to grep/glob** when graphify returns no useful results or for narrow needle-in-haystack searches (specific string literals, error messages, etc.).
+
+---
+
 # Documentation & Code Lookup Preference
 
 **ALWAYS prefer checking LOCAL source code first** when understanding APIs or behavior. If a crate is already in `Cargo.toml`, its source is available locally — **never** search the web or fetch from GitHub when you can read the actual code from the cargo cache.
@@ -497,11 +519,4 @@ Search results can flood context. Use `context-mode_ctx_execute(language: "shell
 | `ctx doctor` | Call the `doctor` MCP tool, run the returned shell command, display as checklist |
 | `ctx upgrade` | Call the `upgrade` MCP tool, run the returned shell command, display as checklist |
 
-## graphify
 
-This project has a graphify knowledge graph at graphify-out/.
-
-Rules:
-- Before answering architecture or codebase questions, read graphify-out/GRAPH_REPORT.md for god nodes and community structure
-- For cross-module "how does X relate to Y" questions, prefer `graphify query "<question>"`, `graphify path "<A>" "<B>"`, or `graphify explain "<concept>"` over grep — these traverse the graph's EXTRACTED + INFERRED edges instead of scanning files
-- After modifying code files in this session, run `graphify update .` to keep the graph current (AST-only, no API cost)

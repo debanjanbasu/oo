@@ -129,6 +129,14 @@ pub(super) async fn with_sender_proof(
     Ok(signal.clone().set_proof(proof))
 }
 
+/// Allocate a signal buffer with the tag byte and first record key already written.
+fn start_signal_buf(tag: SignalTag, extra_keys: usize, extra_bytes: usize) -> Vec<u8> {
+    let mut buf =
+        Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * (1 + extra_keys) + extra_bytes);
+    buf.push(tag as u8);
+    buf
+}
+
 pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
     match signal {
         PeerSignal::Typing {
@@ -136,8 +144,7 @@ pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
             sender_identity,
             ..
         } => {
-            let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2);
-            buf.push(SignalTag::Typing as u8);
+            let mut buf = start_signal_buf(SignalTag::Typing, 1, 0);
             key_to_wire(&mut buf, conv_key);
             key_to_wire(&mut buf, sender_identity);
             buf
@@ -147,8 +154,7 @@ pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
             sender_identity,
             ..
         } => {
-            let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2);
-            buf.push(SignalTag::StopTyping as u8);
+            let mut buf = start_signal_buf(SignalTag::StopTyping, 1, 0);
             key_to_wire(&mut buf, conv_key);
             key_to_wire(&mut buf, sender_identity);
             buf
@@ -159,8 +165,7 @@ pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
             timestamp,
             ..
         } => {
-            let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2 + 8);
-            buf.push(SignalTag::ReadUpTo as u8);
+            let mut buf = start_signal_buf(SignalTag::ReadUpTo, 1, 8);
             key_to_wire(&mut buf, conv_key);
             buf.extend_from_slice(&timestamp.to_le_bytes());
             key_to_wire(&mut buf, sender_identity);
@@ -172,8 +177,7 @@ pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
             member_subkey,
             ..
         } => {
-            let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2 + 4);
-            buf.push(SignalTag::NewData as u8);
+            let mut buf = start_signal_buf(SignalTag::NewData, 1, 4);
             key_to_wire(&mut buf, conv_key);
             buf.extend_from_slice(&member_subkey.to_le_bytes());
             key_to_wire(&mut buf, sender_identity);
@@ -184,8 +188,7 @@ pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
             inviter_key,
             ..
         } => {
-            let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 2);
-            buf.push(SignalTag::ConversationInvite as u8);
+            let mut buf = start_signal_buf(SignalTag::ConversationInvite, 1, 0);
             key_to_wire(&mut buf, manifest_key);
             key_to_wire(&mut buf, inviter_key);
             buf
@@ -196,8 +199,7 @@ pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
             invitee_key,
             ..
         } => {
-            let mut buf = Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * 3);
-            buf.push(SignalTag::ConversationInviteAck as u8);
+            let mut buf = start_signal_buf(SignalTag::ConversationInviteAck, 2, 0);
             key_to_wire(&mut buf, manifest_key);
             key_to_wire(&mut buf, inviter_key);
             key_to_wire(&mut buf, invitee_key);

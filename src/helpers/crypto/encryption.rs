@@ -132,7 +132,7 @@ pub async fn derive_dht_secret_from_password(password: &str) -> Result<veilid_co
 ///
 /// The `their_identity_key` is the other participant's DHT record key,
 /// which encodes their public key.
-pub fn derive_conversation_secret(
+fn derive_conversation_secret(
     my_keypair: &veilid_core::KeyPair,
     their_identity_key: &str,
 ) -> Result<veilid_core::SharedSecret> {
