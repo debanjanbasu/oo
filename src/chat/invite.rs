@@ -69,16 +69,17 @@ fn deferred_pending_invites() -> MutexGuard<'static, Vec<PendingInvite>> {
     }
 }
 
+fn insert_deduped(invites: &mut Vec<PendingInvite>, invite: PendingInvite) {
+    if invites.iter().any(|p| p.manifest_key_str == invite.manifest_key_str) {
+        return;
+    }
+    invites.push(invite);
+    invites.sort_by_key(|p| p.received_at);
+}
+
 fn insert_pending_invite_signal(invite: PendingInvite) {
     PENDING_INVITES.with_mut(|invites| {
-        if invites
-            .iter()
-            .any(|pending| pending.manifest_key_str == invite.manifest_key_str)
-        {
-            return;
-        }
-        invites.push(invite);
-        invites.sort_by_key(|pending| pending.received_at);
+        insert_deduped(invites, invite);
     });
 }
 
@@ -99,14 +100,7 @@ fn pending_invite_snapshot(manifest_key_str: &str) -> Option<PendingInvite> {
 
 fn push_deferred_pending_invite(invite: PendingInvite) {
     let mut invites = deferred_pending_invites();
-    if invites
-        .iter()
-        .any(|pending| pending.manifest_key_str == invite.manifest_key_str)
-    {
-        return;
-    }
-    invites.push(invite);
-    invites.sort_by_key(|pending| pending.received_at);
+    insert_deduped(&mut invites, invite);
 }
 
 pub fn clear_pending_invites() {

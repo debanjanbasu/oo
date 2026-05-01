@@ -13,6 +13,7 @@ use crate::{
     models::app_state::AppState,
     platform::{deep_link, device_id},
     router::nav_item::NAV_ITEMS,
+    storage::store_trait::load_local,
     sync::{init::register_all_handlers, orchestrator, pending_ops},
     user::{self, crypto::admit_user},
     veilid::{
@@ -121,7 +122,7 @@ async fn run_local_init() -> anyhow::Result<()> {
         .context("Hydrate remembered user")?
     {
         let state =
-            crate::storage::store_trait::load_local::<AppState>(user.account_id().as_bytes())
+            load_local::<AppState>(user.account_id().as_bytes())
                 .await
                 .unwrap_or_default();
         hydrate_app_state_signals(&state);

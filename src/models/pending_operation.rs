@@ -105,60 +105,32 @@ impl OpType {
     }
 }
 
-impl From<pending_operation_capnp::OpType> for OpType {
-    fn from(v: pending_operation_capnp::OpType) -> Self {
-        match v {
-            pending_operation_capnp::OpType::Profile => Self::Profile,
-            pending_operation_capnp::OpType::Security => Self::Security,
-            pending_operation_capnp::OpType::ProfileAndSecurity => Self::ProfileAndSecurity,
-            pending_operation_capnp::OpType::AppState => Self::AppState,
-            pending_operation_capnp::OpType::Directory => Self::Directory,
-            pending_operation_capnp::OpType::Totp => Self::Totp,
-            pending_operation_capnp::OpType::Pointers => Self::Pointers,
-            pending_operation_capnp::OpType::Chat => Self::Chat,
-            pending_operation_capnp::OpType::ChatContacts => Self::ChatContacts,
-            pending_operation_capnp::OpType::CreateIdentity => Self::CreateIdentity,
-            pending_operation_capnp::OpType::Keypair => Self::Keypair,
-            pending_operation_capnp::OpType::ReencryptSubkeys => Self::ReencryptSubkeys,
-            pending_operation_capnp::OpType::DictPublish => Self::DictPublish,
-            pending_operation_capnp::OpType::ConvFeedSync => Self::ConvFeedSync,
-            pending_operation_capnp::OpType::ConvManifestSync => Self::ConvManifestSync,
-            pending_operation_capnp::OpType::ConvRosterSync => Self::ConvRosterSync,
-            pending_operation_capnp::OpType::ConvKeyRingSync => Self::ConvKeyRingSync,
-            pending_operation_capnp::OpType::ConvRecordCreate => Self::ConvRecordCreate,
-            pending_operation_capnp::OpType::ConvArchiveSync => Self::ConvArchiveSync,
-            pending_operation_capnp::OpType::ConvInviteSignal => Self::ConvInviteSignal,
-            pending_operation_capnp::OpType::Model => Self::Model(""),
+macro_rules! op_type_from_impls {
+    ($($variant:ident),+ $(,)?) => {
+        impl From<pending_operation_capnp::OpType> for OpType {
+            fn from(v: pending_operation_capnp::OpType) -> Self {
+                match v {
+                    $(pending_operation_capnp::OpType::$variant => Self::$variant,)+
+                    pending_operation_capnp::OpType::Model => Self::Model(""),
+                }
+            }
         }
-    }
+        impl From<OpType> for pending_operation_capnp::OpType {
+            fn from(v: OpType) -> Self {
+                match v {
+                    $(OpType::$variant => Self::$variant,)+
+                    OpType::Model(_) => Self::Model,
+                }
+            }
+        }
+    };
 }
 
-impl From<OpType> for pending_operation_capnp::OpType {
-    fn from(v: OpType) -> Self {
-        match v {
-            OpType::Profile => Self::Profile,
-            OpType::Security => Self::Security,
-            OpType::ProfileAndSecurity => Self::ProfileAndSecurity,
-            OpType::AppState => Self::AppState,
-            OpType::Directory => Self::Directory,
-            OpType::Totp => Self::Totp,
-            OpType::Pointers => Self::Pointers,
-            OpType::Chat => Self::Chat,
-            OpType::ChatContacts => Self::ChatContacts,
-            OpType::CreateIdentity => Self::CreateIdentity,
-            OpType::Keypair => Self::Keypair,
-            OpType::ReencryptSubkeys => Self::ReencryptSubkeys,
-            OpType::DictPublish => Self::DictPublish,
-            OpType::ConvFeedSync => Self::ConvFeedSync,
-            OpType::ConvManifestSync => Self::ConvManifestSync,
-            OpType::ConvRosterSync => Self::ConvRosterSync,
-            OpType::ConvKeyRingSync => Self::ConvKeyRingSync,
-            OpType::ConvRecordCreate => Self::ConvRecordCreate,
-            OpType::ConvArchiveSync => Self::ConvArchiveSync,
-            OpType::ConvInviteSignal => Self::ConvInviteSignal,
-            OpType::Model(_) => Self::Model,
-        }
-    }
+op_type_from_impls! {
+    Profile, Security, ProfileAndSecurity, AppState, Directory, Totp, Pointers,
+    Chat, ChatContacts, CreateIdentity, Keypair, ReencryptSubkeys, DictPublish,
+    ConvFeedSync, ConvManifestSync, ConvRosterSync, ConvKeyRingSync, ConvRecordCreate,
+    ConvArchiveSync, ConvInviteSignal,
 }
 
 /// Interned pool of model ID strings so deserialized `&'static str` values

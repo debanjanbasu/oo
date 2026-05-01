@@ -46,7 +46,6 @@ pub fn ConversationView(conversation_key: String) -> Element {
     let send_typing = chat_store.send_typing;
     let mut send_internal_error = chat_store.send_error;
     let load_state = chat_store.load_state.read().clone();
-    let head_loading = load_state.loading_head;
     let history_loading = load_state.loading_history;
     let load_error = load_state.error;
 
@@ -108,14 +107,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     {
                         let my_username = identity_memo();
                         let message_list = messages.read();
-                        if head_loading && message_list.is_empty() {
-                            rsx! {
-                                div { class: "text-center text-base-content/50 py-8",
-                                    p { "No messages yet." }
-                                    p { class: "mt-1", "Send a message to start the conversation." }
-                                }
-                            }
-                        } else if message_list.is_empty() {
+                        if message_list.is_empty() {
                             rsx! {
                                 div { class: "text-center text-base-content/50 py-8",
                                     p { "No messages yet." }

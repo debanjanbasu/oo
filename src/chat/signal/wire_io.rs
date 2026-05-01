@@ -120,7 +120,7 @@ pub(super) async fn with_sender_proof(
     signal: &PeerSignal,
     keypair: &KeyPair,
 ) -> Result<PeerSignal> {
-    if !signal.requires_sender_proof() || signal.has_sender_proof() {
+    if signal.has_sender_proof() {
         return Ok(signal.clone());
     }
 

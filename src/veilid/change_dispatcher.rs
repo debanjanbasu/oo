@@ -83,24 +83,22 @@ impl DirtyChangeDispatcher {
         }
     }
 
-    fn finish_key(&self, key: &Arc<str>) {
+    fn notify_if(&self, f: impl FnOnce(&mut CoalescedState<Arc<str>, VeilidValueChange>) -> bool) {
         let should_notify = {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.finish_item(key)
+            f(&mut guard)
         };
         if should_notify {
             self.notify.notify_one();
         }
     }
 
+    fn finish_key(&self, key: &Arc<str>) {
+        self.notify_if(|state| state.finish_item(key));
+    }
+
     fn finish_overflow(&self) {
-        let should_notify = {
-            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            guard.finish_overflow()
-        };
-        if should_notify {
-            self.notify.notify_one();
-        }
+        self.notify_if(super::coalesced_queue::CoalescedState::finish_overflow);
     }
 
     async fn wait_for_work(&self) {
@@ -108,11 +106,11 @@ impl DirtyChangeDispatcher {
     }
 }
 
-fn needs_forced_resync(change: &VeilidValueChange) -> bool {
+pub fn needs_forced_resync(change: &VeilidValueChange) -> bool {
     change.count == 0 || change.subkeys.is_empty()
 }
 
-fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidValueChange) {
+pub fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidValueChange) {
     existing.subkeys = existing.subkeys.union(&change.subkeys);
     existing.count = existing.count.min(change.count);
     existing.value = None;

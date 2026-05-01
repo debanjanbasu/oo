@@ -61,39 +61,28 @@ fn local_identity_key() -> Option<RecordKey> {
     parse_record_key(user.dht_key()).ok()
 }
 
-/// Typing is ephemeral — if a peer is offline, the indicator is simply dropped.
-fn do_send_typing(ck: &str, peers: &[String]) {
+fn send_typing_signal(ck: &str, peers: &[String], typing: bool) {
     let Ok(conv_dht_key) = parse_record_key(ck) else {
         return;
     };
     let Some(sender_identity) = local_identity_key() else {
         return;
     };
-    signal_all_peers(
-        peers,
-        &PeerSignal::Typing {
-            conv_key: conv_dht_key,
-            sender_identity,
-            proof: None,
-        },
-    );
+    let signal = if typing {
+        PeerSignal::Typing { conv_key: conv_dht_key, sender_identity, proof: None }
+    } else {
+        PeerSignal::StopTyping { conv_key: conv_dht_key, sender_identity, proof: None }
+    };
+    signal_all_peers(peers, &signal);
+}
+
+/// Typing is ephemeral — if a peer is offline, the indicator is simply dropped.
+fn do_send_typing(ck: &str, peers: &[String]) {
+    send_typing_signal(ck, peers, true);
 }
 
 fn send_stop_typing(ck: &str, peers: &[String]) {
-    let Ok(conv_dht_key) = parse_record_key(ck) else {
-        return;
-    };
-    let Some(sender_identity) = local_identity_key() else {
-        return;
-    };
-    signal_all_peers(
-        peers,
-        &PeerSignal::StopTyping {
-            conv_key: conv_dht_key,
-            sender_identity,
-            proof: None,
-        },
-    );
+    send_typing_signal(ck, peers, false);
 }
 
 #[allow(clippy::future_not_send)]

@@ -11,7 +11,7 @@ use crate::{
     storage::{
         automerge::{AutomergeSyncError, from_automerge},
         background_errors::report_nonfatal,
-        store_trait::{CrdtModel, DhtSubkey},
+        store_trait::{load_local, CrdtModel, DhtSubkey},
     },
     user::{self, User, store::store_user_bytes, sync_models::SyncPointers},
     veilid::core::parse_record_key,
@@ -30,9 +30,9 @@ pub struct IdentityContext {
 }
 
 impl IdentityContext {
-    /// Construct from an already-loaded `User` — avoids redundant `load_user` round-trip.
+    /// Construct from an `Arc<User>` — zero-copy when the caller already has an Arc.
     /// Requires the user to have a non-empty DHT key and available session crypto.
-    pub fn from_user(user: &User) -> Result<Self> {
+    pub fn from_arc_user(user: Arc<User>) -> Result<Self> {
         if user.dht_key().is_empty() {
             return Err(anyhow!("User has no DHT key"));
         }
@@ -60,7 +60,7 @@ impl IdentityContext {
         };
 
         Ok(Self {
-            user: Arc::new(user.clone()),
+            user,
             key,
             keypair,
             secret,
@@ -69,7 +69,7 @@ impl IdentityContext {
 
     /// Resolve context from a stored user record.
     ///
-    /// Tries [`from_user`] first; falls back to async DHT secret derivation
+    /// Tries [`from_arc_user`] first; falls back to async DHT secret derivation
     /// from the persisted password hash if no live session crypto is available.
     pub async fn for_user(username: &str) -> Result<Self> {
         let user = user::load_user(username)
@@ -77,7 +77,8 @@ impl IdentityContext {
             .ok_or_else(|| anyhow!("User not found: {username}"))?;
 
         // Fast path: session crypto is available (common during active session).
-        if let Ok(ctx) = Self::from_user(&user) {
+        let user = Arc::new(user);
+        if let Ok(ctx) = Self::from_arc_user(Arc::clone(&user)) {
             return Ok(ctx);
         }
 
@@ -96,7 +97,7 @@ impl IdentityContext {
             .context("No DHT secret available")?;
 
         Ok(Self {
-            user: Arc::new(user),
+            user,
             key,
             keypair,
             secret,
@@ -129,7 +130,7 @@ impl IdentityContext {
         .await
         .context("resolve_child_key_for_id failed")?;
 
-        let data = crate::storage::store_trait::load_local::<T>(self.key_bytes()).await?;
+        let data = load_local::<T>(self.key_bytes()).await?;
 
         let result = store::reconcile_write(
             child_key,

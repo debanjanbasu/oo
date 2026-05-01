@@ -14,10 +14,11 @@ use crate::{
     },
     config,
     helpers::spawn,
+    session::epoch::current_epoch,
     storage::background_errors::report_nonfatal,
     user::{ctx::UserCtx, watcher as user_watcher},
     veilid::{
-        change_dispatcher,
+        change_dispatcher::{self, merge_pending_change, needs_forced_resync},
         coalesced_queue::{CoalescedJob, CoalescedState},
     },
 };
@@ -91,7 +92,7 @@ pub(super) fn spawn_value_change_supervisor(
                             break;
                         };
                         spawn(async move {
-                            handle_value_change(change, force_resync).await;
+                            handle_value_change(key.clone(), change, force_resync).await;
                             drop(permit);
                             value_changes.finish(&key);
                         });
@@ -126,18 +127,7 @@ fn is_local_value_change(key: &str) -> bool {
         .is_some_and(|user| user.dht_key() == key)
 }
 
-fn needs_forced_resync(change: &VeilidValueChange) -> bool {
-    change.count == 0 || change.subkeys.is_empty()
-}
-
-fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidValueChange) {
-    existing.subkeys = existing.subkeys.union(&change.subkeys);
-    existing.count = existing.count.min(change.count);
-    existing.value = None;
-}
-
-async fn handle_value_change(change: VeilidValueChange, force_resync: bool) {
-    let key: Arc<str> = Arc::from(change.key.to_string());
+async fn handle_value_change(key: Arc<str>, change: VeilidValueChange, force_resync: bool) {
     if !is_local_value_change(&key) {
         change_dispatcher::enqueue(change);
         return;
@@ -168,8 +158,7 @@ async fn force_resync_value_change(change: VeilidValueChange, key: &str) {
                 chat_watcher::handle_conversation_change(
                     key.to_string(),
                     subkeys,
-                    crate::session::epoch::current_epoch(),
-                )
+                    current_epoch(),                )
                 .await;
                 return;
             }

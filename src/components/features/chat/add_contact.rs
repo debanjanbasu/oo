@@ -38,6 +38,21 @@ fn dismiss_add_contact(dialog_id: &str, on_close: &EventHandler<()>) {
     on_close.call(());
 }
 
+fn handle_add_contact_result(
+    result: Result<(), ChatInputError>,
+    dialog_id: &str,
+    on_close: &EventHandler<()>,
+    scan_error: &mut Signal<Option<String>>,
+) {
+    match result {
+        Ok(()) => dismiss_add_contact(dialog_id, on_close),
+        Err(e) => {
+            report_nonfatal("components.chat.add_contact", "Failed to add contact", &e);
+            scan_error.set(Some(contact_input_error_message(&e).to_string()));
+        }
+    }
+}
+
 /// Dialog for exchanging contacts via QR code or manual entry.
 #[component]
 pub fn AddContact(on_close: EventHandler<()>) -> Element {
@@ -146,20 +161,15 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                         let input = result;
                                         let dialog_id = dialog_id_for_submit.clone();
                                         let on_close = on_close;
-                                        spawn(async move {
-                                            if let Err(e) = add_contact_from_input(&input).await {
-                                                report_nonfatal(
-                                                    "components.chat.add_contact",
-                                                    "Failed to add contact from QR",
-                                                    &e,
-                                                );
-                                                scan_error.set(Some(
-                                                    contact_input_error_message(&e).to_string(),
-                                                ));
-                                            } else {
-                                                dismiss_add_contact(&dialog_id, &on_close);
-                                            }
-                                        });
+                                spawn(async move {
+                                    let result = add_contact_from_input(&input).await;
+                                    handle_add_contact_result(
+                                        result,
+                                        &dialog_id,
+                                        &on_close,
+                                        &mut scan_error,
+                                    );
+                                });
                                     }
                                 }
                             },
@@ -207,18 +217,13 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                                 let dialog_id = dialog_id_for_shell.clone();
                                 let on_close = on_close;
                                 spawn(async move {
-                                    if let Err(e) = add_contact_from_input(&input).await {
-                                        report_nonfatal(
-                                            "components.chat.add_contact",
-                                            "Failed to add contact",
-                                            &e,
-                                        );
-                                        scan_error.set(Some(
-                                            contact_input_error_message(&e).to_string(),
-                                        ));
-                                    } else {
-                                        dismiss_add_contact(&dialog_id, &on_close);
-                                    }
+                                    let result = add_contact_from_input(&input).await;
+                                    handle_add_contact_result(
+                                        result,
+                                        &dialog_id,
+                                        &on_close,
+                                        &mut scan_error,
+                                    );
                                 });
                             }
                         },

@@ -12,6 +12,7 @@ use crate::{
         chat_helpers,
         contact::ContactList,
         conversation::ConversationIndex,
+        local_store,
         record as chat_record,
         signal::{self, PeerSignal},
     },
@@ -19,6 +20,8 @@ use crate::{
     storage::background_errors::{ErrorSeverity, report_nonfatal_with_severity},
     sync::{
         handler::{CtxRequirement, HandlerEntry, init_registry},
+        pending_ops::is_current,
+        queue_policy::RetryableOpError,
         system_ops,
     },
     user::sync_models::{SyncProfile, SyncSecurity},
@@ -224,13 +227,13 @@ fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
                     let id = ctx.identity()?;
                     let delivered =
                         signal::send_signal_as(target, &signal, &id.key, &id.keypair).await;
-                    if !crate::sync::pending_ops::is_current(op).await {
+                    if !is_current(op).await {
                         return Ok(());
                     }
                     Err(anyhow::Error::from(if delivered {
-                        crate::sync::queue_policy::RetryableOpError::InviteAwaitingAck
+                        RetryableOpError::InviteAwaitingAck
                     } else {
-                        crate::sync::queue_policy::RetryableOpError::InviteRouteUnavailable
+                        RetryableOpError::InviteRouteUnavailable
                     }))
                 })
             },
@@ -245,7 +248,7 @@ fn collect_conv_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
                     let id = ctx.identity()?;
                     let manifest_key_str = chat_record::bootstrap_conversation_dht(op, id).await?;
 
-                    let conv = crate::chat::local_store::load_for_account(
+                    let conv = local_store::load_for_account(
                         id.user.account_id(),
                         &manifest_key_str,
                     )

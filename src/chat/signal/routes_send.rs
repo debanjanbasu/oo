@@ -20,7 +20,7 @@ async fn prepare_outbound_signal_for_sender(
     sender_identity: &RecordKey,
     keypair: &KeyPair,
 ) -> Result<Vec<u8>> {
-    if !signal.requires_sender_proof() || signal.has_sender_proof() {
+    if signal.has_sender_proof() {
         return Ok(signal.to_bytes());
     }
     if signal.sender_identity() != sender_identity {
@@ -30,7 +30,7 @@ async fn prepare_outbound_signal_for_sender(
 }
 
 async fn prepare_outbound_signal(signal: &PeerSignal) -> Option<Vec<u8>> {
-    if !signal.requires_sender_proof() || signal.has_sender_proof() {
+    if signal.has_sender_proof() {
         return Some(signal.to_bytes());
     }
     let Some(ctx) = UserCtx::try_current() else {

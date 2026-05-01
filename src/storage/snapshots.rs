@@ -285,27 +285,39 @@ pub async fn apply_retention<T: CrdtModel>(account_key: &[u8], policy: Retention
     }
 }
 
+async fn delete_matching_keys(
+    table: &Table,
+    col: u32,
+    account_key: &[u8],
+    filter: fn(&[u8], &[u8]) -> bool,
+) -> Result<()> {
+    for key in table
+        .raw()
+        .get_keys(col)
+        .await?
+        .into_iter()
+        .filter(|k| filter(k, account_key))
+    {
+        table.delete(col, &key).await?;
+    }
+    Ok(())
+}
+
 pub async fn delete_all_for_account(account_key: &[u8]) -> Result<()> {
     let table = Table::open(SNAPSHOTS_TABLE, SNAPSHOTS_COLS).await?;
-    let raw = table.raw();
-    let data_keys: Vec<Vec<u8>> = raw
-        .get_keys(COL_DATA)
-        .await?
-        .into_iter()
-        .filter(|key| snapshots_index::snapshot_data_key_matches_account(key, account_key))
-        .collect();
-    let index_keys: Vec<Vec<u8>> = raw
-        .get_keys(COL_INDEX)
-        .await?
-        .into_iter()
-        .filter(|key| snapshots_index::snapshot_index_key_matches_account(key, account_key))
-        .collect();
-
-    for key in data_keys {
-        table.delete(COL_DATA, &key).await?;
-    }
-    for key in index_keys {
-        table.delete(COL_INDEX, &key).await?;
-    }
+    delete_matching_keys(
+        &table,
+        COL_DATA,
+        account_key,
+        snapshots_index::snapshot_data_key_matches_account,
+    )
+    .await?;
+    delete_matching_keys(
+        &table,
+        COL_INDEX,
+        account_key,
+        snapshots_index::snapshot_index_key_matches_account,
+    )
+    .await?;
     Ok(())
 }

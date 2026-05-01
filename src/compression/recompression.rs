@@ -15,7 +15,8 @@ use super::codec::{self, CompressionDomain, VERSION_HEADER_BYTES};
 use crate::{
     compression::training_queue,
     config,
-    session::epoch::spawn_session_scoped,
+    helpers::async_utils::sleep_ms,
+    session::epoch::{current_epoch, spawn_session_scoped},
     storage::{
         store_trait::DUAL_FORMAT_TABLE_COLS,
         upgrade_status::{
@@ -148,7 +149,7 @@ pub fn notify_recompress() {
 /// Spawn the background recompression task.
 /// Wakes reactively when dictionaries are swapped, with a 1-hour fallback timer.
 pub fn spawn_recompressor() {
-    let epoch = crate::session::epoch::current_epoch();
+    let epoch = current_epoch();
     if RECOMPRESSOR_EPOCH_STARTED.swap(epoch, Ordering::SeqCst) == epoch {
         return;
     }
@@ -156,7 +157,7 @@ pub fn spawn_recompressor() {
         loop {
             tokio::select! {
                 () = RECOMPRESS_NOTIFY.notified() => {}
-                () = crate::helpers::async_utils::sleep_ms(config::compression::RECOMPRESSION_INTERVAL_MS) => {}
+                () = sleep_ms(config::compression::RECOMPRESSION_INTERVAL_MS) => {}
             }
             crate::nonfatal!("compression.recompression", "Recompression cycle failed", run_recompression_cycle().await);
         }

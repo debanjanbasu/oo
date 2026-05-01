@@ -5,11 +5,13 @@ use crate::{
         startup::{hydrate_app_state_signals, run_app_init},
     },
     components::{ActivityBar, ActivityModal, ErrorToast},
+    compression::{recompression::spawn_recompressor, trainer::spawn_trainer},
     helpers::spawn,
     models::app_state::AppState,
     platform::{deep_link, theme::sync_root_data_theme},
     session::{self, phase::SESSION},
-    storage::background_errors::report_nonfatal,
+    storage::{background_errors::report_nonfatal, store_trait::load_local},
+    user::store_guest_theme,
     veilid::core::veilid_shutdown,
 };
 use dioxus::{core::use_drop, prelude::*};
@@ -61,8 +63,8 @@ pub fn App() -> Element {
     // re-login after logout). `use_effect` re-runs when SESSION changes.
     use_effect(move || {
         if SESSION.read().user().is_some() {
-            crate::compression::trainer::spawn_trainer();
-            crate::compression::recompression::spawn_recompressor();
+            spawn_trainer();
+            spawn_recompressor();
         }
     });
 
@@ -94,7 +96,7 @@ pub fn App() -> Element {
             return;
         }
         spawn(async move {
-            crate::nonfatal!("main", "Failed to persist guest theme", crate::user::store_guest_theme(&theme).await);
+            crate::nonfatal!("main", "Failed to persist guest theme", store_guest_theme(&theme).await);
         });
     });
 
@@ -115,7 +117,7 @@ pub fn App() -> Element {
         if epoch == startup_epoch {
             return Ok(());
         }
-        let state = crate::storage::store_trait::load_local::<AppState>(account_id.as_bytes())
+        let state = load_local::<AppState>(account_id.as_bytes())
             .await
             .unwrap_or_default();
         if !session::epoch::is_current(epoch) {

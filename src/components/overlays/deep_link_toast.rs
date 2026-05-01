@@ -7,7 +7,11 @@ use std::sync::{
 
 use dioxus::prelude::*;
 
-use crate::helpers::{async_utils::sleep_ms, spawn};
+use crate::{
+    chat::chat_helpers::undo_add_contact,
+    helpers::{async_utils::sleep_ms, spawn},
+    storage::background_errors::report_nonfatal,
+};
 
 /// Duration before auto-dismiss (ms).
 const AUTO_DISMISS_MS: u64 = 5000;
@@ -78,8 +82,8 @@ pub fn DeepLinkToast() -> Element {
                             let input = undo_input.clone();
                             clear_deep_link_toast();
                             spawn(async move {
-                                if let Err(e) = crate::chat::chat_helpers::undo_add_contact(&input).await {
-                                    crate::storage::background_errors::report_nonfatal(
+                                if let Err(e) = undo_add_contact(&input).await {
+                                    report_nonfatal(
                                         "deep_link_toast.undo",
                                         "Failed to undo contact add",
                                         &e,

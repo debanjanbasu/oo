@@ -17,7 +17,7 @@ use crate::{
         recompression,
     },
     helpers::{
-        encryption::{decrypt_with_nonce, encrypt_with_nonce},
+        encryption::{crypto_system_sync, decrypt_with_nonce, encrypt_with_nonce},
         spawn_blocking,
     },
     storage::automerge::{AutomergeSyncError, reconcile_to_automerge},
@@ -63,14 +63,12 @@ fn set_cached_routing_context(value: Option<Arc<RoutingContext>>) {
 }
 
 fn encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
-    let crypto = crate::helpers::encryption::crypto_system_sync()
-        .context("crypto system not available")?;
+    let crypto = crypto_system_sync().context("crypto system not available")?;
     encrypt_with_nonce(data, secret, &crypto)
 }
 
 fn decrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<u8>> {
-    let crypto = crate::helpers::encryption::crypto_system_sync()
-        .context("crypto system not available")?;
+    let crypto = crypto_system_sync().context("crypto system not available")?;
     decrypt_with_nonce(data, secret, &crypto)
 }
 
@@ -84,8 +82,7 @@ async fn compress_and_encrypt(data: &[u8], secret: &SharedSecret) -> Result<Vec<
 
     spawn_blocking(move || {
         let compressed = compression::compress_blocking(&data, CompressionDomain::Structured)?;
-        let crypto = crate::helpers::encryption::crypto_system_sync()
-            .context("failed to get crypto system")?;
+        let crypto = crypto_system_sync().context("failed to get crypto system")?;
         encrypt_with_nonce(&compressed, &secret, &crypto)
     })
     .await?

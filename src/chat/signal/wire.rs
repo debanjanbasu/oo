@@ -261,18 +261,6 @@ impl PeerSignal {
         }
     }
 
-    pub(crate) const fn requires_sender_proof(&self) -> bool {
-        matches!(
-            self,
-            Self::Typing { .. }
-                | Self::StopTyping { .. }
-                | Self::ReadUpTo { .. }
-                | Self::NewData { .. }
-                | Self::ConversationInvite { .. }
-                | Self::ConversationInviteAck { .. }
-        )
-    }
-
     pub(crate) const fn has_sender_proof(&self) -> bool {
         self.sender_proof().is_some()
     }

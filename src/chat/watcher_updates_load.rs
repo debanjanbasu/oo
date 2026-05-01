@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
 use anyhow::Error;
+use autosurgeon::Hydrate;
 use veilid_core::{RecordKey, SharedSecret};
 
 use crate::{
     chat::{
-        feed::ParticipantFeedMeta,
         manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster},
         record,
     },
@@ -18,61 +18,18 @@ use crate::{
 
 use super::{MemberRemoteUpdate, MemberSubkeyChange, OwnerUpdates};
 
-fn decode_manifest(raw: Option<Vec<u8>>, manifest_key_str: &str) -> Option<ConversationManifest> {
-    raw.and_then(|raw| {
-        from_automerge::<ConversationManifest>(&raw)
-            .inspect_err(|e| {
-                report_nonfatal(
-                    "chat.watcher",
-                    "Failed to decode remote manifest",
-                    format!("{manifest_key_str}: {e}"),
-                );
-            })
-            .ok()
-    })
-}
+type MemberLoadResult = (usize, Result<(Option<Vec<u8>>, Option<Vec<u8>>), Error>);
 
-fn decode_roster(raw: Option<Vec<u8>>, manifest_key_str: &str) -> Option<ConversationRoster> {
-    raw.and_then(|raw| {
-        from_automerge::<ConversationRoster>(&raw)
-            .inspect_err(|e| {
-                report_nonfatal(
-                    "chat.watcher",
-                    "Failed to decode remote roster",
-                    format!("{manifest_key_str}: {e}"),
-                );
-            })
-            .ok()
-    })
-}
-
-fn decode_key_ring(raw: Option<Vec<u8>>, manifest_key_str: &str) -> Option<ConversationKeyRing> {
-    raw.and_then(|raw| {
-        from_automerge::<ConversationKeyRing>(&raw)
-            .inspect_err(|e| {
-                report_nonfatal(
-                    "chat.watcher",
-                    "Failed to decode remote key ring",
-                    format!("{manifest_key_str}: {e}"),
-                );
-            })
-            .ok()
-    })
-}
-
-fn decode_feed_meta(
+/// Decode an optional automerge payload, reporting failures as nonfatal.
+fn decode_automerge<T: Hydrate>(
     raw: Option<Vec<u8>>,
-    manifest_key_str: &str,
-    member_index: usize,
-) -> Option<ParticipantFeedMeta> {
+    label: &'static str,
+    context: &str,
+) -> Option<T> {
     raw.and_then(|raw| {
-        from_automerge::<ParticipantFeedMeta>(&raw)
+        from_automerge::<T>(&raw)
             .inspect_err(|e| {
-                report_nonfatal(
-                    "chat.watcher",
-                    "Failed to decode remote feed meta",
-                    format!("{manifest_key_str}:{member_index}: {e}"),
-                );
+                report_nonfatal("chat.watcher", label, format!("{context}: {e}"));
             })
             .ok()
     })
@@ -135,9 +92,9 @@ pub(super) async fn load_owner_updates(
     };
 
     OwnerUpdates {
-        manifest: decode_manifest(loaded.0, manifest_key_str),
-        roster: decode_roster(loaded.1, manifest_key_str),
-        key_ring: decode_key_ring(loaded.2, manifest_key_str),
+        manifest: decode_automerge(loaded.0, "Failed to decode remote manifest", manifest_key_str),
+        roster: decode_automerge(loaded.1, "Failed to decode remote roster", manifest_key_str),
+        key_ring: decode_automerge(loaded.2, "Failed to decode remote key ring", manifest_key_str),
     }
 }
 
@@ -226,14 +183,30 @@ pub(super) async fn load_member_updates(
         );
     }
 
+    let mut updates = collect_member_updates(results, manifest_key_str);
+    updates.sort_unstable_by_key(|update| update.member_index);
+    updates
+}
+
+fn collect_member_updates(
+    results: Vec<MemberLoadResult>,
+    manifest_key_str: &str,
+) -> Vec<MemberRemoteUpdate> {
     let mut updates = Vec::with_capacity(results.len());
     for (member_index, result) in results {
         match result {
-            Ok((feed_meta_raw, page_raw)) => updates.push(MemberRemoteUpdate {
-                member_index,
-                feed_meta: decode_feed_meta(feed_meta_raw, manifest_key_str, member_index),
-                page_raw,
-            }),
+            Ok((feed_meta_raw, page_raw)) => {
+                let ctx = format!("{manifest_key_str}:{member_index}");
+                updates.push(MemberRemoteUpdate {
+                    member_index,
+                    feed_meta: decode_automerge(
+                        feed_meta_raw,
+                        "Failed to decode remote feed meta",
+                        &ctx,
+                    ),
+                    page_raw,
+                });
+            }
             Err(e) => report_nonfatal(
                 "chat.watcher",
                 "Failed to load member subkeys from DHT",
@@ -241,6 +214,5 @@ pub(super) async fn load_member_updates(
             ),
         }
     }
-    updates.sort_unstable_by_key(|update| update.member_index);
     updates
 }

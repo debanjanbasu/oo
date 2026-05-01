@@ -52,13 +52,17 @@ extern "Kotlin" {
 }
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+fn init_share_plugin(context: &'static str) -> Option<SharePlugin> {
+    SharePlugin::new()
+        .map_err(|_| {
+            report_nonfatal("platform.share", context, "plugin init failed");
+        })
+        .ok()
+}
+
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 fn native_share_text_and_image(text: &str, image_bytes: &[u8]) -> bool {
-    let Ok(plugin) = SharePlugin::new() else {
-        report_nonfatal(
-            "helpers.platform.share",
-            "Native share plugin unavailable",
-            "plugin init failed",
-        );
+    let Some(plugin) = init_share_plugin("Native share plugin unavailable") else {
         return false;
     };
     let b64 = STANDARD.encode(image_bytes);
@@ -68,12 +72,7 @@ fn native_share_text_and_image(text: &str, image_bytes: &[u8]) -> bool {
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 fn native_copy_text(text: &str) -> bool {
-    let Ok(plugin) = SharePlugin::new() else {
-        report_nonfatal(
-            "helpers.platform.share",
-            "Native clipboard plugin unavailable",
-            "plugin init failed",
-        );
+    let Some(plugin) = init_share_plugin("Native clipboard plugin unavailable") else {
         return false;
     };
     parse_ffi_bool_result(copyText(&plugin, text.to_string()))
@@ -150,12 +149,7 @@ pub async fn copy_to_clipboard(text: &str) {
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 pub fn download_bytes(bytes: &[u8], filename: &str, _mime: &str) {
-    let Ok(plugin) = SharePlugin::new() else {
-        report_nonfatal(
-            "platform.share",
-            "Native share plugin unavailable for file export",
-            "plugin init failed",
-        );
+    let Some(plugin) = init_share_plugin("Native share plugin unavailable for file export") else {
         return;
     };
     let b64 = STANDARD.encode(bytes);

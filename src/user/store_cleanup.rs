@@ -131,26 +131,27 @@ async fn cleanup_nonfatal(
     }
 }
 
+async fn delete_dual_format_rows_nonfatal(table: &'static str, key: &[u8], account_id: &str) {
+    for col in 0..DUAL_FORMAT_TABLE_COLS {
+        delete_table_store_row_nonfatal(
+            table,
+            DUAL_FORMAT_TABLE_COLS,
+            col,
+            key,
+            if col == 0 {
+                "Failed to delete CRDT snapshot column during account cleanup"
+            } else {
+                "Failed to delete CRDT automerge column during account cleanup"
+            },
+            || format!("table={table} account_id={account_id}"),
+        )
+        .await;
+    }
+}
+
 async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
     for table in ACCOUNT_SCOPED_TABLE_NAMES {
-        delete_table_store_row_nonfatal(
-            table,
-            DUAL_FORMAT_TABLE_COLS,
-            0,
-            akey,
-            "Failed to delete CRDT snapshot column during account cleanup",
-            || format!("table={table} account_id={account_id}"),
-        )
-        .await;
-        delete_table_store_row_nonfatal(
-            table,
-            DUAL_FORMAT_TABLE_COLS,
-            1,
-            akey,
-            "Failed to delete CRDT automerge column during account cleanup",
-            || format!("table={table} account_id={account_id}"),
-        )
-        .await;
+        delete_dual_format_rows_nonfatal(table, akey, account_id).await;
     }
 
     delete_table_store_row_nonfatal(

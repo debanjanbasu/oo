@@ -22,6 +22,7 @@ use crate::{
 use anyhow::Result;
 use bytes::Bytes;
 use dioxus::prelude::*;
+use std::str::from_utf8;
 
 // ────────────────────────────────────────────────────────────────────────────
 // Types
@@ -128,10 +129,28 @@ async fn restore_section<T: CrdtModel>(key: &[u8], data: &[u8], mode: RestoreMod
         RestoreMode::Merge => {
             let remote_automerge = reconcile_to_automerge(None, &value)
                 .map_err(|e| anyhow::anyhow!("Failed to reconcile for merge: {e}"))?;
-            let account_id = std::str::from_utf8(key)?;
+            let account_id = from_utf8(key)?;
             merge_remote_into_local::<T>(account_id, &remote_automerge).await?;
         }
     }
+    Ok(())
+}
+
+/// Load a model from local storage and pack it into a backup section.
+async fn load_and_pack<T: CrdtModel>(key: &[u8]) -> Result<BackupSection, String> {
+    let v = load_local::<T>(key).await.map_err(|e| e.to_string())?;
+    let data = v.pack().map_err(|e| e.to_string())?;
+    Ok(BackupSection { model_id: T::ID, data })
+}
+
+/// Load a model and create a manual snapshot for it.
+async fn create_model_snapshot<T: CrdtModel>(key: &[u8]) -> Result<(), String> {
+    let v = load_local::<T>(key)
+        .await
+        .map_err(|e| format!("Failed to load {}: {e}", T::DISPLAY_NAME))?;
+    snapshots::create_manual_snapshot::<T>(key, &v)
+        .await
+        .map_err(|e| format!("Failed to create snapshot: {e}"))?;
     Ok(())
 }
 
@@ -318,30 +337,22 @@ fn ExportSection(mut exporting: Signal<bool>, mut export_error: Signal<Option<St
                         data: identity_data,
                     });
 
-                    let totp = load_local::<TotpTokenList>(key).await.map_err(|e| e.to_string())?;
-                    sections.push(BackupSection { model_id: TotpTokenList::ID, data: totp.pack().map_err(|e| e.to_string())? });
-
-                    let contacts = load_local::<ContactList>(key).await.map_err(|e| e.to_string())?;
-                    sections.push(BackupSection { model_id: ContactList::ID, data: contacts.pack().map_err(|e| e.to_string())? });
-
-                    let convos = load_local::<ConversationIndex>(key).await.map_err(|e| e.to_string())?;
-                    sections.push(BackupSection { model_id: ConversationIndex::ID, data: convos.pack().map_err(|e| e.to_string())? });
+                    sections.push(load_and_pack::<TotpTokenList>(key).await?);
+                    sections.push(load_and_pack::<ContactList>(key).await?);
+                    sections.push(load_and_pack::<ConversationIndex>(key).await?);
 
                     filename = "oo-backup.oobk";
                 }
                 ExportMode::Totp => {
-                    let v = load_local::<TotpTokenList>(key).await.map_err(|e| e.to_string())?;
-                    sections.push(BackupSection { model_id: TotpTokenList::ID, data: v.pack().map_err(|e| e.to_string())? });
+                    sections.push(load_and_pack::<TotpTokenList>(key).await?);
                     filename = "oo-totp.oobk";
                 }
                 ExportMode::Contacts => {
-                    let v = load_local::<ContactList>(key).await.map_err(|e| e.to_string())?;
-                    sections.push(BackupSection { model_id: ContactList::ID, data: v.pack().map_err(|e| e.to_string())? });
+                    sections.push(load_and_pack::<ContactList>(key).await?);
                     filename = "oo-contacts.oobk";
                 }
                 ExportMode::Conversations => {
-                    let v = load_local::<ConversationIndex>(key).await.map_err(|e| e.to_string())?;
-                    sections.push(BackupSection { model_id: ConversationIndex::ID, data: v.pack().map_err(|e| e.to_string())? });
+                    sections.push(load_and_pack::<ConversationIndex>(key).await?);
                     filename = "oo-chats.oobk";
                 }
             }
@@ -533,28 +544,13 @@ fn SnapshotHistory(
             let key = ctx.storage_key();
             match active_tab() {
                 SnapshotTab::Totp => {
-                    let v = load_local::<TotpTokenList>(key)
-                        .await
-                        .map_err(|e| format!("Failed to load TOTP data: {e}"))?;
-                    snapshots::create_manual_snapshot::<TotpTokenList>(key, &v)
-                        .await
-                        .map_err(|e| format!("Failed to create snapshot: {e}"))?;
+                    create_model_snapshot::<TotpTokenList>(key).await?;
                 }
                 SnapshotTab::Contacts => {
-                    let v = load_local::<ContactList>(key)
-                        .await
-                        .map_err(|e| format!("Failed to load contacts: {e}"))?;
-                    snapshots::create_manual_snapshot::<ContactList>(key, &v)
-                        .await
-                        .map_err(|e| format!("Failed to create snapshot: {e}"))?;
+                    create_model_snapshot::<ContactList>(key).await?;
                 }
                 SnapshotTab::Conversations => {
-                    let v = load_local::<ConversationIndex>(key)
-                        .await
-                        .map_err(|e| format!("Failed to load conversations: {e}"))?;
-                    snapshots::create_manual_snapshot::<ConversationIndex>(key, &v)
-                        .await
-                        .map_err(|e| format!("Failed to create snapshot: {e}"))?;
+                    create_model_snapshot::<ConversationIndex>(key).await?;
                 }
             }
             Ok(())
@@ -739,7 +735,8 @@ fn ImportPasswordModal(
                 import_sections.set(Some(sections));
             }
             Err(e) => {
-                let msg = if e.to_string().contains("decrypt") || e.to_string().contains("AEAD") {
+                let err_str = e.to_string();
+                let msg = if err_str.contains("decrypt") || err_str.contains("AEAD") {
                     "Wrong password or corrupted file".to_string()
                 } else {
                     format!("Import failed: {e}")
