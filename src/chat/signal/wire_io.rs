@@ -129,82 +129,35 @@ pub(super) async fn with_sender_proof(
     Ok(signal.clone().set_proof(proof))
 }
 
-/// Allocate a signal buffer with the tag byte and first record key already written.
-fn start_signal_buf(tag: SignalTag, extra_keys: usize, extra_bytes: usize) -> Vec<u8> {
+/// Encode a signal: tag byte, first key, optional middle bytes, then tail keys.
+///
+/// All signal variants follow: `[tag][first_key][middle_bytes...][tail_keys...]`.
+fn encode_signal(tag: SignalTag, first_key: &RecordKey, middle: &[u8], tail: &[&RecordKey]) -> Vec<u8> {
     let mut buf =
-        Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * (1 + extra_keys) + extra_bytes);
+        Vec::with_capacity(1 + config::crypto::RECORD_KEY_WIRE_LEN * (1 + tail.len()) + middle.len());
     buf.push(tag as u8);
+    key_to_wire(&mut buf, first_key);
+    buf.extend_from_slice(middle);
+    for key in tail {
+        key_to_wire(&mut buf, key);
+    }
     buf
 }
 
 pub(super) fn unsigned_bytes(signal: &PeerSignal) -> Vec<u8> {
     match signal {
-        PeerSignal::Typing {
-            conv_key,
-            sender_identity,
-            ..
-        } => {
-            let mut buf = start_signal_buf(SignalTag::Typing, 1, 0);
-            key_to_wire(&mut buf, conv_key);
-            key_to_wire(&mut buf, sender_identity);
-            buf
-        }
-        PeerSignal::StopTyping {
-            conv_key,
-            sender_identity,
-            ..
-        } => {
-            let mut buf = start_signal_buf(SignalTag::StopTyping, 1, 0);
-            key_to_wire(&mut buf, conv_key);
-            key_to_wire(&mut buf, sender_identity);
-            buf
-        }
-        PeerSignal::ReadUpTo {
-            conv_key,
-            sender_identity,
-            timestamp,
-            ..
-        } => {
-            let mut buf = start_signal_buf(SignalTag::ReadUpTo, 1, 8);
-            key_to_wire(&mut buf, conv_key);
-            buf.extend_from_slice(&timestamp.to_le_bytes());
-            key_to_wire(&mut buf, sender_identity);
-            buf
-        }
-        PeerSignal::NewData {
-            conv_key,
-            sender_identity,
-            member_subkey,
-            ..
-        } => {
-            let mut buf = start_signal_buf(SignalTag::NewData, 1, 4);
-            key_to_wire(&mut buf, conv_key);
-            buf.extend_from_slice(&member_subkey.to_le_bytes());
-            key_to_wire(&mut buf, sender_identity);
-            buf
-        }
-        PeerSignal::ConversationInvite {
-            manifest_key,
-            inviter_key,
-            ..
-        } => {
-            let mut buf = start_signal_buf(SignalTag::ConversationInvite, 1, 0);
-            key_to_wire(&mut buf, manifest_key);
-            key_to_wire(&mut buf, inviter_key);
-            buf
-        }
-        PeerSignal::ConversationInviteAck {
-            manifest_key,
-            inviter_key,
-            invitee_key,
-            ..
-        } => {
-            let mut buf = start_signal_buf(SignalTag::ConversationInviteAck, 2, 0);
-            key_to_wire(&mut buf, manifest_key);
-            key_to_wire(&mut buf, inviter_key);
-            key_to_wire(&mut buf, invitee_key);
-            buf
-        }
+        PeerSignal::Typing { conv_key, sender_identity, .. } =>
+            encode_signal(SignalTag::Typing, conv_key, &[], &[sender_identity]),
+        PeerSignal::StopTyping { conv_key, sender_identity, .. } =>
+            encode_signal(SignalTag::StopTyping, conv_key, &[], &[sender_identity]),
+        PeerSignal::ReadUpTo { conv_key, sender_identity, timestamp, .. } =>
+            encode_signal(SignalTag::ReadUpTo, conv_key, &timestamp.to_le_bytes(), &[sender_identity]),
+        PeerSignal::NewData { conv_key, sender_identity, member_subkey, .. } =>
+            encode_signal(SignalTag::NewData, conv_key, &member_subkey.to_le_bytes(), &[sender_identity]),
+        PeerSignal::ConversationInvite { manifest_key, inviter_key, .. } =>
+            encode_signal(SignalTag::ConversationInvite, manifest_key, &[], &[inviter_key]),
+        PeerSignal::ConversationInviteAck { manifest_key, inviter_key, invitee_key, .. } =>
+            encode_signal(SignalTag::ConversationInviteAck, manifest_key, &[], &[inviter_key, invitee_key]),
     }
 }
 

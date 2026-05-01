@@ -238,12 +238,16 @@ pub async fn decompress(data: impl Into<Bytes>, domain: CompressionDomain) -> Re
 /// Avoids task-spawn overhead for small payloads (most app data).
 const INLINE_THRESHOLD: usize = 1024;
 
-async fn compress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Bytes> {
+/// Run a blocking codec operation inline or on a background thread depending on data size.
+async fn run_codec(data: Bytes, f: impl FnOnce(&[u8]) -> Result<Vec<u8>> + Send + 'static) -> Result<Bytes> {
     if data.len() < INLINE_THRESHOLD {
-        return Ok(Bytes::from(compress_blocking(&data, domain)?));
+        return Ok(Bytes::from(f(&data)?));
     }
-    let compressed = spawn_blocking(move || compress_blocking(&data, domain)).await??;
-    Ok(Bytes::from(compressed))
+    Ok(Bytes::from(spawn_blocking(move || f(&data)).await??))
+}
+
+async fn compress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Bytes> {
+    run_codec(data, move |d| compress_blocking(d, domain)).await
 }
 
 async fn decompress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Bytes> {
@@ -268,12 +272,7 @@ async fn decompress_bytes(data: Bytes, domain: CompressionDomain) -> Result<Byte
         }
     }
 
-    if data.len() < INLINE_THRESHOLD {
-        return Ok(Bytes::from(decompress_blocking(&data, domain)?));
-    }
-
-    let decompressed = spawn_blocking(move || decompress_blocking(&data, domain)).await??;
-    Ok(Bytes::from(decompressed))
+    run_codec(data, move |d| decompress_blocking(d, domain)).await
 }
 
 pub fn compress_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {

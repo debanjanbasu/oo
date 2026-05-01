@@ -39,6 +39,12 @@ impl OpenSignals {
     fn is_current(self, ck: &str, epoch: u64) -> bool {
         session::is_current(epoch) && self.current_key.peek().as_str() == ck
     }
+
+    /// Combined session + conversation guard — returns `true` when the session
+    /// is still live and we're still looking at `ck`.
+    fn still_active(self, ck: &str, epoch: u64, guard: &session::SessionGuard) -> bool {
+        guard.is_current() && self.is_current(ck, epoch)
+    }
 }
 
 struct ColdOpenBackfill {
@@ -79,7 +85,7 @@ fn spawn_cold_open_backfill(backfill: ColdOpenBackfill) {
         .await
         {
             Ok(changed) => {
-                if !guard.is_current() || !signals.is_current(&conversation_key, epoch) {
+                if !signals.still_active(&conversation_key, epoch, &guard) {
                     return;
                 }
                 signals.load_state.with_mut(|state| {
@@ -92,7 +98,7 @@ fn spawn_cold_open_backfill(backfill: ColdOpenBackfill) {
                 }
             }
             Err(e) => {
-                if !guard.is_current() || !signals.is_current(&conversation_key, epoch) {
+                if !signals.still_active(&conversation_key, epoch, &guard) {
                     return;
                 }
                 report_nonfatal(
@@ -122,7 +128,7 @@ async fn refresh_local_roster(
     mut signals: OpenSignals,
     guard: &session::SessionGuard,
 ) {
-    if guard.is_current() && signals.is_current(ck, epoch) {
+    if signals.still_active(ck, epoch, guard) {
         signals
             .peer_keys
             .set(resolve_peer_keys(&conv.roster, &ctx.dht_key));
@@ -130,7 +136,7 @@ async fn refresh_local_roster(
     let secret = conv.conv_secret();
     match record::load_roster(manifest_key.clone(), &secret).await {
         Ok(roster) => {
-            if !guard.is_current() || !signals.is_current(ck, epoch) {
+            if !signals.still_active(ck, epoch, guard) {
                 return;
             }
             signals
@@ -152,7 +158,7 @@ async fn hydrate_cold_open_conversation(
     mut signals: OpenSignals,
     guard: &session::SessionGuard,
 ) {
-    if !guard.is_current() || !signals.is_current(ck, epoch) {
+    if !signals.still_active(ck, epoch, guard) {
         return;
     }
     signals.load_state.set(ConversationLoadState {
@@ -175,7 +181,7 @@ async fn hydrate_cold_open_conversation(
     .await
     {
         Ok(hydrated) => {
-            if !guard.is_current() || !signals.is_current(ck, epoch) {
+            if !signals.still_active(ck, epoch, guard) {
                 return;
             }
             signals
@@ -206,7 +212,7 @@ async fn hydrate_cold_open_conversation(
                 "Cold-start hydration failed",
                 format!("{ck}: {e}"),
             );
-            if !guard.is_current() || !signals.is_current(ck, epoch) {
+            if !signals.still_active(ck, epoch, guard) {
                 return;
             }
             signals.load_state.set(ConversationLoadState {

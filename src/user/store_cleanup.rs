@@ -120,6 +120,17 @@ async fn cleanup_username_tables(username: &str, ukey: &[u8]) {
     }
 }
 
+/// Run an async cleanup operation, reporting non-fatal errors.
+async fn cleanup_nonfatal(
+    message: &'static str,
+    details: impl std::fmt::Display,
+    fut: impl std::future::Future<Output = anyhow::Result<()>>,
+) {
+    if let Err(e) = fut.await {
+        report_cleanup_error(message, format!("{details} error={e}"));
+    }
+}
+
 async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
     for table in ACCOUNT_SCOPED_TABLE_NAMES {
         delete_table_store_row_nonfatal(
@@ -152,30 +163,27 @@ async fn cleanup_account_tables(account_id: &str, akey: &[u8]) {
     )
     .await;
 
-    if let Err(e) = snapshots::delete_all_for_account(akey).await {
-        report_cleanup_error(
-            "Failed to delete snapshot rows during account cleanup",
-            format!("account_id={account_id} error={e}"),
-        );
-    }
-    if let Err(e) = crate::chat::local_store::delete_all_for_account(account_id).await {
-        report_cleanup_error(
-            "Failed to delete local conversations during account cleanup",
-            format!("account_id={account_id} error={e}"),
-        );
-    }
-    if let Err(e) = crate::chat::storage::delete_all_pending_invites_for_account(account_id).await {
-        report_cleanup_error(
-            "Failed to delete pending invites during account cleanup",
-            format!("account_id={account_id} error={e}"),
-        );
-    }
-    if let Err(e) = crate::compression::training_queue::delete_all_for_account(account_id).await {
-        report_cleanup_error(
-            "Failed to delete training samples during account cleanup",
-            format!("account_id={account_id} error={e}"),
-        );
-    }
+    let aid = account_id.to_string();
+    cleanup_nonfatal(
+        "Failed to delete snapshot rows during account cleanup",
+        format_args!("account_id={account_id}"),
+        snapshots::delete_all_for_account(akey),
+    ).await;
+    cleanup_nonfatal(
+        "Failed to delete local conversations during account cleanup",
+        format_args!("account_id={account_id}"),
+        crate::chat::local_store::delete_all_for_account(&aid),
+    ).await;
+    cleanup_nonfatal(
+        "Failed to delete pending invites during account cleanup",
+        format_args!("account_id={account_id}"),
+        crate::chat::storage::delete_all_pending_invites_for_account(&aid),
+    ).await;
+    cleanup_nonfatal(
+        "Failed to delete training samples during account cleanup",
+        format_args!("account_id={account_id}"),
+        crate::compression::training_queue::delete_all_for_account(&aid),
+    ).await;
 }
 
 async fn cleanup_device_rows_if_no_users_remain() {
