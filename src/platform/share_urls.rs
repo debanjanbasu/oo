@@ -4,8 +4,10 @@
 
 use std::{borrow::Cow, fmt::Write};
 
-use crate::config;
 use base64::engine::{Engine, general_purpose::URL_SAFE_NO_PAD};
+use serde_json::to_string as to_json;
+
+use crate::config;
 
 /// Base URL for sharable landing page links.
 pub const SHARE_BASE_URL: &str = "https://oo-app.pages.dev";
@@ -37,37 +39,12 @@ pub enum ShareUrl<'a> {
     },
 }
 
-/// Escapes a string value for embedding inside a JSON string (RFC 8259).
-///
-/// Handles backslash, double-quote, control characters (U+0000–U+001F),
-/// and produces valid JSON when wrapped in `"…"`.
-#[must_use]
-pub fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0C}' => out.push_str("\\f"),
-            c if c.is_control() => {
-                for unit in c.encode_utf16(&mut [0; 2]) {
-                    let _ = write!(out, "\\u{unit:04x}");
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Wraps a value in JSON double-quotes with proper escaping.
+/// Wraps a value in JSON double-quotes with proper RFC 8259 escaping.
 #[must_use]
 pub fn json_string(s: &str) -> String {
-    format!("\"{}\"", json_escape(s))
+    // serde_json::to_string on a &str is infallible — the fallback is purely
+    // to satisfy the Result type without using unwrap (denied by clippy).
+    to_json(s).unwrap_or_else(|_| format!("\"{s}\""))
 }
 
 #[derive(Debug, Clone, Default)]
