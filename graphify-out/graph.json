@@ -41106,8 +41106,8 @@
       "source_file": "src/user/identity_context.rs",
       "source_location": "L36",
       "weight": 1.0,
-      "_src": "identity_context_identitycontext_from_arc_user",
-      "_tgt": "store_pinattemptstate_is_empty",
+      "_src": "store_pinattemptstate_is_empty",
+      "_tgt": "identity_context_identitycontext_from_arc_user",
       "source": "store_pinattemptstate_is_empty",
       "target": "identity_context_identitycontext_from_arc_user"
     },
@@ -51630,8 +51630,8 @@
       "source_file": "src/components/features/chat/add_contact.rs",
       "source_location": "L50",
       "weight": 1.0,
-      "_src": "add_contact_handle_add_contact_result",
-      "_tgt": "background_errors_report_nonfatal",
+      "_src": "background_errors_report_nonfatal",
+      "_tgt": "add_contact_handle_add_contact_result",
       "source": "background_errors_report_nonfatal",
       "target": "add_contact_handle_add_contact_result"
     },
@@ -59514,8 +59514,8 @@
       "source_file": "src/veilid/core/updates_value_change.rs",
       "source_location": "L41",
       "weight": 1.0,
-      "_src": "updates_value_change_valuechangeingress_enqueue",
-      "_tgt": "change_dispatcher_needs_forced_resync",
+      "_src": "change_dispatcher_needs_forced_resync",
+      "_tgt": "updates_value_change_valuechangeingress_enqueue",
       "source": "change_dispatcher_needs_forced_resync",
       "target": "updates_value_change_valuechangeingress_enqueue"
     },
