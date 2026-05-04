@@ -1,4 +1,4 @@
-# Graph Report - oo  (2026-05-01)
+# Graph Report - oo  (2026-05-04)
 
 ## Corpus Check
 - 238 files · ~116,072 words
