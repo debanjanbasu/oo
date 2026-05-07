@@ -95,7 +95,7 @@ zstd = { version = "0.13", features = ["fat-lto", "bindgen", "zdict_builder"] }
 zstd-sys = { version = "2", features = ["no_asm"] }
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
 getrandom = { version = "0.3", features = ["wasm_js"] }
-wasm-bindgen = "0.2"
+wasm-bindgen = ">=0.2.108, <0.2.119"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
