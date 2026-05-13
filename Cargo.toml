@@ -172,5 +172,3 @@ overflow-checks = false
 [patch.crates-io]
 getrandom = { git = "https://github.com/rust-random/getrandom.git", tag = "v0.4.0" }
 rand_core = { git = "https://github.com/debanjanbasu/rand_core.git", branch = "wasm32-js-feature" }
-
-
