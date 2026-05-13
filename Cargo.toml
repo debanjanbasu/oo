@@ -145,7 +145,7 @@ future_not_send = "allow"
 large_futures = "allow"
 
 [features]
-default = ["mobile"]
+default = []
 web = ["dioxus/web", "veilid-core/default-wasm"]
 desktop = ["dioxus/desktop", "veilid-core/default-tokio"]
 mobile = ["dioxus/mobile", "veilid-core/default-tokio"]

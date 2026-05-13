@@ -4,7 +4,7 @@ Local-first, decentralized, peer-to-peer, reactive AI platform built with Rust +
 
 **Platforms:** macOS / Linux / Windows · Web (WASM) · iOS / Android  
 **Rust:** nightly (edition 2024)  
-**Default feature:** `mobile`
+**Default feature:** none
 
 ---
 

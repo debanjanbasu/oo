@@ -332,7 +332,7 @@ Only use `Instant` or `SystemTime::now()` inside `#[cfg(not(target_arch = "wasm3
 
 Key deps are git-based: `dioxus` (with `router`), `manganis`, `veilid-core`, `recapn`. See `Cargo.toml` for exact revisions.
 
-Platform features: `default = ["mobile"]`, plus `web` and `desktop`. The `desktop` feature uses Dioxus desktop (webview-based rendering). The `mobile` feature uses Dioxus mobile (webview-based rendering for iOS/Android). Each feature gates the Dioxus renderer and Veilid backend (`default-wasm` vs `default-tokio`).
+Platform features: no default (requires `--platform web`, `--platform desktop`, or `--platform mobile`). The `desktop` feature uses Dioxus desktop (webview-based rendering). The `mobile` feature uses Dioxus mobile (webview-based rendering for iOS/Android). Each feature gates the Dioxus renderer and Veilid backend (`default-wasm` vs `default-tokio`).
 
 This project is client-side only. Do not introduce SSR/fullstack/server-function patterns unless explicitly requested.
 
