@@ -48,6 +48,9 @@ rustflags = []
 rustflags = [
     "-C", "target-feature=+bulk-memory,+crt-static,+multivalue,+mutable-globals,+nontrapping-fptoint,+reference-types,+sign-ext,+simd128",
     "-C", "panic=abort",
+    # Required by wasm-bindgen 0.2.119+ for threading support on nightly after
+    # https://github.com/rust-lang/rust/pull/156174 removed implicit __heap_base exports.
+    "-C", "link-arg=--export=__heap_base",
 ]
 
 # Apple Silicon: native CPU detection for dev, apple-m1 baseline for release.

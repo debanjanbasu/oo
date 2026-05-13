@@ -26,8 +26,8 @@ dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
 manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
 veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", default-features = false }
 recapn = { git = "https://github.com/cloudflare/recapn" }
-automerge = "0.8"
-autosurgeon = "0.11"
+automerge = "0.9"
+autosurgeon = { git = "https://github.com/debanjanbasu/autosurgeon.git", branch = "feat/automerge-0.9" }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 image-webp = "0.2.4"
@@ -94,8 +94,8 @@ runtime-nudge-bridge = { path = "native/runtime-nudge-bridge" }
 zstd = { version = "0.13", features = ["fat-lto", "bindgen", "zdict_builder"] }
 zstd-sys = { version = "2", features = ["no_asm"] }
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
-getrandom = { version = "0.3", features = ["wasm_js"] }
-wasm-bindgen = ">=0.2.108, <0.2.119"
+getrandom = { version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
@@ -167,7 +167,10 @@ strip = "symbols"
 incremental = false
 overflow-checks = false
 
-# Pin fastrand to 2.3.0 — version 2.4.0 calls getrandom::getrandom() which was
-# renamed to getrandom::fill() in getrandom 0.3, breaking WASM builds.
+# Patch getrandom so transitive deps get wasm32 auto-detection via 0.4's built-in
+# wasm target detection. rand_core patch enables the js feature for getrandom 0.2.
 [patch.crates-io]
-fastrand = { git = "https://github.com/smol-rs/fastrand.git", tag = "v2.3.0" }
+getrandom = { git = "https://github.com/rust-random/getrandom.git", tag = "v0.4.0" }
+rand_core = { git = "https://github.com/debanjanbasu/rand_core.git", branch = "wasm32-js-feature" }
+
+
