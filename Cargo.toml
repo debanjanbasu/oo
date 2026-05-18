@@ -24,7 +24,7 @@ dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
     "router",
 ] }
 manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
-veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", default-features = false }
+veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", rev = "93933277", default-features = false }
 recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.9"
 autosurgeon = { git = "https://github.com/debanjanbasu/autosurgeon.git", branch = "feat/automerge-0.9" }
@@ -95,7 +95,9 @@ zstd = { version = "0.13", features = ["fat-lto", "bindgen", "zdict_builder"] }
 zstd-sys = { version = "2", features = ["no_asm"] }
 tokio = { version = "1", features = ["rt", "sync", "macros"] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
-wasm-bindgen = "0.2"
+# Enable js feature on getrandom 0.2 for transitive deps (rand_core 0.6, etc.)
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+wasm-bindgen = ">=0.2.121"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
@@ -167,8 +169,4 @@ strip = "symbols"
 incremental = false
 overflow-checks = false
 
-# Patch getrandom so transitive deps get wasm32 auto-detection via 0.4's built-in
-# wasm target detection. rand_core patch enables the js feature for getrandom 0.2.
-[patch.crates-io]
-getrandom = { git = "https://github.com/rust-random/getrandom.git", tag = "v0.4.0" }
-rand_core = { git = "https://github.com/debanjanbasu/rand_core.git", branch = "wasm32-js-feature" }
+
