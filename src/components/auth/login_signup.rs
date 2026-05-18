@@ -1,7 +1,7 @@
 //! Login and signup page. Uses a reactive auto-login pattern: credential
 //! validation triggers automatically whenever the username/password signals change.
 
-use super::attempt_controller::{LatestAttemptController, use_latest_attempt_controller};
+use crate::components::auth::{LatestAttemptController, use_latest_attempt_controller};
 use crate::{
     components::shared::{CenteredPage, OrDividerLink},
     platform::deep_link,

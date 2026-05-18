@@ -9,7 +9,8 @@ use crate::{
     user::{crypto::PAIRING_TTL_SECS, validation::validate_password},
 };
 
-use super::{PairingShare, ShareGenerationResult, generate_share, use_latest_attempt_controller};
+use super::{PairingShare, ShareGenerationResult, generate_share};
+use crate::components::auth::use_latest_attempt_controller;
 
 #[component]
 pub(super) fn ShareModeSection() -> Element {

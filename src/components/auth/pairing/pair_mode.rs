@@ -16,8 +16,9 @@ use crate::{
 
 use super::{
     PairAttempt, PreparedPairing, normalize_pairing_input, pair_attempt_matches_current,
-    pair_device, pair_error_message, reset_pair_state, use_latest_attempt_controller,
+    pair_device, pair_error_message, reset_pair_state,
 };
+use crate::components::auth::use_latest_attempt_controller;
 
 #[component]
 pub(super) fn PairModeSection() -> Element {

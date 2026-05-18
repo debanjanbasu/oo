@@ -4,3 +4,5 @@ mod attempt_controller;
 pub mod login_signup;
 pub mod pairing;
 pub mod pin_gate;
+
+pub use attempt_controller::{LatestAttemptController, use_latest_attempt_controller};

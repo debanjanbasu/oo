@@ -74,8 +74,15 @@ RUSTFLAGS="-C target-cpu=x86-64-v3" dotenvx run -- ~/.cargo/bin/dx build --relea
 ### Build Verification
 
 ```bash
-cargo check
-cargo clippy -- -D warnings
+# Desktop
+cargo check --features desktop
+cargo clippy --features desktop -- -D warnings
+~/.cargo/bin/dx build --platform macos
+
+# Web
+cargo check --features web
+cargo clippy --features web -- -D warnings
+~/.cargo/bin/dx build --platform web
 ```
 
 If `assets/tailwind.css` is missing:

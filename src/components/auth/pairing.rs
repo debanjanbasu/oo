@@ -7,12 +7,9 @@
 mod pair_mode;
 #[path = "pairing/share_mode.rs"]
 mod share_mode;
-
-pub(super) use super::attempt_controller::{
-    LatestAttemptController, use_latest_attempt_controller,
-};
 use crate::{
     USER,
+    components::auth::LatestAttemptController,
     components::shared::{CenteredPage, OrDividerLink},
     platform::{
         qr::ShareableQrData,

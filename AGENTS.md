@@ -228,7 +228,7 @@ Key directories for coding context:
 
 ## Import Paths
 
-All internal imports use canonical paths. No re-export shims exist. Use: `session::`, `storage::`, `platform::`, `user::identity_context`, `user::sync_models`.
+All internal imports use canonical paths defined by `pub use` statements in each module. Use: `session::`, `storage::`, `platform::`, `user::identity_context`, `user::sync_models`.
 
 ## Module Boundary Rules
 
@@ -251,6 +251,24 @@ All internal imports use canonical paths. No re-export shims exist. Use: `sessio
 - Orchestrator functions are coordination points only; avoid embedding low-level crypto/storage details directly in orchestration layers.
 
 # Rust Coding Standards
+
+## Module Export Conventions
+
+Prefer **retail exports** (`mod` + `pub use`) over **wholesale exports** (`pub mod`):
+
+```rust
+// Preferred: module private, items selectively exposed
+mod internal_module;
+pub use internal_module::{Item1, Item2};
+
+// Avoid: both pub mod AND pub use (redundant)
+pub mod internal_module;
+pub use internal_module::{Item1, Item2};  // redundant
+```
+
+**Rule**: Hide internal module structure. Only use `pub mod` when the module path itself is the intended user-facing API (e.g., `auth::login_signup::LoginSignup`).
+
+**Canonical import paths** are defined in each module's `pub use` statements. Consumers should import from the canonical path (e.g., `components::auth::LatestAttemptController`) rather than the internal module path.
 
 * Hoist all `use` statements to the top of the file. No nested full paths (e.g., `std::mem::replace` or `crate::foo::bar()`) allowed inside functions or components.
 * Merge `use` statements from the same root using curly braces (e.g., `use std::{iter::repeat_with, mem};`).
@@ -292,10 +310,10 @@ Prevent regressions on hot paths (sync queue, watchers, compression, chat open/s
 * Measure before/after for non-trivial performance changes.
 * Prefer representative multi-device/multi-instance scenarios when performance depends on peers.
 * Keep core verification commands green:
-  * `cargo check`
-  * `cargo clippy -- -D warnings`
-  * `dotenvx run -- ~/.cargo/bin/dx build --platform macos`
-  * `dotenvx run -- ~/.cargo/bin/dx build --platform web`
+  * `cargo check --features desktop`
+  * `cargo clippy --features desktop -- -D warnings`
+  * `~/.cargo/bin/dx build --platform macos`
+  * `~/.cargo/bin/dx build --platform web`
 
 ## Dead Code Policy
 
