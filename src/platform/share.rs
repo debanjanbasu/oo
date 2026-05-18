@@ -16,6 +16,7 @@ use super::share_urls::json_string;
 
 #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
 use crate::platform::ffi_boundary::parse_ffi_bool_result;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::storage::background_errors::report_nonfatal;
 
 #[cfg(target_arch = "wasm32")]
@@ -23,7 +24,7 @@ use crate::storage::background_errors::report_nonfatal;
 mod wasm_impl;
 
 #[cfg(target_arch = "wasm32")]
-pub use wasm_impl::{copy_to_clipboard, download_bytes, share_text_and_image, share_with_title};
+pub use wasm_impl::{copy_to_clipboard, download_bytes, share_text_and_image};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareResult {

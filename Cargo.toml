@@ -24,7 +24,7 @@ dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
     "router",
 ] }
 manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
-veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", rev = "93933277", default-features = false }
+veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", branch = "main", default-features = false }
 recapn = { git = "https://github.com/cloudflare/recapn" }
 automerge = "0.9"
 autosurgeon = { git = "https://github.com/debanjanbasu/autosurgeon.git", branch = "feat/automerge-0.9" }
@@ -59,6 +59,7 @@ tokio = { version = "1", features = [
 ] }
 zstd = { version = "0.13", features = ["fat-lto", "zdict_builder"] }
 parking_lot = { version = "0.12", features = ["nightly", "hardware-lock-elision"] }
+veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", branch = "main", default-features = false, features = ["enable-crypto-vld0", "rt-tokio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tokio = { version = "1", features = [
@@ -91,6 +92,7 @@ android-veilid-init = { path = "native/android/veilid-init-bridge" }
 runtime-nudge-bridge = { path = "native/runtime-nudge-bridge" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", branch = "main", default-features = false, features = ["enable-crypto-vld0"] }
 zstd = { version = "0.13", features = ["fat-lto", "bindgen", "zdict_builder"] }
 zstd-sys = { version = "2", features = ["no_asm"] }
 tokio = { version = "1", features = ["rt", "sync", "macros"] }

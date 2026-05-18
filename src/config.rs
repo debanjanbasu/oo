@@ -216,8 +216,10 @@ pub mod dht {
 )]
 pub mod qr {
     /// Scanner timeout duration in seconds.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub const SCAN_TIMEOUT_SECS: u64 = 60;
     /// Linux scanner polling interval in milliseconds.
+    #[cfg(target_os = "linux")]
     pub const POLL_INTERVAL_MS: u64 = 100;
     /// BT.601 luma coefficient for red channel.
     pub const LUMA_R: u16 = 77;

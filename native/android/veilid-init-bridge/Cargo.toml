@@ -8,4 +8,4 @@ path = "src/lib.rs"
 
 [dependencies]
 jni = "0.22.4"
-veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", rev = "93933277", default-features = false }
+veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", branch = "main", default-features = false, features = ["enable-crypto-vld0", "rt-tokio"] }
