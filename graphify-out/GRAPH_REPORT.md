@@ -1,12 +1,12 @@
-# Graph Report - oo  (2026-05-18)
+# Graph Report - oo  (2026-05-20)
 
 ## Corpus Check
-- 238 files · ~116,072 words
+- 238 files · ~116,222 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 1790 nodes · 4999 edges · 25 communities detected
-- Extraction: 48% EXTRACTED · 52% INFERRED · 0% AMBIGUOUS · INFERRED: 2619 edges (avg confidence: 0.8)
+- 1790 nodes · 5001 edges · 25 communities detected
+- Extraction: 48% EXTRACTED · 52% INFERRED · 0% AMBIGUOUS · INFERRED: 2621 edges (avg confidence: 0.8)
 - Token cost: 0 input · 0 output
 
 ## Community Hubs (Navigation)
@@ -40,8 +40,8 @@
 1. `report_nonfatal()` - 114 edges
 2. `read()` - 69 edges
 3. `store()` - 49 edges
-4. `parse_record_key()` - 43 edges
-5. `write()` - 43 edges
+4. `write()` - 45 edges
+5. `parse_record_key()` - 43 edges
 6. `lock()` - 40 edges
 7. `spawn()` - 40 edges
 8. `now_epoch_millis()` - 37 edges
@@ -63,80 +63,80 @@
 ## Communities
 
 ### Community 0 - "Community 0"
-Cohesion: 0.02
-Nodes (115): Account(), pack_user(), pack_contact_list(), delete_all_for_account(), admit_user(), classify_second_factor(), default_platform_label(), device_id() (+107 more)
+Cohesion: 0.03
+Nodes (138): backfill_conversation_archives(), load_archive_chain(), load_archive_messages(), merge_archive_messages(), merge_loaded_archive_messages(), session_stale(), spawn_archive_backfill(), apply_pending_local_auth() (+130 more)
 
 ### Community 1 - "Community 1"
 Cohesion: 0.03
-Nodes (117): apply_pending_local_auth(), apply_remembered_session_effect(), reconcile_to_automerge(), bootstrap_conversation_dht(), full_conversation_subkeys(), handle_change(), resync_local_conversations(), delete_for_account() (+109 more)
+Nodes (115): Account(), pack_user(), pack_contact_list(), delete_all_for_account(), classify_second_factor(), default_platform_label(), device_id(), device_label() (+107 more)
 
 ### Community 2 - "Community 2"
 Cohesion: 0.03
-Nodes (97): now_epoch_millis(), spawn(), add_contact(), add_contact_from_input(), ChatInputError, cancel_contact_queue_work(), canceled_contact_key(), cleanup_local_conversation_state() (+89 more)
+Nodes (109): clear_pending(), pending_slot_guard(), stage_pending(), take_pending_if(), spawn_blocking(), AuthOutcome, build_remembered_session_effect(), check_credentials() (+101 more)
 
 ### Community 3 - "Community 3"
 Cohesion: 0.04
-Nodes (93): spawn_blocking(), AuthOutcome, check_credentials(), decrypt_keypair(), do_login(), encrypt_keypair(), hydrate_remembered_user(), LoginResult (+85 more)
+Nodes (97): from_automerge(), compile_schemas(), hash_samples(), is_cached(), load_binary_samples(), main(), train_dict(), usable_text_sample() (+89 more)
 
 ### Community 4 - "Community 4"
 Cohesion: 0.04
-Nodes (92): from_automerge(), compress_blocking(), compress_plain_blocking(), compress_structured_blocking(), compress_structured_with_snapshot_blocking(), compress_with_pool(), decode_framed_payload(), decompress_blocking() (+84 more)
+Nodes (67): delete_account(), logout(), dismiss_background_error(), CoalescedState<K, T>, write(), apply_typing_from_peer(), clear_all_meta_entries(), clear_meta_entry() (+59 more)
 
 ### Community 5 - "Community 5"
 Cohesion: 0.04
-Nodes (63): delete_account(), logout(), dismiss_background_error(), CoalescedState<K, T>, write(), apply_typing_from_peer(), clear_all_meta_entries(), clear_meta_entry() (+55 more)
+Nodes (79): now_epoch_millis(), add_contact(), add_contact_from_input(), ChatInputError, cancel_contact_queue_work(), canceled_contact_key(), cleanup_local_conversation_state(), clear_contact_work_cancellation() (+71 more)
 
 ### Community 6 - "Community 6"
 Cohesion: 0.06
-Nodes (64): BackgroundErrorsPanel(), delete_all_for_user(), read(), bulk_dead_letter_op(), dismiss_all_dead_letters(), dismiss_from_dead_letter(), dismiss_from_dead_letter_inner(), resolve_ownership_conflict() (+56 more)
+Nodes (65): BackgroundErrorsPanel(), delete_all_for_user(), read(), recover_poison(), bulk_dead_letter_op(), dismiss_all_dead_letters(), dismiss_from_dead_letter(), dismiss_from_dead_letter_inner() (+57 more)
 
 ### Community 7 - "Community 7"
-Cohesion: 0.04
-Nodes (54): AppState, pack_app_state(), unpack_app_state(), generate(), normalize_message_order(), unpack_feed_meta(), unpack_key_ring(), unpack_manifest() (+46 more)
+Cohesion: 0.05
+Nodes (57): attach_network(), create_config(), ensure_local_api(), get_veilid_api(), veilid_shutdown(), DirtyChangeDispatcher, DispatchJob, enqueue() (+49 more)
 
 ### Community 8 - "Community 8"
 Cohesion: 0.04
-Nodes (53): clear_pending(), pending_slot_guard(), stage_pending(), take_pending_if(), LatestAttemptController, use_latest_attempt_controller(), build_remembered_session_effect(), clear_pending_local_auth() (+45 more)
+Nodes (56): AppState, pack_app_state(), unpack_app_state(), generate(), normalize_message_order(), unpack_feed_meta(), unpack_key_ring(), unpack_manifest() (+48 more)
 
 ### Community 9 - "Community 9"
 Cohesion: 0.05
-Nodes (51): attach_network(), create_config(), ensure_local_api(), get_veilid_api(), veilid_shutdown(), DirtyChangeDispatcher, DispatchJob, enqueue() (+43 more)
+Nodes (54): AutomergeSyncError, merge_and_hydrate(), pack(), unpack(), unpack_local_conversation(), enqueue_stale_rewrite(), migrate_and_unpack(), MigrationRegistry (+46 more)
 
 ### Community 10 - "Community 10"
 Cohesion: 0.04
-Nodes (59): backfill_conversation_archives(), load_archive_chain(), load_archive_messages(), merge_archive_messages(), merge_loaded_archive_messages(), session_stale(), spawn_archive_backfill(), compile_schemas() (+51 more)
+Nodes (38): ActivityIcon, ActivitySummary, NetworkIcon, read_activity_summary(), ActivityModal(), ActivityQueueData, ActivityQueueState, ActivityQueueView (+30 more)
 
 ### Community 11 - "Community 11"
 Cohesion: 0.05
-Nodes (54): AutomergeSyncError, merge_and_hydrate(), pack(), unpack(), unpack_local_conversation(), enqueue_stale_rewrite(), migrate_and_unpack(), MigrationRegistry (+46 more)
+Nodes (48): block_on_winrt(), format_relative_time(), format_relative_time_at(), js_sleep(), sleep_ms(), spawn(), timeout(), map_bounded() (+40 more)
 
 ### Community 12 - "Community 12"
-Cohesion: 0.04
-Nodes (38): ActivityIcon, ActivitySummary, NetworkIcon, read_activity_summary(), ActivityModal(), ActivityQueueData, ActivityQueueState, ActivityQueueView (+30 more)
+Cohesion: 0.05
+Nodes (42): LatestAttemptController, use_latest_attempt_controller(), consume_pending_action(), DeepLinkAction, DeepLinkOwner, DeepLinkPlugin, DeepLinkRoute, has_pending_action() (+34 more)
 
 ### Community 13 - "Community 13"
-Cohesion: 0.06
-Nodes (53): AddContact(), contact_input_error_message(), dismiss_add_contact(), handle_add_contact_result(), consume_pending_action(), DeepLinkAction, DeepLinkOwner, DeepLinkPlugin (+45 more)
-
-### Community 14 - "Community 14"
 Cohesion: 0.05
 Nodes (42): call_string_no_args(), call_string_with_str_arg(), decode_string_result(), load_activity_plugin(), BiometricPlugin, SendableBox, authenticate(), BiometricPlugin (+34 more)
 
-### Community 15 - "Community 15"
+### Community 14 - "Community 14"
 Cohesion: 0.07
-Nodes (52): compress_plain(), decompress_plain(), archive_page_already_written(), clear_pending_archive_key(), create_archive_record(), load_archive_index(), load_pending_archive_key(), pending_archive_key() (+44 more)
+Nodes (53): compress_plain(), decompress_plain(), decompress_structured(), archive_page_already_written(), clear_pending_archive_key(), create_archive_record(), load_archive_index(), load_pending_archive_key() (+45 more)
+
+### Community 15 - "Community 15"
+Cohesion: 0.06
+Nodes (44): DeadLetterTimelineRow(), format_scheduled(), PendingTimelineRow(), pack_feed_meta(), pack_key_ring(), pack_local_conversation(), pack_manifest(), pack_message_page_parts() (+36 more)
 
 ### Community 16 - "Community 16"
-Cohesion: 0.07
-Nodes (32): block_on_winrt(), format_relative_time(), format_relative_time_at(), js_sleep(), now_epoch_secs(), sleep_ms(), timeout(), ErrorToast() (+24 more)
+Cohesion: 0.06
+Nodes (43): BackgroundError, ErrorSeverity, push_background_error(), push_with_severity(), report_nonfatal(), spawn_report(), authenticate(), authenticate_async() (+35 more)
 
 ### Community 17 - "Community 17"
-Cohesion: 0.08
-Nodes (35): DeadLetterTimelineRow(), format_scheduled(), PendingTimelineRow(), pack_feed_meta(), pack_key_ring(), pack_local_conversation(), pack_manifest(), pack_message_page_parts() (+27 more)
+Cohesion: 0.1
+Nodes (32): AddContact(), contact_input_error_message(), dismiss_add_contact(), handle_add_contact_result(), close_modal_dialog(), eval_modal_script(), ModalDialog(), open_modal_dialog() (+24 more)
 
 ### Community 18 - "Community 18"
-Cohesion: 0.09
-Nodes (29): BackgroundError, ErrorSeverity, push_background_error(), push_with_severity(), report_nonfatal(), spawn_report(), authenticate(), authenticate_async() (+21 more)
+Cohesion: 0.11
+Nodes (14): now_epoch_secs(), Algorithm, pack_totp_list(), parse_totp_uri(), TokenCard(), Totp(), TotpAlgorithm, TotpToken (+6 more)
 
 ### Community 19 - "Community 19"
 Cohesion: 0.25
@@ -173,11 +173,11 @@ Nodes (1): CoalescedEntry<T>
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `report_nonfatal()` connect `Community 18` to `Community 0`, `Community 1`, `Community 2`, `Community 3`, `Community 4`, `Community 5`, `Community 6`, `Community 7`, `Community 8`, `Community 9`, `Community 10`, `Community 11`, `Community 12`, `Community 13`, `Community 15`, `Community 17`?**
-  _High betweenness centrality (0.121) - this node is a cross-community bridge._
-- **Why does `read()` connect `Community 6` to `Community 0`, `Community 1`, `Community 2`, `Community 3`, `Community 4`, `Community 5`, `Community 8`, `Community 9`, `Community 10`, `Community 11`, `Community 12`, `Community 13`, `Community 15`, `Community 16`?**
-  _High betweenness centrality (0.081) - this node is a cross-community bridge._
-- **Why does `App()` connect `Community 1` to `Community 0`, `Community 2`, `Community 5`, `Community 6`, `Community 7`, `Community 8`, `Community 9`, `Community 13`, `Community 18`, `Community 19`?**
+- **Why does `report_nonfatal()` connect `Community 16` to `Community 0`, `Community 1`, `Community 2`, `Community 3`, `Community 4`, `Community 5`, `Community 6`, `Community 7`, `Community 9`, `Community 10`, `Community 11`, `Community 12`, `Community 14`, `Community 15`, `Community 17`?**
+  _High betweenness centrality (0.120) - this node is a cross-community bridge._
+- **Why does `read()` connect `Community 6` to `Community 0`, `Community 1`, `Community 2`, `Community 3`, `Community 4`, `Community 5`, `Community 7`, `Community 9`, `Community 10`, `Community 11`, `Community 12`, `Community 14`, `Community 18`?**
+  _High betweenness centrality (0.080) - this node is a cross-community bridge._
+- **Why does `App()` connect `Community 0` to `Community 1`, `Community 4`, `Community 6`, `Community 7`, `Community 8`, `Community 11`, `Community 12`, `Community 16`, `Community 19`?**
   _High betweenness centrality (0.052) - this node is a cross-community bridge._
 - **Are the 111 inferred relationships involving `report_nonfatal()` (e.g. with `App()` and `use_message_reload_on_meta_change()`) actually correct?**
   _`report_nonfatal()` has 111 INFERRED edges - model-reasoned connections that need verification._
@@ -185,5 +185,5 @@ _Questions this graph is uniquely positioned to answer:_
   _`read()` has 66 INFERRED edges - model-reasoned connections that need verification._
 - **Are the 45 inferred relationships involving `store()` (e.g. with `bootstrap_conversation_dht()` and `store_failed_hydrations()`) actually correct?**
   _`store()` has 45 INFERRED edges - model-reasoned connections that need verification._
-- **Are the 42 inferred relationships involving `parse_record_key()` (e.g. with `send_invite_ack_for_ctx()` and `process_invite()`) actually correct?**
-  _`parse_record_key()` has 42 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 42 inferred relationships involving `write()` (e.g. with `generate()` and `train_dict()`) actually correct?**
+  _`write()` has 42 INFERRED edges - model-reasoned connections that need verification._
