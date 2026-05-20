@@ -3,7 +3,10 @@
 
 use crate::components::auth::{LatestAttemptController, use_latest_attempt_controller};
 use crate::{
-    components::shared::{CenteredPage, OrDividerLink},
+    components::{
+        auth::pin_gate::PIN_WIPE_FLASH,
+        shared::{CenteredPage, OrDividerLink},
+    },
     platform::deep_link,
     router::AuthRoute,
     session::phase::{SESSION, SessionPhase},
@@ -61,6 +64,16 @@ pub fn LoginSignup() -> Element {
     let mut last_auth_attempt = use_signal(|| None::<AuthAttempt>);
     let auth_attempt = use_latest_attempt_controller();
     let signup_attempt = use_latest_attempt_controller();
+
+    // Consume one-shot flash from PIN exhaustion wipe.
+    let pin_wipe_notice = use_signal(|| {
+        if *PIN_WIPE_FLASH.peek() {
+            *PIN_WIPE_FLASH.write() = false;
+            true
+        } else {
+            false
+        }
+    });
 
     let is_valid = use_memo(move || {
         validate_username(&username.read()) && validate_password(&password.read())
@@ -290,6 +303,9 @@ pub fn LoginSignup() -> Element {
                     }
                 }
                 div { class: "text-center", "aria-live": "polite",
+                    if pin_wipe_notice() {
+                        p { class: "text-warning mb-1", "PIN attempts exhausted. Please log in again." }
+                    }
                     match &*status.read() {
                         None => rsx! {},
                         Some(AuthStatus::NotFound) => rsx! { "No local user found. You should create one." },

@@ -22,6 +22,10 @@ use crate::{
 };
 use dioxus::{logger::tracing::warn, prelude::*};
 
+/// One-shot flash message shown on the login page after a PIN-gate wipe.
+/// Consumed (cleared) by `LoginSignup` on mount.
+pub static PIN_WIPE_FLASH: GlobalSignal<bool> = Signal::global(|| false);
+
 fn cooldown_remaining(until: u64) -> u64 {
     until.saturating_sub(now_epoch_secs())
 }
@@ -147,6 +151,7 @@ fn set_pin_internal_error(
 }
 
 async fn wipe_pending_session() {
+    *PIN_WIPE_FLASH.write() = true;
     crate::nonfatal!("auth.pin_gate", "Failed to clear last-active during PIN wipe", store::clear_last_active().await);
     abandon_second_factor();
 }

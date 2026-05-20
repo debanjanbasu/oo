@@ -59,7 +59,19 @@ fn classify_second_factor(user: &User) -> SecondFactor {
 /// Routes a credential-verified user through second-factor (biometric or PIN gate).
 /// Also triggers processing of any pending sync operations.
 pub async fn admit_user(user: User) {
-    match classify_second_factor(&user) {
+    let factor = classify_second_factor(&user);
+
+    // A successful password login grants fresh PIN attempts, preventing a
+    // permanent lockout loop after prior PIN exhaustion.
+    if !matches!(factor, SecondFactor::None) {
+        crate::nonfatal!(
+            "auth.admit_user",
+            "Failed to reset PIN attempts after password auth",
+            user::store::clear_pin_attempt_state(user.username()).await
+        );
+    }
+
+    match factor {
         SecondFactor::None => session_phase::complete_admission(user).await,
         SecondFactor::Pin => session_phase::enter_second_factor(user),
         SecondFactor::Biometric => {
