@@ -36,7 +36,7 @@ base64 = "0.22"
 anyhow = "1"
 serde_json = "1"
 thiserror = "2"
-chrono = { version = "0.4.44", default-features = false, features = ["std", "clock", "wasmbind"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "wasmbind"] }
 totp-rs = { version = "5.7", features = ["otpauth"] }
 bytes = { version = "1", features = ["extra-platforms"] }
 zeroize = { version = "1.8.2", features = ["derive"] }
