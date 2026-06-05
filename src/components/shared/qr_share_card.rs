@@ -40,8 +40,8 @@ pub fn QrShareCard(
     rsx! {
         div { class: "card bg-base-200 shadow-sm",
             div { class: "card-body p-4 gap-3",
-                h3 { "{title}" }
-                p { class: "text-base-content/60", "{description}" }
+                h3 { "{title.to_string()}" }
+                p { class: "text-base-content/60", "{description.to_string()}" }
 
                 if cfg!(target_arch = "wasm32") {
                     button {
@@ -52,7 +52,7 @@ pub fn QrShareCard(
                         onclick: move |_| share::download_bytes(&download_webp, download_filename, "image/webp"),
                         img {
                             class: "w-full h-auto",
-                            src: "{data_url}",
+                            src: "{data_url.to_string()}",
                             alt: "QR code",
                         }
                     }
@@ -60,7 +60,7 @@ pub fn QrShareCard(
                     div { class: "w-full max-w-40 mx-auto",
                         img {
                             class: "w-full h-auto",
-                            src: "{data_url}",
+                            src: "{data_url.to_string()}",
                             alt: "QR code",
                         }
                     }

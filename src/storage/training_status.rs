@@ -2,8 +2,6 @@
 
 use dioxus::prelude::*;
 
-use crate::storage::signal_mutation::set_signal_state;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrainingState {
     Idle { last_trained_epoch_ms: Option<u64> },
@@ -36,14 +34,11 @@ impl TrainingState {
 pub static TRAINING_STATUS: GlobalSignal<TrainingState> = Signal::global(TrainingState::default);
 
 pub fn set_training_idle(last_trained_epoch_ms: Option<u64>) {
-    set_signal_state!(
-        TRAINING_STATUS,
-        TrainingState::Idle {
-            last_trained_epoch_ms
-        }
-    );
+    *TRAINING_STATUS.write() = TrainingState::Idle {
+        last_trained_epoch_ms,
+    };
 }
 
 pub fn set_training_in_progress() {
-    set_signal_state!(TRAINING_STATUS, TrainingState::InProgress);
+    *TRAINING_STATUS.write() = TrainingState::InProgress;
 }

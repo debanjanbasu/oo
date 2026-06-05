@@ -17,7 +17,7 @@ use crate::{
         signal::{handle_app_message, handle_dead_routes, publish_local_route},
     },
     helpers::{network::NetworkStatus as AppNetworkStatus, spawn},
-    sync::{orchestrator, queue as sync_queue},
+    sync::{NETWORK_CHANGED, queue as sync_queue},
 };
 
 fn shutdown_requested(
@@ -170,7 +170,7 @@ async fn handle_attachment(attachment: VeilidStateAttachment) {
     *NETWORK_STATUS.write() = AppNetworkStatus::from_attachment(&attachment);
 
     // Wake background tasks and startup retry waits that react to network changes.
-    orchestrator::NETWORK_CHANGED.notify_waiters();
+    NETWORK_CHANGED.notify_waiters();
 
     if attachment.state.is_attached() && attachment.public_internet_ready {
         // Auto-retry dead-lettered ops on network reconnect (D6 fix).

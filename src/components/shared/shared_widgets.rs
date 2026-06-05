@@ -29,7 +29,7 @@ pub fn OrDividerLink(
             if !icon_class.is_empty() {
                 span { class: "{icon_class} size-4", "aria-hidden": "true" }
             }
-            "{label}"
+            "{label.to_string()}"
         }
     }
 }

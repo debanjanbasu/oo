@@ -383,7 +383,7 @@ fn ExportSection(mut exporting: Signal<bool>, mut export_error: Signal<Option<St
             }
             if let Some(ref err) = export_error() {
                 li { class: "list-row",
-                    p { class: "text-error text-xs w-full", "{err}" }
+                    p { class: "text-error text-xs w-full", "{err.to_string()}" }
                 }
             }
             li { class: "list-row",
@@ -640,7 +640,7 @@ fn SnapshotHistory(
 
                 // Manual snapshot
                 if let Some(msg) = create_error() {
-                    div { class: "text-error text-xs text-center", "{msg}" }
+                    div { class: "text-error text-xs text-center", "{msg.to_string()}" }
                 }
                 button {
                     class: "btn btn-sm btn-outline btn-block",
@@ -766,7 +766,7 @@ fn ImportPasswordModal(
                     }
                 }
                 if let Some(ref err) = import_error() {
-                    p { class: "text-error text-xs", "{err}" }
+                    p { class: "text-error text-xs", "{err.to_string()}" }
                 }
             }
             div { class: "modal-action",
@@ -872,7 +872,7 @@ fn ImportMergeModal(
                     p { strong { "Merge" } " — Adds backup items that don\u{2019}t already exist." }
                 }
                 if let Some(ref err) = import_error() {
-                    p { class: "text-error text-xs", "{err}" }
+                    p { class: "text-error text-xs", "{err.to_string()}" }
                 }
             }
             div { class: "modal-action flex gap-2",

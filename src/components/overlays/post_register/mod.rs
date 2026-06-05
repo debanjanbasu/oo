@@ -94,7 +94,7 @@ pub fn PostRegister() -> Element {
                 class: "w-full max-w-sm",
                 p { class: "text-base-content/60 text-center mb-4 text-sm",
                     "Welcome, "
-                    strong { class: "text-base-content", "{username}" }
+                    strong { class: "text-base-content", "{username.to_string()}" }
                 }
 
                 div {
@@ -130,7 +130,7 @@ pub fn PostRegister() -> Element {
                 }
 
                 if let Some(ref err) = *save_error.read() {
-                    p { class: "text-error text-center mt-2", "{err}" }
+                    p { class: "text-error text-center mt-2", "{err.to_string()}" }
                 }
             }
         }

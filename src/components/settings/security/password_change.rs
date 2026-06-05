@@ -55,7 +55,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                                 }
                                 p { class: "validator-hint",
                                     if let Some(message) = error_message {
-                                        "{message}"
+                                        "{message.to_string()}"
                                     } else {
                                         "Required"
                                     }

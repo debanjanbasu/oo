@@ -24,7 +24,7 @@ use crate::{
 #[path = "message_send_cold_open.rs"]
 mod cold_open;
 #[path = "message_send_hooks.rs"]
-mod hooks;
+pub(super) mod hooks;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct ConversationLoadState {
@@ -313,11 +313,4 @@ pub(super) async fn do_send_message(
     enqueue_and_signal(ck, my_member_subkey, &peers, send_error).await;
 
     conversation::update_conversation_preview(ck, text.as_ref(), timestamp, None).await;
-}
-
-pub(super) fn use_messages_send_flow(
-    key_memo: Memo<String>,
-    identity_memo: Memo<Option<UserCtx>>,
-) -> MessageSendFlow {
-    hooks::use_messages_send_flow(key_memo, identity_memo)
 }

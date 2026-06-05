@@ -55,7 +55,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                                 }
                                 p { class: "validator-hint",
                                     if let Some(message) = error_message {
-                                        "{message}"
+                                        "{message.to_string()}"
                                     } else {
                                         "6 or more digits"
                                     }

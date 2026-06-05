@@ -34,10 +34,14 @@
 
 use std::{
     fmt::Write,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        LazyLock, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use anyhow::{Context, Result};
+use dioxus::logger::tracing::warn;
 
 use crate::{
     session::epoch::SessionGuard,
@@ -52,7 +56,44 @@ macro_rules! crypto {
     };
 }
 
-mod admission_staging;
+// ── Admission staging slots (shared by auth + pairing) ─────────────────
+
+type PendingSlot<T> = LazyLock<Mutex<Option<T>>>;
+
+fn pending_slot_guard<T>(
+    slot: &'static PendingSlot<T>,
+    slot_name: &'static str,
+) -> MutexGuard<'static, Option<T>> {
+    match slot.lock() {
+        Ok(guard) => guard,
+        Err(error) => {
+            warn!("{slot_name} lock poisoned, recovering");
+            error.into_inner()
+        }
+    }
+}
+
+fn stage_pending<T>(slot: &'static PendingSlot<T>, slot_name: &'static str, value: T) {
+    *pending_slot_guard(slot, slot_name) = Some(value);
+}
+
+fn clear_pending<T>(slot: &'static PendingSlot<T>, slot_name: &'static str) {
+    *pending_slot_guard(slot, slot_name) = None;
+}
+
+fn take_pending_if<T>(
+    slot: &'static PendingSlot<T>,
+    slot_name: &'static str,
+    predicate: impl FnOnce(&T) -> bool,
+) -> Option<T> {
+    let mut guard = pending_slot_guard(slot, slot_name);
+    if guard.as_ref().is_some_and(predicate) {
+        guard.take()
+    } else {
+        None
+    }
+}
+
 mod auth;
 mod codec;
 pub mod crypto;
@@ -65,7 +106,6 @@ pub mod password;
 pub mod record;
 pub mod session_crypto;
 pub mod store;
-mod sync_bridge;
 pub mod sync_models;
 pub mod sync_ops;
 pub mod validation;
@@ -84,7 +124,7 @@ pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_se
 pub use pairing::{NewDeviceLoginError, new_device_login, stage_device_login};
 pub use password::verify_pin;
 pub use session_crypto::get_session_crypto;
-pub use sync_bridge::dht_secret_for_username;
+pub use sync_ops::dht_secret_for_username;
 
 static NEXT_ADMISSION_ID: AtomicU64 = AtomicU64::new(1);
 

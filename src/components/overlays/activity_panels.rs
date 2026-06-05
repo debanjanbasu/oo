@@ -48,7 +48,7 @@ pub(super) fn ActivityStats(
                         "Network"
                     }
                 }
-                div { class: network_value_class(network_icon), "{connection_text}" }
+                div { class: network_value_class(network_icon), "{connection_text.to_string()}" }
             }
             div { class: "stat px-4 py-2",
                 div { class: "stat-title", "Queue" }

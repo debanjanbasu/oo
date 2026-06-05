@@ -16,7 +16,6 @@ use crate::{
         conversation::ConversationIndex,
         local_store,
         manager::{is_watched_conversation, renew_watch},
-        manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest},
         record, watcher,
     },
     config,
@@ -117,17 +116,7 @@ pub fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidVal
 }
 
 fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
-    let owner = ValueSubkeyRangeSet::single_range(
-        ConversationManifest::SUBKEY,
-        ConversationKeyRing::SUBKEY,
-    );
-    if member_count == 0 {
-        return owner;
-    }
-    owner.union(&ValueSubkeyRangeSet::single_range(
-        record::member_feed_subkey(0),
-        record::member_page_subkey(member_count - 1),
-    ))
+    record::full_conversation_subkeys(member_count)
 }
 
 async fn handle_change(key: Arc<str>, change: VeilidValueChange, force_resync: bool) {

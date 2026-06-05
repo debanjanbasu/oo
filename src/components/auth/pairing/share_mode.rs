@@ -161,7 +161,7 @@ pub(super) fn ShareModeSection() -> Element {
                 if share_attempt.is_busy() { "Generating…" } else { "Generate pairing QR" }
             }
             if let Some(ref err) = *share_gen_error.read() {
-                p { class: "text-error text-center", "{err}" }
+                p { class: "text-error text-center", "{err.to_string()}" }
             }
         }
     }

@@ -32,7 +32,7 @@ pub fn QrAcquireButtons(
         if can_scan {
             button {
                 class: "btn btn-sm btn-secondary btn-square join-item",
-                "aria-label": "{scan_aria_label}",
+                "aria-label": "{scan_aria_label.to_string()}",
                 onclick: move |_| show_scanner.set(true),
                 span {
                     class: "icon-[heroicons--qr-code]",
@@ -44,7 +44,7 @@ pub fn QrAcquireButtons(
         if show_upload {
             label {
                 class: "btn btn-sm btn-secondary btn-square join-item",
-                "aria-label": "{upload_aria_label}",
+                "aria-label": "{upload_aria_label.to_string()}",
                 input {
                     r#type: "file",
                     accept: "image/png,image/jpeg,image/webp,image/gif,image/avif",

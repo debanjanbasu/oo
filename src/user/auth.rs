@@ -1,9 +1,9 @@
 use super::{
     User,
-    admission_staging::{PendingSlot, clear_pending, stage_pending, take_pending_if},
     generate_account_id, load_user,
     session_crypto::set_session_crypto,
     store, store_user,
+    {clear_pending, stage_pending, take_pending_if, PendingSlot},
 };
 
 use crate::{

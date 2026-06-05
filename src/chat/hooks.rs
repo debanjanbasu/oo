@@ -32,8 +32,9 @@ use crate::{
 use crate::chat::feed::FeedMessage;
 pub use message_send_flow::ConversationLoadState;
 use message_send_flow::{
-    MessageSendFlow, load_peer_keys_for_conversation, signal_all_peers, use_messages_send_flow,
+    MessageSendFlow, load_peer_keys_for_conversation, signal_all_peers,
 };
+use message_send_flow::hooks::use_messages_send_flow;
 
 static WATCH_GENERATIONS: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));

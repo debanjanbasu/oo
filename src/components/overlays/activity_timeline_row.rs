@@ -60,9 +60,9 @@ pub fn DeadLetterTimelineRow(
                         }
                         if !last_error.is_empty() {
                             details { class: "mt-1",
-                                summary { class: "text-error cursor-pointer truncate", "{last_error}" }
+                                summary { class: "text-error cursor-pointer truncate", "{last_error.to_string()}" }
                                 div { class: "mt-1 p-2 bg-base-200 rounded text-base-content/80 break-all text-xs select-all",
-                                    "{last_error}"
+                                    "{last_error.to_string()}"
                                 }
                             }
                         }

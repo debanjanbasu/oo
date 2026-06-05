@@ -3,7 +3,7 @@ use super::{
     require_user,
     session_crypto::set_session_crypto,
     store, store_user,
-    sync_bridge::dht_secret_for_username,
+    sync_ops::dht_secret_for_username,
 };
 use crate::{
     config, helpers::async_utils::now_epoch_secs, models::pending_operation::OpType,

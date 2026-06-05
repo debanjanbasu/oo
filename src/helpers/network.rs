@@ -31,7 +31,6 @@ pub enum AttachmentQuality {
     Good,
     Strong,
     FullyAttached,
-    OverAttached,
 }
 
 impl From<AttachmentState> for AttachmentQuality {
@@ -40,10 +39,9 @@ impl From<AttachmentState> for AttachmentQuality {
             AttachmentState::Detached | AttachmentState::Detaching => Self::Offline,
             AttachmentState::Attaching => Self::Connecting,
             AttachmentState::AttachedWeak => Self::Weak,
-            AttachmentState::AttachedGood => Self::Good,
+            AttachmentState::AttachedGood | AttachmentState::AttachedFair => Self::Good,
             AttachmentState::AttachedStrong => Self::Strong,
-            AttachmentState::FullyAttached => Self::FullyAttached,
-            AttachmentState::OverAttached => Self::OverAttached,
+            AttachmentState::AttachedFull => Self::FullyAttached,
         }
     }
 }

@@ -464,9 +464,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "automerge"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "629a51c7c6f21ab08059e237b3dfc87d16b2846605ee5b3e4ddcd397bbce264b"
+checksum = "09b78abcbba93428b9465b26cb2816a5b4654cce507f099a84a8c1b311cb3633"
 dependencies = [
  "cfg-if 1.0.4",
  "flate2",
@@ -488,8 +488,9 @@ dependencies = [
 
 [[package]]
 name = "autosurgeon"
-version = "0.11.0"
-source = "git+https://github.com/debanjanbasu/autosurgeon.git?branch=feat%2Fautomerge-0.9#7a3d5495d633089ddf8e3e79b9feeec3305c6242"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b3e9830fb43a71ecbcce339e6ccb0bde5456a3f18d5b810a744870e4a50d832"
 dependencies = [
  "automerge",
  "autosurgeon-derive",
@@ -499,8 +500,9 @@ dependencies = [
 
 [[package]]
 name = "autosurgeon-derive"
-version = "0.11.0"
-source = "git+https://github.com/debanjanbasu/autosurgeon.git?branch=feat%2Fautomerge-0.9#7a3d5495d633089ddf8e3e79b9feeec3305c6242"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "963860d91f829d5c4b3f8581989cdcfcfcc4c4af92182a7b03075180d8973795"
 dependencies = [
  "proc-macro2",
  "quote",

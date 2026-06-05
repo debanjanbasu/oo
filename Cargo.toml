@@ -26,8 +26,8 @@ dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
 manganis = { git = "https://github.com/DioxusLabs/dioxus.git" }
 veilid-core = { git = "https://gitlab.com/debanjanbasu/veilid.git", branch = "main", default-features = false }
 recapn = { git = "https://github.com/cloudflare/recapn" }
-automerge = "0.9"
-autosurgeon = { git = "https://github.com/debanjanbasu/autosurgeon.git", branch = "feat/automerge-0.9" }
+automerge = "0.10"
+autosurgeon = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 image-webp = "0.2.4"

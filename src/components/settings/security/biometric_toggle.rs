@@ -24,7 +24,7 @@ pub(super) fn BiometricToggle(username: ReadSignal<String>, bio_enabled: Memo<bo
                     div { "Biometric Authentication" }
                     div { "Use biometrics for quick access" }
                     if let Some(ref err) = *toggle_error.read() {
-                        p { class: "text-error mt-1", "{err}" }
+                        p { class: "text-error mt-1", "{err.to_string()}" }
                     }
                 }
                 input {

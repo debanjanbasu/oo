@@ -14,8 +14,9 @@ mod hydrate_all;
 mod sync_ctx;
 
 use anyhow::Result;
-use veilid_core::BareMemberId;
+use veilid_core::{BareMemberId, ValueSubkeyRangeSet};
 
+use crate::chat::models::manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest};
 use crate::veilid::core::parse_record_key;
 
 // ── Shared constants ────────────────────────────────────────────────────
@@ -50,6 +51,26 @@ fn identity_to_member_id(identity_key: &str) -> Result<BareMemberId> {
     let rk =
         parse_record_key(identity_key).map_err(|e| anyhow::anyhow!("invalid identity key: {e}"))?;
     Ok(BareMemberId::new(rk.ref_value().ref_key().as_ref()))
+}
+
+/// Full subkey range covering every owner subkey (manifest, roster, key ring)
+/// and every member's feed meta + head page subkeys.
+///
+/// Used when we need to (re-)watch the entire conversation record — e.g. on
+/// full resync, watch renewal, or new-member join. Returns a single
+/// contiguous range when there are no members (owner subkeys only).
+pub fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
+    let owner = ValueSubkeyRangeSet::single_range(
+        ConversationManifest::SUBKEY,
+        ConversationKeyRing::SUBKEY,
+    );
+    if member_count == 0 {
+        return owner;
+    }
+    owner.union(&ValueSubkeyRangeSet::single_range(
+        member_feed_subkey(0),
+        member_page_subkey(member_count - 1),
+    ))
 }
 
 // ── Re-exports (preserve public API) ────────────────────────────────────

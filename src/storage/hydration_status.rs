@@ -2,8 +2,6 @@
 
 use dioxus::prelude::*;
 
-use crate::storage::signal_mutation::{mutate_signal_state, set_signal_state};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HydrationProgress {
     pub total: u32,
@@ -38,18 +36,15 @@ impl HydrationState {
 pub static HYDRATION_STATUS: GlobalSignal<HydrationState> = Signal::global(HydrationState::default);
 
 pub fn set_hydration_started(total: u32) {
-    set_signal_state!(
-        HYDRATION_STATUS,
-        HydrationState::InProgress(HydrationProgress {
-            total,
-            completed: 0,
-            failed: 0,
-        })
-    );
+    *HYDRATION_STATUS.write() = HydrationState::InProgress(HydrationProgress {
+        total,
+        completed: 0,
+        failed: 0,
+    });
 }
 
 pub fn increment_hydration_completed() {
-    mutate_signal_state!(HYDRATION_STATUS, s => {
+    HYDRATION_STATUS.with_mut(|s| {
         if let HydrationState::InProgress(p) = s {
             p.completed += 1;
         }
@@ -57,7 +52,7 @@ pub fn increment_hydration_completed() {
 }
 
 pub fn increment_hydration_failed() {
-    mutate_signal_state!(HYDRATION_STATUS, s => {
+    HYDRATION_STATUS.with_mut(|s| {
         if let HydrationState::InProgress(p) = s {
             p.failed += 1;
         }
@@ -65,12 +60,9 @@ pub fn increment_hydration_failed() {
 }
 
 pub fn set_hydration_timed_out(completed: u32, total: u32) {
-    set_signal_state!(
-        HYDRATION_STATUS,
-        HydrationState::TimedOut { completed, total }
-    );
+    *HYDRATION_STATUS.write() = HydrationState::TimedOut { completed, total };
 }
 
 pub fn clear_hydration_status() {
-    set_signal_state!(HYDRATION_STATUS, HydrationState::Idle);
+    *HYDRATION_STATUS.write() = HydrationState::Idle;
 }

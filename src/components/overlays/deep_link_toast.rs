@@ -73,7 +73,7 @@ pub fn DeepLinkToast() -> Element {
                     class: "icon-[line-md--confirm-circle-twotone]",
                     "aria-hidden": "true",
                 }
-                span { "{msg}" }
+                span { "{msg.to_string()}" }
                 div { class: "flex gap-1",
                     button {
                         class: "btn btn-sm btn-ghost",

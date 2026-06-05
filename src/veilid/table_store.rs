@@ -10,6 +10,7 @@ use veilid_core::TableDB;
 
 use crate::{
     compression::{codec as compression, recompression},
+    config::compression::INLINE_COMPRESS_THRESHOLD,
     helpers::{spawn_blocking, store_lock::lock_store},
     veilid::core::ensure_local_api,
 };
@@ -59,9 +60,6 @@ fn table_row_lock_key(table_name: &str, column: u32, key: &[u8]) -> Vec<u8> {
 pub async fn lock_row(table_name: &str, column: u32, key: &[u8]) -> OwnedMutexGuard<()> {
     lock_store(&table_row_lock_key(table_name, column, key)).await
 }
-
-/// Below this size, call `compress_blocking` directly to avoid `Bytes::copy_from_slice`.
-const INLINE_COMPRESS_THRESHOLD: usize = 1024;
 
 impl Table {
     /// Open a table and cache the handle.

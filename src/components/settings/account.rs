@@ -36,8 +36,8 @@ pub fn Account() -> Element {
                         }
                     }
                     div {
-                        div { "{username}" }
-                        div { class: "truncate max-w-56", "{dht_key}" }
+                        div { "{username.to_string()}" }
+                        div { class: "truncate max-w-56", "{dht_key.to_string()}" }
                     }
                 }
             }
@@ -151,7 +151,7 @@ pub fn Account() -> Element {
                                     href,
                                     target: "_blank",
                                     span { class: "icon-[line-md--external-link-rounded]" }
-                                    "{label}"
+                                    "{label.to_string()}"
                                 }
                             })
                         }

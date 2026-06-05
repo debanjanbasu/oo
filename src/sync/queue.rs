@@ -8,9 +8,9 @@
 //! operations cannot keep dispatching DHT side effects after local wipe.
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::{
-        OnceLock,
+        Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -20,7 +20,7 @@ use tokio::sync::Notify;
 
 use crate::{
     NETWORK_STATUS, USER,
-    helpers::{async_utils::now_epoch_millis, bounded_concurrency::map_bounded, spawn},
+    helpers::{async_utils::{now_epoch_millis, sleep_ms}, bounded_concurrency::map_bounded, spawn},
     models::pending_operation::PendingOperation,
     storage::{
         background_errors::{ErrorSeverity, report_nonfatal, report_nonfatal_with_severity},
@@ -34,14 +34,43 @@ use crate::{
     },
 };
 
-#[path = "queue_tombstones.rs"]
-mod tombstones;
-#[path = "queue_wake.rs"]
-mod wake;
+static DELETED_ACCOUNT_TOMBSTONES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
-use tombstones::is_account_deleted;
-pub use tombstones::{clear_account_deleted, mark_account_deleted};
-pub use wake::start_background_processor;
+fn deleted_account_tombstones() -> &'static Mutex<HashSet<String>> {
+    DELETED_ACCOUNT_TOMBSTONES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub(super) fn is_account_deleted(account_id: &str) -> bool {
+    !account_id.is_empty()
+        && deleted_account_tombstones()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(account_id)
+}
+
+/// Mark a local account as deleted so already-loaded queue ops are dropped
+/// before they can dispatch any further DHT side effects.
+pub fn mark_account_deleted(account_id: &str) {
+    if account_id.is_empty() {
+        return;
+    }
+    deleted_account_tombstones()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(account_id.to_string());
+}
+
+/// Clear a deleted-account tombstone when that exact account snapshot is
+/// intentionally reintroduced to the local device.
+pub fn clear_account_deleted(account_id: &str) {
+    if account_id.is_empty() {
+        return;
+    }
+    deleted_account_tombstones()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(account_id);
+}
 
 /// Guard that resets `IS_PROCESSING` flag on drop (panic-safe).
 struct ProcessingGuard;
@@ -103,7 +132,7 @@ impl SyncQueue {
             }
         };
         if let Some(next_wake_at) = next_wake_at {
-            self.schedule_wake_if_earlier(next_wake_at);
+            self.schedule_wake_if_earlier_inner(next_wake_at);
         }
 
         let active_username = USER.peek().as_ref().map(crate::user::User::username_arc);
@@ -223,7 +252,7 @@ impl SyncQueue {
                 if let Err(error) = pending_ops::update_op(op).await {
                     report_nonfatal("sync.queue", "Failed to update op backoff", error);
                 }
-                self.schedule_wake_if_earlier(scheduled_at);
+                self.schedule_wake_if_earlier_inner(scheduled_at);
             }
         }
     }
@@ -252,7 +281,7 @@ impl SyncQueue {
 
     pub fn notify_enqueue(&self) {
         self.recheck.store(true, Ordering::SeqCst);
-        self.notify().notify_one();
+        self.notify_inner().notify_one();
     }
 
     async fn execute_operation(&self, op: &PendingOperation) -> anyhow::Result<ExecuteOutcome> {
@@ -300,4 +329,94 @@ pub fn notify_sync() {
     if let Some(queue) = SYNC_QUEUE.get() {
         queue.notify_enqueue();
     }
+}
+
+// ── Background processor + wake worker ───────────────────────────────────
+
+impl SyncQueue {
+    fn notify_inner(&self) -> &tokio::sync::Notify {
+        self.notify.get_or_init(tokio::sync::Notify::new)
+    }
+
+    fn wake_notify(&self) -> &tokio::sync::Notify {
+        self.wake_notify.get_or_init(tokio::sync::Notify::new)
+    }
+
+    fn ensure_wake_worker(&self) {
+        if self.wake_worker_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        spawn(async move {
+            loop {
+                let Some(queue) = SYNC_QUEUE.get() else {
+                    return;
+                };
+
+                let scheduled_at = queue.next_wake_ms.load(Ordering::SeqCst);
+                if scheduled_at == 0 {
+                    queue.wake_notify().notified().await;
+                    continue;
+                }
+
+                let delay = scheduled_at.saturating_sub(now_epoch_millis());
+                tokio::select! {
+                    () = sleep_ms(delay) => {
+                        if queue
+                            .next_wake_ms
+                            .compare_exchange(scheduled_at, 0, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                        {
+                            queue.notify_inner().notify_one();
+                        }
+                    }
+                    () = queue.wake_notify().notified() => {}
+                }
+            }
+        });
+    }
+
+    fn schedule_wake_if_earlier_inner(&self, scheduled_at: u64) {
+        let mut current = self.next_wake_ms.load(Ordering::SeqCst);
+        loop {
+            if current != 0 && current <= scheduled_at {
+                return;
+            }
+            match self.next_wake_ms.compare_exchange(
+                current,
+                scheduled_at,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => {
+                    self.ensure_wake_worker();
+                    self.wake_notify().notify_one();
+                    return;
+                }
+                Err(observed) => current = observed,
+            }
+        }
+    }
+}
+
+pub fn start_background_processor() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn(async move {
+        let queue = get_sync_queue();
+        queue.ensure_wake_worker();
+        loop {
+            queue.notify_inner().notified().await;
+            // Drain loop: keep processing while new work arrived during the last run.
+            // The `recheck` flag is set by `notify_enqueue` when we're mid-drain.
+            loop {
+                queue.recheck.store(false, Ordering::SeqCst);
+                queue.process_queue().await;
+                if !queue.recheck.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+        }
+    });
 }

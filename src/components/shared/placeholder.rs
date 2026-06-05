@@ -9,7 +9,7 @@ pub fn Placeholder(title: &'static str) -> Element {
     rsx! {
         CenteredPage {
             div { class: "text-center w-full max-w-sm",
-                h2 { "{title}" }
+                h2 { "{title.to_string()}" }
                 p { "Coming soon..." }
             }
         }

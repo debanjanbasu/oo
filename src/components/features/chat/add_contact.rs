@@ -115,7 +115,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
 
             div { class: "space-y-4",
                 if let Some(err) = qr_error() {
-                    div { class: "text-error text-center", "{err}" }
+                    div { class: "text-error text-center", "{err.to_string()}" }
                 }
                 if let Some(Some((qr, username, copy_text, share_text))) = share_data.read().clone() {
                     div { class: "space-y-4",
@@ -178,7 +178,7 @@ pub fn AddContact(on_close: EventHandler<()>) -> Element {
                         }
                     }
                     if let Some(err) = scan_error() {
-                        div { class: "text-error mt-1", "{err}" }
+                        div { class: "text-error mt-1", "{err.to_string()}" }
                     }
                     p { class: "text-base-content/50 mt-1",
                         "Scan a contact's QR code or paste their username|dht_key"

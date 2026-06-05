@@ -14,7 +14,7 @@ use tokio::sync::Notify;
 use super::codec::{self, CompressionDomain, VERSION_HEADER_BYTES};
 use crate::{
     compression::training_queue,
-    config,
+    config::{self, storage::DEVICE_TABLE},
     helpers::async_utils::sleep_ms,
     session::epoch::{current_epoch, spawn_session_scoped},
     storage::{
@@ -36,7 +36,6 @@ pub static RECOMPRESS_NOTIFY: Notify = Notify::const_new();
 static RECOMPRESSOR_EPOCH_STARTED: AtomicU64 = AtomicU64::new(u64::MAX);
 
 const SESSION_TABLE: &str = "oo_session";
-const DEVICE_TABLE: &str = "oo_device";
 const SNAPSHOTS_TABLE: &str = "oo_snapshots";
 const PENDING_ARCHIVE_TABLE: &str = "oo_pending_archives";
 const PENDING_INVITE_TABLE: &str = "oo_pending_invites";

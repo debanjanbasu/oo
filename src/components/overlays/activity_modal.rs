@@ -167,7 +167,7 @@ pub fn ActivityModal() -> Element {
             if let ActivityQueueView::Error(err) = queue_state {
                 div { class: "alert alert-error mb-4",
                     span { class: "icon-[line-md--alert-circle-twotone-loop]" }
-                    span { "{err}" }
+                    span { "{err.to_string()}" }
                 }
             }
 

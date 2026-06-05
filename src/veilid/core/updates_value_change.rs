@@ -9,7 +9,6 @@ use crate::{
     chat::{
         local_store,
         manager::{is_watched_conversation, renew_watch},
-        manifest::{ConvSubkey, ConversationRoster},
         record, watcher as chat_watcher,
     },
     config,
@@ -174,13 +173,5 @@ async fn force_resync_value_change(change: VeilidValueChange, key: &str) {
 }
 
 fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
-    if member_count == 0 {
-        return ValueSubkeyRangeSet::single(ConversationRoster::SUBKEY);
-    }
-    ValueSubkeyRangeSet::single(ConversationRoster::SUBKEY).union(
-        &ValueSubkeyRangeSet::single_range(
-            record::member_feed_subkey(0),
-            record::member_page_subkey(member_count - 1),
-        ),
-    )
+    record::full_conversation_subkeys(member_count)
 }

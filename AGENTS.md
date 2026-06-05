@@ -168,7 +168,7 @@ Use this as a fast index. For the full file map, use `README.md § Project Struc
 - `chat/storage/codec.rs` + `codec_unpack.rs` — local conversation codec + migration unpack path
 
 ### Sync, storage, compression
-- `sync/queue.rs` + `queue_policy.rs` + `queue_wake.rs` + `queue_tombstones.rs` — queue runtime, scheduling, wake, deleted-account gating
+- `sync/queue.rs` + `queue_policy.rs` — queue runtime, scheduling, wake, deleted-account gating
 - `sync/pending_ops/` — durable queue rows/indexes/rebuild/query/dead-letter/cleanup
 - `storage/store_trait.rs` + `store_trait_automerge.rs` — dual-format model orchestration + automerge currentness helpers
 - `storage/snapshots.rs` + `snapshots_index.rs` + `snapshots_prune.rs` — snapshot archive/retention
@@ -244,7 +244,7 @@ All internal imports use canonical paths defined by `pub use` statements in each
 - Keep internal boundaries explicit to reduce fan-out:
   - **Crypto ops** (`crypto.rs`): biometric check/enroll, pairing payload encode/decode; session transitions delegated to `session::phase`
   - **Session/auth ops** (`auth.rs`): login state, pending user, session transitions
-  - **Store/sync ops** (`store.rs`, `sync_bridge.rs`): local persistence, pending-op enqueue, hydration handoff
+  - **Store/sync ops** (`store.rs`): local persistence, pending-op enqueue, hydration handoff
   - **Identity record ops** (`record.rs`, `sync_ops.rs`): DHT identity record CRUD, child record management, identity sync
   - **Validation** (`validation.rs`): username/password/PIN/DOB validators, pairing validation
 - Cross-submodule calls should flow through these boundaries, not via ad-hoc direct calls between unrelated files.

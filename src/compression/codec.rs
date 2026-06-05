@@ -80,8 +80,6 @@ mod embedded {
 mod blocking;
 #[path = "codec_registry_ops.rs"]
 mod codec_registry_ops;
-#[path = "codec_pools.rs"]
-mod pools;
 
 /// Maximum zstd compression level for best size reduction.
 pub use crate::config::compression::ZSTD_LEVEL;
@@ -103,7 +101,7 @@ pub enum CompressionDomain {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum PoolKey {
+pub(super) enum PoolKey {
     Plain,
     Structured(u64),
 }
@@ -114,7 +112,7 @@ struct StructuredCompressionSnapshot {
     dict: Arc<[u8]>,
 }
 
-use pools::codec_pools;
+use zstd::bulk::{Compressor, Decompressor};
 
 fn prune_pool_versions_from_registry() {
     let versions = {
@@ -234,13 +232,9 @@ pub async fn decompress(data: impl Into<Bytes>, domain: CompressionDomain) -> Re
     decompress_bytes(data.into(), domain).await
 }
 
-/// Below this size, compress/decompress inline without `spawn_blocking`.
-/// Avoids task-spawn overhead for small payloads (most app data).
-const INLINE_THRESHOLD: usize = 1024;
-
 /// Run a blocking codec operation inline or on a background thread depending on data size.
 async fn run_codec(data: Bytes, f: impl FnOnce(&[u8]) -> Result<Vec<u8>> + Send + 'static) -> Result<Bytes> {
-    if data.len() < INLINE_THRESHOLD {
+    if data.len() < crate::config::compression::INLINE_COMPRESS_THRESHOLD {
         return Ok(Bytes::from(f(&data)?));
     }
     Ok(Bytes::from(spawn_blocking(move || f(&data)).await??))
@@ -281,4 +275,94 @@ pub fn compress_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u
 
 pub fn decompress_blocking(data: &[u8], domain: CompressionDomain) -> Result<Vec<u8>> {
     blocking::decompress_blocking(data, domain)
+}
+
+pub(super) struct ContextPool<T> {
+    items: sync_lock::Mutex<Vec<T>>,
+}
+
+impl<T> Default for ContextPool<T> {
+    fn default() -> Self {
+        Self {
+            items: sync_lock::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl<T> ContextPool<T> {
+    pub(super) fn take(&self) -> Option<T> {
+        sync_lock::lock(&self.items).pop()
+    }
+
+    pub(super) fn put(&self, value: T) {
+        let mut items = sync_lock::lock(&self.items);
+        if items.len() < MAX_IDLE_CONTEXTS_PER_POOL {
+            items.push(value);
+        }
+    }
+}
+
+pub(super) struct CodecPools {
+    compressors: sync_lock::RwLock<HashMap<PoolKey, Arc<ContextPool<Compressor<'static>>>>>,
+    decompressors: sync_lock::RwLock<HashMap<PoolKey, Arc<ContextPool<Decompressor<'static>>>>>,
+}
+
+impl Default for CodecPools {
+    fn default() -> Self {
+        Self {
+            compressors: sync_lock::RwLock::new(HashMap::new()),
+            decompressors: sync_lock::RwLock::new(HashMap::new()),
+        }
+    }
+}
+
+impl CodecPools {
+    pub(super) fn compressor_pool(&self, key: PoolKey) -> Arc<ContextPool<Compressor<'static>>> {
+        if let Some(pool) = sync_lock::read(&self.compressors).get(&key).cloned() {
+            return pool;
+        }
+
+        let mut pools = sync_lock::write(&self.compressors);
+        pools
+            .entry(key)
+            .or_insert_with(|| Arc::new(ContextPool::default()))
+            .clone()
+    }
+
+    pub(super) fn decompressor_pool(
+        &self,
+        key: PoolKey,
+    ) -> Arc<ContextPool<Decompressor<'static>>> {
+        if let Some(pool) = sync_lock::read(&self.decompressors).get(&key).cloned() {
+            return pool;
+        }
+
+        let mut pools = sync_lock::write(&self.decompressors);
+        pools
+            .entry(key)
+            .or_insert_with(|| Arc::new(ContextPool::default()))
+            .clone()
+    }
+
+    pub(super) fn clear(&self) {
+        sync_lock::write(&self.compressors).clear();
+        sync_lock::write(&self.decompressors).clear();
+    }
+
+    pub(super) fn prune_structured_versions(&self, valid_versions: &[u64]) {
+        sync_lock::write(&self.compressors).retain(|key, _| match *key {
+            PoolKey::Plain => true,
+            PoolKey::Structured(version) => valid_versions.contains(&version),
+        });
+        sync_lock::write(&self.decompressors).retain(|key, _| match *key {
+            PoolKey::Plain => true,
+            PoolKey::Structured(version) => valid_versions.contains(&version),
+        });
+    }
+}
+
+static CODEC_POOLS: OnceLock<CodecPools> = OnceLock::new();
+
+pub(super) fn codec_pools() -> &'static CodecPools {
+    CODEC_POOLS.get_or_init(CodecPools::default)
 }

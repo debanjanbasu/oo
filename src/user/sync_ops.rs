@@ -8,7 +8,7 @@ use veilid_core::{BareSharedSecret, Nonce, SharedSecret, VALID_CRYPTO_KINDS, byt
 
 use crate::{
     helpers::encryption::crypto_system,
-    models::{app_state::AppState, pending_operation::PendingOperation},
+    models::{app_state::AppState, pending_operation::{OpType, PendingOperation}},
     storage::background_errors::report_nonfatal,
     sync::pending_ops,
     user::identity_context::IdentityContext,
@@ -135,4 +135,39 @@ pub async fn create_identity(op: &PendingOperation) -> Result<()> {
     }
 
     Ok(())
+}
+
+// ── Bridge helpers (formerly `user/sync_bridge.rs`) ─────────────────────
+
+/// Derives a DHT secret for a username from session memory or persisted hash.
+///
+/// Returns `None` if neither a live session nor a stored password hash is
+/// available for the given username.
+pub async fn dht_secret_for_username(username: &str) -> Option<SharedSecret> {
+    if let Some(secret) = user::session_crypto::get_session_dht_secret(username) {
+        return Some(secret);
+    }
+    let hash = match user::store::load_password_hash_opt(username).await {
+        Ok(Some(h)) => h,
+        Ok(None) => return None,
+        Err(e) => {
+            warn!("Failed to load password hash for {username}: {e}");
+            return None;
+        }
+    };
+    match user::record::derive_dht_secret(&hash).await {
+        Ok(secret) => Some(secret),
+        Err(e) => {
+            warn!("Failed to derive DHT secret for {username}: {e}");
+            None
+        }
+    }
+}
+
+/// Enqueues a `CreateIdentity` operation — no `dht_key` guard.
+/// Called after onboarding when the DHT identity doesn't exist yet.
+pub async fn enqueue_create_identity(user: &user::User) -> Result<()> {
+    let ctx = user::ctx::UserCtx::from_user(user);
+    let op = ctx.new_op(OpType::CreateIdentity, Vec::<u8>::new());
+    pending_ops::enqueue(op).await
 }

@@ -44,7 +44,7 @@ pub fn ErrorToast(error: ErrorContext) -> Element {
                     h3 { "Application Error" }
                     div { class: "wrap-break-word",
                         if let Some(err) = error_text() {
-                            "{err}"
+                            "{err.to_string()}"
                         }
                     }
                 }

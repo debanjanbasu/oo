@@ -129,14 +129,14 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                         };
                                         let time_str = format_relative_time_at(now, msg.timestamp);
                                         rsx! {
-                                            div { key: "{msg.sender_username}:{msg.seq}", class: "{bubble_class}",
+                                            div { key: "{msg.sender_username}:{msg.seq}", class: "{bubble_class.to_string()}",
                                                 if !is_mine {
                                                     div { class: "chat-header",
                                                         "{msg.sender_username}"
                                                         time { class: "opacity-50 ml-1", "{time_str}" }
                                                     }
                                                 }
-                                                div { class: "{color_class}", "{msg.content}" }
+                                                div { class: "{color_class.to_string()}", "{msg.content}" }
                                             }
                                         }
                                     }
@@ -160,7 +160,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     }
                 }
                 if let Some(ref err) = load_error {
-                    p { class: "validator-hint text-error mt-1", "{err}" }
+                    p { class: "validator-hint text-error mt-1", "{err.to_string()}" }
                 }
 
                 // Input area
@@ -194,7 +194,7 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     }
                 }
                 if let Some(ref err) = *send_internal_error.read() {
-                    p { class: "validator-hint text-error mt-1", "{err}" }
+                    p { class: "validator-hint text-error mt-1", "{err.to_string()}" }
                 }
                 if !NETWORK_STATUS.read().is_attached {
                     p { class: "text-warning text-xs mt-1 flex items-center gap-1",

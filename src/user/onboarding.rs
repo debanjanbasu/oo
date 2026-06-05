@@ -1,6 +1,6 @@
 use super::{
     User, auth, mutate_user, password::hash_pin, require_user, session_crypto::get_session_crypto,
-    store, store_user, sync_bridge::enqueue_create_identity,
+    store, store_user, sync_ops::enqueue_create_identity,
 };
 use crate::{
     compression::samples::collect_fields,

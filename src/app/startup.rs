@@ -14,12 +14,10 @@ use crate::{
     platform::{deep_link, device_id},
     router::nav_item::NAV_ITEMS,
     storage::store_trait::load_local,
-    sync::{init::register_all_handlers, orchestrator, pending_ops},
+    sync::{init::register_all_handlers, pending_ops, APP_ACTIVITY_CHANGED, NETWORK_CHANGED},
     user::{self, crypto::admit_user},
-    veilid::{
-        core::{attach_network, ensure_local_api},
-        startup::init as init_veilid_startup,
-    },
+    veilid::core::{attach_network, ensure_local_api},
+    compression,
 };
 
 const STARTUP_RETRY_FAST_ATTEMPTS: u32 = 3;
@@ -66,8 +64,8 @@ async fn sleep_before_startup_retry(
     }
     let nudged = timeout(Duration::from_millis(delay_ms), async {
         tokio::select! {
-            () = orchestrator::NETWORK_CHANGED.notified() => {}
-            () = orchestrator::APP_ACTIVITY_CHANGED.notified() => {}
+            () = NETWORK_CHANGED.notified() => {}
+            () = APP_ACTIVITY_CHANGED.notified() => {}
         }
     })
     .await
@@ -85,7 +83,8 @@ async fn sleep_before_startup_retry(
 fn bootstrap_app() -> anyhow::Result<()> {
     let mut state = APP_BOOTSTRAP.lock().unwrap_or_else(PoisonError::into_inner);
     if !state.veilid_ready {
-        init_veilid_startup()?;
+        compression::codec::init();
+        compression::samples::init()?;
         state.veilid_ready = true;
     }
     if !state.handlers_ready {

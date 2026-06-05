@@ -51,7 +51,7 @@ pub fn Profile() -> Element {
                 li { class: "list-row",
                     div { class: "list-col-grow",
                         div { "Username" }
-                        div { "{username}" }
+                        div { "{username.to_string()}" }
                     }
                 }
             }
@@ -74,7 +74,7 @@ pub fn Profile() -> Element {
                                 }
                             }
                             if let Some(err) = dob_error() {
-                                p { class: "text-error mt-1", "{err}" }
+                                p { class: "text-error mt-1", "{err.to_string()}" }
                             } else {
                                 p { class: "validator-hint", "Date of birth (must be at least 13 years old)" }
                             }
@@ -130,7 +130,7 @@ pub fn Profile() -> Element {
                             }
                             p { class: "validator-hint", "Please confirm" }
                             if let Some(ref err) = *save_error.read() {
-                                p { class: "text-error mt-1", "{err}" }
+                                p { class: "text-error mt-1", "{err.to_string()}" }
                             }
                         }
                     }

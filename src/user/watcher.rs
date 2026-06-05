@@ -17,7 +17,7 @@ use crate::{
     models::totp::TotpTokenList,
     session::epoch as session,
     storage::{
-        background_errors::report_nonfatal, merge_under_lock::merge_under_lock,
+        background_errors::report_nonfatal, merge_under_lock,
         store_trait::pull_and_merge, sync_status::refresh_sync_status,
     },
     user,

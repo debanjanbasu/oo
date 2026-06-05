@@ -315,7 +315,7 @@ pub fn LoginSignup() -> Element {
                         },
                     }
                     if let Some(ref err) = *signup_error.read() {
-                        p { class: "text-error mt-1", "{err}" }
+                        p { class: "text-error mt-1", "{err.to_string()}" }
                     }
                 }
                 OrDividerLink {

@@ -74,7 +74,7 @@ pub(super) fn DobStep(
                 }
             }
             if let Some(err) = dob_error {
-                p { class: "text-error mt-1", "{err}" }
+                p { class: "text-error mt-1", "{err.to_string()}" }
             } else {
                 p { class: "validator-hint", "Date of birth (must be at least 13 years old)" }
             }
@@ -194,7 +194,7 @@ pub(super) fn StepCollapse(title: &'static str, open: bool, children: Element) -
             class: "collapse collapse-arrow join-item border-b border-base-content/5",
             "name": "onboarding",
             open,
-            summary { class: "collapse-title text-sm font-medium", "{title}" }
+            summary { class: "collapse-title text-sm font-medium", "{title.to_string()}" }
             div { class: "collapse-content space-y-2 pb-2", {children} }
         }
     }

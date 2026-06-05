@@ -47,7 +47,7 @@ pub fn ThemeDropdown(#[props(default = false)] compact: bool) -> Element {
                 role: "button",
                 class: trigger_class,
                 "aria-label": "Theme",
-                span { class: "{theme_icon}" }
+                span { class: "{theme_icon.to_string()}" }
                 if !compact {
                     {theme_label}
                 }

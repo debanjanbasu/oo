@@ -3,9 +3,9 @@
 //! Called once during app startup (before [`super::queue::start_background_processor`])
 //! to populate the handler registry.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, str};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::{
     chat::{
@@ -16,17 +16,27 @@ use crate::{
         record as chat_record,
         signal::{self, PeerSignal},
     },
-    models::{pending_operation::OpType, totp::TotpTokenList},
-    storage::background_errors::{ErrorSeverity, report_nonfatal_with_severity},
+    models::{
+        app_state::AppState,
+        pending_operation::{OpType, PendingOperation},
+        totp::TotpTokenList,
+    },
+    storage::{
+        background_errors::{ErrorSeverity, report_nonfatal_with_severity},
+        store_trait::DhtSubkey,
+    },
     sync::{
         handler::{CtxRequirement, HandlerEntry, init_registry},
         pending_ops::is_current,
         queue_policy::RetryableOpError,
-        system_ops,
     },
-    user::sync_models::{SyncProfile, SyncSecurity},
-    user::{ctx::UserCtx, record as identity_record, sync_ops},
-    veilid::dict_sync,
+    user::{
+        identity_context::IdentityContext,
+        record as identity_record,
+        sync_models::{SyncAppState, SyncProfile, SyncSecurity},
+    },
+    user::{ctx::UserCtx, sync_ops},
+    veilid::{core::parse_record_key, dict_sync},
 };
 
 /// Register all core sync handlers.
@@ -281,9 +291,28 @@ fn collect_system_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
     insert_entries(
         map,
         [
-            identity_no_op_entry!(OpType::AppState, system_ops::sync_app_state),
-            no_ctx_entry!(OpType::Directory, system_ops::sync_directory),
+            identity_no_op_entry!(OpType::AppState, sync_app_state),
+            no_ctx_entry!(OpType::Directory, sync_directory),
             no_ctx_entry!(OpType::CreateIdentity, sync_ops::create_identity),
         ],
     );
+}
+
+// ── System-level sync operation handlers ───────────────────────────────
+
+pub async fn sync_app_state(ctx: &IdentityContext) -> Result<()> {
+    let state = crate::storage::store_trait::load_local::<AppState>(ctx.key_bytes()).await?;
+    let sync = SyncAppState {
+        nav_order: state.nav_order,
+        theme: state.theme,
+        retention_policy: state.retention_policy,
+    };
+    sync.write_to(ctx.key.clone(), Some(ctx.keypair.clone()), &ctx.secret)
+        .await
+}
+
+pub async fn sync_directory(op: &PendingOperation) -> Result<()> {
+    let identity_key =
+        parse_record_key(str::from_utf8(&op.payload).context("Invalid directory payload")?)?;
+    identity_record::create_directory_entry(&op.username, &identity_key).await
 }

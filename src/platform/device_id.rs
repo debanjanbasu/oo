@@ -8,9 +8,10 @@ use std::{fmt::Write, sync::Arc};
 use anyhow::Result;
 use tokio::sync::OnceCell;
 
-use crate::{helpers::encryption::crypto_system, veilid::table_store};
+use crate::{
+    config::storage::DEVICE_TABLE, helpers::encryption::crypto_system, veilid::table_store,
+};
 
-const DEVICE_TABLE: &str = "oo_device";
 const DEVICE_KEY: &[u8] = b"device_id";
 const LABEL_KEY: &[u8] = b"device_label";
 

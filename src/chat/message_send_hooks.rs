@@ -101,7 +101,7 @@ fn use_send_message_action(
     })
 }
 
-pub(super) fn use_messages_send_flow(
+pub fn use_messages_send_flow(
     key_memo: Memo<String>,
     identity_memo: Memo<Option<UserCtx>>,
 ) -> MessageSendFlow {

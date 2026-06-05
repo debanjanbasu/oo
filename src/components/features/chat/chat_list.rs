@@ -145,7 +145,7 @@ pub fn ChatList() -> Element {
                     if let Some(err) = error() {
                         div { class: "alert alert-error mb-4",
                             span { class: "icon-[line-md--alert-circle-twotone-loop]" }
-                            span { "{err}" }
+                            span { "{err.to_string()}" }
                         }
                     }
 
@@ -301,7 +301,7 @@ pub fn ChatList() -> Element {
                                                 div { class: "flex-1 min-w-0",
                                                     p { class: "truncate", "{contact.display_name}" }
                                                     if let Some(ref text) = preview {
-                                                        p { class: "text-base-content/50 truncate", "{text}" }
+                                                        p { class: "text-base-content/50 truncate", "{text.to_string()}" }
                                                     } else {
                                                         p { class: "text-base-content/50 truncate", "@{contact.username}" }
                                                     }

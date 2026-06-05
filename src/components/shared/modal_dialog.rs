@@ -107,12 +107,12 @@ pub fn ModalDialog(
 
     rsx! {
         dialog {
-            id: "{dialog_id}",
+            id: "{dialog_id.to_string()}",
             class: "modal",
             open: true,
             role: "dialog",
             "aria-modal": "true",
-            "aria-labelledby": "{title_id}",
+            "aria-labelledby": "{title_id.to_string()}",
             oncancel: move |event| {
                 event.prevent_default();
                 if close_disabled {
@@ -135,9 +135,9 @@ pub fn ModalDialog(
 
                 div { class: "mb-4 flex items-start justify-between gap-3",
                     h2 {
-                        id: "{title_id}",
+                        id: "{title_id.to_string()}",
                         class: "flex-1 {title_class}",
-                        "{title}"
+                        "{title.to_string()}"
                     }
                     if show_close_button {
                         button {

@@ -141,7 +141,7 @@ pub fn Totp() -> Element {
           div { class: "card bg-base-200 mb-6 shadow-sm",
             div { class: "card-body p-4 gap-4",
               if let Some(ref msg) = *success_message.read() {
-                div { class: "alert alert-success p-2", "{msg}" }
+                div { class: "alert alert-success p-2", "{msg.to_string()}" }
               }
 
               div {
@@ -166,9 +166,9 @@ pub fn Totp() -> Element {
                 }
               }
               if let Some(ref err) = *validation_error.read() {
-                p { class: "validator-hint text-error", "{err}" }
+                p { class: "validator-hint text-error", "{err.to_string()}" }
               } else if let Some(ref err) = *action_error.read() {
-                p { class: "validator-hint text-error", "{err}" }
+                p { class: "validator-hint text-error", "{err.to_string()}" }
               } else {
                 p { class: "validator-hint",
                   "Paste a URI, scan a QR code, or upload a QR image"
@@ -294,7 +294,7 @@ fn TokenCard(token: TotpTokenData, show_timing: bool, on_remove: EventHandler<()
                                     share::copy_to_clipboard(&code).await;
                                 });
                             },
-                            "{code}"
+                            "{code.to_string()}"
                             span { class: "icon-[heroicons--clipboard-document] opacity-50" }
                         }
                     } else {

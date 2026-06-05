@@ -108,9 +108,7 @@ async fn routing_context() -> Result<Arc<RoutingContext>> {
         get_veilid_api()
             .await?
             .routing_context()
-            .context("failed to get routing context")?
-            .with_default_safety()
-            .context("failed to enable safety routing")?,
+            .context("failed to get routing context")?,
     );
     set_cached_routing_context(Some(Arc::clone(&rc)));
     Ok(rc)

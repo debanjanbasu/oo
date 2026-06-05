@@ -2,7 +2,6 @@
 
 use dioxus::prelude::*;
 
-use crate::storage::signal_mutation::{mutate_signal_state, set_signal_state};
 use crate::sync::pending_ops;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,11 +52,11 @@ pub static SYNC_STATUS: GlobalSignal<SyncPhase> = Signal::global(SyncPhase::defa
 
 pub async fn refresh_sync_status() {
     let (pending, dead) = pending_ops::queue_counts().await;
-    set_signal_state!(SYNC_STATUS, SyncPhase::from_counts(pending, dead));
+    *SYNC_STATUS.write() = SyncPhase::from_counts(pending, dead);
 }
 
 pub fn mark_sync_processing_started() {
-    mutate_signal_state!(SYNC_STATUS, phase => {
+    SYNC_STATUS.with_mut(|phase| {
         let pending = phase.pending_count().max(1);
         let dead = phase.dead_letter_count();
         *phase = SyncPhase::Processing { pending, dead_letter: dead };
@@ -65,7 +64,7 @@ pub fn mark_sync_processing_started() {
 }
 
 pub fn mark_sync_processing_finished() {
-    mutate_signal_state!(SYNC_STATUS, phase => {
+    SYNC_STATUS.with_mut(|phase| {
         let pending = phase.pending_count();
         let dead = phase.dead_letter_count();
         *phase = SyncPhase::from_counts(pending, dead);

@@ -5,7 +5,7 @@ use tokio::sync::Mutex;
 use veilid_core::{BareSharedSecret, SharedSecret, VALID_CRYPTO_KINDS};
 
 use crate::{
-    config,
+    config::{self, storage::DEVICE_TABLE},
     helpers::{
         encryption::{decrypt_with_nonce, encrypt_with_nonce},
         store_lock::lock_store,
@@ -13,7 +13,6 @@ use crate::{
     veilid::table_store::Table,
 };
 
-pub(super) const DEVICE_TABLE: &str = "oo_device";
 pub(super) const DEVICE_KEY_KEY: &[u8] = b"device_key";
 pub(super) const DEVICE_KEY_KIND_KEY: &[u8] = b"device_key_kind";
 pub(super) const DEVICE_ID_KEY: &[u8] = b"device_id";

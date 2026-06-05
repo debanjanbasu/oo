@@ -1,6 +1,5 @@
 use super::{
     User,
-    admission_staging::{PendingSlot, clear_pending, stage_pending, take_pending_if},
     auth::{
         RememberedSessionEffect, apply_remembered_session_effect, build_remembered_session_effect,
         encrypt_keypair,
@@ -8,6 +7,7 @@ use super::{
     generate_account_id, load_user,
     session_crypto::get_session_crypto,
     store_user,
+    {clear_pending, stage_pending, take_pending_if, PendingSlot},
 };
 use crate::{
     chat::{contact::ContactList, conversation::ConversationIndex, record as chat_record},

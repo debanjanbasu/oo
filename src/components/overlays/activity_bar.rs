@@ -68,7 +68,7 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
     let error_count = BACKGROUND_ERRORS.read().len() as u32;
 
     let (tooltip, connection_text, network_icon) = match attachment_quality {
-        AttachmentQuality::FullyAttached | AttachmentQuality::OverAttached => (
+        AttachmentQuality::FullyAttached => (
             "Fully connected",
             "Fully connected",
             NetworkIcon::WifiStrong,
@@ -178,7 +178,7 @@ pub fn ActivityBar() -> Element {
                 div {
                     class: "flex items-center gap-2 bg-secondary/90 text-secondary-content backdrop-blur-sm rounded-full px-4 py-1 shadow-md",
                     span { class: "icon-[line-md--downloading-loop] size-4" }
-                    span { "{label}" }
+                    span { "{label.to_string()}" }
                 }
             }
         }

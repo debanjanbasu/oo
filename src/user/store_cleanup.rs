@@ -12,9 +12,10 @@ use crate::{
 };
 
 use super::device_wrap::{
-    DEVICE_ID_KEY, DEVICE_KEY_KEY, DEVICE_KEY_KIND_KEY, DEVICE_LABEL_KEY, DEVICE_TABLE,
+    DEVICE_ID_KEY, DEVICE_KEY_KEY, DEVICE_KEY_KIND_KEY, DEVICE_LABEL_KEY,
     DEVICE_WRAP_KEY_LOCK_KEY, clear_cached_device_wrap_key,
 };
+use crate::config::storage::DEVICE_TABLE;
 use super::{
     COL_PASSWORD_HASH, COL_USER, LAST_ACTIVE_KEY, SESSION_COL, pin_key, session_table, users_table,
 };

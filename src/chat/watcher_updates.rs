@@ -4,11 +4,11 @@ use crate::{
     chat::{
         feed::ParticipantFeedMeta,
         local_store,
-        manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster},
+        manifest::{ConversationKeyRing, ConversationManifest, ConversationRoster},
         record,
     },
     session::epoch as session,
-    storage::{background_errors::report_nonfatal, merge_under_lock::merge_under_lock},
+    storage::{background_errors::report_nonfatal, merge_under_lock},
 };
 use veilid_core::{RecordKey, SharedSecret, ValueSubkeyRangeSet};
 
@@ -16,7 +16,7 @@ use veilid_core::{RecordKey, SharedSecret, ValueSubkeyRangeSet};
 mod load;
 
 /// Owner subkey count — subkeys 0..2 are owner-only.
-const OWNER_SUBKEYS: u32 = 3;
+const OWNER_SUBKEYS: u32 = record::OWNER_SUBKEY_COUNT as u32;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct MemberSubkeyChange {
@@ -66,17 +66,7 @@ pub(super) async fn load_member_updates(
 }
 
 pub(super) fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
-    let owner = ValueSubkeyRangeSet::single_range(
-        ConversationManifest::SUBKEY,
-        ConversationKeyRing::SUBKEY,
-    );
-    if member_count == 0 {
-        return owner;
-    }
-    owner.union(&ValueSubkeyRangeSet::single_range(
-        record::member_feed_subkey(0),
-        record::member_page_subkey(member_count - 1),
-    ))
+    record::full_conversation_subkeys(member_count)
 }
 
 pub(super) fn member_changes_for_subkeys(

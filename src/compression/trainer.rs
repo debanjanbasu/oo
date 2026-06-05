@@ -23,7 +23,7 @@ use crate::{
     storage::{
         training_status::{set_training_idle, set_training_in_progress},
     },
-    sync::orchestrator,
+    sync::NETWORK_CHANGED,
     user::ctx::UserCtx,
 };
 
@@ -64,7 +64,7 @@ pub fn spawn_trainer() {
         loop {
             tokio::select! {
                 () = TRAIN_NOTIFY.notified() => {}
-                () = orchestrator::NETWORK_CHANGED.notified() => {}
+                () = NETWORK_CHANGED.notified() => {}
                 () = sleep_ms(config::compression::TRAINING_INTERVAL_MS) => {}
             }
             crate::nonfatal!("compression.trainer", "Dictionary training failed", maybe_train().await);

@@ -267,7 +267,7 @@ pub fn PinGate() -> Element {
         CenteredPage {
             fieldset {
                 class: "fieldset w-full max-w-xs gap-2",
-                p { class: "text-center mb-2", "{username}" }
+                p { class: "text-center mb-2", "{username.to_string()}" }
                 div {
                     label {
                         class: "input input-sm validator w-full",
@@ -295,7 +295,7 @@ pub fn PinGate() -> Element {
                     }
                     p { class: "validator-hint",
                         if let Some(PinError::Internal(ref err)) = pin_error() {
-                            span { class: "text-error", "{err}" }
+                            span { class: "text-error", "{err.to_string()}" }
                         } else if is_locked {
                             "Too many attempts. Try again in {remaining}s"
                         } else if is_incorrect {

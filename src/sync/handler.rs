@@ -1,8 +1,7 @@
 //! Sync operation handler registry.
 //!
 //! Replaces the monolithic `execute_operation` match arm with a dynamic
-//! dispatch table. Core handlers register at startup; plugins register
-//! via [`register_handler`] at init time.
+//! dispatch table. Handlers register at startup via [`init_registry`].
 
 use std::{collections::HashMap, future::Future, pin::Pin, sync::OnceLock};
 

@@ -185,6 +185,9 @@ pub mod compression {
     pub const SAMPLE_FLUSH_THRESHOLD: usize = 100;
     /// Maximum n-gram length for word sequences.
     pub const MAX_NGRAM_LEN: usize = 3;
+    /// Blobs smaller than this are stored as plain bytes; larger blobs are
+    /// compressed before being written to the local table store.
+    pub const INLINE_COMPRESS_THRESHOLD: usize = 1024;
 }
 
 // ── Storage / snapshots ──────────────────────────────────────────────
@@ -196,6 +199,8 @@ pub mod storage {
     pub const MAX_SNAPSHOTS: usize = 100;
     /// Maximum background errors retained.
     pub const MAX_BACKGROUND_ERRORS: usize = 20;
+    /// `TableDB` name for per-device identity and label rows.
+    pub const DEVICE_TABLE: &str = "oo_device";
 }
 
 // ── DHT / Veilid ─────────────────────────────────────────────────────

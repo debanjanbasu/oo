@@ -45,7 +45,7 @@ pub fn App() -> Element {
         use_future(move || async move {
             loop {
                 runtime_nudge_bridge::wait_activity_change().await;
-                crate::sync::orchestrator::APP_ACTIVITY_CHANGED.notify_waiters();
+                crate::sync::APP_ACTIVITY_CHANGED.notify_waiters();
                 if deep_link::refresh_pending_action_if_empty() {
                     deep_link_refresh
                         .with_mut(|generation| *generation = generation.wrapping_add(1));
