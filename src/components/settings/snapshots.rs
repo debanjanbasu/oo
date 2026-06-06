@@ -268,7 +268,11 @@ pub fn Snapshots() -> Element {
             }
 
             ExportSection { exporting, export_error }
-            ImportSection { file_bytes: import_file_bytes, password: import_password, error: import_error }
+            ImportSection {
+                file_bytes: import_file_bytes,
+                password: import_password,
+                error: import_error,
+            }
 
             SnapshotHistory {
                 active_tab,
@@ -379,7 +383,9 @@ fn ExportSection(mut exporting: Signal<bool>, mut export_error: Signal<Option<St
             li { class: "list-row",
                 div { class: "flex-1",
                     div { class: "font-medium", "Export" }
-                    div { "Encrypted with your account password. Requires it to restore on another device." }
+                    div {
+                        "Encrypted with your account password. Requires it to restore on another device."
+                    }
                 }
             }
             if let Some(ref err) = export_error() {
@@ -465,13 +471,14 @@ fn ImportSection(
             li { class: "list-row",
                 div { class: "flex-1",
                     div { class: "font-medium", "Restore" }
-                    div { "Import a backup file. You\u{2019}ll enter your password and choose to replace or merge." }
+                    div {
+                        "Import a backup file. You\u{2019}ll enter your password and choose to replace or merge."
+                    }
                 }
             }
             li { class: "list-row",
                 if show_import {
-                    label {
-                        class: "btn btn-sm btn-outline btn-block",
+                    label { class: "btn btn-sm btn-outline btn-block",
                         input {
                             r#type: "file",
                             accept: ".oobk",
@@ -608,11 +615,12 @@ fn SnapshotHistory(
 
                 // Tabs
                 div { class: "tabs tabs-box justify-center",
-                    for (label, variant) in [
+                    for (label , variant) in [
                         ("TOTP", SnapshotTab::Totp),
                         ("Contacts", SnapshotTab::Contacts),
                         ("Chats", SnapshotTab::Conversations),
-                    ] {
+                    ]
+                    {
                         button {
                             class: if active_tab() == variant { "tab tab-active" } else { "tab" },
                             onclick: move |_| active_tab.set(variant),
@@ -869,8 +877,14 @@ fn ImportMergeModal(
             div { class: "space-y-2",
                 p { class: "text-sm", "How should the restored data be applied?" }
                 div { class: "text-xs text-base-content/60 space-y-1",
-                    p { strong { "Replace" } " — Overwrites current data entirely with the backup." }
-                    p { strong { "Merge" } " — Adds backup items that don\u{2019}t already exist." }
+                    p {
+                        strong { "Replace" }
+                        " — Overwrites current data entirely with the backup."
+                    }
+                    p {
+                        strong { "Merge" }
+                        " — Adds backup items that don\u{2019}t already exist."
+                    }
                 }
                 if let Some(ref err) = import_error() {
                     p { class: "text-error text-xs", "{err}" }

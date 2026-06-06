@@ -1,5 +1,3 @@
-//! PIN change sub-component for the security settings page.
-
 use crate::user::{self, password::PinVerifyResult, validation::validate_pin};
 use dioxus::{logger::tracing::warn, prelude::*};
 
@@ -28,15 +26,17 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                 fieldset { class: "fieldset list-col-grow gap-2",
                     {
                         let d = draft.read();
-                        let is_error = matches!(d.state, super::FormState::Error { .. });
+                        let saved = d.state == super::FormState::Saved;
+                        let is_error = !saved && matches!(d.state, super::FormState::Error { .. });
                         let error_message = match d.state {
                             super::FormState::Error { message } => Some(message),
                             _ => None,
                         };
+                        let val_class = if saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
                         rsx! {
                             div { class: "w-full",
                                 label {
-                                    class: "input input-sm validator w-full",
+                                    class: val_class,
                                     class: if is_error { "validator-error" },
                                     input {
                                         r#type: "password",
@@ -68,9 +68,10 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                         let next_val = d.next.clone();
                         let confirm_val = d.confirm.clone();
                         let confirm_mismatch = mismatch();
+                        let val_class = if d.state == super::FormState::Saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
                         rsx! {
                             div { class: "w-full",
-                                label { class: "input input-sm validator w-full",
+                                label { class: val_class,
                                     input {
                                         r#type: "password",
                                         inputmode: "numeric",
@@ -90,7 +91,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                             }
                             div { class: "w-full",
                                 label {
-                                    class: "input input-sm validator w-full",
+                                    class: val_class,
                                     class: if confirm_mismatch { "validator-error" },
                                     input {
                                         r#type: "password",

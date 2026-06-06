@@ -25,20 +25,25 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
     rsx! {
         ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
             li { class: "p-4 pb-0", "Account Password" }
+            if matches!(draft.read().state, super::FormState::Saved) {
+                li { class: "p-4 text-success text-center", "Password updated" }
+            }
             li { class: "list-row",
                 fieldset { class: "fieldset list-col-grow gap-2",
                     {
                         let d = draft.read();
-                        let is_error = matches!(d.state, super::FormState::Error { .. });
+                        let saved = d.state == super::FormState::Saved;
+                        let is_error = !saved && matches!(d.state, super::FormState::Error { .. });
                         let cur_val = d.cur.clone();
                         let error_message = match d.state {
                             super::FormState::Error { message } => Some(message),
                             _ => None,
                         };
+                        let val_class = if saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
                         rsx! {
                             div { class: "w-full",
                                 label {
-                                    class: "input input-sm validator w-full",
+                                    class: val_class,
                                     class: if is_error { "validator-error" },
                                     input {
                                         r#type: "password",
@@ -63,29 +68,37 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                             }
                         }
                     }
-                    div { class: "w-full",
-                        label { class: "input input-sm validator w-full",
-                            input {
-                                r#type: "password",
-                                placeholder: "New Password",
-                                required: true,
-                                minlength: 8,
-                                maxlength: 256,
-                                autocomplete: "new-password",
-                                value: draft.read().next.clone(),
-                                oninput: move |ev| draft.write().next = ev.value(),
+                    {
+                        let saved = matches!(draft.read().state, super::FormState::Saved);
+                        let val_class = if saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
+                        rsx! {
+                            div { class: "w-full",
+                                label { class: val_class,
+                                    input {
+                                        r#type: "password",
+                                        placeholder: "New Password",
+                                        required: true,
+                                        minlength: 8,
+                                        maxlength: 256,
+                                        autocomplete: "new-password",
+                                        value: draft.read().next.clone(),
+                                        oninput: move |ev| draft.write().next = ev.value(),
+                                    }
+                                }
+                                p { class: "validator-hint", "8–256 characters with uppercase, lowercase, number, and special character" }
                             }
                         }
-                        p { class: "validator-hint", "8–256 characters with uppercase, lowercase, number, and special character" }
                     }
                     {
                         let d = draft.read();
-                        let pw_mismatch = !d.confirm.is_empty() && d.confirm != d.next;
+                        let saved = d.state == super::FormState::Saved;
+                        let pw_mismatch = !saved && !d.confirm.is_empty() && d.confirm != d.next;
                         let confirm_val = d.confirm.clone();
+                        let val_class = if saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
                         rsx! {
                             div { class: "w-full",
                                 label {
-                                    class: "input input-sm validator w-full",
+                                    class: val_class,
                                     class: if pw_mismatch { "validator-error" },
                                     input {
                                         r#type: "password",
@@ -153,9 +166,6 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                         "Update Password"
                     }
                 }
-            }
-            if matches!(draft.read().state, super::FormState::Saved) {
-                li { class: "p-4 text-success text-center", "Password updated" }
             }
         }
     }
