@@ -15,6 +15,16 @@ pub struct NetworkStatus {
     pub public_internet_ready: bool,
     /// Whether local network routing is ready
     pub local_network_ready: bool,
+    /// Reliable (gauge x4) peers in the routing table.
+    pub reliable_peer_count: u32,
+    /// Live (reliable + unreliable) peers in the routing table.
+    pub live_peer_count: u32,
+    /// Smoothed estimate of total reachable network size, `None` if not yet known.
+    pub estimated_network_size: Option<u32>,
+    /// Median p75 latency across reliable peers in milliseconds, `None` if no samples yet.
+    pub median_latency_ms: Option<u64>,
+    /// Uptime since the current attach began, in seconds, `None` while detached.
+    pub attached_uptime_secs: Option<u64>,
 }
 
 /// Quality levels of network attachment.
@@ -46,6 +56,25 @@ impl From<AttachmentState> for AttachmentQuality {
     }
 }
 
+/// Snapshot of detailed network telemetry while attached, for the activity modal.
+///
+/// Cheap to copy so it can flow into Dioxus render memos without shared state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NetworkDetailLine {
+    pub reliable_peer_count: u32,
+    pub live_peer_count: u32,
+    pub estimated_network_size: Option<u32>,
+    pub median_latency_ms: Option<u64>,
+    pub attached_uptime_secs: Option<u64>,
+}
+
+fn saturating_u32(value: u64) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+const MICROS_PER_MILLI: u64 = 1_000;
+const MICROS_PER_SEC: u64 = 1_000_000;
+
 impl NetworkStatus {
     /// Create a new network status from Veilid attachment state.
     pub fn from_attachment(attachment: &VeilidStateAttachment) -> Self {
@@ -54,6 +83,29 @@ impl NetworkStatus {
             attachment_quality: attachment.state.into(),
             public_internet_ready: attachment.public_internet_ready,
             local_network_ready: attachment.local_network_ready,
+            reliable_peer_count: saturating_u32(attachment.reliable_peer_count.as_u64()),
+            live_peer_count: saturating_u32(attachment.live_peer_count.as_u64()),
+            estimated_network_size: Some(saturating_u32(attachment.estimated_network_size.as_u64())),
+            median_latency_ms: attachment
+                .median_latency
+                .map(|latency| latency.as_u64() / MICROS_PER_MILLI),
+            attached_uptime_secs: attachment
+                .attached_uptime
+                .map(|uptime| uptime.as_u64() / MICROS_PER_SEC),
         }
+    }
+
+    /// Build a detail snapshot for the activity modal, or `None` when detached.
+    pub const fn attached_detail(&self) -> Option<NetworkDetailLine> {
+        if !self.is_attached {
+            return None;
+        }
+        Some(NetworkDetailLine {
+            reliable_peer_count: self.reliable_peer_count,
+            live_peer_count: self.live_peer_count,
+            estimated_network_size: self.estimated_network_size,
+            median_latency_ms: self.median_latency_ms,
+            attached_uptime_secs: self.attached_uptime_secs,
+        })
     }
 }

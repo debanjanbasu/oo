@@ -177,3 +177,16 @@ pub fn format_relative_time_at(now_millis: u64, millis: u64) -> Cow<'static, str
         Cow::Borrowed("Just now")
     }
 }
+
+/// Formats a duration in seconds as a compact uptime string (e.g. "42s", "7m", "3h").
+pub fn format_uptime(secs: u64) -> Cow<'static, str> {
+    const SECS_PER_MINUTE: u64 = 60;
+    const SECS_PER_HOUR: u64 = 3_600;
+    if secs >= SECS_PER_HOUR {
+        Cow::Owned(format!("{}h", secs / SECS_PER_HOUR))
+    } else if secs >= SECS_PER_MINUTE {
+        Cow::Owned(format!("{}m", secs / SECS_PER_MINUTE))
+    } else {
+        Cow::Owned(format!("{secs}s"))
+    }
+}

@@ -36,7 +36,7 @@ use crate::{
         sync_models::{SyncAppState, SyncProfile, SyncSecurity},
     },
     user::{ctx::UserCtx, sync_ops},
-    veilid::{core::parse_record_key, dict_sync},
+    veilid::{core::parse_record_key, dict_sync, sync_manager},
 };
 
 /// Register all core sync handlers.
@@ -170,7 +170,14 @@ fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
             run: |_op, ctx| {
                 Box::pin(async move {
                     let id = ctx.identity()?;
-                    identity_record::write_keypair_blob(&id.key, &id.user).await
+                    sync_manager::with_record(
+                        id.key.clone(),
+                        Some(id.keypair.clone()),
+                        |key| async move {
+                            identity_record::write_keypair_blob(&key, &id.user).await
+                        },
+                    )
+                    .await
                 })
             },
         },

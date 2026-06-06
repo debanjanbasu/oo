@@ -37,6 +37,7 @@ pub async fn reencrypt_subkeys(op: &PendingOperation, ctx: &IdentityContext) -> 
             BareSharedSecret::new(&old_secret_bytes),
         ),
         &ctx.secret,
+        &ctx.keypair,
         &ctx.user,
     )
     .await

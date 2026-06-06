@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use veilid_core::{DHTSchema, RecordKey, SharedSecret};
+use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     compression::codec::CompressionDomain,
@@ -190,11 +190,12 @@ pub async fn reencrypt_subkeys(
     dht_key: &RecordKey,
     old_secret: &SharedSecret,
     new_secret: &SharedSecret,
+    writer_keypair: &KeyPair,
     user: &User,
 ) -> Result<()> {
     sync_manager::with_record(
         dht_key.clone(),
-        user.runtime.keypair.clone(),
+        Some(writer_keypair.clone()),
         |key| async move {
             for subkey in [
                 SyncProfile::SUBKEY,

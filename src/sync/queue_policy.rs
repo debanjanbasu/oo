@@ -90,18 +90,29 @@ pub fn lane_key(op: &PendingOperation) -> LaneKey {
 /// Returns `(max_retries, backoff_base_ms, max_backoff_ms)` for the given op type.
 /// `max_retries == 0` means retry indefinitely.
 pub const fn retry_params(op_type: OpType) -> (u8, u64, u64) {
-    match op_type {
-        OpType::ConvInviteSignal => (
+    // `Keypair` and `ReencryptSubkeys` retry indefinitely so password-change
+    // DHT convergence happens on the user's next login even if the queue
+    // tried to run while they were logged out. They use the default backoff
+    // schedule; `ConvInviteSignal` keeps its longer invite-specific schedule.
+    if matches!(op_type, OpType::ConvInviteSignal) {
+        return (
             0,
             crate::config::sync::INVITE_BACKOFF_BASE_MS,
             crate::config::sync::INVITE_MAX_BACKOFF_MS,
-        ),
-        _ => (
-            crate::config::sync::MAX_RETRIES,
+        );
+    }
+    if matches!(op_type, OpType::Keypair | OpType::ReencryptSubkeys) {
+        return (
+            0,
             crate::config::sync::BACKOFF_BASE_MS,
             crate::config::sync::MAX_BACKOFF_MS,
-        ),
+        );
     }
+    (
+        crate::config::sync::MAX_RETRIES,
+        crate::config::sync::BACKOFF_BASE_MS,
+        crate::config::sync::MAX_BACKOFF_MS,
+    )
 }
 
 /// Maximum concurrent lanes executing at once.

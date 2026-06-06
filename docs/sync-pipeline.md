@@ -98,7 +98,7 @@ The drain loop calls `handler::dispatch(op)` which looks up the registered handl
 `IdentityContext::for_user()` resolves:
 
 - User's DHT record key
-- Keypair (from session crypto or stored encrypted keypair)
+- Keypair (from session crypto, in-memory `User::runtime.keypair`, or the stored encrypted keypair blob — last fallback requires "remember me" to be active on this device so the password hash is persisted locally)
 - Encryption secret (derived from password)
 - Username
 

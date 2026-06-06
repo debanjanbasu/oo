@@ -31,7 +31,7 @@ pub(super) struct ActivitySummary {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum NetworkIcon {
     WifiStrong,
-    SignalStrong,
+    SignalPartial,
     SignalWeak,
     SignalChecking,
     SignalOffline,
@@ -49,7 +49,12 @@ pub(super) enum ActivityIcon {
 }
 
 pub(super) fn read_activity_summary() -> ActivitySummary {
-    let attachment_quality = NETWORK_STATUS.read().attachment_quality;
+    let network = NETWORK_STATUS.read();
+    let attachment_quality = network.attachment_quality;
+    let is_attached = network.is_attached;
+    let public_internet_ready = network.public_internet_ready;
+    let local_network_ready = network.local_network_ready;
+    drop(network);
     let (pending_count, dead_letter_count, is_processing) = {
         let sync = SYNC_STATUS.read();
         (
@@ -68,26 +73,33 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
     let error_count = BACKGROUND_ERRORS.read().len() as u32;
 
     let (tooltip, connection_text, network_icon) = match attachment_quality {
-        AttachmentQuality::FullyAttached => (
-            "Fully connected",
-            "Fully connected",
-            NetworkIcon::WifiStrong,
-        ),
-        AttachmentQuality::Strong | AttachmentQuality::Good => {
-            ("Connected", "Connected", NetworkIcon::SignalStrong)
-        }
-        AttachmentQuality::Weak => ("Weak connection", "Weak", NetworkIcon::SignalWeak),
-        AttachmentQuality::Connecting => (
+        AttachmentQuality::Offline => ("Offline", "Offline", NetworkIcon::SignalOffline),
+        AttachmentQuality::Connecting | AttachmentQuality::Unknown => (
             "Connecting to network",
             "Connecting",
             NetworkIcon::SignalChecking,
         ),
-        AttachmentQuality::Unknown => (
-            "Checking network status",
-            "Checking",
+        AttachmentQuality::Weak => ("Weak connection", "Weak", NetworkIcon::SignalWeak),
+        _ if is_attached && public_internet_ready => (
+            "Fully connected",
+            "Fully connected",
+            NetworkIcon::WifiStrong,
+        ),
+        _ if is_attached && local_network_ready => (
+            "Connected (local only)",
+            "Connected (local)",
+            NetworkIcon::SignalPartial,
+        ),
+        _ if is_attached => (
+            "Attached but not ready",
+            "Not ready",
+            NetworkIcon::SignalWeak,
+        ),
+        _ => (
+            "Connecting to network",
+            "Connecting",
             NetworkIcon::SignalChecking,
         ),
-        AttachmentQuality::Offline => ("Offline", "Offline", NetworkIcon::SignalOffline),
     };
 
     let has_alerts = dead_letter_count > 0 || error_count > 0;
@@ -125,7 +137,7 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
 const fn network_icon_class(icon: NetworkIcon) -> &'static str {
     match icon {
         NetworkIcon::WifiStrong => "icon-[heroicons--wifi] text-secondary",
-        NetworkIcon::SignalStrong => "icon-[heroicons--signal] text-secondary",
+        NetworkIcon::SignalPartial => "icon-[heroicons--adjustments-horizontal] text-warning",
         NetworkIcon::SignalWeak => "icon-[heroicons--signal] text-warning",
         NetworkIcon::SignalChecking => "icon-[line-md--loading-twotone-loop] text-base-content/60",
         NetworkIcon::SignalOffline => "icon-[heroicons--signal-slash] text-error",

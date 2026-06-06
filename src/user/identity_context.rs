@@ -13,7 +13,12 @@ use crate::{
         background_errors::report_nonfatal,
         store_trait::{load_local, CrdtModel, DhtSubkey},
     },
-    user::{self, User, store::store_user_bytes, sync_models::SyncPointers},
+    user::{
+        self, User,
+        auth::decrypt_keypair,
+        store::{load_password_hash_opt, store_user_bytes},
+        sync_models::SyncPointers,
+    },
     veilid::core::parse_record_key,
     veilid::store,
 };
@@ -69,8 +74,11 @@ impl IdentityContext {
 
     /// Resolve context from a stored user record.
     ///
-    /// Tries [`from_arc_user`] first; falls back to async DHT secret derivation
-    /// from the persisted password hash if no live session crypto is available.
+    /// Tries [`from_arc_user`] first; falls back to deriving the DHT secret
+    /// from the persisted password hash and decrypting the keypair from the
+    /// stored encrypted blob when no live session crypto is available. The
+    /// keypair fallback requires "remember me" to be active on this device
+    /// (so the password hash is persisted locally).
     pub async fn for_user(username: &str) -> Result<Self> {
         let user = user::load_user(username)
             .await?
@@ -82,19 +90,40 @@ impl IdentityContext {
             return Ok(ctx);
         }
 
-        // Slow path: derive DHT secret from persisted password hash.
+        // Slow path: derive the DHT secret from the persisted password hash,
+        // and recover the keypair from the stored encrypted blob using the
+        // same hash. Unblocks queue ops (e.g. ReencryptSubkeys/Keypair) that
+        // need to run while the user is logged out — the state change_password
+        // and similar mutations commonly leave the queue in.
         if user.dht_key().is_empty() {
             return Err(anyhow!("User has no DHT key"));
         }
         let key = parse_record_key(user.dht_key()).map_err(|e| anyhow!("Invalid DHT key: {e}"))?;
-        let keypair = user
-            .runtime
-            .keypair
-            .clone()
-            .context("No keypair available")?;
+
         let secret = user::dht_secret_for_username(username)
             .await
             .context("No DHT secret available")?;
+
+        let keypair = if let Some(kp) = user.runtime.keypair.clone() {
+            kp
+        } else {
+            let password_hash = load_password_hash_opt(username)
+                .await
+                .context("Failed to load stored password hash for keypair recovery")?
+                .ok_or_else(|| {
+                    anyhow!(
+                        "No keypair available (no session crypto, no runtime keypair, no stored password hash)"
+                    )
+                })?;
+            let (kp, _) = decrypt_keypair(
+                &password_hash,
+                &user.encrypted_keypair.ciphertext,
+                &user.encrypted_keypair.nonce,
+            )
+            .await
+            .context("Failed to decrypt keypair from stored password hash")?;
+            kp
+        };
 
         Ok(Self {
             user,

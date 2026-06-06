@@ -2,7 +2,10 @@
 //! empty state, and background errors.
 
 use crate::{
-    helpers::async_utils::format_relative_time,
+    helpers::{
+        async_utils::{format_relative_time, format_uptime},
+        network::NetworkDetailLine,
+    },
     storage::background_errors::{
         BACKGROUND_ERRORS, clear_background_errors, dismiss_background_error,
     },
@@ -13,10 +16,10 @@ use super::activity_bar::NetworkIcon;
 
 const fn network_indicator_class(network_icon: NetworkIcon) -> &'static str {
     match network_icon {
-        NetworkIcon::WifiStrong | NetworkIcon::SignalStrong => {
-            "inline-block w-2 h-2 rounded-full bg-secondary"
+        NetworkIcon::WifiStrong => "inline-block w-2 h-2 rounded-full bg-secondary",
+        NetworkIcon::SignalPartial | NetworkIcon::SignalWeak => {
+            "inline-block w-2 h-2 rounded-full bg-warning"
         }
-        NetworkIcon::SignalWeak => "inline-block w-2 h-2 rounded-full bg-warning",
         NetworkIcon::SignalChecking => "inline-block w-2 h-2 rounded-full bg-base-content/40",
         NetworkIcon::SignalOffline => "inline-block w-2 h-2 rounded-full bg-error",
     }
@@ -24,10 +27,20 @@ const fn network_indicator_class(network_icon: NetworkIcon) -> &'static str {
 
 const fn network_value_class(network_icon: NetworkIcon) -> &'static str {
     match network_icon {
-        NetworkIcon::WifiStrong | NetworkIcon::SignalStrong => "stat-value text-sm",
-        NetworkIcon::SignalWeak => "stat-value text-sm text-warning",
+        NetworkIcon::WifiStrong => "stat-value text-sm",
+        NetworkIcon::SignalPartial | NetworkIcon::SignalWeak => "stat-value text-sm text-warning",
         NetworkIcon::SignalChecking => "stat-value text-sm text-base-content/70",
         NetworkIcon::SignalOffline => "stat-value text-sm text-error",
+    }
+}
+
+fn format_network_size(size: u32) -> String {
+    const THOUSAND: u32 = 1_000;
+    if size < THOUSAND {
+        "<1k".to_string()
+    } else {
+        let tenths = size / 100;
+        format!("~{}.{}k", tenths / 10, tenths % 10)
     }
 }
 
@@ -38,7 +51,25 @@ pub(super) fn ActivityStats(
     pending_count: u32,
     processing: bool,
     dead_letter_count: u32,
+    network_detail: Option<NetworkDetailLine>,
 ) -> Element {
+    let detail_line = network_detail.map(|detail| {
+        let mut parts: Vec<String> = Vec::new();
+        parts.push(format!(
+            "{} reliable / {} live",
+            detail.reliable_peer_count, detail.live_peer_count
+        ));
+        if let Some(size) = detail.estimated_network_size {
+            parts.push(format!("net {}", format_network_size(size)));
+        }
+        if let Some(latency) = detail.median_latency_ms {
+            parts.push(format!("{latency}ms"));
+        }
+        if let Some(secs) = detail.attached_uptime_secs {
+            parts.push(format!("up {}", format_uptime(secs)));
+        }
+        parts.join(" \u{00b7} ")
+    });
     rsx! {
         div { class: "stats stats-vertical sm:stats-horizontal shadow mb-4 w-full bg-base-200",
             div { class: "stat px-4 py-2",
@@ -49,6 +80,9 @@ pub(super) fn ActivityStats(
                     }
                 }
                 div { class: network_value_class(network_icon), "{connection_text.to_string()}" }
+                if let Some(line) = detail_line {
+                    div { class: "stat-desc text-base-content/60", "{line.to_string()}" }
+                }
             }
             div { class: "stat px-4 py-2",
                 div { class: "stat-title", "Queue" }

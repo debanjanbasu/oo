@@ -152,7 +152,8 @@ pub async fn reencrypt_subkeys(
     dht_key: &RecordKey,
     old_secret: &SharedSecret,
     new_secret: &SharedSecret,
+    writer_keypair: &KeyPair,
     user: &User,
 ) -> Result<()> {
-    identity::reencrypt_subkeys(dht_key, old_secret, new_secret, user).await
+    identity::reencrypt_subkeys(dht_key, old_secret, new_secret, writer_keypair, user).await
 }

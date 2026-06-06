@@ -14,6 +14,7 @@ use crate::{
         upgrade_status::UPGRADE_STATUS,
     },
     sync::pending_ops,
+    NETWORK_STATUS,
 };
 use dioxus::prelude::*;
 
@@ -158,6 +159,7 @@ pub fn ActivityModal() -> Element {
                 pending_count,
                 processing: sync_processing && pending_count > 0,
                 dead_letter_count,
+                network_detail: NETWORK_STATUS.read().attached_detail(),
             }
 
             if matches!(queue_state, ActivityQueueView::Loading) {

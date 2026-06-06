@@ -17,9 +17,6 @@ keywords = [
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-# NOTE: dioxus-desktop pulls in cocoa → block v0.1.6 which has a future-
-# incompatibility warning (undeclared `extern crate` in edition 2024).  This is
-# a transitive dependency we cannot patch; track upstream fix in the Dioxus repo.
 dioxus = { git = "https://github.com/DioxusLabs/dioxus.git", features = [
     "router",
 ] }
