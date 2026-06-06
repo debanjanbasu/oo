@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use anyhow::Error;
 use autosurgeon::Hydrate;
-use veilid_core::{RecordKey, SharedSecret};
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     chat::{
@@ -43,7 +43,7 @@ pub(super) async fn load_owner_updates(
     roster_changed: bool,
     key_ring_changed: bool,
 ) -> OwnerUpdates {
-    let loaded = match sync_manager::with_record(manifest_key.clone(), None, |key| {
+    let loaded = match sync_manager::with_record(manifest_key, None::<&KeyPair>, |key| {
         let secret = secret.clone();
         async move {
             let manifest = if manifest_changed {
@@ -114,7 +114,7 @@ pub(super) async fn load_member_updates(
         .collect();
     ordered_changes.sort_unstable_by_key(|(member_index, _)| *member_index);
 
-    let (results, dropped) = match sync_manager::with_record(manifest_key.clone(), None, |key| {
+    let (results, dropped) = match sync_manager::with_record(manifest_key, None::<&KeyPair>, |key| {
         let ordered_changes = ordered_changes.clone();
         let secret = secret.clone();
         async move {

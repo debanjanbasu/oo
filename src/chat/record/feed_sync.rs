@@ -111,7 +111,7 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
             };
 
             // Write feed meta + head page to SMPL record.
-            sync_manager::with_record(record_key, Some(keypair), |key| {
+            sync_manager::with_record(&record_key, Some(&keypair), |key| {
                 let secret = secret.clone();
                 async move {
                     store::reconcile_write_open(&key, feed_subkey, &secret, false, &feed_meta)
@@ -141,7 +141,7 @@ async fn sync_conv_owner_subkey<T: ConvSubkey>(
     extract: fn(&super::super::storage::LocalConversation) -> &T,
 ) -> Result<()> {
     with_conv_sync_ctx(op, label, ctx, |c, keypair| async move {
-        sync_manager::with_record(c.record_key, Some(keypair), |key| async move {
+        sync_manager::with_record(&c.record_key, Some(&keypair), |key| async move {
             store::reconcile_write_open(&key, T::SUBKEY, &c.secret, false, extract(&c.conv))
                 .await?;
             Ok(())
@@ -172,7 +172,7 @@ pub async fn sync_conv_key_ring(op: &PendingOperation, ctx: &IdentityContext) ->
     let (record_key, conv) =
         conv_target_and_local(op, "ConvKeyRingSync op missing target_key", ctx).await?;
 
-    sync_manager::with_record(record_key, Some(ctx.keypair.clone()), |key| {
+    sync_manager::with_record(&record_key, Some(&ctx.keypair), |key| {
         let key_ring = conv.key_ring;
         async move {
             let existing = store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, false)
@@ -196,7 +196,7 @@ pub async fn load_roster(
     secret: &SharedSecret,
 ) -> Result<ConversationRoster> {
     let bytes = sync_manager::read_subkey(
-        manifest_key,
+        &manifest_key,
         ConversationRoster::SUBKEY,
         secret,
         CompressionDomain::Structured,

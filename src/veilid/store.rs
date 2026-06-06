@@ -125,10 +125,10 @@ pub async fn clear_routing_context() {
 
 /// Creates a new DHT record with a specific owner keypair.
 /// The record is owned by `keypair`, so all writes with this keypair are authorized.
-pub async fn create_record_with_keypair(schema: DHTSchema, keypair: KeyPair) -> Result<RecordKey> {
+pub async fn create_record_with_keypair(schema: DHTSchema, keypair: &KeyPair) -> Result<RecordKey> {
     let rc = routing_context().await?;
     let descriptor = rc
-        .create_dht_record(VALID_CRYPTO_KINDS[0], schema, Some(keypair))
+        .create_dht_record(VALID_CRYPTO_KINDS[0], schema, Some(keypair.clone()))
         .await
         .context("failed to create DHT record")?;
     Ok(descriptor.key())
@@ -317,8 +317,8 @@ pub async fn reconcile_write_open<T: autosurgeon::Reconcile>(
 ///
 /// Convenience wrapper around [`reconcile_write_open`] + [`sync_manager::with_record`].
 pub async fn reconcile_write<T: autosurgeon::Reconcile>(
-    key: RecordKey,
-    keypair: Option<KeyPair>,
+    key: &RecordKey,
+    keypair: Option<&KeyPair>,
     subkey: u32,
     secret: &SharedSecret,
     force_refresh: bool,

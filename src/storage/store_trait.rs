@@ -165,7 +165,7 @@ pub async fn load_from_dht<T: CrdtModel>(
     record_key: RecordKey,
     secret: &SharedSecret,
 ) -> Result<Vec<u8>> {
-    sync_manager::read_subkey(record_key, T::SUBKEY, secret, CompressionDomain::Structured).await
+    sync_manager::read_subkey(&record_key, T::SUBKEY, secret, CompressionDomain::Structured).await
 }
 
 /// Pull remote doc from DHT, merge with local automerge doc, save both formats.
@@ -241,7 +241,7 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
     const DOMAIN: CompressionDomain;
 
     /// Read this type from a DHT subkey.
-    async fn read_from(record_key: RecordKey, secret: &SharedSecret) -> Result<Self> {
+    async fn read_from(record_key: &RecordKey, secret: &SharedSecret) -> Result<Self> {
         let bytes =
             sync_manager::read_subkey(record_key, Self::SUBKEY, secret, Self::DOMAIN).await?;
         Ok(from_automerge(&bytes)?)
@@ -250,8 +250,8 @@ pub trait DhtSubkey: Sized + Default + Reconcile + Hydrate {
     /// Write this type to a DHT subkey with CRDT reconciliation.
     async fn write_to(
         &self,
-        record_key: RecordKey,
-        keypair: Option<KeyPair>,
+        record_key: &RecordKey,
+        keypair: Option<&KeyPair>,
         secret: &SharedSecret,
     ) -> Result<()> {
         store::reconcile_write(record_key, keypair, Self::SUBKEY, secret, false, self)

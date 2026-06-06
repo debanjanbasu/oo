@@ -3,7 +3,7 @@ use std::{collections::HashSet, mem, sync::Arc};
 use anyhow::{Context, Result, bail};
 use dioxus::logger::tracing::warn;
 use tokio::sync::Semaphore;
-use veilid_core::{RecordKey, SharedSecret};
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     chat::{
@@ -183,7 +183,7 @@ async fn load_conversation_head_state(
     let manifest_key_str = manifest_key_str.to_owned();
 
     let (key_ring, secret, manifest, roster, head_messages, feed_metas) =
-        sync_manager::with_record(manifest_key, None, |key| async move {
+        sync_manager::with_record(&manifest_key, None::<&KeyPair>, |key| async move {
             let key_ring_bytes = store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true)
                 .await?
                 .context("Key ring subkey empty")?;

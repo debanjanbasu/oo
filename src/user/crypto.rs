@@ -128,7 +128,7 @@ pub async fn delete_current_account() {
     peer_signal::clear_route_cache().await;
     if let Some(ref key_str) = dht_key
         && let Ok(key) = parse_record_key(key_str)
-        && let Err(e) = close_record(key).await
+        && let Err(e) = close_record(&key).await
     {
         report_nonfatal("user.crypto", "Failed to close identity DHT record", e);
     }

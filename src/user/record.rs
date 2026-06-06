@@ -16,7 +16,7 @@ use crate::{
         User,
         sync_models::{ChildPointer, FeatureId, SyncPointers},
     },
-    veilid::{core::get_veilid_api, store},
+    veilid::store,
 };
 
 #[path = "record_identity.rs"]
@@ -57,7 +57,7 @@ pub async fn resolve_child_key_for_id(
     let pointers = if let Some(p) = cached_pointers {
         p
     } else {
-        let p = SyncPointers::read_from(dht_key.clone(), secret).await?;
+        let p = SyncPointers::read_from(&dht_key, secret).await?;
         if is_current_user {
             crate::session::phase::mutate_authenticated_user(|user| {
                 if user.runtime.sync_pointers.is_none() {
@@ -83,7 +83,7 @@ pub async fn resolve_child_key_for_id(
         updated.set_pointer_for(fid.clone(), new_cp);
 
         updated
-            .write_to(dht_key, Some(keypair.clone()), secret)
+            .write_to(&dht_key, Some(keypair), secret)
             .await?;
 
         if is_current_user {
@@ -112,18 +112,14 @@ pub async fn ensure_child_record(
     }
 
     let key =
-        store::create_record_with_keypair(DHTSchema::dflt(expected_count)?, owner.clone()).await?;
+        store::create_record_with_keypair(DHTSchema::dflt(expected_count)?, owner).await?;
 
     let cp = ChildPointer {
         key: key.to_string(),
         subkey_count: expected_count,
     };
 
-    get_veilid_api()
-        .await?
-        .routing_context()?
-        .close_dht_record(key.clone())
-        .await?;
+    store::close_record(&key).await?;
 
     Ok((key, cp, true))
 }

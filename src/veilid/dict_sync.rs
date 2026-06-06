@@ -138,7 +138,7 @@ pub async fn publish_to_dht(
 
     let bundle = encode_dict_bundle(&compression::current_structured_dict_window().await?)?;
 
-    sync_manager::with_record(identity_key, Some(keypair), |key| async move {
+    sync_manager::with_record(&identity_key, Some(&keypair), |key| async move {
         // Write blobs FIRST so peers always see them when the version pointer updates.
         // Encrypted-only (no dictionary compression) to avoid circular dependency.
         store::store_encrypted_no_dict(&key, SUBKEY_DICT_BLOB, dict.to_vec(), secret).await?;
@@ -175,7 +175,7 @@ pub async fn publish_to_dht(
 /// Batches the metadata read and dictionary blob reads into a single
 /// `with_record` call. Called by the DHT watcher when the identity record changes.
 pub async fn check_and_sync(identity_key: RecordKey, secret: &SharedSecret) -> anyhow::Result<()> {
-    sync_manager::with_record(identity_key, None, |key| async move {
+    sync_manager::with_record(&identity_key, None::<&KeyPair>, |key| async move {
         let Some(meta_bytes) = store::load_opt(
             &key,
             SUBKEY_DICT_META,

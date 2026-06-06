@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Opens a DHT record, runs `f`, then always closes it — even on error or timeout.
-pub async fn with_record<F, Fut, T>(key: RecordKey, keypair: Option<KeyPair>, f: F) -> Result<T>
+pub async fn with_record<F, Fut, T>(key: &RecordKey, keypair: Option<&KeyPair>, f: F) -> Result<T>
 where
     F: FnOnce(RecordKey) -> Fut,
     Fut: Future<Output = Result<T>>,
@@ -25,8 +25,8 @@ where
 ///
 /// The record is guaranteed to be closed even if `f` returns an error or times out.
 pub async fn with_record_timeout<F, Fut, T>(
-    key: RecordKey,
-    keypair: Option<KeyPair>,
+    key: &RecordKey,
+    keypair: Option<&KeyPair>,
     duration: Duration,
     f: F,
 ) -> Result<T>
@@ -34,24 +34,24 @@ where
     F: FnOnce(RecordKey) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
-    let _descriptor = store::open_record(&key, keypair).await?;
+    let _descriptor = store::open_record(key, keypair.cloned()).await?;
 
     // Ensure close happens regardless of outcome
     let result = timeout(duration, f(key.clone())).await;
 
-    crate::nonfatal!("veilid.sync_manager", "Failed to close DHT record", store::close_record(&key).await);
+    crate::nonfatal!("veilid.sync_manager", "Failed to close DHT record", store::close_record(key).await);
 
     result.map_err(anyhow::Error::from)?
 }
 
 /// Reads data from a subkey with automatic record management.
 pub async fn read_subkey(
-    key: RecordKey,
+    key: &RecordKey,
     subkey: u32,
     secret: &SharedSecret,
     domain: CompressionDomain,
 ) -> Result<Vec<u8>> {
-    with_record(key, None, |k| async move {
+    with_record(key, None::<&KeyPair>, |k| async move {
         store::load_opt(&k, subkey, secret, false, domain)
             .await?
             .context("Subkey not found on DHT")

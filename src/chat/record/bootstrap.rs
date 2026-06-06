@@ -128,7 +128,7 @@ pub async fn bootstrap_conversation_dht(
         let schema = DHTSchema::smpl(OWNER_SUBKEY_COUNT, members)
             .map_err(|e| anyhow::anyhow!("failed to create SMPL schema: {e}"))?;
 
-        let key = store::create_record_with_keypair(schema, ctx.keypair.clone()).await?;
+        let key = store::create_record_with_keypair(schema, &ctx.keypair).await?;
 
         // Persist the created key into the op so retries are idempotent.
         let mut updated_op = op.clone();
@@ -157,7 +157,7 @@ pub async fn bootstrap_conversation_dht(
     let feed_subkey = member_feed_subkey(0);
 
     let final_key = manifest_key.to_string();
-    sync_manager::with_record(manifest_key, Some(ctx.keypair.clone()), |key| {
+    sync_manager::with_record(&manifest_key, Some(&ctx.keypair), |key| {
         let manifest_bytes = manifest_bytes.clone();
         let roster_bytes = roster_bytes.clone();
         let key_ring_bytes = key_ring_bytes.clone();

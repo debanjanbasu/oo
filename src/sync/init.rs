@@ -171,8 +171,8 @@ fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
                 Box::pin(async move {
                     let id = ctx.identity()?;
                     sync_manager::with_record(
-                        id.key.clone(),
-                        Some(id.keypair.clone()),
+                        &id.key,
+                        Some(&id.keypair),
                         |key| async move {
                             identity_record::write_keypair_blob(&key, &id.user).await
                         },
@@ -314,7 +314,7 @@ pub async fn sync_app_state(ctx: &IdentityContext) -> Result<()> {
         theme: state.theme,
         retention_policy: state.retention_policy,
     };
-    sync.write_to(ctx.key.clone(), Some(ctx.keypair.clone()), &ctx.secret)
+    sync.write_to(&ctx.key, Some(&ctx.keypair), &ctx.secret)
         .await
 }
 

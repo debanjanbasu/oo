@@ -12,7 +12,7 @@ use crate::{
         store_trait::{CrdtModel, DhtSubkey},
     },
     user::sync_models::{ChildPointer, SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
-    veilid::{core::{ensure_local_api, get_veilid_api}, store, sync_manager},
+    veilid::{core::ensure_local_api, store, sync_manager},
 };
 
 use crate::user::User;
@@ -42,7 +42,7 @@ pub async fn create_identity_record(
         .keypair
         .as_ref()
         .context("No keypair available for identity creation")?;
-    let key = store::create_record_with_keypair(DHTSchema::dflt(16)?, keypair.clone()).await?;
+    let key = store::create_record_with_keypair(DHTSchema::dflt(16)?, keypair).await?;
 
     let profile = SyncProfile::from(user);
     let security = SyncSecurity::from(user);
@@ -75,11 +75,7 @@ pub async fn create_identity_record(
         write_initial(&key, SyncPointers::SUBKEY, &pointers, password_secret),
     );
 
-    get_veilid_api()
-        .await?
-        .routing_context()?
-        .close_dht_record(key.clone())
-        .await?;
+    store::close_record(&key).await?;
     write_result?;
 
     Ok(key)
@@ -101,7 +97,7 @@ pub async fn sync_from_dht(
     dht_key: RecordKey,
     password_secret: &SharedSecret,
 ) -> Result<(SyncProfile, SyncSecurity, SyncAppState, SyncPointers)> {
-    sync_manager::with_record(dht_key, None, |key| async move {
+    sync_manager::with_record(&dht_key, None::<&KeyPair>, |key| async move {
         let (profile_bytes, security_bytes, app_state_bytes, pointers_bytes) = tokio::try_join!(
             async {
                 store::load_opt(
@@ -194,8 +190,8 @@ pub async fn reencrypt_subkeys(
     user: &User,
 ) -> Result<()> {
     sync_manager::with_record(
-        dht_key.clone(),
-        Some(writer_keypair.clone()),
+        dht_key,
+        Some(writer_keypair),
         |key| async move {
             for subkey in [
                 SyncProfile::SUBKEY,

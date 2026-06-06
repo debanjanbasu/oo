@@ -2,7 +2,7 @@ use std::{mem, sync::Arc};
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::Semaphore;
-use veilid_core::SharedSecret;
+use veilid_core::{KeyPair, SharedSecret};
 
 use crate::{
     chat::{
@@ -210,7 +210,7 @@ pub async fn load_archive_chain(
         let archive_key = parse_record_key(&current_key_str)
             .map_err(|error| anyhow::anyhow!("invalid archive chain key: {error}"))?;
 
-        let (index, pages) = sync_manager::with_record(archive_key, None, |key| {
+        let (index, pages) = sync_manager::with_record(&archive_key, None::<&KeyPair>, |key| {
             let secret = secret.clone();
             let current_key_str = current_key_str.clone();
             async move {

@@ -143,7 +143,7 @@ impl IdentityContext {
     /// Sync a `DhtSubkey` type (Profile, Security, `AppState`) to DHT.
     pub(crate) async fn sync_subkey<T: DhtSubkey + for<'a> From<&'a User>>(&self) -> Result<()> {
         T::from(&self.user)
-            .write_to(self.key.clone(), Some(self.keypair.clone()), &self.secret)
+            .write_to(&self.key, Some(&self.keypair), &self.secret)
             .await
     }
 
@@ -162,8 +162,8 @@ impl IdentityContext {
         let data = load_local::<T>(self.key_bytes()).await?;
 
         let result = store::reconcile_write(
-            child_key,
-            Some(self.keypair.clone()),
+            &child_key,
+            Some(&self.keypair),
             T::SUBKEY,
             &self.secret,
             false,
@@ -223,8 +223,8 @@ impl IdentityContext {
     pub(crate) async fn sync_pointers(&self, payload: &[u8]) -> Result<()> {
         let pointers = from_automerge::<SyncPointers>(payload)?;
         store::reconcile_write(
-            self.key.clone(),
-            Some(self.keypair.clone()),
+            &self.key,
+            Some(&self.keypair),
             4,
             &self.secret,
             true,

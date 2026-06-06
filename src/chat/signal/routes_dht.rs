@@ -119,7 +119,7 @@ pub(super) async fn publish_route_to_dht(
     let now = now_epoch_millis();
     let dev_id = device_id().await?;
 
-    sync_manager::with_record(dht_key, keypair, |key| async move {
+    sync_manager::with_record(&dht_key, keypair.as_ref(), |key| async move {
         let existing = store::load_unencrypted(&key, SUBKEY_ROUTE, true)
             .await?
             .map_or_else(Vec::new, |data| decode_route_entries(&data, "self-publish"));
@@ -155,7 +155,7 @@ pub(super) async fn load_routes_from_dht(identity_key: &str) -> Vec<RouteEntry> 
     };
     let now = now_epoch_millis();
 
-    let data = sync_manager::with_record(key, None, |k| async move {
+    let data = sync_manager::with_record(&key, None::<&KeyPair>, |k| async move {
         store::load_unencrypted(&k, SUBKEY_ROUTE, true)
             .await?
             .context("route subkey empty")

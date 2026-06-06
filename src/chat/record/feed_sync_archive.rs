@@ -67,7 +67,7 @@ async fn load_archive_index(
     conv_secret: &SharedSecret,
     error_context: &'static str,
 ) -> Result<ArchiveIndex> {
-    sync_manager::with_record(archive_key.clone(), Some(keypair.clone()), |key| {
+    sync_manager::with_record(archive_key, Some(keypair), |key| {
         let secret = conv_secret.clone();
         async move {
             let index_bytes =
@@ -144,7 +144,7 @@ async fn clear_pending_archive_key(
 async fn create_archive_record(keypair: &KeyPair) -> Result<RecordKey> {
     let schema = DHTSchema::dflt(16)
         .map_err(|e| anyhow::anyhow!("failed to create archive DFLT schema: {e}"))?;
-    let key = store::create_record_with_keypair(schema, keypair.clone()).await?;
+    let key = store::create_record_with_keypair(schema, keypair).await?;
     crate::nonfatal!("chat.record", "Failed to close newly created archive record", store::close_record(&key).await);
     Ok(key)
 }
@@ -209,7 +209,7 @@ pub(super) async fn write_archive_page(
         let next_archive_key = if index.next_archive_key.is_empty() {
             let new_key = create_archive_record(keypair).await?;
             index.next_archive_key = new_key.to_string();
-            sync_manager::with_record(current_archive_key.clone(), Some(keypair.clone()), |key| {
+            sync_manager::with_record(&current_archive_key, Some(keypair), |key| {
                 let idx = index.clone();
                 let secret = conv_secret.clone();
                 async move {
@@ -243,7 +243,7 @@ pub(super) async fn write_archive_page(
     let page_subkey = index.page_count + 1;
     let page_bytes = reconcile_to_automerge(None, archive_page)?;
 
-    sync_manager::with_record(current_archive_key, Some(keypair.clone()), |key| {
+    sync_manager::with_record(&current_archive_key, Some(keypair), |key| {
         let secret = conv_secret.clone();
         let page_bytes = page_bytes.clone();
         let seq_start = archive_page.page_seq_start;
