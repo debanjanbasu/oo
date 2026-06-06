@@ -11,14 +11,13 @@ This project has a knowledge graph at `graphify-out/`. **Always prefer graphify 
 | Architecture / "how does X work" | `graphify query "<question>"` | BFS/DFS traversal of extracted + inferred edges |
 | Cross-module relationships | `graphify path "<A>" "<B>"` | Shortest path between two nodes |
 | "What is X and what connects to it" | `graphify explain "<concept>"` | Node + neighbor summary |
-| Before any codebase exploration | Read `graphify-out/GRAPH_REPORT.md` | God nodes, community clusters, entry points |
+| Broad architecture review / "what are the main modules" | Read `graphify-out/GRAPH_REPORT.md` | God nodes, community clusters, entry points |
 
 ## Rules
 
-1. **Before answering architecture or codebase questions**, read `graphify-out/GRAPH_REPORT.md` for god nodes and community structure.
-2. **For cross-module "how does X relate to Y" questions**, prefer `graphify query/path/explain` over grep — these traverse the graph's EXTRACTED + INFERRED edges instead of scanning files.
-3. **After modifying code files in this session**, run `graphify update .` to keep the graph current (AST-only, no API cost).
-4. **Only fall back to grep/glob** when graphify returns no useful results or for narrow needle-in-haystack searches (specific string literals, error messages, etc.).
+1. **For codebase questions**, prefer `graphify query/path/explain` over grep — these traverse the graph's EXTRACTED + INFERRED edges instead of scanning files. Only read `GRAPH_REPORT.md` for broad architecture review or when query/path/explain don't surface enough context.
+2. **After modifying code files in this session**, run `graphify update .` to keep the graph current (AST-only, no API cost).
+3. **Only fall back to grep/glob** when graphify returns no useful results or for narrow needle-in-haystack searches (specific string literals, error messages, etc.).
 
 ---
 
@@ -113,79 +112,26 @@ This is a local-first, decentralized, peer-to-peer, distributed, agentic, reacti
 
 # Veilid Integration
 
-This project uses [Veilid](https://veilid.com) as its decentralized networking and storage foundation with automatic zstd compression at level 22.
+DFLT(16) identity records with subkeys for profile, security, app state, encrypted keypair, child-record pointers, and per-device route blobs. Subkey 4 is a dynamic Registry (Automerge map of `feature_id → record_key`). All data → ZSTD compression (level 22) → AEAD encryption → storage.
 
-## Core Architecture
-
-* **DHT Storage**: DFLT(16) identity records with subkeys for profile, security, app state, encrypted keypair, and pointers to child records; child records (e.g. DFLT(1) for TOTP) hold feature-specific data
-* **Registry Pattern**: Subkey 4 acts as a dynamic `Registry` (Automerge map of `feature_id -> record_key`) enabling near-infinite growth beyond the top-level record's 8KB limit.
-* **Local Storage**: Veilid TableDB with automatic zstd compression
-* **Conflict Resolution**: Automerge CRDTs via autosurgeon with native `doc.merge()` for cross-device syncing
-* **Security**: End-to-end AEAD encryption. Identity records use password-derived secrets (Argon2 with `OO_APP_PEPPER`). Conversation records use a per-conversation symmetric key distributed via DH-wrapped key ring (manifest subkey 2).
-* **Pipeline**: All data → ZSTD compression (level 22, trained dictionary) → AEAD encryption → storage. Automerge CRDTs for conflict-free sync.
-* **Compression framing policy**: Structured payloads use a version header plus an atomic `(dict_version, dict_bytes)` snapshot and decode with an exact dictionary version. Plain payloads are raw zstd frames without a version header.
-* **Dictionary retention policy**: The in-memory registry keeps only the hot `MAX_DICT_VERSIONS` window, but historical structured dictionaries remain persisted in `oo_dicts`, older versions are lazy-loaded on demand, and DHT sync publishes both the current blob and a retained recent-version bundle so fresh devices can decode older structured payloads.
-* **Local dual-format policy**: Snapshot column is authoritative for local reads; automerge column is maintained for CRDT merge/sync workflows, not migration fallback reads. Dual-format tables keep the authoritative snapshot in column 0 and reserve a NUL-prefixed column-1 currentness hash derived from that snapshot so `pull_and_merge()` can skip rebuilding column 1 when it is already current.
-
-## DHT Record Structure
-
-See `README.md § DHT Record Structure` for the full subkey map (0–15).
+See `README.md § DHT Record Structure` for the full subkey map (0–15), and [docs/dht-architecture.md](docs/dht-architecture.md) for details.
 
 **Coding rules:** Each subkey is independently encrypted and compressed. Features resolve child record keys via `user::record::resolve_child_key_for_id()`. New features must claim the next available subkey and update both README.md and this file. `FeatureId` is a string-based newtype (`struct FeatureId(pub Arc<str>)`) — not an enum.
 
-Subkey 8 carries per-device route blobs (multi-entry binary format) for direct `app_message` delivery. Each device publishes its own route entry keyed by `device_id()`. Signals fan out to all non-stale device routes with a 500ms per-route timeout.
+## High-Signal Component Index
 
-## High-Signal Components
+For the full annotated file map, see `README.md § Project Structure`.
 
-Use this as a fast index. For the full file map, use `README.md § Project Structure`.
-
-### App bootstrap & routing
-- `app/shell.rs` — root app orchestration (startup/theme/hydration/overlays)
-- `app/startup.rs` — adaptive startup retry + runtime nudge integration
-- `app/router.rs` — session-aware route tree selection
-- `router/nav_layout.rs` + `router/nav_layout_dock.rs` — route shell + dock reorder UI
-
-### Veilid lifecycle & DHT plumbing
-- `veilid/core/api.rs` — Veilid singleton lifecycle
-- `veilid/core/updates.rs` + `updates_workers.rs` + `updates_value_change.rs` — update ingress, workers, dirty-key coalescing
-- `veilid/store.rs` — DHT CRUD/reconcile helpers
-- `veilid/change_dispatcher.rs` — secondary dirty-key coalescer + bounded supervisor
-- `veilid/table_store.rs` — local TableDB handle/cache/locks
-
-### User domain
-- `user/auth.rs` — signup/login/logout/delete + remember-me staging
-- `user/crypto.rs` + `user/crypto_biometric.rs` — admission + biometric + pairing crypto
-- `user/record.rs` + `user/record_identity.rs` — identity record CRUD, child-key resolution, reencrypt
-- `user/store.rs` + `store_cleanup.rs` + `store_device_wrap.rs` — local persistence + cleanup + wrap-key cache
-- `user/identity_context.rs` + `user/sync_ops.rs` + `user/sync_models.rs` — identity sync pipeline
-
-### Chat domain
-- `chat/signal/` (`routes*.rs`, `wire.rs`, `wire_io.rs`, `dispatch*.rs`) — peer signaling, route resolution/fanout, sender-proof verification
-- `chat/record/` (`bootstrap.rs`, `feed_sync*.rs`, `hydration*.rs`, `archive_backfill.rs`) — SMPL record sync/hydration/archive flow
-- `chat/watcher.rs` + `watcher_updates*.rs` + `watcher_member.rs` — DHT change ingest + member apply/backfill
-- `chat/message_send_flow.rs` + `message_send_*.rs` — send/cold-open hooks
-- `chat/invite.rs` + `invite_processing.rs` — invite persistence/ack/accept pipeline
-- `chat/storage/codec.rs` + `codec_unpack.rs` — local conversation codec + migration unpack path
-
-### Sync, storage, compression
-- `sync/queue.rs` + `queue_policy.rs` — queue runtime, scheduling, wake, deleted-account gating
-- `sync/pending_ops/` — durable queue rows/indexes/rebuild/query/dead-letter/cleanup
-- `storage/store_trait.rs` + `store_trait_automerge.rs` — dual-format model orchestration + automerge currentness helpers
-- `storage/snapshots.rs` + `snapshots_index.rs` + `snapshots_prune.rs` — snapshot archive/retention
-- `compression/codec.rs` + `codec_*.rs` — zstd encode/decode, pools, registry ops
-- `compression/trainer.rs` + `recompression.rs` + `training_queue/` — dictionary lifecycle
-
-### Platform bridges
-- `platform/deep_link.rs` + `deep_link_android.rs` — deep-link claim/refresh + Android bridge
-- `platform/share.rs` + `share_wasm.rs` — share/copy/download (native + wasm)
-- `platform/qr_scanner.rs` + platform scanners — camera/file QR intake
-- `platform/share_urls.rs` — canonical share URL/parse helpers
-
-### UI hotspots
-- `components/auth/login_signup.rs`, `components/auth/pairing.rs`, `components/auth/pin_gate.rs`
-- `components/features/chat/conversation_view.rs`, `chat_list.rs`, `add_contact.rs`
-- `components/overlays/activity_*` and `deep_link_toast.rs`
-- `components/settings/snapshots.rs`, `settings/security/*`
+| Domain | Key files |
+|--------|-----------|
+| App bootstrap | `app/shell.rs`, `app/startup.rs`, `app/router.rs`, `router/nav_layout*.rs` |
+| Veilid DHT | `veilid/core/api.rs`, `veilid/store.rs`, `veilid/table_store.rs`, `veilid/change_dispatcher.rs` |
+| User | `user/auth.rs`, `user/crypto*.rs`, `user/record*.rs`, `user/store*.rs`, `user/identity_context.rs` |
+| Chat | `chat/signal/*`, `chat/record/*`, `chat/watcher*.rs`, `chat/invite*.rs`, `chat/message_send_flow*.rs`, `chat/storage/codec*.rs` |
+| Sync/Storage | `sync/queue*.rs`, `sync/pending_ops/`, `storage/snapshots*.rs`, `storage/store_trait*.rs` |
+| Compression | `compression/codec*.rs`, `compression/trainer.rs`, `compression/recompression.rs` |
+| Platform | `platform/deep_link*.rs`, `platform/share*.rs`, `platform/qr_scanner*.rs` |
+| UI | `components/auth/*`, `components/features/chat/*`, `components/overlays/activity_*` |
 
 ## Global State Governance
 
@@ -210,21 +156,21 @@ Key directories for coding context:
 |-----------|----------------|
 | `src/app/` | Root app orchestration split from `main.rs`: startup retry/init (`startup.rs`), app shell/effects (`shell.rs`), and session-aware router selection (`router.rs`) |
 | `src/router/` | Route enums (`AuthRoute`, `OnboardingRoute`, `Route`), nav layout, route persistence |
-| `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` (includes QR primitives + activity overlays) |
-| `src/chat/` | Chat domain: `models/` (conversation, contact, manifest, feed), `signal/` (peer signaling), `storage/` (local conversation store + pending-invite persistence), `record/` (SMPL record CRUD, sync, hydration), hooks, watchers, invite, watch lifecycle |
-| `src/user/` | Unified user domain: `model.rs` (User struct + sub-structs, `Packable` trait), auth, password, pairing, session crypto, identity record CRUD, identity context, watcher, sync ops/models/bridge, validation, crypto helpers, user context |
-| `src/session/` | Session lifecycle: `epoch.rs` (session guard, `spawn_session_scoped`), `phase.rs` (session phase state machine) |
-| `src/sync/` | Sync pipeline: `pending_ops/` (queue persistence, transition flows, indexes, rebuild/index recovery, dedup-lock/currentness + row-marker cleanup helpers, DLQ retry/dismiss, query helpers, account cleanup), drain loop, network-change orchestrator, handler registry, unified mutation API |
-| `src/storage/` | Cross-domain storage infrastructure: CrdtModel/DhtSubkey traits, automerge helpers, snapshots, migration, sync/training/upgrade status signals, background errors |
-| `src/platform/` | Platform-specific bridges: QR scanner/rendering, native sharing, deep links, FFI boundary helpers |
-| `src/helpers/` | Remaining cross-domain utilities: `crypto/`, `validation/`, hooks, network, store lock, async utils |
-| `src/models/` | Data models: `totp.rs`, `app_state.rs`, `pending_operation.rs` (user models in `src/user/`, chat models in `src/chat/models/`) |
-| `src/compression/` | zstd codec, dictionary training, sample collection, pattern extraction, recompression, `training_queue/` |
+| `src/components/` | UI components grouped by domain: `auth/`, `settings/`, `features/`, `shared/`, `overlays/` |
+| `src/chat/` | Chat domain: `models/`, `signal/` (peer signaling), `storage/` (local store + invites), `record/` (SMPL CRUD + sync), hooks, watchers, invite |
+| `src/user/` | User domain: `model.rs` (User struct), auth, password, pairing, session crypto, identity record CRUD, context, watcher, sync, validation |
+| `src/session/` | Session lifecycle: `epoch.rs` (session guard, spawn_session_scoped), `phase.rs` (state machine) |
+| `src/sync/` | Sync pipeline: `pending_ops/` (persistence, indexes, DLQ, cleanup), drain loop, handler registry, unified mutation API |
+| `src/storage/` | Cross-domain storage: CrdtModel/DhtSubkey traits, automerge helpers, snapshots, migration, status signals |
+| `src/platform/` | Platform bridges: QR scanner/rendering, native sharing, deep links, FFI boundary |
+| `src/helpers/` | Cross-domain utilities: `crypto/`, `validation/`, hooks, network, store lock, async utils |
+| `src/models/` | Data models: `totp.rs`, `app_state.rs`, `pending_operation.rs` |
+| `src/compression/` | zstd codec, dictionary training, sample collection, recompression |
 | `src/veilid/` | Veilid DHT layer: API lifecycle (`core/`), DHT store, table store, sync manager, dict sync |
 | `src/schemas/` | Cap'n Proto `.capnp` schema files (compiled via `build.rs`) |
-| `landing/` | Astro static site for `oo-app.pages.dev` — contact invite, pairing redirect, marketing, and `/c/*` `/p/*` universal-link fallback rendering via `src/lib/share-route.ts` |
+| `landing/` | Astro static site for `oo-app.pages.dev` |
 | `src/bin/` | Sample generator binary (`sample_generator.rs`) for dictionary training data |
-| `docs/` | Architecture and operating docs (`dht-architecture.md`, `sync-pipeline.md`, `watch-system.md`, `peer-signaling.md`, `concurrency.md`, `compression.md`, `ui-conventions.md`) |
+| `docs/` | Architecture docs (`dht-architecture.md`, `sync-pipeline.md`, `watch-system.md`, `peer-signaling.md`, `concurrency.md`, `compression.md`, `ui-conventions.md`) |
 
 ## Import Paths
 
@@ -405,27 +351,6 @@ For details, read:
 * [docs/watch-system.md](docs/watch-system.md)
 * [docs/peer-signaling.md](docs/peer-signaling.md)
 
-## Deep-Dive Documentation
-
-For architectural details beyond this summary, see `docs/`:
-
-* **[docs/dht-architecture.md](docs/dht-architecture.md)** — Identity subkey map, child record registry, SMPL conversation layout, encryption pipeline
-* **[docs/sync-pipeline.md](docs/sync-pipeline.md)** — Offline-first sync queue, IdentityContext dispatch, retry/DLQ
-* **[docs/watch-system.md](docs/watch-system.md)** — DHT ValueChange watches, ConversationManager lifecycle, change dispatcher
-* **[docs/peer-signaling.md](docs/peer-signaling.md)** — PeerSignal wire format, private route lifecycle, group-aware delivery
-* **[docs/concurrency.md](docs/concurrency.md)** — Session epoch guard, store locks, spawn patterns, GlobalSignal safety
-* **[docs/compression.md](docs/compression.md)** — Versioned zstd, dictionary training pipeline, cross-device dictionary sync
-* **[docs/ui-conventions.md](docs/ui-conventions.md)** — Tailwind/DaisyUI guidance, CSS-first interaction patterns, and page sizing convention
-
-See also: [README.md](README.md) for quick start, features, global signals, and project structure tree.
-
-## Documentation Precision Rules
-
-- Treat `README.md` and `docs/*.md` as the authoritative architecture docs.
-- Keep file/path references exact and current; if a module is merged/renamed/deleted, update docs in the same change.
-- Avoid accumulating ad-hoc review/plan artifacts in `docs/`; remove stale artifacts once findings are incorporated.
-- Prefer concise, high-signal descriptions over historical implementation trivia.
-
 # Async Task Conventions
 
 ## Spawn Patterns
@@ -461,6 +386,7 @@ When cloning is appropriate: sending across async boundaries (`spawn`), releasin
 
 **Crate-specific patterns:**
 * **veilid-core**: Use sync `CryptoSystemGuard` (via `crypto!` macro or `crypto_system!`) for AEAD, hashing, key generation — takes `&[u8]` not owned `Bytes`. Only use async guard for operations that may block.
+* **DHT API layer** (`sync_manager`, `store`, `store_trait`): All Veilid DHT methods (`with_record`, `with_record_timeout`, `reconcile_write`, `read_from`, `write_to`, `create_record_with_keypair`) take `&RecordKey` and `Option<&KeyPair>` — never owned `RecordKey` or `KeyPair`.
 * **bytes**: `Bytes::from(vec)` is zero-copy; `Bytes::copy_from_slice(&[u8])` copies. Prefer `Vec<u8>` → `.into()` when you already own the data.
 * **autosurgeon**: Only supports `String` for `Reconcile`/`Hydrate` — cannot use `Arc<str>` in CRDT models.
 * **zeroize**: Wrap password hashes in `Zeroizing<String>` for auto-zeroization on drop. Manual `.zeroize()` for `Vec<u8>` plaintext buffers.
@@ -537,4 +463,10 @@ Search results can flood context. Use `context-mode_ctx_execute(language: "shell
 | `ctx doctor` | Call the `doctor` MCP tool, run the returned shell command, display as checklist |
 | `ctx upgrade` | Call the `upgrade` MCP tool, run the returned shell command, display as checklist |
 
+## graphify
 
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+When the user types `/graphify`, invoke the `skill` tool with `skill: "graphify"` before doing anything else. Graphify usage rules (query/path/explain, GRAPH_REPORT.md, graphify update) are defined in the `# Graphify Knowledge Graph` section at the top of this file.
+
+Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it. If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
