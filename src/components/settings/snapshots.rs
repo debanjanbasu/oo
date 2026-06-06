@@ -181,18 +181,19 @@ async fn restore_identity(ctx: &UserCtx, data: &[u8], mode: RestoreMode) -> Resu
         return Ok(());
     }
 
-    let backup_identity = backup::IdentityBackup::decode(data)?;
+    let backup::IdentityBackup { keypair_nonce, keypair_ciphertext, account_id, .. } =
+        backup::IdentityBackup::decode(data)?;
 
     anyhow::ensure!(
-        backup_identity.account_id == ctx.account_id.as_ref(),
+        account_id == ctx.account_id.as_ref(),
         "Backup identity belongs to a different account ({} vs {})",
-        backup_identity.account_id,
+        account_id,
         ctx.account_id
     );
 
     mutate_user(&ctx.username, |user| {
-        user.encrypted_keypair.nonce = backup_identity.keypair_nonce;
-        user.encrypted_keypair.ciphertext = Bytes::from(backup_identity.keypair_ciphertext.clone());
+        user.encrypted_keypair.nonce = keypair_nonce;
+        user.encrypted_keypair.ciphertext = Bytes::from(keypair_ciphertext);
         Ok(())
     })
     .await?;
@@ -383,7 +384,7 @@ fn ExportSection(mut exporting: Signal<bool>, mut export_error: Signal<Option<St
             }
             if let Some(ref err) = export_error() {
                 li { class: "list-row",
-                    p { class: "text-error text-xs w-full", "{err.to_string()}" }
+                    p { class: "text-error text-xs w-full", "{err}" }
                 }
             }
             li { class: "list-row",
@@ -640,7 +641,7 @@ fn SnapshotHistory(
 
                 // Manual snapshot
                 if let Some(msg) = create_error() {
-                    div { class: "text-error text-xs text-center", "{msg.to_string()}" }
+                    div { class: "text-error text-xs text-center", "{msg}" }
                 }
                 button {
                     class: "btn btn-sm btn-outline btn-block",
@@ -766,7 +767,7 @@ fn ImportPasswordModal(
                     }
                 }
                 if let Some(ref err) = import_error() {
-                    p { class: "text-error text-xs", "{err.to_string()}" }
+                    p { class: "text-error text-xs", "{err}" }
                 }
             }
             div { class: "modal-action",
@@ -872,7 +873,7 @@ fn ImportMergeModal(
                     p { strong { "Merge" } " — Adds backup items that don\u{2019}t already exist." }
                 }
                 if let Some(ref err) = import_error() {
-                    p { class: "text-error text-xs", "{err.to_string()}" }
+                    p { class: "text-error text-xs", "{err}" }
                 }
             }
             div { class: "modal-action flex gap-2",

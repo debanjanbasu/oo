@@ -41,13 +41,13 @@ cp .env.example .env
 
 ```bash
 # Desktop
-dotenvx run -- ~/.cargo/bin/dx serve --platform macos
-dotenvx run -- ~/.cargo/bin/dx serve --platform windows --target x86_64-pc-windows-msvc
-dotenvx run -- ~/.cargo/bin/dx serve --platform linux --target x86_64-unknown-linux-gnu
-dotenvx run -- ~/.cargo/bin/dx serve --platform linux --target aarch64-unknown-linux-gnu
+dotenvx run -- ~/.cargo/bin/dx serve --platform macos --hot-patch false
+dotenvx run -- ~/.cargo/bin/dx serve --platform windows --target x86_64-pc-windows-msvc --hot-patch false
+dotenvx run -- ~/.cargo/bin/dx serve --platform linux --target x86_64-unknown-linux-gnu --hot-patch false
+dotenvx run -- ~/.cargo/bin/dx serve --platform linux --target aarch64-unknown-linux-gnu --hot-patch false
 
 # Web
-dotenvx run -- ~/.cargo/bin/dx serve --platform web
+dotenvx run -- ~/.cargo/bin/dx serve --platform web --hot-patch false
 
 # Mobile build
 dotenvx run -- ~/.cargo/bin/dx build --platform ios

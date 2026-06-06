@@ -4,7 +4,7 @@ pub mod chat_helpers;
 pub mod hooks;
 pub mod invite;
 pub mod manager;
-pub mod models;
+mod models;
 pub mod record;
 pub mod signal;
 pub mod storage;

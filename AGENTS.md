@@ -238,6 +238,7 @@ This project enforces very strict clippy lints. All new code must comply:
 * `future_not_send` — client-only Dioxus app, futures run on single-threaded runtime
 * `large_futures` — Veilid internal types produce 36+ KB futures, unavoidable
 * `volatile_composites` — false positive with Veilid's crypto types
+* `useless_format` — false positive from Dioxus rsx `"\{var}"` interpolation; suppressed via `#![allow(clippy::useless_format)]` in `src/main.rs`
 
 ## Testing Policy
 

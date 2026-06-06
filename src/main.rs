@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![allow(clippy::useless_format)]
 // try_blocks is used in wasm-only modules (e.g. qr_scanner_wasm.rs).
 #![cfg_attr(target_arch = "wasm32", feature(try_blocks))]
 

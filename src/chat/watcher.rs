@@ -132,7 +132,7 @@ async fn handle_conversation_change_inner(
 
 pub async fn handle_conversation_change_loaded(
     ctx: UserCtx,
-    manifest_key_str: String,
+    manifest_key_str: &str,
     conv: local_store::LocalConversation,
     changed_subkeys: ValueSubkeyRangeSet,
     epoch: u64,
@@ -140,7 +140,7 @@ pub async fn handle_conversation_change_loaded(
     if !conv.has_conv_key() {
         return;
     }
-    handle_conversation_change_inner(ctx, &manifest_key_str, conv, changed_subkeys, epoch).await;
+    handle_conversation_change_inner(ctx, manifest_key_str, conv, changed_subkeys, epoch).await;
 }
 
 /// Handle `ValueChange` for a conversation SMPL record.

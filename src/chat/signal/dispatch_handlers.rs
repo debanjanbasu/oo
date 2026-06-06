@@ -119,7 +119,7 @@ pub(super) fn handle_new_data_signal(signal: PeerSignal) {
             } = signal;
             handle_conversation_change_loaded(
                 ctx,
-                conv_key_str.to_string(),
+                &conv_key_str,
                 conv,
                 ValueSubkeyRangeSet::single(member_subkey),
                 epoch,
