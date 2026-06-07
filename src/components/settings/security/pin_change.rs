@@ -19,6 +19,67 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
             && d.confirm == d.next
     });
 
+    use_effect(move || {
+        if !can_submit() {
+            return;
+        }
+        let (cur, next) = {
+            let d = draft.read();
+            (d.cur.clone(), d.next.clone())
+        };
+        let name = username();
+        let bio = bio_enabled();
+        draft.write().state = super::FormState::Submitting;
+        spawn(async move {
+            match user::verify_pin(&name, &cur).await {
+                Ok(PinVerifyResult::Verified) => {}
+                Ok(PinVerifyResult::Incorrect { .. }) => {
+                    draft.write().state = super::FormState::Error {
+                        message: "Current PIN is incorrect",
+                    };
+                    return;
+                }
+                Ok(PinVerifyResult::Cooldown { .. }) => {
+                    draft.write().state = super::FormState::Error {
+                        message: "Too many attempts. Wait for the PIN cooldown to expire.",
+                    };
+                    return;
+                }
+                Ok(PinVerifyResult::Exhausted) => {
+                    draft.write().state = super::FormState::Error {
+                        message: "PIN verification is locked. Sign out and try again.",
+                    };
+                    return;
+                }
+                Err(e) => {
+                    warn!("Failed to verify current PIN for {name}: {e:#}");
+                    draft.write().state = super::FormState::Error {
+                        message: "Unable to verify the current PIN right now. Please try again.",
+                    };
+                    return;
+                }
+            }
+            match user::update_security(&name, Some(&next), bio).await {
+                Ok(updated) => {
+                    crate::session::phase::mutate_authenticated_user(|u| {
+                        u.set_pin_hash(updated.pin_hash());
+                        u.set_biometrics_enabled(updated.biometrics_enabled());
+                    });
+                    let mut d = draft.write();
+                    d.cur.clear();
+                    d.next.clear();
+                    d.confirm.clear();
+                    d.state = super::FormState::Saved;
+                }
+                Err(_) => {
+                    draft.write().state = super::FormState::Error {
+                        message: "Failed to update PIN. Please try again.",
+                    };
+                }
+            }
+        });
+    });
+
     rsx! {
         ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
             li { class: "p-4 pb-0", "Device PIN" }
@@ -32,12 +93,17 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                             super::FormState::Error { message } => Some(message),
                             _ => None,
                         };
-                        let val_class = if saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
+                        let label_class = if saved {
+                            "input input-sm w-full"
+                        } else if is_error {
+                            "input input-sm validator w-full validator-error"
+                        } else {
+                            "input input-sm validator w-full"
+                        };
                         rsx! {
                             div { class: "w-full",
                                 label {
-                                    class: val_class,
-                                    class: if is_error { "validator-error" },
+                                    class: label_class,
                                     input {
                                         r#type: "password",
                                         inputmode: "numeric",
@@ -68,10 +134,17 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                         let next_val = d.next.clone();
                         let confirm_val = d.confirm.clone();
                         let confirm_mismatch = mismatch();
-                        let val_class = if d.state == super::FormState::Saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
+                        let new_pin_class = if d.state == super::FormState::Saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
+                        let confirm_class = if d.state == super::FormState::Saved {
+                            "input input-sm w-full"
+                        } else if confirm_mismatch {
+                            "input input-sm validator w-full validator-error"
+                        } else {
+                            "input input-sm validator w-full"
+                        };
                         rsx! {
                             div { class: "w-full",
-                                label { class: val_class,
+                                label { class: new_pin_class,
                                     input {
                                         r#type: "password",
                                         inputmode: "numeric",
@@ -91,8 +164,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                             }
                             div { class: "w-full",
                                 label {
-                                    class: val_class,
-                                    class: if confirm_mismatch { "validator-error" },
+                                    class: confirm_class,
                                     input {
                                         r#type: "password",
                                         inputmode: "numeric",
@@ -116,70 +188,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                             }
                         }
                     }
-                    button {
-                        class: "btn btn-sm btn-secondary w-full",
-                        disabled: !can_submit(),
-                        onclick: move |_| {
-                            let name = username();
-                            async move {
-                                let (cur, next) = {
-                                    let d = draft.read();
-                                    (d.cur.clone(), d.next.clone())
-                                };
-                                let bio = bio_enabled();
-                                draft.write().state = super::FormState::Submitting;
-                                match user::verify_pin(&name, &cur).await {
-                                    Ok(PinVerifyResult::Verified) => {}
-                                    Ok(PinVerifyResult::Incorrect { .. }) => {
-                                        draft.write().state = super::FormState::Error {
-                                            message: "Current PIN is incorrect",
-                                        };
-                                        return Ok(());
-                                    }
-                                    Ok(PinVerifyResult::Cooldown { .. }) => {
-                                        draft.write().state = super::FormState::Error {
-                                            message: "Too many attempts. Wait for the PIN cooldown to expire.",
-                                        };
-                                        return Ok(());
-                                    }
-                                    Ok(PinVerifyResult::Exhausted) => {
-                                        draft.write().state = super::FormState::Error {
-                                            message: "PIN verification is locked. Sign out and try again.",
-                                        };
-                                        return Ok(());
-                                    }
-                                    Err(e) => {
-                                        warn!("Failed to verify current PIN for {name}: {e:#}");
-                                        draft.write().state = super::FormState::Error {
-                                            message: "Unable to verify the current PIN right now. Please try again.",
-                                        };
-                                        return Ok(());
-                                    }
-                                }
-                                match user::update_security(&name, Some(&next), bio).await {
-                                    Ok(updated) => {
-                                        crate::session::phase::mutate_authenticated_user(|u| {
-                                            u.set_pin_hash(updated.pin_hash());
-                                            u.set_biometrics_enabled(updated.biometrics_enabled());
-                                        });
-                                        let mut d = draft.write();
-                                        d.cur.clear();
-                                        d.next.clear();
-                                        d.confirm.clear();
-                                        d.state = super::FormState::Saved;
-                                    }
-                                    Err(_) => {
-                                        draft.write().state = super::FormState::Error {
-                                            message: "Failed to update PIN. Please try again.",
-                                        };
-                                    }
-                                }
-                                Ok(())
-                            }
-                        },
-                        "Update PIN"
                     }
-                }
             }
             if matches!(draft.read().state, super::FormState::Saved) {
                 li { class: "p-4 text-success text-center", "PIN updated" }
