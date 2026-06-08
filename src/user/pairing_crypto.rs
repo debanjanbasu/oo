@@ -15,6 +15,7 @@ use crate::{
         encryption::{app_pepper, crypto_system, hash_password_with_pepper},
     },
     platform::share_urls,
+    user::store,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use thiserror::Error;
@@ -52,6 +53,11 @@ pub enum PairingError {
     MalformedPayload(usize),
     #[error("pairing payload contains invalid bytes")]
     InvalidPayloadBytes,
+    #[error("too many pairing attempts ({attempts}); try again in {remaining_secs}s")]
+    Cooldown {
+        attempts: u32,
+        remaining_secs: u64,
+    },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -70,6 +76,8 @@ fn pairing_key_material(password_hash: &[u8], pin: &str) -> Vec<u8> {
     material.extend_from_slice(pin.as_bytes());
     material
 }
+
+use super::super::password::exponential_cooldown_secs as pairing_cooldown_secs;
 
 /// V1 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
 /// Raw bytes (no compression, as keys are random and incompressible).
@@ -185,6 +193,20 @@ pub async fn decrypt_pairing_payload(
     if base64_payload.len() > config::pairing::MAX_BASE64_PAYLOAD_LEN {
         return Err(PairingError::PayloadTooLarge);
     }
+
+    let now = now_epoch_secs();
+    let mut attempt_state = store::load_pairing_attempt_state(base64_payload)
+        .await
+        .map_err(to_internal)?;
+    if attempt_state.locked_until > now {
+        let remaining = attempt_state.locked_until.saturating_sub(now);
+        return Err(PairingError::Cooldown {
+            attempts: attempt_state.count,
+            remaining_secs: remaining,
+        });
+    }
+    attempt_state.locked_until = 0;
+
     let data = URL_SAFE_NO_PAD
         .decode(base64_payload)
         .map_err(PairingError::InvalidBase64Payload)?;
@@ -205,9 +227,24 @@ pub async fn decrypt_pairing_payload(
         .derive_shared_secret(&material, pepper)
         .map_err(to_internal)?;
     material.fill(0);
-    let mut plaintext = crypto
-        .decrypt_aead(&data[nonce_len..], &nonce, &pin_secret, None)
-        .map_err(|_| PairingError::InvalidCredentials)?;
+    let Ok(mut plaintext) =
+        crypto.decrypt_aead(&data[nonce_len..], &nonce, &pin_secret, None)
+    else {
+        let mut new_state = attempt_state;
+        new_state.count = new_state.count.saturating_add(1);
+        let cooldown = pairing_cooldown_secs(new_state.count);
+        if cooldown > 0 && new_state.count % config::pin_gate::LOCKOUT_THRESHOLD == 0 {
+            new_state.locked_until = now
+                .saturating_add(cooldown)
+                .min(now + config::pin_gate::MAX_COOLDOWN_SECS);
+        }
+        crate::nonfatal!(
+            "user.pairing",
+            "Failed to persist pairing attempt state",
+            store::store_pairing_attempt_state(base64_payload, new_state).await
+        );
+        return Err(PairingError::InvalidCredentials);
+    };
 
     let (dht_key, keypair, expires_at) = decode_plaintext(&plaintext)?;
     plaintext.fill(0);
@@ -215,6 +252,11 @@ pub async fn decrypt_pairing_payload(
         return Err(PairingError::Expired);
     }
 
+    crate::nonfatal!(
+        "user.pairing",
+        "Failed to clear pairing attempt state after success",
+        store::clear_pairing_attempt_state(base64_payload).await
+    );
     Ok((dht_key, keypair))
 }
 

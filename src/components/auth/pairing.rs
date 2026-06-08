@@ -32,6 +32,7 @@ use std::borrow::Cow;
 fn reset_pair_state(
     mut scan_error: Signal<Option<Cow<'static, str>>>,
     mut pair_error: Signal<Option<Cow<'static, str>>>,
+    mut cooldown_remaining: Signal<u64>,
     pair_attempt: LatestAttemptController,
 ) {
     if scan_error.peek().is_some() {
@@ -39,6 +40,9 @@ fn reset_pair_state(
     }
     if pair_error.peek().is_some() {
         pair_error.set(None);
+    }
+    if *cooldown_remaining.peek() > 0 {
+        cooldown_remaining.set(0);
     }
     if pair_attempt.is_busy() {
         pair_attempt.reset(clear_pending_admission_effects);
@@ -148,6 +152,15 @@ pub(super) enum PairDeviceError {
     DeviceLogin(#[from] NewDeviceLoginError),
 }
 
+impl PairDeviceError {
+    pub(super) const fn cooldown_remaining_secs(&self) -> Option<u64> {
+        match self {
+            Self::Pairing(PairingError::Cooldown { remaining_secs, .. }) => Some(*remaining_secs),
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn normalize_pairing_input(input: &str) -> String {
     extract_pairing_payload(input)
         .unwrap_or(Cow::Borrowed(input))
@@ -196,6 +209,13 @@ pub(super) fn pair_error_message(error: &PairDeviceError) -> Cow<'static, str> {
         PairDeviceError::Pairing(PairingError::InvalidCredentials) => {
             "Incorrect pairing PIN or account password.".into()
         }
+        PairDeviceError::Pairing(PairingError::Cooldown {
+            attempts,
+            remaining_secs,
+        }) => format!(
+            "Too many failed pairing attempts ({attempts}). Wait {remaining_secs}s before trying again."
+        )
+        .into(),
         PairDeviceError::Pairing(
             PairingError::InvalidBase64Payload(_)
             | PairingError::PayloadTooShort

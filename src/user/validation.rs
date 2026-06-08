@@ -1,10 +1,22 @@
 //! User-domain validation helpers: credentials, onboarding, and device pairing.
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::borrow::Cow;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
 use crate::{config, helpers::time, platform::share_urls};
+
+fn extract_pairing_payload(input: &str) -> Option<Cow<'_, str>> {
+    let input = input.trim();
+    if input.contains('\n')
+        && let Some(token) = share_urls::extract_pairing_share_token(input)
+    {
+        return extract_pairing_payload(token);
+    }
+    if let Some(share_urls::ShareUrl::Pairing { payload }) = share_urls::parse_share_url(input) {
+        return Some(payload);
+    }
+    (!input.contains("://") && !input.contains('\n')).then_some(Cow::Borrowed(input))
+}
 
 /// Returns `true` if `username` is valid.
 ///
@@ -76,19 +88,6 @@ pub fn validate_dob(yyyymmdd: i32) -> Option<&'static str> {
 #[must_use]
 pub fn validate_pin(pin: &str) -> bool {
     pin.len() >= config::validation::PIN_MIN_LEN && pin.chars().all(|c| c.is_ascii_digit())
-}
-
-fn extract_pairing_payload(input: &str) -> Option<Cow<'_, str>> {
-    let input = input.trim();
-    if input.contains('\n')
-        && let Some(token) = share_urls::extract_pairing_share_token(input)
-    {
-        return extract_pairing_payload(token);
-    }
-    if let Some(share_urls::ShareUrl::Pairing { payload }) = share_urls::parse_share_url(input) {
-        return Some(payload);
-    }
-    (!input.contains("://") && !input.contains('\n')).then_some(Cow::Borrowed(input))
 }
 
 /// Returns `true` if `payload` appears to be a valid pairing payload format.

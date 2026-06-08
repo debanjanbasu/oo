@@ -111,7 +111,6 @@ pub async fn change_password(
 pub enum PinStatus {
     Ready { attempts: u32 },
     Cooldown { attempts: u32, until: u64 },
-    Exhausted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,13 +118,20 @@ pub enum PinVerifyResult {
     Verified,
     Incorrect { attempts: u32 },
     Cooldown { attempts: u32, until: u64 },
-    Exhausted,
+}
+
+pub fn exponential_cooldown_secs(attempts: u32) -> u64 {
+    let threshold = config::pin_gate::LOCKOUT_THRESHOLD;
+    if attempts < threshold {
+        return 0;
+    }
+    let tier = (attempts / threshold).saturating_sub(1);
+    let raw = config::pin_gate::COOLDOWN_SECS.saturating_mul(1 << tier.min(10));
+    raw.min(config::pin_gate::MAX_COOLDOWN_SECS)
 }
 
 const fn pin_status_from_state(state: store::PinAttemptState, now: u64) -> PinStatus {
-    if state.count >= config::pin_gate::MAX_PIN_ATTEMPTS {
-        PinStatus::Exhausted
-    } else if state.locked_until > now {
+    if state.locked_until > now {
         PinStatus::Cooldown {
             attempts: state.count,
             until: state.locked_until,
@@ -192,9 +198,6 @@ pub async fn verify_pin(username: &str, pin: &str) -> Result<PinVerifyResult> {
         PinStatus::Cooldown { attempts, until } => {
             return Ok(PinVerifyResult::Cooldown { attempts, until });
         }
-        PinStatus::Exhausted => {
-            return Ok(PinVerifyResult::Exhausted);
-        }
     }
 
     let pin_hash = {
@@ -216,15 +219,9 @@ pub async fn verify_pin(username: &str, pin: &str) -> Result<PinVerifyResult> {
     }
 
     state.count = state.count.saturating_add(1);
-    if state.count >= config::pin_gate::MAX_PIN_ATTEMPTS {
-        state.locked_until = 0;
-        store::store_pin_attempt_state(username, state).await?;
-        return Ok(PinVerifyResult::Exhausted);
-    }
-    if state.count >= config::pin_gate::LOCKOUT_THRESHOLD
-        && state.count % config::pin_gate::LOCKOUT_THRESHOLD == 0
-    {
-        state.locked_until = now + config::pin_gate::COOLDOWN_SECS;
+    let cooldown = exponential_cooldown_secs(state.count);
+    if cooldown > 0 && state.count % config::pin_gate::LOCKOUT_THRESHOLD == 0 {
+        state.locked_until = now + cooldown;
         store::store_pin_attempt_state(username, state).await?;
         return Ok(PinVerifyResult::Cooldown {
             attempts: state.count,

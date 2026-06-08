@@ -72,14 +72,12 @@ pub mod pairing {
 // ── PIN gate / lockout ───────────────────────────────────────────────
 
 pub mod pin_gate {
-    /// Local UI cooldown after this many failures.
+    /// Attempts before the first cooldown window triggers.
     pub const LOCKOUT_THRESHOLD: u32 = 5;
-    /// After this many local failures, wipe session.
-    pub const WIPE_THRESHOLD: u32 = 10;
-    /// Cooldown duration in seconds after hitting the lockout threshold.
+    /// Base cooldown duration in seconds (scales exponentially).
     pub const COOLDOWN_SECS: u64 = 30;
-    /// Server-side maximum PIN failures before permanent lockout.
-    pub const MAX_PIN_ATTEMPTS: u32 = 10;
+    /// Hard cap on cooldown duration (1 hour) — never permanently locked out.
+    pub const MAX_COOLDOWN_SECS: u64 = super::ONE_HOUR_SECS;
 }
 
 // ── Chat / conversation ──────────────────────────────────────────────

@@ -4,6 +4,7 @@ use dioxus::{logger::tracing::warn, prelude::*};
 
 use crate::{
     components::shared::QrAcquireButtons,
+    helpers::hooks::use_countdown,
     platform::deep_link,
     storage::background_errors::report_nonfatal,
     user::{
@@ -28,6 +29,7 @@ pub(super) fn PairModeSection() -> Element {
     let mut remember_me = use_signal(|| true);
     let mut scan_error = use_signal(|| None::<Cow<'static, str>>);
     let mut pair_error = use_signal(|| None::<Cow<'static, str>>);
+    let mut cooldown_remaining = use_countdown(0);
     let pair_attempt = use_latest_attempt_controller();
     let mut claimed_action = deep_link::use_claimed_action(deep_link::DeepLinkOwner::Pairing);
 
@@ -57,7 +59,7 @@ pub(super) fn PairModeSection() -> Element {
             return;
         };
         claimed_action.set(None);
-        reset_pair_state(scan_error, pair_error, pair_attempt);
+        reset_pair_state(scan_error, pair_error, cooldown_remaining, pair_attempt);
         payload_input.set(normalize_pairing_input(payload.as_ref()));
         warn!("Applied pairing deep link payload to pairing form");
     });
@@ -74,13 +76,13 @@ pub(super) fn PairModeSection() -> Element {
                 required: true,
                 value: payload_input,
                 oninput: move |ev| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
+                    reset_pair_state(scan_error, pair_error, cooldown_remaining, pair_attempt);
                     payload_input.set(normalize_pairing_input(&ev.value()));
                 },
             }
             QrAcquireButtons {
                 on_result: move |result: String| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
+                    reset_pair_state(scan_error, pair_error, cooldown_remaining, pair_attempt);
                     payload_input.set(normalize_pairing_input(&result));
                 },
                 on_error: move |msg: String| {
@@ -112,7 +114,7 @@ pub(super) fn PairModeSection() -> Element {
                 pattern: "[0-9]*",
                 value: pin_input,
                 oninput: move |ev| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
+                    reset_pair_state(scan_error, pair_error, cooldown_remaining, pair_attempt);
                     pin_input.set(ev.value());
                 },
             }
@@ -136,7 +138,7 @@ pub(super) fn PairModeSection() -> Element {
                 maxlength: 256,
                 value: password_input,
                 oninput: move |ev| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
+                    reset_pair_state(scan_error, pair_error, cooldown_remaining, pair_attempt);
                     password_input.set(ev.value());
                 },
             }
@@ -154,7 +156,7 @@ pub(super) fn PairModeSection() -> Element {
                 checked: remember_me,
                 "aria-label": "Remember on this device",
                 oninput: move |ev| {
-                    reset_pair_state(scan_error, pair_error, pair_attempt);
+                    reset_pair_state(scan_error, pair_error, cooldown_remaining, pair_attempt);
                     remember_me.set(ev.checked());
                 },
             }
@@ -214,6 +216,9 @@ pub(super) fn PairModeSection() -> Element {
                         Err(e) => {
                             report_nonfatal("auth.pairing", "Pairing failed", &e);
                             if is_current() {
+                                if let Some(secs) = e.cooldown_remaining_secs() {
+                                    cooldown_remaining.set(secs);
+                                }
                                 pair_error.set(Some(pair_error_message(&e)));
                             }
                         }

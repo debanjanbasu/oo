@@ -44,7 +44,6 @@ pub(super) fn ShareModeSection() -> Element {
                         title: Some("Pair your device with oo".to_string()),
                         username: USER.peek().as_ref().map(|u| u.username().to_owned()),
                         deep_link: Some(sd.deep_link.clone()),
-                        pin: Some(sd.pin.clone()),
                         remaining_secs: Some(remaining_secs()),
                     }
                     .to_multiline_text()

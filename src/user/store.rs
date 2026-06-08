@@ -20,6 +20,7 @@ pub(super) const SESSION_COL: u32 = 0;
 pub(super) const LAST_ACTIVE_KEY: &[u8] = b"last_active";
 const GUEST_THEME_KEY: &[u8] = b"guest_theme";
 pub(super) const PIN_ATTEMPTS_PREFIX: &[u8] = b"pin_attempts:";
+const PAIRING_ATTEMPTS_PREFIX: &[u8] = b"pairing_attempts:";
 
 fn is_supported_theme(theme: &str) -> bool {
     matches!(theme, "system" | "light" | "dark")
@@ -132,6 +133,19 @@ pub(super) fn pin_key(username: &str) -> Vec<u8> {
     [PIN_ATTEMPTS_PREFIX, username.as_bytes()].concat()
 }
 
+fn pairing_attempt_key(payload: &str) -> Vec<u8> {
+    use std::hash::{Hash, Hasher};
+    let h = {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        payload.hash(&mut hasher);
+        hasher.finish()
+    };
+    let mut key = Vec::with_capacity(PAIRING_ATTEMPTS_PREFIX.len() + 8);
+    key.extend_from_slice(PAIRING_ATTEMPTS_PREFIX);
+    key.extend_from_slice(&h.to_le_bytes());
+    key
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PinAttemptState {
     pub count: u32,
@@ -144,10 +158,8 @@ impl PinAttemptState {
     }
 }
 
-/// Loads persisted PIN brute-force state for a given username.
-pub async fn load_pin_attempt_state(username: &str) -> Result<PinAttemptState> {
-    let key = pin_key(username);
-    let Some(bytes) = session_table().await?.load_opt(SESSION_COL, &key).await? else {
+async fn load_attempt_state_by_key(key: &[u8]) -> Result<PinAttemptState> {
+    let Some(bytes) = session_table().await?.load_opt(SESSION_COL, key).await? else {
         return Ok(PinAttemptState::default());
     };
     if bytes.len() >= 12 {
@@ -171,6 +183,11 @@ pub async fn load_pin_attempt_state(username: &str) -> Result<PinAttemptState> {
     Ok(PinAttemptState::default())
 }
 
+/// Loads persisted PIN brute-force state for a given username.
+pub async fn load_pin_attempt_state(username: &str) -> Result<PinAttemptState> {
+    load_attempt_state_by_key(&pin_key(username)).await
+}
+
 /// Persists PIN brute-force state for a given username.
 pub async fn store_pin_attempt_state(username: &str, state: PinAttemptState) -> Result<()> {
     if state.is_empty() {
@@ -190,6 +207,36 @@ pub async fn clear_pin_attempt_state(username: &str) -> Result<()> {
     session_table()
         .await?
         .delete(SESSION_COL, &pin_key(username))
+        .await
+}
+
+/// Loads pairing brute-force state for a given base64 payload.
+pub(super) async fn load_pairing_attempt_state(payload: &str) -> Result<PinAttemptState> {
+    load_attempt_state_by_key(&pairing_attempt_key(payload)).await
+}
+
+/// Persists pairing brute-force state for a given base64 payload.
+pub(super) async fn store_pairing_attempt_state(
+    payload: &str,
+    state: PinAttemptState,
+) -> Result<()> {
+    if state.is_empty() {
+        return clear_pairing_attempt_state(payload).await;
+    }
+    let mut bytes = Vec::with_capacity(12);
+    bytes.extend_from_slice(&state.count.to_le_bytes());
+    bytes.extend_from_slice(&state.locked_until.to_le_bytes());
+    session_table()
+        .await?
+        .store(SESSION_COL, &pairing_attempt_key(payload), &bytes)
+        .await
+}
+
+/// Clears pairing brute-force state for a given base64 payload.
+pub(super) async fn clear_pairing_attempt_state(payload: &str) -> Result<()> {
+    session_table()
+        .await?
+        .delete(SESSION_COL, &pairing_attempt_key(payload))
         .await
 }
 

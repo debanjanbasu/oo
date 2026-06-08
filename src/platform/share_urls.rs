@@ -52,7 +52,6 @@ pub struct ShareBundle {
     pub title: Option<String>,
     pub username: Option<String>,
     pub deep_link: Option<String>,
-    pub pin: Option<String>,
     pub remaining_secs: Option<u64>,
 }
 
@@ -83,16 +82,9 @@ impl ShareBundle {
             parts.push(link);
         }
 
-        // Pairing: PIN + expiry
-        let mut pairing_lines = Vec::new();
-        if let Some(pin) = &self.pin {
-            pairing_lines.push(format!("PIN: {pin}"));
-        }
+        // Expiry countdown only — PIN stays out-of-band.
         if let Some(remaining) = self.remaining_secs {
-            pairing_lines.push(format!("Expires in {remaining}s"));
-        }
-        if !pairing_lines.is_empty() {
-            parts.push(pairing_lines.join(" · "));
+            parts.push(format!("Expires in {remaining}s"));
         }
 
         parts.join("\n\n")
@@ -229,7 +221,7 @@ fn parse_pairing_deep_link(input: &str) -> Option<Cow<'_, str>> {
         .split('&')
         .find_map(|part| part.strip_prefix("data="))
         .map(trim_token)
-        .and_then(maybe_percent_decode)
+        .map(Cow::Borrowed)
 }
 
 /// Parses a contact or pairing share URL/deep link.

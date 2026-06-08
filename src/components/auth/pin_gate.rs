@@ -17,14 +17,9 @@ use crate::{
         self, User,
         crypto::finalize_admission,
         password::{PinStatus, PinVerifyResult, pin_status},
-        store,
     },
 };
 use dioxus::{logger::tracing::warn, prelude::*};
-
-/// One-shot flash message shown on the login page after a PIN-gate wipe.
-/// Consumed (cleared) by `LoginSignup` on mount.
-pub static PIN_WIPE_FLASH: GlobalSignal<bool> = Signal::global(|| false);
 
 fn cooldown_remaining(until: u64) -> u64 {
     until.saturating_sub(now_epoch_secs())
@@ -53,7 +48,6 @@ struct PinGateViewState {
     lock_remaining: u64,
     show_incorrect: bool,
     clear_pin: bool,
-    exhausted: bool,
 }
 
 impl PinGateViewState {
@@ -63,17 +57,6 @@ impl PinGateViewState {
             lock_remaining: 0,
             show_incorrect: false,
             clear_pin: false,
-            exhausted: false,
-        }
-    }
-
-    const fn exhausted() -> Self {
-        Self {
-            attempts: config::pin_gate::MAX_PIN_ATTEMPTS,
-            lock_remaining: 0,
-            show_incorrect: false,
-            clear_pin: true,
-            exhausted: true,
         }
     }
 
@@ -85,9 +68,7 @@ impl PinGateViewState {
                 lock_remaining: cooldown_remaining(until),
                 show_incorrect: false,
                 clear_pin: true,
-                exhausted: false,
             },
-            PinStatus::Exhausted => Self::exhausted(),
         }
     }
 
@@ -99,16 +80,13 @@ impl PinGateViewState {
                 lock_remaining: 0,
                 show_incorrect: true,
                 clear_pin: true,
-                exhausted: false,
             }),
             PinVerifyResult::Cooldown { attempts, until } => Some(Self {
                 attempts,
                 lock_remaining: cooldown_remaining(until),
                 show_incorrect: false,
                 clear_pin: true,
-                exhausted: false,
             }),
-            PinVerifyResult::Exhausted => Some(Self::exhausted()),
         }
     }
 }
@@ -119,7 +97,7 @@ fn apply_pin_gate_view_state(
     mut pin_error: Signal<Option<PinError>>,
     mut attempts: Signal<u32>,
     mut lock_remaining: Signal<u64>,
-) -> bool {
+) {
     attempts.set(state.attempts);
     pin_error.set(if state.show_incorrect {
         Some(PinError::Incorrect)
@@ -130,7 +108,6 @@ fn apply_pin_gate_view_state(
     if state.clear_pin {
         pin.set(String::new());
     }
-    state.exhausted
 }
 
 fn set_pin_internal_error(
@@ -146,12 +123,6 @@ fn set_pin_internal_error(
     if clear_pin {
         pin.set(String::new());
     }
-}
-
-async fn wipe_pending_session() {
-    *PIN_WIPE_FLASH.write() = true;
-    crate::nonfatal!("auth.pin_gate", "Failed to clear last-active during PIN wipe", store::clear_last_active().await);
-    abandon_second_factor();
 }
 
 /// Prompts the user for their PIN before granting full access.
@@ -184,19 +155,13 @@ pub fn PinGate() -> Element {
             }
             match status {
                 Ok(status) => {
-                    if apply_pin_gate_view_state(
+                    apply_pin_gate_view_state(
                         PinGateViewState::from_status(status),
                         pin_handle.value,
                         pin_error,
                         attempts,
                         lock_remaining,
-                    ) {
-                        warn!(
-                            "PIN attempts already exhausted for pending session {}",
-                            name.as_ref()
-                        );
-                        wipe_pending_session().await;
-                    }
+                    );
                 }
                 Err(e) => {
                     warn!(
@@ -239,17 +204,14 @@ pub fn PinGate() -> Element {
                     finalize_admission(pending).await;
                 }
                 Ok(result) => {
-                    if let Some(view_state) = PinGateViewState::from_verify_result(result)
-                        && apply_pin_gate_view_state(
+                    if let Some(view_state) = PinGateViewState::from_verify_result(result) {
+                        apply_pin_gate_view_state(
                             view_state,
                             pin_handle.value,
                             pin_error,
                             attempts,
                             lock_remaining,
-                        )
-                    {
-                        warn!("PIN attempts exhausted for pending session {name}");
-                        wipe_pending_session().await;
+                        );
                     }
                 }
                 Err(e) => {
@@ -263,7 +225,6 @@ pub fn PinGate() -> Element {
 
     let remaining = lock_remaining();
     let is_locked = remaining > 0;
-    let current_attempts = attempts();
     let is_incorrect = matches!(pin_error(), Some(PinError::Incorrect));
 
     rsx! {
@@ -306,11 +267,6 @@ pub fn PinGate() -> Element {
                         } else {
                             "6 or more digits"
                         }
-                    }
-                }
-                if (config::pin_gate::LOCKOUT_THRESHOLD..config::pin_gate::WIPE_THRESHOLD).contains(&current_attempts) {
-                    p { class: "text-warning text-center mt-1",
-                        "{config::pin_gate::WIPE_THRESHOLD - current_attempts} attempts remaining before session wipe"
                     }
                 }
                 button {

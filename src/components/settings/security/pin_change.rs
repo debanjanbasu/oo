@@ -57,13 +57,6 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                     )));
                     return;
                 }
-                Ok(PinVerifyResult::Exhausted) => {
-                    feedback.set(Some((
-                        FeedbackKind::Error,
-                        "PIN verification is locked. Sign out and try again.".into(),
-                    )));
-                    return;
-                }
                 Err(e) => {
                     warn!("Failed to verify current PIN for {name}: {e:#}");
                     feedback.set(Some((
