@@ -1,11 +1,8 @@
-//! Login and signup page. Uses a reactive auto-login pattern: credential
-//! validation triggers automatically whenever the username/password signals change.
-
 use crate::components::auth::{LatestAttemptController, use_latest_attempt_controller};
 use crate::{
     components::{
         auth::pin_gate::PIN_WIPE_FLASH,
-        shared::{CenteredPage, OrDividerLink},
+        shared::{CenteredPage, OrDividerLink, use_form_field_manual},
     },
     platform::deep_link,
     router::AuthRoute,
@@ -21,14 +18,10 @@ use crate::{
 use dioxus::prelude::*;
 use std::borrow::Cow;
 
-/// Result of a credential check against the local Veilid store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AuthStatus {
-    /// Username not found in the local store.
     NotFound,
-    /// Password did not match (keypair decryption failed).
     Incorrect,
-    /// Unexpected error during authentication.
     Error(Cow<'static, str>),
 }
 
@@ -48,16 +41,20 @@ fn reset_signup_state(
     }
 }
 
-/// Combined login / signup form.
-///
-/// As the user types, a `use_effect` reactively calls `check_credentials`.
-/// If the user is not found, a "create" button appears to register locally.
 #[component]
 pub fn LoginSignup() -> Element {
     let nav = use_navigator();
     let refresh_signal = deep_link::use_runtime_refresh_signal();
-    let mut username = use_signal(String::new);
-    let mut password = use_signal(String::new);
+    let mut username = use_form_field_manual("", |v| {
+        if validate_username(v) { None } else { Some("3-256 characters") }
+    });
+    let mut password = use_form_field_manual("", |v| {
+        if validate_password(v) {
+            None
+        } else {
+            Some("8-256 chars, with digit, lower, upper & special")
+        }
+    });
     let mut remember_me = use_signal(|| true);
     let mut status = use_signal(|| None::<AuthStatus>);
     let mut signup_error = use_signal(|| None::<String>);
@@ -65,7 +62,6 @@ pub fn LoginSignup() -> Element {
     let auth_attempt = use_latest_attempt_controller();
     let signup_attempt = use_latest_attempt_controller();
 
-    // Consume one-shot flash from PIN exhaustion wipe.
     let pin_wipe_notice = use_signal(|| {
         if *PIN_WIPE_FLASH.peek() {
             *PIN_WIPE_FLASH.write() = false;
@@ -75,9 +71,6 @@ pub fn LoginSignup() -> Element {
         }
     });
 
-    let is_valid = use_memo(move || {
-        validate_username(&username.read()) && validate_password(&password.read())
-    });
     let show_create = use_memo(move || matches!(*status.read(), Some(AuthStatus::NotFound)));
 
     use_effect(move || {
@@ -87,12 +80,6 @@ pub fn LoginSignup() -> Element {
         }
     });
 
-    // Reactive auto-login: whenever username or password changes (and both are
-    // valid), spawn a credential check. Superseded auth/signup tasks are
-    // actively cancelled on input changes, any staged post-admission effects
-    // are cleared before a new attempt can win, and completed results are still
-    // discarded by comparing the current signals against the captured snapshot
-    // before mutating auth state.
     use_effect(move || {
         if matches!(*SESSION.read(), SessionPhase::Authenticated(_)) {
             if auth_attempt.is_busy() {
@@ -106,7 +93,7 @@ pub fn LoginSignup() -> Element {
             }
             return;
         }
-        if !is_valid() || signup_attempt.is_busy() {
+        if !(username.is_valid)() || !(password.is_valid)() || signup_attempt.is_busy() {
             if auth_attempt.is_busy() {
                 auth_attempt.reset(clear_pending_admission_effects);
             }
@@ -118,7 +105,7 @@ pub fn LoginSignup() -> Element {
             }
             return;
         }
-        let attempt = (username(), password(), remember_me());
+        let attempt = ((username.value)(), (password.value)(), remember_me());
         if last_auth_attempt.read().as_ref() == Some(&attempt) {
             return;
         }
@@ -133,8 +120,8 @@ pub fn LoginSignup() -> Element {
         auth_attempt.replace_task(spawn(async move {
             let is_current = || {
                 auth_attempt.is_current(attempt_id)
-                    && attempt.0 == username.peek().as_str()
-                    && attempt.1 == password.peek().as_str()
+                    && attempt.0 == (username.value)().as_str()
+                    && attempt.1 == (password.value)().as_str()
                     && attempt.2 == *remember_me.peek()
                     && !matches!(*SESSION.peek(), SessionPhase::Authenticated(_))
             };
@@ -178,7 +165,7 @@ pub fn LoginSignup() -> Element {
                         r#type: "text",
                         class: "input input-sm validator w-full",
                         id: "login-username-input",
-                        value: username,
+                        value: "{username.value}",
                         name: "username",
                         autocomplete: "username",
                         "aria-label": "Login username",
@@ -186,10 +173,10 @@ pub fn LoginSignup() -> Element {
                         required: true,
                         minlength: 3,
                         maxlength: 256,
-                        oninput: move |ev| {
-                            reset_signup_state(auth_attempt, signup_attempt, signup_error);
-                            username.set(ev.value());
-                        },
+                        oninput: move |ev: FormEvent| {
+                                reset_signup_state(auth_attempt, signup_attempt, signup_error);
+                                username.value.set(ev.value());
+                            },
                     }
                     p { class: "validator-hint", "3-256 characters" }
                 }
@@ -199,7 +186,7 @@ pub fn LoginSignup() -> Element {
                             r#type: "password",
                             class: "input input-sm validator join-item w-full",
                             id: "login-password-input",
-                            value: password,
+                            value: "{password.value}",
                             name: "password",
                             autocomplete: "current-password",
                             "aria-label": "Login password",
@@ -208,10 +195,10 @@ pub fn LoginSignup() -> Element {
                             minlength: 8,
                             maxlength: 256,
                             pattern: r"(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\^&\*\(\)_\+\-]).{{8,256}}",
-                            oninput: move |ev| {
-                                reset_signup_state(auth_attempt, signup_attempt, signup_error);
-                                password.set(ev.value());
-                            },
+                            oninput: move |ev: FormEvent| {
+                                    reset_signup_state(auth_attempt, signup_attempt, signup_error);
+                                    password.value.set(ev.value());
+                                },
                         }
                         p { class: "validator-hint",
                             "8-256 chars, with digit, lower, upper & special"
@@ -224,7 +211,7 @@ pub fn LoginSignup() -> Element {
                             "aria-label": "Create local user",
                             disabled: signup_attempt.is_busy(),
                             onclick: move |_| {
-                                let attempt = (username(), password(), remember_me());
+                                let attempt = ((username.value)(), (password.value)(), remember_me());
                                 let username_snapshot = attempt.0.clone();
                                 let password_snapshot = attempt.1.clone();
                                 let remember_snapshot = attempt.2;
@@ -239,8 +226,8 @@ pub fn LoginSignup() -> Element {
                                 signup_attempt.replace_task(spawn(async move {
                                     let is_current = || {
                                         signup_attempt.is_current(attempt_id)
-                                            && attempt.0 == username.peek().as_str()
-                                            && attempt.1 == password.peek().as_str()
+                                            && attempt.0 == (username.value)().as_str()
+                                            && attempt.1 == (password.value)().as_str()
                                             && attempt.2 == *remember_me.peek()
                                             && !matches!(*SESSION.peek(), SessionPhase::Authenticated(_))
                                     };
@@ -286,7 +273,7 @@ pub fn LoginSignup() -> Element {
                         }
                     }
                 }
-                if is_valid() {
+                if (username.is_valid)() && (password.is_valid)() {
                     label { class: "label cursor-pointer gap-4 justify-center my-4",
                         input {
                             r#type: "checkbox",
@@ -294,7 +281,7 @@ pub fn LoginSignup() -> Element {
                             id: "auth-remember-me-checkbox",
                             checked: remember_me,
                             "aria-label": "Remember on this device",
-                            oninput: move |ev| {
+                            oninput: move |ev: FormEvent| {
                                 reset_signup_state(auth_attempt, signup_attempt, signup_error);
                                 remember_me.set(ev.checked());
                             },
@@ -315,7 +302,7 @@ pub fn LoginSignup() -> Element {
                         },
                     }
                     if let Some(ref err) = *signup_error.read() {
-                        p { class: "text-error mt-1", "{err.to_string()}" }
+                        p { class: "text-error mt-1", "{err}" }
                     }
                 }
                 OrDividerLink {
@@ -328,7 +315,6 @@ pub fn LoginSignup() -> Element {
     }
 }
 
-/// Catch-all route handler: renders `LoginSignup` for any unrecognised path.
 #[component]
 pub fn LoginSignupCatchAll(route: Vec<String>) -> Element {
     drop(route);

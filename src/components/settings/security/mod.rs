@@ -10,26 +10,6 @@ use crate::{
 };
 use dioxus::prelude::*;
 
-/// Shared draft state for credential-change forms (password, PIN).
-#[derive(Default)]
-pub(super) struct CredentialDraft {
-    pub cur: String,
-    pub next: String,
-    pub confirm: String,
-    pub state: FormState,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum FormState {
-    #[default]
-    Editing,
-    Submitting,
-    Saved,
-    Error {
-        message: &'static str,
-    },
-}
-
 #[component]
 pub fn Security() -> Element {
     // C-P2: single USER read via one memo; two derived memos avoid repeating the read.

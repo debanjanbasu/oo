@@ -132,6 +132,7 @@ For the full annotated file map, see `README.md § Project Structure`.
 | Compression | `compression/codec*.rs`, `compression/trainer.rs`, `compression/recompression.rs` |
 | Platform | `platform/deep_link*.rs`, `platform/share*.rs`, `platform/qr_scanner*.rs` |
 | UI | `components/auth/*`, `components/features/chat/*`, `components/overlays/activity_*` |
+| Forms | `components/shared/form/*` — `use_form_field_manual`, `render_validated_*`, `FormFeedback` |
 
 ## Global State Governance
 
@@ -309,6 +310,46 @@ Follow current Dioxus patterns used in docs and repo examples:
 * Keep `#[component]` functions simple and use `?` in component bodies when falling through to an `ErrorBoundary`.
 * Use `asset!` and `document::Stylesheet` for styles and static assets.
 * For async data in this client-only app, prefer `use_resource` and browser/client APIs.
+
+---
+
+# Form Input Patterns
+
+Use the shared form module (`components::shared::form`) for validated text inputs. All form inputs MUST follow this pattern unless the field has complex rendering requirements (join layouts, inline buttons) that don't fit the render functions.
+
+### Hook-first pattern
+
+```rust
+use components::shared::{use_form_field_manual, render_validated_password};
+
+let handle = use_form_field_manual("", |v| {
+    if validate(v) { None } else { Some("error hint") }
+});
+```
+
+`FormFieldHandle` provides: `value: Signal<String>`, `error: Memo<Option<&'static str>>`, `is_valid: Memo<bool>`, `is_dirty: Signal<bool>`.
+
+Access via `(handle.value)()`, `(handle.is_valid)()`, `(handle.error)()`. Setters: `handle.value.set(...)`, `handle.is_dirty.set(...)`.
+
+### Render functions
+
+- `render_validated_pin(handle, label, hint, minlength)` — numeric PIN input
+- `render_validated_password(handle, label, hint, placeholder, autocomplete)` — password with eye toggle
+- `render_validated_date(handle, label, hint)` — date picker input
+
+All produce `label > input.input-sm.validator` + `p.validator-hint` with reactive error display and `validator-error` class toggling.
+
+### FormFeedback
+
+Use `FormFeedback` component for form-level feedback (success/error):
+
+```rust
+FormFeedback { kind: FeedbackKind::Success, message: "Saved".into() }
+```
+
+### Validation rule
+
+Validators return `Option<&'static str>` where `None` = valid, `Some("hint")` = error hint text displayed in `validator-hint`.
 
 ---
 

@@ -1,13 +1,10 @@
-//! User profile settings page.
-//! Minimal UI focusing on personal information.
-
 use crate::{
     USER,
+    components::shared::{render_validated_date, use_form_field_manual},
     helpers::spawn,
     router::Route,
     storage::background_errors::report_nonfatal,
-    user,
-    user::validation::{input_to_yyyymmdd, validate_dob, yyyymmdd_to_input},
+    user::{self, validation::{input_to_yyyymmdd, validate_dob, yyyymmdd_to_input}},
 };
 use dioxus::prelude::*;
 
@@ -22,20 +19,12 @@ pub fn Profile() -> Element {
         (user.username().to_string(), user.dob_yyyymmdd())
     };
 
-    let mut dob = use_signal(|| yyyymmdd_to_input(dob_yyyymmdd));
+    let dob = use_form_field_manual(&yyyymmdd_to_input(dob_yyyymmdd), |v| {
+        input_to_yyyymmdd(v).map_or(Some("Date of birth is required"), validate_dob)
+    });
     let mut confirmed = use_signal(|| dob_yyyymmdd != 0);
     let mut saving = use_signal(|| false);
     let mut save_error = use_signal(|| None::<String>);
-
-    let dob_error = use_memo(move || {
-        let value = dob.read();
-        if value.is_empty() {
-            return None;
-        }
-        input_to_yyyymmdd(&value).map_or(Some("Date of birth is required"), validate_dob)
-    });
-    let dob_valid =
-        use_memo(move || dob_error().is_none() && input_to_yyyymmdd(&dob.read()).is_some());
 
     rsx! {
         div { class: "mx-auto max-w-sm p-4 pb-20 space-y-6",
@@ -46,39 +35,24 @@ pub fn Profile() -> Element {
                 }
             }
 
-            // ── Username (Read-only) ──
             ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
                 li { class: "list-row",
                     div { class: "list-col-grow",
                         div { "Username" }
-                        div { "{username.to_string()}" }
+                        div { "{username}" }
                     }
                 }
             }
 
-            // ── Date of Birth ──
             ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
                 li { class: "list-row",
                     fieldset { class: "fieldset list-col-grow",
                         legend { class: "fieldset-legend", "Date of Birth" }
-                        div { class: "w-full",
-                            label { class: "input input-sm validator w-full",
-                                input {
-                                    r#type: "date",
-                                    required: true,
-                                    value: dob,
-                                    oninput: move |ev| {
-                                        dob.set(ev.value());
-                                        confirmed.set(false);
-                                    },
-                                }
-                            }
-                            if let Some(err) = dob_error() {
-                                p { class: "text-error mt-1", "{err.to_string()}" }
-                            } else {
-                                p { class: "validator-hint", "Date of birth (must be at least 13 years old)" }
-                            }
-                        }
+                        {render_validated_date(
+                            &dob,
+                            "Date of Birth",
+                            Some("Date of birth (must be at least 13 years old)"),
+                        )}
 
                         div { class: "w-full",
                             label { class: "label cursor-pointer gap-4 mt-3 validator",
@@ -87,14 +61,15 @@ pub fn Profile() -> Element {
                                     class: "checkbox checkbox-xs",
                                     required: true,
                                     checked: confirmed,
-                                    disabled: !dob_valid() || saving(),
+                                    disabled: !(dob.is_valid)() || saving(),
                                     oninput: move |ev| {
                                         let checked = ev.checked();
                                         confirmed.set(checked);
                                         if !checked || saving() {
                                             return;
                                         }
-                                        let Some(dob_value) = input_to_yyyymmdd(&dob.read()) else {
+                                        let Some(dob_value) = input_to_yyyymmdd(&(dob.value)())
+                                        else {
                                             confirmed.set(false);
                                             return;
                                         };
@@ -130,7 +105,7 @@ pub fn Profile() -> Element {
                             }
                             p { class: "validator-hint", "Please confirm" }
                             if let Some(ref err) = *save_error.read() {
-                                p { class: "text-error mt-1", "{err.to_string()}" }
+                                p { class: "text-error mt-1", "{err}" }
                             }
                         }
                     }

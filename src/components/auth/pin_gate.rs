@@ -1,12 +1,5 @@
-//! PIN verification gate. Shown after successful credential check when
-//! biometric authentication is unavailable or not enabled.
-//!
-//! Brute-force tracking is delegated to [`user::verify_pin`] which persists
-//! both failed-attempt counts and cooldown timing, so remounts/restarts cannot
-//! bypass lockout.
-
 use crate::{
-    components::shared::CenteredPage,
+    components::shared::{CenteredPage, use_form_field_manual},
     config,
     helpers::{async_utils::now_epoch_secs, hooks::use_countdown, spawn},
     session::{
@@ -22,8 +15,6 @@ use crate::{
 };
 use dioxus::{logger::tracing::warn, prelude::*};
 
-/// One-shot flash message shown on the login page after a PIN-gate wipe.
-/// Consumed (cleared) by `LoginSignup` on mount.
 pub static PIN_WIPE_FLASH: GlobalSignal<bool> = Signal::global(|| false);
 
 fn cooldown_remaining(until: u64) -> u64 {
@@ -39,13 +30,9 @@ fn pending_user_matches(expected: &str) -> bool {
 
 const PIN_INTERNAL_ERROR_MESSAGE: &str = "Unable to verify PIN right now. Please try again.";
 
-/// Unified error state for the PIN gate — replaces separate `error: bool` +
-/// `internal_error: Option<String>` signals.
 #[derive(Clone)]
 enum PinError {
-    /// User entered the wrong PIN.
     Incorrect,
-    /// System-level failure (crypto unavailable, storage error, etc.).
     Internal(String),
 }
 
@@ -156,10 +143,15 @@ async fn wipe_pending_session() {
     abandon_second_factor();
 }
 
-/// Prompts the user for their PIN before granting full access.
 #[component]
 pub fn PinGate() -> Element {
-    let mut pin = use_signal(String::new);
+    let mut pin_handle = use_form_field_manual("", |v| {
+        if v.len() >= config::validation::PIN_MIN_LEN {
+            None
+        } else {
+            Some("6 or more digits")
+        }
+    });
     let mut pin_error = use_signal(|| None::<PinError>);
     let attempts = use_signal(|| 0u32);
     let lock_remaining = use_countdown(0);
@@ -182,7 +174,7 @@ pub fn PinGate() -> Element {
                 Ok(status) => {
                     if apply_pin_gate_view_state(
                         PinGateViewState::from_status(status),
-                        pin,
+                        pin_handle.value,
                         pin_error,
                         attempts,
                         lock_remaining,
@@ -199,15 +191,14 @@ pub fn PinGate() -> Element {
                         "Failed to load PIN attempt state for {}: {e:#}",
                         name.as_ref()
                     );
-                    set_pin_internal_error(false, pin, pin_error, lock_remaining);
+                    set_pin_internal_error(false, pin_handle.value, pin_error, lock_remaining);
                 }
             }
         });
     });
 
     let should_verify = use_memo(move || {
-        let attempt = pin();
-        attempt.len() >= config::validation::PIN_MIN_LEN && lock_remaining() == 0
+        (pin_handle.is_valid)() && lock_remaining() == 0
     });
 
     use_effect(move || {
@@ -219,13 +210,13 @@ pub fn PinGate() -> Element {
         };
         let name = pending.username().to_string();
         let epoch = session::current_epoch();
-        let attempt = pin();
+        let attempt = (pin_handle.value)();
         pin_error.set(None);
         verifying.set(true);
         spawn(async move {
             let result = user::verify_pin(&name, &attempt).await;
             if !session::is_current(epoch)
-                || pin.peek().as_str() != attempt
+                || (pin_handle.value)().as_str() != attempt
                 || !pending_user_matches(&name)
             {
                 verifying.set(false);
@@ -239,7 +230,7 @@ pub fn PinGate() -> Element {
                     if let Some(view_state) = PinGateViewState::from_verify_result(result)
                         && apply_pin_gate_view_state(
                             view_state,
-                            pin,
+                            pin_handle.value,
                             pin_error,
                             attempts,
                             lock_remaining,
@@ -251,7 +242,7 @@ pub fn PinGate() -> Element {
                 }
                 Err(e) => {
                     warn!("Failed to verify PIN for {name}: {e:#}");
-                    set_pin_internal_error(true, pin, pin_error, lock_remaining);
+                    set_pin_internal_error(true, pin_handle.value, pin_error, lock_remaining);
                 }
             }
             verifying.set(false);
@@ -267,7 +258,7 @@ pub fn PinGate() -> Element {
         CenteredPage {
             fieldset {
                 class: "fieldset w-full max-w-xs gap-2",
-                p { class: "text-center mb-2", "{username.to_string()}" }
+                p { class: "text-center mb-2", "{username}" }
                 div {
                     label {
                         class: "input input-sm validator w-full",
@@ -282,20 +273,20 @@ pub fn PinGate() -> Element {
                             inputmode: "numeric",
                             "aria-label": "PIN",
                             placeholder: "PIN",
-                            value: pin,
+                            value: "{pin_handle.value}",
                             required: true,
                             disabled: is_locked,
                             pattern: "[0-9]{{6,}}",
                             autofocus: true,
-                            oninput: move |ev| {
+                            oninput: move |ev: FormEvent| {
                                 pin_error.set(None);
-                                pin.set(ev.value());
+                                pin_handle.value.set(ev.value());
                             },
                         }
                     }
                     p { class: "validator-hint",
                         if let Some(PinError::Internal(ref err)) = pin_error() {
-                            span { class: "text-error", "{err.to_string()}" }
+                            span { class: "text-error", "{err}" }
                         } else if is_locked {
                             "Too many attempts. Try again in {remaining}s"
                         } else if is_incorrect {

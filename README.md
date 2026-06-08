@@ -335,7 +335,7 @@ All are Dioxus `GlobalSignal`s and must be accessed from Dioxus runtime tasks (`
 src/
   app/                 # shell/startup/router orchestration
   router/              # route enums + nav layout + dock reorder
-  components/          # auth/features/settings/shared/overlays UI
+  components/          # auth/features/settings/shared(form/)/overlays UI
   chat/                # models, record sync/hydration, watcher, signaling, storage
   user/                # auth, onboarding, pairing, identity record, sync, store, crypto
   session/             # session epoch + phase state machine
@@ -364,6 +364,7 @@ landing/
   - persistence/cleanup/wrap key: `src/user/store*.rs`
   - identity record + sync: `src/user/record*.rs`, `src/user/sync_*.rs`
 - Prefer facade + focused submodules only where boundaries are hard.
+- **Form inputs**: Use `use_form_field_manual` from `components::shared::form` for validated form inputs. See `AGENTS.md § Form Input Patterns`.
 
 ---
 

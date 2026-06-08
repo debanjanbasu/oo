@@ -1,80 +1,102 @@
-use crate::user::{self, password::PinVerifyResult, validation::validate_pin};
+use crate::{
+    components::shared::{FeedbackKind, FormFeedback, render_validated_pin, use_form_field_manual},
+    helpers::{async_utils::sleep_ms, spawn},
+    session,
+    user::{self, password::PinVerifyResult, validation::validate_pin},
+};
 use dioxus::{logger::tracing::warn, prelude::*};
-
-use super::CredentialDraft;
 
 #[component]
 pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -> Element {
-    let mut draft = use_signal(CredentialDraft::default);
-    let mismatch = use_memo(move || {
-        let d = draft.read();
-        !d.confirm.is_empty() && d.confirm != d.next
+    let mut cur_pin = use_form_field_manual("", |v| {
+        if validate_pin(v) { None } else { Some("6 or more digits") }
     });
+    let mut next_pin = use_form_field_manual("", |v| {
+        if validate_pin(v) { None } else { Some("6 or more digits") }
+    });
+    let mut confirm = use_signal(String::new);
+    let mut feedback = use_signal(|| None::<(FeedbackKind, String)>);
+    let mut last_auth_attempt = use_signal(|| None::<(String, String)>);
+
+    let confirm_mismatch = use_memo(move || {
+        let c = confirm.read();
+        !c.is_empty() && *next_pin.value.read() != *c
+    });
+
     let can_submit = use_memo(move || {
-        let d = draft.read();
-        !matches!(d.state, super::FormState::Submitting)
-            && validate_pin(&d.cur)
-            && validate_pin(&d.next)
-            && !d.confirm.is_empty()
-            && d.confirm == d.next
+        (cur_pin.is_valid)()
+            && (next_pin.is_valid)()
+            && !confirm.read().is_empty()
+            && !confirm_mismatch()
     });
 
     use_effect(move || {
         if !can_submit() {
             return;
         }
-        let (cur, next) = {
-            let d = draft.read();
-            (d.cur.clone(), d.next.clone())
-        };
+        let cur = (cur_pin.value)();
+        let next = (next_pin.value)();
+        let pair = (cur.clone(), next.clone());
+        if last_auth_attempt() == Some(pair.clone()) {
+            return;
+        }
+        last_auth_attempt.set(Some(pair));
         let name = username();
         let bio = bio_enabled();
-        draft.write().state = super::FormState::Submitting;
         spawn(async move {
             match user::verify_pin(&name, &cur).await {
                 Ok(PinVerifyResult::Verified) => {}
                 Ok(PinVerifyResult::Incorrect { .. }) => {
-                    draft.write().state = super::FormState::Error {
-                        message: "Current PIN is incorrect",
-                    };
+                    feedback.set(Some((FeedbackKind::Error, "Current PIN is incorrect".into())));
                     return;
                 }
                 Ok(PinVerifyResult::Cooldown { .. }) => {
-                    draft.write().state = super::FormState::Error {
-                        message: "Too many attempts. Wait for the PIN cooldown to expire.",
-                    };
+                    feedback.set(Some((
+                        FeedbackKind::Error,
+                        "Too many attempts. Wait for the PIN cooldown to expire.".into(),
+                    )));
                     return;
                 }
                 Ok(PinVerifyResult::Exhausted) => {
-                    draft.write().state = super::FormState::Error {
-                        message: "PIN verification is locked. Sign out and try again.",
-                    };
+                    feedback.set(Some((
+                        FeedbackKind::Error,
+                        "PIN verification is locked. Sign out and try again.".into(),
+                    )));
                     return;
                 }
                 Err(e) => {
                     warn!("Failed to verify current PIN for {name}: {e:#}");
-                    draft.write().state = super::FormState::Error {
-                        message: "Unable to verify the current PIN right now. Please try again.",
-                    };
+                    feedback.set(Some((
+                        FeedbackKind::Error,
+                        "Unable to verify the current PIN right now. Please try again.".into(),
+                    )));
                     return;
                 }
             }
             match user::update_security(&name, Some(&next), bio).await {
                 Ok(updated) => {
-                    crate::session::phase::mutate_authenticated_user(|u| {
+                    session::phase::mutate_authenticated_user(|u| {
                         u.set_pin_hash(updated.pin_hash());
                         u.set_biometrics_enabled(updated.biometrics_enabled());
                     });
-                    let mut d = draft.write();
-                    d.cur.clear();
-                    d.next.clear();
-                    d.confirm.clear();
-                    d.state = super::FormState::Saved;
+                    cur_pin.value.set(String::new());
+                    next_pin.value.set(String::new());
+                    confirm.set(String::new());
+                    last_auth_attempt.set(None);
+                    feedback.set(Some((FeedbackKind::Success, "PIN updated".into())));
+                    let mut fb = feedback;
+                    spawn(async move {
+                        sleep_ms(3000).await;
+                        if fb().is_some_and(|(k, _)| matches!(k, FeedbackKind::Success)) {
+                            fb.set(None);
+                        }
+                    });
                 }
                 Err(_) => {
-                    draft.write().state = super::FormState::Error {
-                        message: "Failed to update PIN. Please try again.",
-                    };
+                    feedback.set(Some((
+                        FeedbackKind::Error,
+                        "Failed to update PIN. Please try again.".into(),
+                    )));
                 }
             }
         });
@@ -85,113 +107,37 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
             li { class: "p-4 pb-0", "Device PIN" }
             li { class: "list-row",
                 fieldset { class: "fieldset list-col-grow gap-2",
+                    {render_validated_pin(&cur_pin, "Current PIN", Some("6 or more digits"), 6)}
+                    {render_validated_pin(&next_pin, "New PIN", Some("6 or more digits"), 6)}
                     {
-                        let d = draft.read();
-                        let saved = d.state == super::FormState::Saved;
-                        let is_error = !saved && matches!(d.state, super::FormState::Error { .. });
-                        let error_message = match d.state {
-                            super::FormState::Error { message } => Some(message),
-                            _ => None,
-                        };
-                        let label_class = if saved {
-                            "input input-sm w-full"
-                        } else if is_error {
-                            "input input-sm validator w-full validator-error"
-                        } else {
-                            "input input-sm validator w-full"
-                        };
+                        let has_error = confirm_mismatch();
+                        let hint = if has_error { "PINs do not match" } else { "6 or more digits" };
                         rsx! {
                             div { class: "w-full",
                                 label {
-                                    class: label_class,
+                                    class: "input input-sm validator w-full",
+                                    class: if has_error { "validator-error" },
+                                    span { class: "label-text opacity-60", "Confirm PIN" }
                                     input {
                                         r#type: "password",
                                         inputmode: "numeric",
-                                        placeholder: "Current PIN",
+                                        value: "{confirm}",
                                         required: true,
                                         minlength: 6,
                                         pattern: "[0-9]{{6,}}",
-                                        value: d.cur.clone(),
                                         oninput: move |ev| {
-                                            let mut d = draft.write();
-                                            d.cur = ev.value();
-                                            d.state = super::FormState::Editing;
-                                        }
-                                    }
-                                }
-                                p { class: "validator-hint",
-                                    if let Some(message) = error_message {
-                                        "{message.to_string()}"
-                                    } else {
-                                        "6 or more digits"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    {
-                        let d = draft.read();
-                        let next_val = d.next.clone();
-                        let confirm_val = d.confirm.clone();
-                        let confirm_mismatch = mismatch();
-                        let new_pin_class = if d.state == super::FormState::Saved { "input input-sm w-full" } else { "input input-sm validator w-full" };
-                        let confirm_class = if d.state == super::FormState::Saved {
-                            "input input-sm w-full"
-                        } else if confirm_mismatch {
-                            "input input-sm validator w-full validator-error"
-                        } else {
-                            "input input-sm validator w-full"
-                        };
-                        rsx! {
-                            div { class: "w-full",
-                                label { class: new_pin_class,
-                                    input {
-                                        r#type: "password",
-                                        inputmode: "numeric",
-                                        placeholder: "New PIN",
-                                        required: true,
-                                        minlength: 6,
-                                        pattern: "[0-9]{{6,}}",
-                                        value: next_val,
-                                        oninput: move |ev| {
-                                            let mut d = draft.write();
-                                            d.next = ev.value();
-                                            d.state = super::FormState::Editing;
-                                        }
-                                    }
-                                }
-                                p { class: "validator-hint", "6 or more digits" }
-                            }
-                            div { class: "w-full",
-                                label {
-                                    class: confirm_class,
-                                    input {
-                                        r#type: "password",
-                                        inputmode: "numeric",
-                                        placeholder: "Confirm PIN",
-                                        required: true,
-                                        minlength: 6,
-                                        pattern: "[0-9]{{6,}}",
-                                        value: confirm_val,
-                                        oninput: move |ev| {
-                                            draft.write().confirm = ev.value();
+                                            confirm.set(ev.value());
                                         },
                                     }
                                 }
-                                p { class: "validator-hint",
-                                    if confirm_mismatch {
-                                        "PINs do not match"
-                                    } else {
-                                        "6 or more digits"
-                                    }
-                                }
+                                p { class: "validator-hint", "{hint}" }
                             }
                         }
                     }
-                    }
+                }
             }
-            if matches!(draft.read().state, super::FormState::Saved) {
-                li { class: "p-4 text-success text-center", "PIN updated" }
+            if let Some((kind, message)) = feedback() {
+                FormFeedback { kind, message }
             }
         }
     }

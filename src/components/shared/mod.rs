@@ -9,7 +9,12 @@ mod qr_scanner_overlay;
 mod qr_share_card;
 mod shared_widgets;
 mod theme_dropdown;
+mod form;
 
+pub use form::{
+    FeedbackKind, FormFeedback, render_validated_date,
+    render_validated_password, render_validated_pin, use_form_field_manual,
+};
 pub use modal_dialog::{ModalDialog, close_modal_dialog, use_modal_dialog_id};
 pub use qr_acquire_buttons::QrAcquireButtons;
 pub use qr_scanner_overlay::QrScannerOverlay;
