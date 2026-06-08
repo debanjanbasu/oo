@@ -1,3 +1,6 @@
+//! Login and signup page. Uses a reactive auto-login pattern: credential
+//! validation triggers automatically whenever the username/password signals change.
+
 use crate::components::auth::{LatestAttemptController, use_latest_attempt_controller};
 use crate::{
     components::{
@@ -18,6 +21,7 @@ use crate::{
 use dioxus::prelude::*;
 use std::borrow::Cow;
 
+/// Result of a credential check against the local Veilid store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AuthStatus {
     NotFound,
@@ -62,6 +66,7 @@ pub fn LoginSignup() -> Element {
     let auth_attempt = use_latest_attempt_controller();
     let signup_attempt = use_latest_attempt_controller();
 
+    // Consume one-shot flash from PIN exhaustion wipe.
     let pin_wipe_notice = use_signal(|| {
         if *PIN_WIPE_FLASH.peek() {
             *PIN_WIPE_FLASH.write() = false;
@@ -80,6 +85,12 @@ pub fn LoginSignup() -> Element {
         }
     });
 
+    // Reactive auto-login: whenever username or password changes (and both are
+    // valid), spawn a credential check. Superseded auth/signup tasks are
+    // actively cancelled on input changes, any staged post-admission effects
+    // are cleared before a new attempt can win, and completed results are still
+    // discarded by comparing the current signals against the captured snapshot
+    // before mutating auth state.
     use_effect(move || {
         if matches!(*SESSION.read(), SessionPhase::Authenticated(_)) {
             if auth_attempt.is_busy() {
@@ -315,6 +326,7 @@ pub fn LoginSignup() -> Element {
     }
 }
 
+/// Catch-all route handler: renders `LoginSignup` for any unrecognised path.
 #[component]
 pub fn LoginSignupCatchAll(route: Vec<String>) -> Element {
     drop(route);

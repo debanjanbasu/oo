@@ -1,3 +1,6 @@
+//! User profile settings page.
+//! Minimal UI focusing on personal information.
+
 use crate::{
     USER,
     components::shared::{render_validated_date, use_form_field_manual},
@@ -35,6 +38,7 @@ pub fn Profile() -> Element {
                 }
             }
 
+            // ── Username (Read-only) ──
             ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
                 li { class: "list-row",
                     div { class: "list-col-grow",
@@ -44,6 +48,7 @@ pub fn Profile() -> Element {
                 }
             }
 
+            // ── Date of Birth ──
             ul { class: "list bg-base-200 rounded-box shadow-md [font-size:0.75rem]",
                 li { class: "list-row",
                     fieldset { class: "fieldset list-col-grow",

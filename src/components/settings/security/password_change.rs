@@ -1,3 +1,5 @@
+//! Password change sub-component for the security settings page.
+
 use crate::{
     components::shared::{
         FeedbackKind, FormFeedback, render_validated_password, use_form_field_manual,

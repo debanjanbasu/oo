@@ -1,3 +1,10 @@
+//! PIN verification gate. Shown after successful credential check when
+//! biometric authentication is unavailable or not enabled.
+//!
+//! Brute-force tracking is delegated to [`user::verify_pin`] which persists
+//! both failed-attempt counts and cooldown timing, so remounts/restarts cannot
+//! bypass lockout.
+
 use crate::{
     components::shared::{CenteredPage, use_form_field_manual},
     config,
@@ -15,6 +22,8 @@ use crate::{
 };
 use dioxus::{logger::tracing::warn, prelude::*};
 
+/// One-shot flash message shown on the login page after a PIN-gate wipe.
+/// Consumed (cleared) by `LoginSignup` on mount.
 pub static PIN_WIPE_FLASH: GlobalSignal<bool> = Signal::global(|| false);
 
 fn cooldown_remaining(until: u64) -> u64 {
@@ -30,6 +39,8 @@ fn pending_user_matches(expected: &str) -> bool {
 
 const PIN_INTERNAL_ERROR_MESSAGE: &str = "Unable to verify PIN right now. Please try again.";
 
+/// Unified error state for the PIN gate — replaces separate `error: bool` +
+/// `internal_error: Option<String>` signals.
 #[derive(Clone)]
 enum PinError {
     Incorrect,
@@ -143,6 +154,7 @@ async fn wipe_pending_session() {
     abandon_second_factor();
 }
 
+/// Prompts the user for their PIN before granting full access.
 #[component]
 pub fn PinGate() -> Element {
     let mut pin_handle = use_form_field_manual("", |v| {
