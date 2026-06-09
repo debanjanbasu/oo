@@ -65,10 +65,6 @@ pub(super) async fn load_member_updates(
     load::load_member_updates(manifest_key, manifest_key_str, secret, member_changes).await
 }
 
-pub(super) fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
-    record::full_conversation_subkeys(member_count)
-}
-
 pub(super) fn member_changes_for_subkeys(
     changed_subkeys: &ValueSubkeyRangeSet,
 ) -> HashMap<usize, MemberSubkeyChange> {

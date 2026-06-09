@@ -85,6 +85,7 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                         "Password update failed",
                         format!("{name}: {e}"),
                     );
+                    last_auth_attempt.set(None);
                     feedback.set(Some((
                         FeedbackKind::Error,
                         "Unable to update password right now. Please try again.".into(),

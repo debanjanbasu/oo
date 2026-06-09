@@ -194,6 +194,8 @@ pub async fn decrypt_pairing_payload(
         return Err(PairingError::PayloadTooLarge);
     }
 
+    let _guard = crate::helpers::store_lock::lock_store(base64_payload.as_bytes()).await;
+
     let now = now_epoch_secs();
     let mut attempt_state = store::load_pairing_attempt_state(base64_payload)
         .await
@@ -234,9 +236,16 @@ pub async fn decrypt_pairing_payload(
         new_state.count = new_state.count.saturating_add(1);
         let cooldown = pairing_cooldown_secs(new_state.count);
         if cooldown > 0 && new_state.count % config::pin_gate::LOCKOUT_THRESHOLD == 0 {
-            new_state.locked_until = now
-                .saturating_add(cooldown)
-                .min(now + config::pin_gate::MAX_COOLDOWN_SECS);
+            new_state.locked_until = now.saturating_add(cooldown);
+            crate::nonfatal!(
+                "user.pairing",
+                "Failed to persist pairing attempt state",
+                store::store_pairing_attempt_state(base64_payload, new_state).await
+            );
+            return Err(PairingError::Cooldown {
+                attempts: new_state.count,
+                remaining_secs: cooldown,
+            });
         }
         crate::nonfatal!(
             "user.pairing",

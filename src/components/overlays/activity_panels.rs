@@ -196,7 +196,7 @@ pub(super) fn BackgroundErrorsPanel() -> Element {
             ul { class: "space-y-2",
                 for (idx, err) in errors.iter().enumerate() {
                     li {
-                        key: "{idx}",
+                        key: "{err.epoch_ms}-{err.domain}",
                         class: "rounded-field border border-error/30 bg-error/10 px-3 py-2",
                         div { class: "flex items-start justify-between gap-2",
                             div {

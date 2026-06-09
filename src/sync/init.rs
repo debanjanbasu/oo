@@ -189,7 +189,7 @@ fn collect_identity_handlers(map: &mut HashMap<OpType, HandlerEntry>) {
             run: |_op, ctx| {
                 Box::pin(async move {
                     let id = ctx.identity()?;
-                    dict_sync::publish_to_dht(id.key.clone(), id.keypair.clone(), &id.secret).await
+                    dict_sync::publish_to_dht(&id.key, &id.keypair, &id.secret).await
                 })
             },
         },

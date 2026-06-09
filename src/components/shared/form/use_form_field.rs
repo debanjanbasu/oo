@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct FormFieldHandle {
     pub value: Signal<String>,
     pub error: Memo<Option<&'static str>>,
@@ -18,20 +18,16 @@ pub fn use_form_field_manual(
     let is_dirty = use_signal(|| false);
     let validator = Rc::new(validator);
 
-    let error = {
-        let validator = Rc::clone(&validator);
-        use_memo(move || {
-            let v = value.read();
-            if !is_dirty() || v.is_empty() {
-                return None;
-            }
-            validator(&v)
-        })
-    };
+    let error = use_memo(move || {
+        let v = value.read();
+        if !is_dirty() || v.is_empty() {
+            return None;
+        }
+        validator(&v)
+    });
 
     let is_valid = use_memo(move || {
-        let v = value.read();
-        !v.is_empty() && is_dirty() && validator(&v).is_none()
+        !value.read().is_empty() && is_dirty() && error().is_none()
     });
 
     FormFieldHandle {

@@ -174,6 +174,7 @@ pub fn LoginSignup() -> Element {
                         oninput: move |ev: FormEvent| {
                                 reset_signup_state(auth_attempt, signup_attempt, signup_error);
                                 username.value.set(ev.value());
+                                username.is_dirty.set(true);
                             },
                     }
                     p { class: "validator-hint", "3-256 characters" }
@@ -196,6 +197,7 @@ pub fn LoginSignup() -> Element {
                             oninput: move |ev: FormEvent| {
                                     reset_signup_state(auth_attempt, signup_attempt, signup_error);
                                     password.value.set(ev.value());
+                                    password.is_dirty.set(true);
                                 },
                         }
                         p { class: "validator-hint",

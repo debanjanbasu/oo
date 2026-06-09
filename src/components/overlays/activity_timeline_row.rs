@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use dioxus::prelude::*;
 
 use crate::{
-    helpers::async_utils::{format_relative_time, now_epoch_millis},
+    helpers::async_utils::{format_relative_time_at, now_epoch_millis},
     models::pending_operation::OpType,
     storage::background_errors::report_nonfatal,
     sync::pending_ops,
@@ -44,8 +44,9 @@ pub fn DeadLetterTimelineRow(
     op_type: OpType,
     created_at: i64,
     last_error: String,
+    now_ms: u64,
 ) -> Element {
-    let created_at_label = format_relative_time(u64::try_from(created_at).unwrap_or_default());
+    let created_at_label = format_relative_time_at(now_ms, u64::try_from(created_at).unwrap_or_default());
     rsx! {
         li {
             div { class: "timeline-middle",

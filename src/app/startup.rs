@@ -28,7 +28,7 @@ const STARTUP_RETRY_LOG_INTERVAL: u32 = 8;
 
 #[derive(Default)]
 struct AppBootstrapState {
-    veilid_ready: bool,
+    codec_ready: bool,
     handlers_ready: bool,
 }
 
@@ -82,10 +82,10 @@ async fn sleep_before_startup_retry(
 
 fn bootstrap_app() -> anyhow::Result<()> {
     let mut state = APP_BOOTSTRAP.lock().unwrap_or_else(PoisonError::into_inner);
-    if !state.veilid_ready {
+    if !state.codec_ready {
         compression::codec::init();
         compression::samples::init()?;
-        state.veilid_ready = true;
+        state.codec_ready = true;
     }
     if !state.handlers_ready {
         register_all_handlers()?;

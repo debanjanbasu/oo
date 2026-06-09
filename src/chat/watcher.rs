@@ -26,7 +26,7 @@ mod updates;
 
 use updates::{
     MemberRemoteUpdate, MemberSubkeyChange, OwnerUpdates, apply_owner_updates,
-    full_conversation_subkeys, load_member_updates, load_owner_updates, member_changes_for_subkeys,
+    load_member_updates, load_owner_updates, member_changes_for_subkeys,
 };
 
 async fn handle_conversation_change_inner(
@@ -48,7 +48,7 @@ async fn handle_conversation_change_inner(
     let secret = conv.conv_secret();
     let is_full_resync = changed_subkeys.is_empty();
     let effective_subkeys = if is_full_resync {
-        full_conversation_subkeys(conv.roster.members.len())
+        crate::chat::record::full_conversation_subkeys(conv.roster.members.len())
     } else {
         changed_subkeys
     };

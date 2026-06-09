@@ -10,8 +10,6 @@ pub enum FeedbackKind {
 pub struct FormFeedbackProps {
     pub kind: FeedbackKind,
     pub message: String,
-    #[props(default = false)]
-    pub dismissible: bool,
 }
 
 #[component]
@@ -43,13 +41,6 @@ pub fn FormFeedback(props: FormFeedbackProps) -> Element {
                 }
             }
             span { "{props.message}" }
-            if props.dismissible {
-                button {
-                    class: "btn btn-ghost btn-xs",
-                    onclick: |_| {},
-                    "×"
-                }
-            }
         }
     }
 }

@@ -327,7 +327,7 @@ let handle = use_form_field_manual("", |v| {
 });
 ```
 
-`FormFieldHandle` provides: `value: Signal<String>`, `error: Memo<Option<&'static str>>`, `is_valid: Memo<bool>`, `is_dirty: Signal<bool>`.
+`FormFieldHandle` provides: `value: Signal<String>`, `error: Memo<Option<&'static str>>`, `is_valid: Memo<bool>`, `is_dirty: Signal<bool>`. Derives `Copy` — pass by value, no cloning needed.
 
 Access via `(handle.value)()`, `(handle.is_valid)()`, `(handle.error)()`. Setters: `handle.value.set(...)`, `handle.is_dirty.set(...)`.
 
@@ -428,7 +428,7 @@ When cloning is appropriate: sending across async boundaries (`spawn`), releasin
 
 **Crate-specific patterns:**
 * **veilid-core**: Use sync `CryptoSystemGuard` (via `crypto!` macro or `crypto_system!`) for AEAD, hashing, key generation — takes `&[u8]` not owned `Bytes`. Only use async guard for operations that may block.
-* **DHT API layer** (`sync_manager`, `store`, `store_trait`): All Veilid DHT methods (`with_record`, `with_record_timeout`, `reconcile_write`, `read_from`, `write_to`, `create_record_with_keypair`) take `&RecordKey` and `Option<&KeyPair>` — never owned `RecordKey` or `KeyPair`.
+* **DHT API layer** (`sync_manager`, `store`, `store_trait`, `dict_sync`): All Veilid DHT methods (`with_record`, `with_record_timeout`, `reconcile_write`, `read_from`, `write_to`, `create_record_with_keypair`, `publish_to_dht`) take `&RecordKey` and `Option<&KeyPair>` (or `&KeyPair`) — never owned `RecordKey` or `KeyPair`.
 * **bytes**: `Bytes::from(vec)` is zero-copy; `Bytes::copy_from_slice(&[u8])` copies. Prefer `Vec<u8>` → `.into()` when you already own the data.
 * **autosurgeon**: Only supports `String` for `Reconcile`/`Hydrate` — cannot use `Arc<str>` in CRDT models.
 * **zeroize**: Wrap password hashes in `Zeroizing<String>` for auto-zeroization on drop. Manual `.zeroize()` for `Vec<u8>` plaintext buffers.

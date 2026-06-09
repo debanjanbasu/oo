@@ -24,6 +24,7 @@ pub(super) struct ActivitySummary {
     pub activity_icon: ActivityIcon,
     pub badge_count: u32,
     pub has_alerts: bool,
+    pub has_errors: bool,
     /// `(completed, total)` from the hydration progress report; `None` when not hydrating.
     pub hydration_progress: Option<(u32, u32)>,
 }
@@ -102,7 +103,8 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
         ),
     };
 
-    let has_alerts = dead_letter_count > 0 || error_count > 0;
+    let has_errors = error_count > 0;
+    let has_alerts = dead_letter_count > 0 || has_errors;
     let badge_count = pending_count
         .saturating_add(dead_letter_count)
         .saturating_add(error_count);
@@ -129,6 +131,7 @@ pub(super) fn read_activity_summary() -> ActivitySummary {
         activity_icon,
         badge_count,
         has_alerts,
+        has_errors,
         hydration_progress,
     }
 }

@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use tokio::sync::{Notify, Semaphore};
-use veilid_core::{ValueSubkeyRangeSet, VeilidValueChange};
+use veilid_core::VeilidValueChange;
 
 use crate::{
     chat::{
@@ -115,10 +115,6 @@ pub fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidVal
     existing.value = None;
 }
 
-fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
-    record::full_conversation_subkeys(member_count)
-}
-
 async fn handle_change(key: Arc<str>, change: VeilidValueChange, force_resync: bool) {
     let guard = session::SessionGuard::capture();
 
@@ -135,7 +131,7 @@ async fn handle_change(key: Arc<str>, change: VeilidValueChange, force_resync: b
                     });
                 }
                 let subkeys = if force_resync {
-                    full_conversation_subkeys(conv.roster.members.len())
+                    record::full_conversation_subkeys(conv.roster.members.len())
                 } else {
                     change.subkeys.clone()
                 };
@@ -187,7 +183,7 @@ async fn resync_local_conversations() {
             Ok(conv) if conv.has_conv_key() => {
                 watcher::handle_conversation_change(
                     key.clone(),
-                    full_conversation_subkeys(conv.roster.members.len()),
+                    record::full_conversation_subkeys(conv.roster.members.len()),
                     session::current_epoch(),
                 )
                 .await;

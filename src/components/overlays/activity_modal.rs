@@ -5,9 +5,10 @@ use crate::{
         overlays::activity_bar::read_activity_summary,
         shared::{ModalDialog, use_modal_dialog_id},
     },
+    helpers::async_utils::now_epoch_millis,
     models::pending_operation::PendingOperation,
     storage::{
-        background_errors::{BACKGROUND_ERRORS, report_nonfatal},
+        background_errors::report_nonfatal,
         hydration_status::{HYDRATION_STATUS, HydrationState},
         sync_status::SYNC_STATUS,
         training_status::TRAINING_STATUS,
@@ -141,7 +142,7 @@ pub fn ActivityModal() -> Element {
     let has_background_activity =
         is_upgrading || is_training || is_hydrating || hydration_timed_out.is_some();
     let has_items = !pending_items.is_empty() || !dl_items.is_empty();
-    let has_background_errors = !BACKGROUND_ERRORS.read().is_empty();
+    let has_background_errors = summary.has_errors;
 
     rsx! {
         ModalDialog {
@@ -226,13 +227,19 @@ pub fn ActivityModal() -> Element {
                             }
                         }
                         ul { class: "timeline timeline-vertical timeline-compact timeline-snap-icon",
-                            for op in dl_items {
-                                DeadLetterTimelineRow {
-                                    key: "{op.id}",
-                                    id: op.id,
-                                    op_type: op.op_type,
-                                    created_at: op.created_at,
-                                    last_error: op.last_error.clone(),
+                            {
+                                let now_ms = now_epoch_millis();
+                                rsx! {
+                                    for op in dl_items {
+                                        DeadLetterTimelineRow {
+                                            key: "{op.id}",
+                                            id: op.id,
+                                            op_type: op.op_type,
+                                            created_at: op.created_at,
+                                            last_error: op.last_error.clone(),
+                                            now_ms,
+                                        }
+                                    }
                                 }
                             }
                         }

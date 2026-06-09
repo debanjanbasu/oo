@@ -6,7 +6,7 @@ use tokio::sync::{
     watch::{self, Receiver},
 };
 use veilid_core::{
-    VeilidAppMessage, VeilidRouteChange, VeilidStateAttachment, VeilidStateConfig,
+    VeilidAppMessage, VeilidRouteChange, VeilidStateAttachment,
     VeilidStateNetwork,
 };
 
@@ -124,15 +124,6 @@ pub(super) fn spawn_network_worker(
         if let Some(network) = latest {
             handle_network(&network);
         }
-    });
-}
-
-pub(super) fn spawn_config_worker(
-    receiver: watch::Receiver<Option<VeilidStateConfig>>,
-    shutdown_rx: Receiver<bool>,
-) {
-    spawn_watch_worker(receiver, shutdown_rx, |latest| async move {
-        drop(latest);
     });
 }
 

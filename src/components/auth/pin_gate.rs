@@ -254,6 +254,7 @@ pub fn PinGate() -> Element {
                             oninput: move |ev: FormEvent| {
                                 pin_error.set(None);
                                 pin_handle.value.set(ev.value());
+                                pin_handle.is_dirty.set(true);
                             },
                         }
                     }

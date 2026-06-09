@@ -182,6 +182,10 @@ pub async fn write_keypair_blob(key: &RecordKey, user: &User) -> Result<()> {
 /// Subkeys 0 (Profile), 1 (Security), 2 (App State), and 4 (Pointers) are
 /// read with `old_secret`, decrypted, then re-encrypted with `new_secret`.
 /// Subkey 3 (keypair blob) is handled separately via [`write_keypair_blob`].
+///
+/// Idempotent: if a subkey was already rewritten (decryption with `old_secret`
+/// fails but `new_secret` succeeds), it is skipped. This prevents livelock
+/// when a partial-success retry re-encounters already-migrated subkeys.
 pub async fn reencrypt_subkeys(
     dht_key: &RecordKey,
     old_secret: &SharedSecret,
@@ -199,16 +203,36 @@ pub async fn reencrypt_subkeys(
                 SyncAppState::SUBKEY,
                 SyncPointers::SUBKEY,
             ] {
-                let Some(raw_bytes) = store::load_opt(
+                let raw_bytes = match store::load_opt(
                     &key,
                     subkey,
                     old_secret,
                     true,
                     CompressionDomain::Structured,
                 )
-                .await?
-                else {
-                    continue;
+                .await
+                {
+                    Ok(Some(bytes)) => bytes,
+                    Ok(None) => continue,
+                    Err(_) => {
+                        // Decryption with old_secret failed — check if already
+                        // migrated by trying new_secret.
+                        if store::load_opt(
+                            &key,
+                            subkey,
+                            new_secret,
+                            true,
+                            CompressionDomain::Structured,
+                        )
+                        .await
+                        .is_ok_and(|v| v.is_some())
+                        {
+                            continue; // already re-encrypted
+                        }
+                        anyhow::bail!(
+                            "subkey {subkey}: decryption failed with both old and new secret"
+                        );
+                    }
                 };
                 store::store(&key, subkey, &raw_bytes, new_secret).await?;
             }

@@ -8,7 +8,7 @@ use std::sync::{
 use dioxus::logger::tracing::warn;
 use tokio::sync::{mpsc, watch};
 use veilid_core::{
-    VeilidAppMessage, VeilidRouteChange, VeilidStateAttachment, VeilidStateConfig,
+    VeilidAppMessage, VeilidRouteChange, VeilidStateAttachment,
     VeilidStateNetwork, VeilidUpdate,
 };
 
@@ -21,7 +21,7 @@ mod workers;
 
 use value_change::{ValueChangeIngress, spawn_value_change_supervisor};
 use workers::{
-    spawn_app_message_worker, spawn_attachment_worker, spawn_config_worker, spawn_network_worker,
+    spawn_app_message_worker, spawn_attachment_worker, spawn_network_worker,
     spawn_route_change_worker,
 };
 
@@ -38,7 +38,6 @@ struct UpdateIngress {
     route_change_tx: mpsc::Sender<VeilidRouteChange>,
     attachment_tx: watch::Sender<Option<VeilidStateAttachment>>,
     network_tx: watch::Sender<Option<VeilidStateNetwork>>,
-    config_tx: watch::Sender<Option<VeilidStateConfig>>,
     value_changes: Arc<ValueChangeIngress>,
 }
 
@@ -49,14 +48,12 @@ impl UpdateIngress {
         let (route_change_tx, route_change_rx) = mpsc::channel(ROUTE_CHANGE_BUFFER);
         let (attachment_tx, attachment_rx) = watch::channel(None);
         let (network_tx, network_rx) = watch::channel(None);
-        let (config_tx, config_rx) = watch::channel(None);
         let value_changes = Arc::new(ValueChangeIngress::new());
 
         spawn_app_message_worker(app_message_rx, shutdown_rx.clone());
         spawn_route_change_worker(route_change_rx, shutdown_rx.clone());
         spawn_attachment_worker(attachment_rx, shutdown_rx.clone());
         spawn_network_worker(network_rx, shutdown_rx.clone());
-        spawn_config_worker(config_rx, shutdown_rx.clone());
         spawn_value_change_supervisor(Arc::clone(&value_changes), shutdown_rx);
 
         Arc::new(Self {
@@ -66,7 +63,6 @@ impl UpdateIngress {
             route_change_tx,
             attachment_tx,
             network_tx,
-            config_tx,
             value_changes,
         })
     }
@@ -111,11 +107,8 @@ impl UpdateIngress {
             VeilidUpdate::Network(network) => {
                 self.network_tx.send_replace(Some(*network));
             }
-            VeilidUpdate::Config(config) => {
-                self.config_tx.send_replace(Some(*config));
-            }
             VeilidUpdate::Shutdown => self.shutdown(),
-            VeilidUpdate::Log(_) | VeilidUpdate::AppCall(_) => {}
+            VeilidUpdate::Log(_) | VeilidUpdate::AppCall(_) | VeilidUpdate::Config(_) => {}
         }
     }
 }

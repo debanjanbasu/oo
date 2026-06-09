@@ -59,6 +59,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                 }
                 Err(e) => {
                     warn!("Failed to verify current PIN for {name}: {e:#}");
+                    last_auth_attempt.set(None);
                     feedback.set(Some((
                         FeedbackKind::Error,
                         "Unable to verify the current PIN right now. Please try again.".into(),
@@ -66,8 +67,7 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                     return;
                 }
             }
-            match user::update_security(&name, Some(&next), bio).await {
-                Ok(updated) => {
+            if let Ok(updated) = user::update_security(&name, Some(&next), bio).await {
                     session::phase::mutate_authenticated_user(|u| {
                         u.set_pin_hash(updated.pin_hash());
                         u.set_biometrics_enabled(updated.biometrics_enabled());
@@ -84,14 +84,13 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                             fb.set(None);
                         }
                     });
-                }
-                Err(_) => {
+                } else {
+                    last_auth_attempt.set(None);
                     feedback.set(Some((
                         FeedbackKind::Error,
                         "Failed to update PIN. Please try again.".into(),
                     )));
                 }
-            }
         });
     });
 

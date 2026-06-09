@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use dioxus::prelude::ReadableExt;
 use tokio::sync::{Notify, Semaphore, watch::Receiver};
-use veilid_core::{ValueSubkeyRangeSet, VeilidValueChange};
+use veilid_core::VeilidValueChange;
 
 use crate::{
     USER,
@@ -153,7 +153,7 @@ async fn force_resync_value_change(change: VeilidValueChange, key: &str) {
     {
         match local_store::load_for_account(&ctx.account_id, key).await {
             Ok(conv) => {
-                let subkeys = full_conversation_subkeys(conv.roster.members.len());
+                let subkeys = record::full_conversation_subkeys(conv.roster.members.len());
                 chat_watcher::handle_conversation_change(
                     key.to_string(),
                     subkeys,
@@ -170,8 +170,4 @@ async fn force_resync_value_change(change: VeilidValueChange, key: &str) {
     }
 
     user_watcher::handle_dht_change(change).await;
-}
-
-fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
-    record::full_conversation_subkeys(member_count)
 }
