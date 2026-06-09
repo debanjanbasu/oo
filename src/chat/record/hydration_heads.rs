@@ -127,26 +127,23 @@ async fn load_member_head_state(
             let manifest_key_str = manifest_key_str.clone();
             let secret = secret.clone();
             async move {
-                let page = store::load_opt(
-                    &key,
-                    member_page_subkey(member_index),
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                )
-                .await?;
-                let feed_meta = decode_feed_meta(
+                let (page, feed_meta_raw) = tokio::try_join!(
+                    store::load_opt(
+                        &key,
+                        member_page_subkey(member_index),
+                        &secret,
+                        true,
+                        CompressionDomain::Structured,
+                    ),
                     store::load_opt(
                         &key,
                         member_feed_subkey(member_index),
                         &secret,
                         true,
                         CompressionDomain::Structured,
-                    )
-                    .await?,
-                    &manifest_key_str,
-                    member_index,
-                );
+                    ),
+                )?;
+                let feed_meta = decode_feed_meta(feed_meta_raw, &manifest_key_str, member_index);
                 Ok::<(usize, Option<Bytes>, Option<ParticipantFeedMeta>), anyhow::Error>((
                     member_index,
                     page,
@@ -195,24 +192,24 @@ async fn load_conversation_head_state(
             let secret =
                 unwrap_conversation_key(&entry.wrapped_key, &keypair, &key_ring.owner_identity_key)
                     .await?;
-            let manifest_bytes = store::load_opt(
-                &key,
-                ConversationManifest::SUBKEY,
-                &secret,
-                true,
-                CompressionDomain::Structured,
-            )
-            .await?
-            .context("Manifest subkey empty")?;
-            let roster_bytes = store::load_opt(
-                &key,
-                ConversationRoster::SUBKEY,
-                &secret,
-                true,
-                CompressionDomain::Structured,
-            )
-            .await?
-            .context("Roster subkey empty")?;
+            let (manifest_bytes, roster_bytes) = tokio::try_join!(
+                store::load_opt(
+                    &key,
+                    ConversationManifest::SUBKEY,
+                    &secret,
+                    true,
+                    CompressionDomain::Structured,
+                ),
+                store::load_opt(
+                    &key,
+                    ConversationRoster::SUBKEY,
+                    &secret,
+                    true,
+                    CompressionDomain::Structured,
+                ),
+            )?;
+            let manifest_bytes = manifest_bytes.context("Manifest subkey empty")?;
+            let roster_bytes = roster_bytes.context("Roster subkey empty")?;
             let manifest: ConversationManifest = from_automerge(&manifest_bytes)?;
             let roster: ConversationRoster = from_automerge(&roster_bytes)?;
             let (pages, feed_metas) = load_member_head_state(

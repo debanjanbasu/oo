@@ -119,13 +119,18 @@ pub fn ChatList() -> Element {
         error.set(load_error);
     });
 
-    let has_filtered_contacts = use_memo(move || {
+    // Single memo producing filtered contacts — avoids double O(n) iteration.
+    let filtered_contacts = use_memo(move || {
         let active_filter = filter();
         contacts
             .read()
             .iter()
-            .any(|contact| matches_filter(contact, active_filter))
+            .filter(|contact| matches_filter(contact, active_filter))
+            .cloned()
+            .collect::<Vec<ChatContact>>()
     });
+
+    let has_filtered_contacts = use_memo(move || !filtered_contacts.read().is_empty());
 
     let conv_meta = conv_meta_lookup();
 
@@ -260,12 +265,9 @@ pub fn ChatList() -> Element {
                             p { class: "mt-2", "Share your QR code to connect with someone." }
                         }
                     } else {
-                        div { class: "space-y-1",
-                            for contact in contacts
-                                .read()
-                                .iter()
-                                .filter(|contact| matches_filter(contact, filter()))
-                            {
+                    div { class: "space-y-1",
+                        for contact in filtered_contacts.read().iter()
+                        {
                                 {
                                     let conv_key = contact.conversation_record_key.clone();
                                     let (preview, unread) = conv_meta

@@ -110,20 +110,20 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
                 (full_page, conv.my_feed_meta.clone())
             };
 
-            // Write feed meta + head page to SMPL record.
+            // Write feed meta + head page to SMPL record (independent subkeys, parallel).
             sync_manager::with_record(&record_key, Some(&keypair), |key| {
                 let secret = secret.clone();
                 async move {
-                    store::reconcile_write_open(&key, feed_subkey, &secret, false, &feed_meta)
-                        .await?;
-                    store::reconcile_write_open(
-                        &key,
-                        member_page_subkey(member_index),
-                        &secret,
-                        false,
-                        &page,
-                    )
-                    .await?;
+                    tokio::try_join!(
+                        store::reconcile_write_open(&key, feed_subkey, &secret, false, &feed_meta),
+                        store::reconcile_write_open(
+                            &key,
+                            member_page_subkey(member_index),
+                            &secret,
+                            false,
+                            &page,
+                        ),
+                    )?;
                     Ok(())
                 }
             })

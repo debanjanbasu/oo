@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -197,45 +198,65 @@ pub async fn reencrypt_subkeys(
         dht_key,
         Some(writer_keypair),
         |key| async move {
-            for subkey in [
-                SyncProfile::SUBKEY,
-                SyncSecurity::SUBKEY,
-                SyncAppState::SUBKEY,
-                SyncPointers::SUBKEY,
-            ] {
-                let raw_bytes = match store::load_opt(
+            // Read phase: load all 4 subkeys in parallel (try old_secret first).
+            let (r0, r1, r2, r3) = tokio::try_join!(
+                try_load_for_reencrypt(
                     &key,
-                    subkey,
+                    SyncProfile::SUBKEY,
                     old_secret,
-                    true,
-                    CompressionDomain::Structured,
-                )
-                .await
-                {
-                    Ok(Some(bytes)) => bytes,
-                    Ok(None) => continue,
-                    Err(_) => {
-                        // Decryption with old_secret failed — check if already
-                        // migrated by trying new_secret.
-                        if store::load_opt(
-                            &key,
-                            subkey,
-                            new_secret,
-                            true,
-                            CompressionDomain::Structured,
-                        )
-                        .await
-                        .is_ok_and(|v| v.is_some())
-                        {
-                            continue; // already re-encrypted
-                        }
-                        anyhow::bail!(
-                            "subkey {subkey}: decryption failed with both old and new secret"
-                        );
+                    new_secret
+                ),
+                try_load_for_reencrypt(
+                    &key,
+                    SyncSecurity::SUBKEY,
+                    old_secret,
+                    new_secret
+                ),
+                try_load_for_reencrypt(
+                    &key,
+                    SyncAppState::SUBKEY,
+                    old_secret,
+                    new_secret
+                ),
+                try_load_for_reencrypt(
+                    &key,
+                    SyncPointers::SUBKEY,
+                    old_secret,
+                    new_secret
+                ),
+            )?;
+
+            // Write phase: re-encrypt subkeys that were loaded with old_secret.
+            tokio::try_join!(
+                async {
+                    if let Some(ref data) = r0 {
+                        store::store(&key, SyncProfile::SUBKEY, data, new_secret).await
+                    } else {
+                        Ok(())
                     }
-                };
-                store::store(&key, subkey, &raw_bytes, new_secret).await?;
-            }
+                },
+                async {
+                    if let Some(ref data) = r1 {
+                        store::store(&key, SyncSecurity::SUBKEY, data, new_secret).await
+                    } else {
+                        Ok(())
+                    }
+                },
+                async {
+                    if let Some(ref data) = r2 {
+                        store::store(&key, SyncAppState::SUBKEY, data, new_secret).await
+                    } else {
+                        Ok(())
+                    }
+                },
+                async {
+                    if let Some(ref data) = r3 {
+                        store::store(&key, SyncPointers::SUBKEY, data, new_secret).await
+                    } else {
+                        Ok(())
+                    }
+                },
+            )?;
 
             write_keypair_blob(&key, user).await?;
 
@@ -243,4 +264,30 @@ pub async fn reencrypt_subkeys(
         },
     )
     .await
+}
+
+/// Attempt to load a subkey decrypted with `old_secret`; if that fails, check
+/// whether it is already readable with `new_secret` (idempotent skip).
+async fn try_load_for_reencrypt(
+    key: &RecordKey,
+    subkey: u32,
+    old_secret: &SharedSecret,
+    new_secret: &SharedSecret,
+) -> Result<Option<Bytes>> {
+    match store::load_opt(key, subkey, old_secret, true, CompressionDomain::Structured).await {
+        Ok(opt) => Ok(opt),
+        Err(_) => {
+            // Decryption with old_secret failed — check if already migrated.
+            if store::load_opt(key, subkey, new_secret, true, CompressionDomain::Structured)
+                .await
+                .is_ok_and(|v| v.is_some())
+            {
+                Ok(None) // already re-encrypted
+            } else {
+                anyhow::bail!(
+                    "subkey {subkey}: decryption failed with both old and new secret"
+                )
+            }
+        }
+    }
 }
