@@ -1,3 +1,5 @@
+use std::io::Cursor;
+
 use anyhow::{Context, Result};
 use zstd::{
     bulk::{Compressor, Decompressor},
@@ -47,18 +49,22 @@ fn compress_structured_with_snapshot_blocking(
     };
 
     // Build [version_header | compressed_payload] in a single allocation.
-    // `compress_to_buffer` appends the compressed payload directly after the
-    // 8-byte version header, eliminating the intermediate Vec that `compress()`
-    // would allocate and the subsequent memcpy to prepend the header.
+    // NOTE: `Cursor<Vec<u8>>` is required because zstd-safe's `WriteBuf`
+    // impl for bare `Vec<u8>` writes from byte 0 and calls `set_len(n)`
+    // (absolute), clobbering any pre-existing content. The `Cursor` impl
+    // correctly offsets writes by its position.
     let bound = zstd_safe::compress_bound(data.len());
     let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + bound);
     output.extend_from_slice(&snapshot.version.to_le_bytes());
+    let mut cursor = Cursor::new(output);
+    cursor.set_position(VERSION_HEADER_BYTES as u64);
     let result = compressor
-        .compress_to_buffer(data, &mut output)
+        .compress_to_buffer(data, &mut cursor)
         .context("compression failed");
 
     pool.put(compressor);
-    result.map(|_| output)
+    result?;
+    Ok(cursor.into_inner())
 }
 
 fn compress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
