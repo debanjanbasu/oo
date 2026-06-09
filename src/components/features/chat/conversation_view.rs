@@ -1,4 +1,9 @@
 //! Conversation view with `DaisyUI` chat bubbles.
+//!
+//! Message rendering is split into a separate [`MessageBubble`] component so
+//! Dioxus can skip re-diffing messages whose props have not changed (props
+//! derive `PartialEq`). This turns a full O(n) diff on every new message into
+//! O(1) for the existing messages plus one new `VNode`.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -13,7 +18,6 @@ use crate::{
     router::Route,
 };
 
-/// Conversation view showing messages with `DaisyUI` chat bubbles.
 fn scroll_messages_to_bottom(element: Option<Rc<MountedData>>) {
     let Some(element) = element else {
         return;
@@ -29,6 +33,37 @@ fn scroll_messages_to_bottom(element: Option<Rc<MountedData>>) {
             )
             .await;
     });
+}
+
+// ── Memoized message bubble ───────────────────────────────────────────────
+
+/// A single chat bubble. Because all props are `PartialEq`, Dioxus skips
+/// re-rendering this component when the underlying message data has not changed.
+#[component]
+fn MessageBubble(
+    sender_username: String,
+    content: String,
+    timestamp: u64,
+    is_mine: bool,
+) -> Element {
+    let (bubble_class, color_class) = if is_mine {
+        ("chat chat-end", "chat-bubble chat-bubble-primary")
+    } else {
+        ("chat chat-start", "chat-bubble")
+    };
+    let time_str = format_relative_time_at(now_epoch_millis(), timestamp);
+
+    rsx! {
+        div { class: bubble_class,
+            if !is_mine {
+                div { class: "chat-header",
+                    "{sender_username}"
+                    time { class: "opacity-50 ml-1", "{time_str}" }
+                }
+            }
+            div { class: color_class, "{content}" }
+        }
+    }
 }
 
 #[component]
@@ -115,30 +150,14 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                 }
                             }
                         } else {
-                            let now = now_epoch_millis();
                             rsx! {
                                 for msg in message_list.iter() {
-                                    {
-                                        let is_mine = my_username
-                                            .as_ref()
-                                            .is_some_and(|u| u == &msg.sender_username);
-                                        let (bubble_class, color_class) = if is_mine {
-                                            ("chat chat-end", "chat-bubble chat-bubble-primary")
-                                        } else {
-                                            ("chat chat-start", "chat-bubble")
-                                        };
-                                        let time_str = format_relative_time_at(now, msg.timestamp);
-                                        rsx! {
-                                            div { key: "{msg.sender_username}:{msg.seq}", class: "{bubble_class.to_string()}",
-                                                if !is_mine {
-                                                    div { class: "chat-header",
-                                                        "{msg.sender_username}"
-                                                        time { class: "opacity-50 ml-1", "{time_str}" }
-                                                    }
-                                                }
-                                                div { class: "{color_class.to_string()}", "{msg.content}" }
-                                            }
-                                        }
+                                    MessageBubble {
+                                        key: "{msg.sender_username}:{msg.seq}",
+                                        sender_username: msg.sender_username.clone(),
+                                        content: msg.content.clone(),
+                                        timestamp: msg.timestamp,
+                                        is_mine: my_username.as_ref().is_some_and(|u| u == &msg.sender_username),
                                     }
                                 }
 

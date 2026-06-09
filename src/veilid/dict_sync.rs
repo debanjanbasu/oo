@@ -231,7 +231,8 @@ pub async fn check_and_sync(identity_key: RecordKey, secret: &SharedSecret) -> a
                 let dict = store::load_opt_no_dict(&key, SUBKEY_DICT_BLOB, secret, true)
                     .await?
                     .context("Dictionary not found on DHT")?;
-                compression::add_dict_version(remote_version, dict).await?;
+                // to_vec() needed: add_dict_version takes owned Vec for storage
+                compression::add_dict_version(remote_version, dict.to_vec()).await?;
                 increment_upgrade_progress(1);
             } else if missing_count == 0 && remote_version > local_version {
                 increment_upgrade_progress(1);

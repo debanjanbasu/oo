@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use anyhow::Error;
 use autosurgeon::Hydrate;
+use bytes::Bytes;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -18,11 +19,11 @@ use crate::{
 
 use super::{MemberRemoteUpdate, MemberSubkeyChange, OwnerUpdates};
 
-type MemberLoadResult = (usize, Result<(Option<Vec<u8>>, Option<Vec<u8>>), Error>);
+type MemberLoadResult = (usize, Result<(Option<Bytes>, Option<Bytes>), Error>);
 
 /// Decode an optional automerge payload, reporting failures as nonfatal.
 fn decode_automerge<T: Hydrate>(
-    raw: Option<Vec<u8>>,
+    raw: Option<Bytes>,
     label: &'static str,
     context: &str,
 ) -> Option<T> {

@@ -1,8 +1,11 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use dioxus::prelude::ReadableExt;
 use tokio::sync::{Notify, Semaphore, watch::Receiver};
-use veilid_core::VeilidValueChange;
+use veilid_core::{RecordKey, VeilidValueChange};
 
 use crate::{
     USER,
@@ -24,6 +27,8 @@ use crate::{
 
 pub(super) struct ValueChangeIngress {
     state: Mutex<CoalescedState<Arc<str>, VeilidValueChange>>,
+    /// Avoids re-formatting the same `RecordKey` on every incoming event.
+    key_cache: Mutex<HashMap<RecordKey, Arc<str>>>,
     notify: Notify,
 }
 
@@ -31,12 +36,22 @@ impl ValueChangeIngress {
     pub(super) fn new() -> Self {
         Self {
             state: Mutex::new(CoalescedState::default()),
+            key_cache: Mutex::new(HashMap::new()),
             notify: Notify::new(),
         }
     }
 
     pub(super) fn enqueue(&self, change: VeilidValueChange) {
-        let key: Arc<str> = Arc::from(change.key.to_string());
+        let key: Arc<str> = {
+            let mut cache = self.key_cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(cached) = cache.get(&change.key) {
+                cached.clone()
+            } else {
+                let formatted = Arc::from(change.key.to_string());
+                cache.insert(change.key.clone(), Arc::clone(&formatted));
+                formatted
+            }
+        };
         let force_resync = needs_forced_resync(&change);
         let should_notify = {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -147,7 +162,7 @@ async fn handle_value_change(key: Arc<str>, change: VeilidValueChange, force_res
     user_watcher::handle_dht_change(change).await;
 }
 
-async fn force_resync_value_change(change: VeilidValueChange, key: &str) {
+async fn force_resync_value_change(change: VeilidValueChange, key: &Arc<str>) {
     if is_watched_conversation(key)
         && let Some(ctx) = UserCtx::try_current()
     {
@@ -155,9 +170,10 @@ async fn force_resync_value_change(change: VeilidValueChange, key: &str) {
             Ok(conv) => {
                 let subkeys = record::full_conversation_subkeys(conv.roster.members.len());
                 chat_watcher::handle_conversation_change(
-                    key.to_string(),
+                    Arc::clone(key),
                     subkeys,
-                    current_epoch(),                )
+                    current_epoch(),
+                )
                 .await;
                 return;
             }

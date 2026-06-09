@@ -6,6 +6,7 @@
 use std::{future::Future, time::Duration};
 
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -50,7 +51,7 @@ pub async fn read_subkey(
     subkey: u32,
     secret: &SharedSecret,
     domain: CompressionDomain,
-) -> Result<Vec<u8>> {
+) -> Result<Bytes> {
     with_record(key, None::<&KeyPair>, |k| async move {
         store::load_opt(&k, subkey, secret, false, domain)
             .await?

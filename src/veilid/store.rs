@@ -5,6 +5,7 @@
 use std::sync::{Arc, LockResult, OnceLock, PoisonError, RwLock};
 
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use tokio::sync::Mutex;
 use veilid_core::{
     DHTRecordDescriptor, DHTSchema, KeyPair, RecordKey, RoutingContext, SharedSecret,
@@ -173,7 +174,7 @@ async fn store_with_mode<K: RecordKeyArg>(
         };
         match secret {
             Some(s) => encrypt(&compressed, s)?,
-            None => compressed.to_vec(),
+            None => compressed.into(),
         }
     };
     let rc = routing_context().await?;
@@ -190,7 +191,7 @@ async fn load_opt_with_mode<K: RecordKeyArg>(
     secret: Option<&SharedSecret>,
     force_refresh: bool,
     domain: CompressionDomain,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<Bytes>> {
     let rc = routing_context().await?;
     let Some(value) = rc
         .get_dht_value(key.into_record_key(), subkey, force_refresh)
@@ -211,7 +212,7 @@ async fn load_opt_with_mode<K: RecordKeyArg>(
         CompressionDomain::Structured => compression::decompress_structured(after_decrypt).await?,
         CompressionDomain::Plain => compression::decompress_plain(after_decrypt).await?,
     };
-    Ok(Some(decompressed.to_vec()))
+    Ok(Some(decompressed))
 }
 
 // ── Convenience wrappers (stable public API) ────────────────────────
@@ -235,7 +236,7 @@ pub async fn load_opt<K: RecordKeyArg>(
     secret: &SharedSecret,
     force_refresh: bool,
     domain: CompressionDomain,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<Bytes>> {
     load_opt_with_mode(key, subkey, Some(secret), force_refresh, domain).await
 }
 
@@ -251,7 +252,7 @@ pub async fn load_unencrypted<K: RecordKeyArg>(
     key: K,
     subkey: u32,
     force_refresh: bool,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<Bytes>> {
     load_opt_with_mode(key, subkey, None, force_refresh, CompressionDomain::Plain).await
 }
 
@@ -273,7 +274,7 @@ pub async fn load_opt_no_dict<K: RecordKeyArg>(
     subkey: u32,
     secret: &SharedSecret,
     force_refresh: bool,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<Bytes>> {
     load_opt_with_mode(key, subkey, Some(secret), force_refresh, CompressionDomain::Plain).await
 }
 

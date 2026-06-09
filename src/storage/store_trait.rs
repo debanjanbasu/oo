@@ -6,6 +6,7 @@
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
+use bytes::Bytes;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
@@ -164,7 +165,7 @@ pub async fn save_and_enqueue<T: CrdtModel>(key: &[u8], value: &T, ctx: &UserCtx
 pub async fn load_from_dht<T: CrdtModel>(
     record_key: RecordKey,
     secret: &SharedSecret,
-) -> Result<Vec<u8>> {
+) -> Result<Bytes> {
     sync_manager::read_subkey(&record_key, T::SUBKEY, secret, CompressionDomain::Structured).await
 }
 
@@ -185,7 +186,7 @@ pub async fn fetch_remote<T: CrdtModel>(
     user_key: &RecordKey,
     secret: &SharedSecret,
     keypair: &KeyPair,
-) -> Result<Vec<u8>> {
+) -> Result<Bytes> {
     let child_key = crate::user::record::resolve_child_key_for_id(
         user_key.clone(),
         secret,

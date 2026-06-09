@@ -181,7 +181,7 @@ pub async fn sync_conv_key_ring(op: &PendingOperation, ctx: &IdentityContext) ->
             let existing_ref = if existing.is_empty() {
                 None
             } else {
-                Some(existing.as_slice())
+                Some(existing.as_ref())
             };
             let key_ring_bytes = reconcile_to_automerge(existing_ref, &key_ring)?;
             store::store_unencrypted(&key, ConversationKeyRing::SUBKEY, key_ring_bytes).await

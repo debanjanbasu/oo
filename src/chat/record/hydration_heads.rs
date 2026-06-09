@@ -1,6 +1,7 @@
 use std::{collections::HashSet, mem, sync::Arc};
 
 use anyhow::{Context, Result, bail};
+use bytes::Bytes;
 use dioxus::logger::tracing::warn;
 use tokio::sync::Semaphore;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
@@ -28,7 +29,7 @@ use super::super::{member_feed_subkey, member_page_subkey};
 type HydrationBudget = Arc<Semaphore>;
 
 /// Collects messages from raw page bytes without sorting; callers sort once at the end.
-pub fn collect_messages(pages: Vec<Option<Vec<u8>>>) -> Vec<FeedMessage> {
+pub fn collect_messages(pages: Vec<Option<Bytes>>) -> Vec<FeedMessage> {
     let mut messages = Vec::new();
     for raw in pages.into_iter().flatten() {
         match from_automerge::<MessagePage>(&raw) {
@@ -93,7 +94,7 @@ pub struct HeadHydration {
 }
 
 fn decode_feed_meta(
-    raw: Option<Vec<u8>>,
+    raw: Option<Bytes>,
     manifest_key_str: &str,
     member_index: usize,
 ) -> Option<ParticipantFeedMeta> {
@@ -116,7 +117,7 @@ async fn load_member_head_state(
     member_count: usize,
     manifest_key_str: &str,
     budget: &HydrationBudget,
-) -> Result<(Vec<Option<Vec<u8>>>, Vec<Option<ParticipantFeedMeta>>)> {
+) -> Result<(Vec<Option<Bytes>>, Vec<Option<ParticipantFeedMeta>>)> {
     let (results, dropped) = map_bounded_with_semaphore(0..member_count, Arc::clone(budget), {
         let key = key.clone();
         let manifest_key_str = manifest_key_str.to_owned();
@@ -146,7 +147,7 @@ async fn load_member_head_state(
                     &manifest_key_str,
                     member_index,
                 );
-                Ok::<(usize, Option<Vec<u8>>, Option<ParticipantFeedMeta>), anyhow::Error>((
+                Ok::<(usize, Option<Bytes>, Option<ParticipantFeedMeta>), anyhow::Error>((
                     member_index,
                     page,
                     feed_meta,

@@ -3,6 +3,8 @@
 //! Dispatches incoming `ValueChange` events: chat watchers for manifest/feed
 //! records, identity pull for the user's own DHT record.
 
+use std::sync::Arc;
+
 use anyhow::anyhow;
 use dioxus::prelude::ReadableExt;
 use veilid_core::{KeyPair, RecordKey, SharedSecret, VeilidValueChange};
@@ -32,7 +34,7 @@ pub async fn handle_dht_change(change: VeilidValueChange) {
 
     if is_watched_conversation(&change_key_str) {
         chat_watcher::handle_conversation_change(
-            change_key_str,
+            Arc::from(change_key_str),
             change.subkeys,
             session::current_epoch(),
         )

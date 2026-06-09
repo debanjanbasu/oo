@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use bytes::Bytes;
+
 use crate::{
     chat::{
         feed::ParticipantFeedMeta,
@@ -34,7 +36,7 @@ pub(super) struct OwnerUpdates {
 pub(super) struct MemberRemoteUpdate {
     pub(super) member_index: usize,
     pub(super) feed_meta: Option<ParticipantFeedMeta>,
-    pub(super) page_raw: Option<Vec<u8>>,
+    pub(super) page_raw: Option<Bytes>,
 }
 
 pub(super) async fn load_owner_updates(

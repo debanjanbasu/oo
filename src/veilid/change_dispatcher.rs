@@ -6,10 +6,13 @@
 //! - collapsing overflow into a bounded forced-resync sweep instead of
 //!   dropping changes when the dirty-key set is saturated
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+};
 
 use tokio::sync::{Notify, Semaphore};
-use veilid_core::VeilidValueChange;
+use veilid_core::{RecordKey, VeilidValueChange};
 
 use crate::{
     chat::{
@@ -30,6 +33,9 @@ static CHANGE_DISPATCHER: OnceLock<Arc<DirtyChangeDispatcher>> = OnceLock::new()
 
 struct DirtyChangeDispatcher {
     state: Mutex<CoalescedState<Arc<str>, VeilidValueChange>>,
+    /// Avoids re-formatting the same `RecordKey` on every incoming event.
+    /// Bounded by active watched records (typically single-digit count).
+    key_cache: Mutex<HashMap<RecordKey, Arc<str>>>,
     notify: Notify,
 }
 
@@ -42,12 +48,22 @@ impl DirtyChangeDispatcher {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(CoalescedState::default()),
+            key_cache: Mutex::new(HashMap::new()),
             notify: Notify::new(),
         })
     }
 
     fn enqueue(&self, change: VeilidValueChange) {
-        let key: Arc<str> = Arc::from(change.key.to_string());
+        let key: Arc<str> = {
+            let mut cache = self.key_cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(cached) = cache.get(&change.key) {
+                cached.clone()
+            } else {
+                let formatted = Arc::from(change.key.to_string());
+                cache.insert(change.key.clone(), Arc::clone(&formatted));
+                formatted
+            }
+        };
         let force_resync = needs_forced_resync(&change);
         let result = {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -136,7 +152,7 @@ async fn handle_change(key: Arc<str>, change: VeilidValueChange, force_resync: b
                     change.subkeys.clone()
                 };
                 watcher::handle_conversation_change(
-                    key.to_string(),
+                    Arc::clone(&key),
                     subkeys,
                     session::current_epoch(),
                 )
@@ -182,7 +198,7 @@ async fn resync_local_conversations() {
         match local_store::load_for_account(&ctx.account_id, key).await {
             Ok(conv) if conv.has_conv_key() => {
                 watcher::handle_conversation_change(
-                    key.clone(),
+                    Arc::from(key.as_str()),
                     record::full_conversation_subkeys(conv.roster.members.len()),
                     session::current_epoch(),
                 )

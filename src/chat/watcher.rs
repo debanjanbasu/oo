@@ -5,7 +5,7 @@
 //! trigger feed-meta + head-page refresh, with targeted archive backfill
 //! handed off to background hydration when feed metadata indicates gaps.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use veilid_core::ValueSubkeyRangeSet;
 
@@ -148,7 +148,7 @@ pub async fn handle_conversation_change_loaded(
 /// Dispatches by subkey: owner subkeys (0–2) for manifest/roster/key-ring
 /// changes, member subkeys for feed meta + head page changes.
 pub async fn handle_conversation_change(
-    manifest_key_str: String,
+    manifest_key_str: Arc<str>,
     changed_subkeys: ValueSubkeyRangeSet,
     epoch: u64,
 ) {

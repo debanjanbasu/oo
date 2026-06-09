@@ -77,7 +77,7 @@ struct ProcessingGuard;
 
 impl Drop for ProcessingGuard {
     fn drop(&mut self) {
-        IS_PROCESSING.store(false, Ordering::SeqCst);
+        IS_PROCESSING.store(false, Ordering::Release);
         mark_sync_processing_finished();
         spawn(async {
             refresh_sync_status().await;
@@ -186,7 +186,7 @@ impl SyncQueue {
             return;
         }
 
-        if IS_PROCESSING.swap(true, Ordering::SeqCst) {
+        if IS_PROCESSING.swap(true, Ordering::AcqRel) {
             return;
         }
 
@@ -280,7 +280,7 @@ impl SyncQueue {
     }
 
     pub fn notify_enqueue(&self) {
-        self.recheck.store(true, Ordering::SeqCst);
+        self.recheck.store(true, Ordering::Release);
         self.notify_inner().notify_one();
     }
 
@@ -343,7 +343,7 @@ impl SyncQueue {
     }
 
     fn ensure_wake_worker(&self) {
-        if self.wake_worker_started.swap(true, Ordering::SeqCst) {
+        if self.wake_worker_started.swap(true, Ordering::AcqRel) {
             return;
         }
         spawn(async move {
@@ -352,7 +352,7 @@ impl SyncQueue {
                     return;
                 };
 
-                let scheduled_at = queue.next_wake_ms.load(Ordering::SeqCst);
+                let scheduled_at = queue.next_wake_ms.load(Ordering::Acquire);
                 if scheduled_at == 0 {
                     queue.wake_notify().notified().await;
                     continue;
@@ -363,7 +363,7 @@ impl SyncQueue {
                     () = sleep_ms(delay) => {
                         if queue
                             .next_wake_ms
-                            .compare_exchange(scheduled_at, 0, Ordering::SeqCst, Ordering::SeqCst)
+                            .compare_exchange(scheduled_at, 0, Ordering::AcqRel, Ordering::Acquire)
                             .is_ok()
                         {
                             queue.notify_inner().notify_one();
@@ -376,7 +376,7 @@ impl SyncQueue {
     }
 
     fn schedule_wake_if_earlier_inner(&self, scheduled_at: u64) {
-        let mut current = self.next_wake_ms.load(Ordering::SeqCst);
+        let mut current = self.next_wake_ms.load(Ordering::Acquire);
         loop {
             if current != 0 && current <= scheduled_at {
                 return;
@@ -384,8 +384,8 @@ impl SyncQueue {
             match self.next_wake_ms.compare_exchange(
                 current,
                 scheduled_at,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
+                Ordering::AcqRel,
+                Ordering::Acquire,
             ) {
                 Ok(_) => {
                     self.ensure_wake_worker();
@@ -400,7 +400,7 @@ impl SyncQueue {
 
 pub fn start_background_processor() {
     static STARTED: AtomicBool = AtomicBool::new(false);
-    if STARTED.swap(true, Ordering::SeqCst) {
+    if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
     spawn(async move {
@@ -411,9 +411,12 @@ pub fn start_background_processor() {
             // Drain loop: keep processing while new work arrived during the last run.
             // The `recheck` flag is set by `notify_enqueue` when we're mid-drain.
             loop {
-                queue.recheck.store(false, Ordering::SeqCst);
+                // Relaxed: only this thread reads `recheck`; the reset does not
+                // publish data to other threads. Correctness relies on the
+                // Acquire load below pairing with the producer's Release store.
+                queue.recheck.store(false, Ordering::Relaxed);
                 queue.process_queue().await;
-                if !queue.recheck.load(Ordering::SeqCst) {
+                if !queue.recheck.load(Ordering::Acquire) {
                     break;
                 }
             }
