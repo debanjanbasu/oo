@@ -47,35 +47,43 @@ pub(super) async fn load_owner_updates(
     let loaded = match sync_manager::with_record(manifest_key, None::<&KeyPair>, |key| {
         let secret = secret.clone();
         async move {
-            let manifest = if manifest_changed {
-                store::load_opt(
-                    &key,
-                    ConversationManifest::SUBKEY,
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                )
-                .await?
-            } else {
-                None
-            };
-            let roster = if roster_changed {
-                store::load_opt(
-                    &key,
-                    ConversationRoster::SUBKEY,
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                )
-                .await?
-            } else {
-                None
-            };
-            let key_ring = if key_ring_changed {
-                store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true).await?
-            } else {
-                None
-            };
+            let (manifest, roster, key_ring) = tokio::try_join!(
+                async {
+                    if manifest_changed {
+                        store::load_opt(
+                            &key,
+                            ConversationManifest::SUBKEY,
+                            &secret,
+                            true,
+                            CompressionDomain::Structured,
+                        )
+                        .await
+                    } else {
+                        Ok(None)
+                    }
+                },
+                async {
+                    if roster_changed {
+                        store::load_opt(
+                            &key,
+                            ConversationRoster::SUBKEY,
+                            &secret,
+                            true,
+                            CompressionDomain::Structured,
+                        )
+                        .await
+                    } else {
+                        Ok(None)
+                    }
+                },
+                async {
+                    if key_ring_changed {
+                        store::load_unencrypted(&key, ConversationKeyRing::SUBKEY, true).await
+                    } else {
+                        Ok(None)
+                    }
+                },
+            )?;
             Ok((manifest, roster, key_ring))
         }
     })

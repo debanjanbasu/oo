@@ -1,6 +1,6 @@
 //! Chat contact models and CRDT sync utilities.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use anyhow::Result;
 use autosurgeon::{Hydrate, Reconcile};
@@ -31,10 +31,14 @@ capnp_enum_convert!(ContactStatus => chat_capnp::ContactStatus {
 /// A chat contact entry.
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct ChatContact {
-    pub username: String,
-    pub dht_key: String,
-    pub display_name: String,
-    pub conversation_record_key: String,
+    #[autosurgeon(with = "arc_str")]
+    pub username: Arc<str>,
+    #[autosurgeon(with = "arc_str")]
+    pub dht_key: Arc<str>,
+    #[autosurgeon(with = "arc_str")]
+    pub display_name: Arc<str>,
+    #[autosurgeon(with = "arc_str")]
+    pub conversation_record_key: Arc<str>,
     pub status: ContactStatus,
     pub added_at: u64,
     pub updated_at: u64,
@@ -44,14 +48,36 @@ impl ChatContact {
     pub fn new(username: &str, dht_key: &str, display_name: &str) -> Self {
         let now = now_epoch_millis();
         Self {
-            username: username.to_string(),
-            dht_key: dht_key.to_string(),
-            display_name: display_name.to_string(),
-            conversation_record_key: String::new(),
+            username: Arc::from(username),
+            dht_key: Arc::from(dht_key),
+            display_name: Arc::from(display_name),
+            conversation_record_key: Arc::from(""),
             status: ContactStatus::Pending,
             added_at: now,
             updated_at: now,
         }
+    }
+}
+
+/// Custom autosurgeon reconcile/hydrate for `Arc<str>` fields.
+mod arc_str {
+    use std::sync::Arc;
+
+    use autosurgeon::{Hydrate, HydrateError, Prop, ReadDoc, Reconciler};
+
+    pub(super) fn hydrate<D: ReadDoc>(
+        doc: &D,
+        obj: &automerge::ObjId,
+        prop: Prop<'_>,
+    ) -> Result<Arc<str>, HydrateError> {
+        String::hydrate(doc, obj, prop).map(|s| Arc::from(s.as_str()))
+    }
+
+    pub(super) fn reconcile<R: Reconciler>(
+        value: &Arc<str>,
+        mut reconciler: R,
+    ) -> Result<(), R::Error> {
+        reconciler.str(value.as_ref())
     }
 }
 
@@ -65,7 +91,7 @@ pub struct ContactList {
 impl ContactList {
     pub fn add_contact(&mut self, contact: ChatContact) {
         if let std::collections::hash_map::Entry::Vacant(v) =
-            self.contacts.entry(contact.dht_key.clone())
+            self.contacts.entry(contact.dht_key.to_string())
         {
             self.last_updated = now_epoch_millis();
             v.insert(contact);
@@ -128,15 +154,15 @@ fn unpack_contact_list(bytes: &[u8]) -> Result<(ContactList, u32)> {
         for i in 0..contacts_capnp.len() {
             let c = contacts_capnp.at(i);
             let contact = ChatContact {
-                username: c.username().get().as_str()?.to_string(),
-                dht_key: c.dht_key().get().as_str()?.to_string(),
-                display_name: c.display_name().get().as_str()?.to_string(),
-                conversation_record_key: c.conversation_record_key().get().as_str()?.to_string(),
+                username: Arc::from(c.username().get().as_str()?),
+                dht_key: Arc::from(c.dht_key().get().as_str()?),
+                display_name: Arc::from(c.display_name().get().as_str()?),
+                conversation_record_key: Arc::from(c.conversation_record_key().get().as_str()?),
                 status: c.status()?.into(),
                 added_at: c.added_at(),
                 updated_at: c.updated_at(),
             };
-            contacts.insert(contact.dht_key.clone(), contact);
+            contacts.insert(contact.dht_key.to_string(), contact);
         }
         Ok((
             ContactList {

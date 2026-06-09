@@ -72,12 +72,12 @@ async fn save_invite_local_state(
     let contact_changed = crate::sync::mutate::mutate::<ContactList, bool>(ctx, |list| {
         let now = now_epoch_millis();
         if let Some(contact) = list.contacts.values_mut().find(|contact| {
-            contact.dht_key == owner_identity_key || contact.username == owner_username
+            &*contact.dht_key == owner_identity_key || &*contact.username == owner_username
         }) {
-            let key_changed = if contact.conversation_record_key == manifest_key_str {
+            let key_changed = if &*contact.conversation_record_key == manifest_key_str {
                 false
             } else {
-                manifest_key_str.clone_into(&mut contact.conversation_record_key);
+                contact.conversation_record_key = Arc::from(manifest_key_str);
                 true
             };
             let status_changed = if contact.status == ContactStatus::Active {
@@ -95,7 +95,7 @@ async fn save_invite_local_state(
         }
 
         let mut contact = ChatContact::new(owner_username, owner_identity_key, owner_username);
-        contact.conversation_record_key = manifest_key_str.to_string();
+        contact.conversation_record_key = Arc::from(manifest_key_str);
         contact.status = ContactStatus::Active;
         list.add_contact(contact);
         Ok(MutationResult::modified(true))

@@ -269,10 +269,10 @@ pub async fn finalize_conversation_bootstrap(
                     true
                 };
 
-                let key_changed = contact.conversation_record_key != manifest_key_str;
+                let key_changed = &*contact.conversation_record_key != manifest_key_str;
                 let status_changed = contact.status != ContactStatus::Active;
                 if key_changed {
-                    contact.conversation_record_key = manifest_key_str.to_string();
+                    contact.conversation_record_key = Arc::from(manifest_key_str);
                 }
                 if status_changed {
                     contact.status = ContactStatus::Active;

@@ -26,7 +26,7 @@ enum ContactFilter {
     Pending,
 }
 
-const fn matches_filter(contact: &ChatContact, filter: ContactFilter) -> bool {
+fn matches_filter(contact: &ChatContact, filter: ContactFilter) -> bool {
     match filter {
         ContactFilter::All => true,
         ContactFilter::Active => !contact.conversation_record_key.is_empty(),
@@ -38,7 +38,7 @@ type ConversationMetaLookup = Arc<HashMap<String, (Option<String>, u32)>>;
 
 /// C-S2: shared avatar bubble used by both pending and active contact rows.
 #[component]
-fn ContactAvatar(display_name: String) -> Element {
+fn ContactAvatar(display_name: Arc<str>) -> Element {
     let initial = display_name.chars().next().unwrap_or('?');
     rsx! {
         div { class: "avatar placeholder",
@@ -271,7 +271,7 @@ pub fn ChatList() -> Element {
                                 {
                                     let conv_key = contact.conversation_record_key.clone();
                                     let (preview, unread) = conv_meta
-                                        .get(&conv_key)
+                                        .get(&*conv_key)
                                         .cloned()
                                         .unwrap_or((None, 0));
                                     if conv_key.is_empty() {
@@ -305,7 +305,7 @@ pub fn ChatList() -> Element {
                                             Link {
                                                 key: "{contact.dht_key}",
                                                 class: "flex items-center gap-3 p-3 rounded-btn hover:bg-base-200 transition-colors cursor-pointer",
-                                                to: Route::ChatConversation { conversation_key: conv_key },
+                                                to: Route::ChatConversation { conversation_key: conv_key.to_string() },
                                                 ContactAvatar { display_name: contact.display_name.clone() }
                                                 div { class: "flex-1 min-w-0",
                                                     p { class: "truncate", "{contact.display_name}" }

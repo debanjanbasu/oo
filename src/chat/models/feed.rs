@@ -40,14 +40,23 @@ pub struct FeedMessage {
 mod arc_str {
     use std::sync::Arc;
 
-    use autosurgeon::{Hydrate, HydrateError, Prop, ReadDoc, Reconciler};
+    use autosurgeon::{HydrateError, Prop, ReadDoc, Reconciler};
 
+    #[allow(clippy::needless_pass_by_value)] // Signature dictated by autosurgeon `with` contract.
     pub(super) fn hydrate<D: ReadDoc>(
         doc: &D,
         obj: &automerge::ObjId,
         prop: Prop<'_>,
     ) -> Result<Arc<str>, HydrateError> {
-        String::hydrate(doc, obj, prop).map(|s| Arc::from(s.as_str()))
+        use automerge::{ScalarValue, Value};
+        match doc.get(obj, &prop)? {
+            Some((Value::Scalar(v), _)) => match v.as_ref() {
+                ScalarValue::Str(s) => Ok(Arc::from(s.as_str())),
+                other => Err(HydrateError::unexpected("a string", format!("{other:?}"))),
+            },
+            Some((other, _)) => Err(HydrateError::unexpected("a string", format!("{other:?}"))),
+            None => Err(HydrateError::unexpected("a string", "nothing".to_string())),
+        }
     }
 
     pub(super) fn reconcile<R: Reconciler>(

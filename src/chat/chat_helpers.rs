@@ -127,7 +127,7 @@ pub async fn add_contact(username: &str, dht_key_str: &str) -> Result<(), ChatIn
     if contact_list
         .contacts
         .values()
-        .any(|contact| contact.username == username)
+        .any(|contact| &*contact.username == username)
         || contact_list.find_by_dht_key(dht_key_str).is_some()
     {
         return Err(ChatInputError::ContactExists);
