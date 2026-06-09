@@ -3,20 +3,24 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, PoisonError, RwLockReadGuard, RwLockWriteGuard},
 };
 
 use anyhow::{Context, Result};
-use veilid_core::{RecordKey, RoutingContext, ValueSubkeyRangeSet};
+use dioxus::logger::tracing::debug;
+use veilid_core::{DHTReportScope, RecordKey, RoutingContext, ValueSubkeyRangeSet};
 
 use crate::{
-    chat::{local_store, record},
+    chat::{local_store, record, watcher},
     config,
-    helpers::bounded_concurrency::map_bounded,
+    helpers::{async_utils::now_epoch_millis, bounded_concurrency::map_bounded, spawn},
     session::epoch as session,
     storage::background_errors::report_nonfatal,
     user::ctx::UserCtx,
-    veilid::core::{get_veilid_api, parse_record_key},
+    veilid::{
+        core::{get_veilid_api, parse_record_key},
+        store,
+    },
 };
 
 /// Per-key watch lifecycle state.
@@ -27,10 +31,25 @@ enum WatchState {
     Closing,
 }
 
-/// Acquires the `CONV_MANAGER` mutex, recovering from poison.
-fn lock_manager() -> MutexGuard<'static, ConversationManager> {
+/// Dedup map: tracks last renewal initiation timestamp per record key.
+/// Prevents renewal storms when multiple `count==0` events arrive in a burst.
+static RENEWAL_DEDUP: LazyLock<Mutex<HashMap<Arc<str>, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Minimum interval (ms) between renewal attempts for the same key.
+const RENEWAL_DEDUP_INTERVAL_MS: u64 = 5000;
+
+/// Acquires a read guard on `CONV_MANAGER`, recovering from poison.
+fn read_manager() -> RwLockReadGuard<'static, ConversationManager> {
     crate::CONV_MANAGER
-        .lock()
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Acquires a write guard on `CONV_MANAGER`, recovering from poison.
+fn write_manager() -> RwLockWriteGuard<'static, ConversationManager> {
+    crate::CONV_MANAGER
+        .write()
         .unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -142,7 +161,7 @@ async fn watch_conversation_inner(key: &str, guard: Option<&session::SessionGuar
     }
 
     {
-        let mut mgr = lock_manager();
+        let mut mgr = write_manager();
         if mgr.state(key).is_some() {
             return; // already opening/open/closing
         }
@@ -153,28 +172,28 @@ async fn watch_conversation_inner(key: &str, guard: Option<&session::SessionGuar
         Ok(ctx) => ctx,
         Err(e) => {
             report_nonfatal("chat.manager", "Failed to get routing context for watch", e);
-            lock_manager().remove(key);
+            write_manager().remove(key);
             return;
         }
     };
     if guard.is_some_and(|guard| !guard.is_current()) {
-        lock_manager().remove(key);
+        write_manager().remove(key);
         return;
     }
 
     let Ok(record_key) = parse_record_key(key) else {
-        lock_manager().remove(key);
+        write_manager().remove(key);
         return;
     };
 
     if let Err(e) = open_and_watch(&ctx, record_key, compute_remote_subkeys(key).await).await {
         report_nonfatal("chat.manager", "Failed to open/watch DHT values", e);
-        lock_manager().remove(key);
+        write_manager().remove(key);
         return;
     }
 
     if guard.is_some_and(|guard| !guard.is_current()) {
-        lock_manager().remove(key);
+        write_manager().remove(key);
         match parse_record_key(key) {
             Ok(record_key) => cancel_and_close(&ctx, record_key).await,
             Err(e) => report_nonfatal("chat.manager", "Failed to parse own record key during cleanup", e),
@@ -184,7 +203,7 @@ async fn watch_conversation_inner(key: &str, guard: Option<&session::SessionGuar
 
     // Promote to Open, but if it became Closing during our await, cancel
     let should_cancel = {
-        let mut mgr = lock_manager();
+        let mut mgr = write_manager();
         if mgr.state(key) == Some(WatchState::Opening) {
             mgr.set_state(key, WatchState::Open);
             false
@@ -206,7 +225,7 @@ pub async fn watch_conversation_if_current(key: &str, guard: &session::SessionGu
 
 /// Check if a record key string is an active watched conversation.
 pub fn is_watched_conversation(key: &str) -> bool {
-    lock_manager().is_active(key)
+    read_manager().is_active(key)
 }
 
 async fn unwatch_conversation_inner(key: &str, guard: Option<&session::SessionGuard>) {
@@ -215,7 +234,7 @@ async fn unwatch_conversation_inner(key: &str, guard: Option<&session::SessionGu
     }
 
     let should_cancel = {
-        let mut mgr = lock_manager();
+        let mut mgr = write_manager();
         match mgr.state(key) {
             Some(WatchState::Open) => {
                 mgr.remove(key);
@@ -249,9 +268,14 @@ pub async fn unwatch_conversation_if_current(key: &str, guard: &session::Session
 }
 
 /// Re-establish DHT watches for all tracked conversations after network reattach.
+///
+/// After re-registering each watch, inspects the DHT record to identify
+/// subkeys where the network has newer data than our local copy, then
+/// dispatches a targeted resync for only those subkeys (instead of
+/// re-reading everything via force-resync).
 pub async fn reestablish_watches() {
     let guard = session::SessionGuard::capture();
-    let keys = lock_manager().active_keys();
+    let keys = read_manager().active_keys();
 
     if keys.is_empty() || !guard.is_current() {
         return;
@@ -281,11 +305,17 @@ pub async fn reestablish_watches() {
                     return None;
                 };
                 let subkeys = compute_remote_subkeys(&key_str).await;
-                if let Err(e) = open_and_watch(&ctx, record_key, subkeys).await {
-                    Some(format!("{key_str}: {e}"))
-                } else {
-                    None
+                if let Err(e) =
+                    open_and_watch(&ctx, record_key.clone(), subkeys.clone()).await
+                {
+                    return Some(format!("{key_str}: {e}"));
                 }
+
+                // Selective resync: inspect the record to find which subkeys
+                // have newer data on the network, then resync only those.
+                selective_inspect_after_rewatch(record_key, subkeys, &key_str, &guard).await;
+
+                None
             }
         })
         .await;
@@ -300,6 +330,68 @@ pub async fn reestablish_watches() {
             format!("dropped={dropped}"),
         );
     }
+}
+
+/// After re-registering a watch, inspect the DHT record to discover which
+/// subkeys have newer data on the network than our local copy, and dispatch
+/// a targeted conversation change for only those subkeys.
+///
+/// This avoids the full-resync path that reads *every* subkey, which can be
+/// expensive for conversations with many members.
+async fn selective_inspect_after_rewatch(
+    record_key: RecordKey,
+    subkeys: Option<ValueSubkeyRangeSet>,
+    key_str: &Arc<str>,
+    guard: &session::SessionGuard,
+) {
+    if !guard.is_current() {
+        return;
+    }
+
+    // SyncGet: lightweight read-only comparison of local vs network seq numbers.
+    // Does not accept newer values — the handler pipeline will fetch them.
+    let report = match store::inspect_record(record_key, subkeys, DHTReportScope::SyncGet).await {
+        Ok(report) => report,
+        Err(e) => {
+            // Non-fatal: force-resync will eventually catch up if inspect fails.
+            debug!("Inspect failed for {key_str}, relying on force-resync: {e}");
+            return;
+        }
+    };
+
+    let stale = report.newer_online_subkeys();
+    if stale.is_empty() {
+        debug!("No stale subkeys for {key_str} after rewatch");
+        return;
+    }
+
+    debug!(
+        "Selective resync for {key_str}: {} stale subkey(s) in {:?}",
+        stale.len(),
+        stale
+    );
+
+    let key = Arc::clone(key_str);
+    let epoch = session::current_epoch();
+    spawn(async move {
+        watcher::handle_conversation_change(key, stale, epoch).await;
+    });
+}
+
+/// Returns `true` if a renewal should proceed for the given key,
+/// updating the last-renewal timestamp. Returns `false` if a renewal
+/// was already initiated within `RENEWAL_DEDUP_INTERVAL_MS`.
+pub fn should_renew(key: &Arc<str>) -> bool {
+    let now = now_epoch_millis();
+    let mut dedup = RENEWAL_DEDUP.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(&last) = dedup.get(key.as_ref())
+        && now.saturating_sub(last) < RENEWAL_DEDUP_INTERVAL_MS
+    {
+        debug!("Skipping duplicate watch renewal for {key} (last {last}ms ago)");
+        return false;
+    }
+    dedup.insert(Arc::clone(key), now);
+    true
 }
 
 /// Renews an expired watch for a conversation record.
@@ -331,7 +423,7 @@ pub async fn renew_watch(key: &str) {
 /// Cancel all active DHT watches and clear the tracked set.
 pub async fn cancel_all_watches() {
     let keys = {
-        let mut manager = lock_manager();
+        let mut manager = write_manager();
         manager.active.drain().map(|(k, _)| k).collect::<Vec<_>>()
     };
 

@@ -32,7 +32,8 @@ pub struct FeedMessage {
     pub timestamp: u64,
     pub kind: MessageKind,
     /// Unique message ID (hex-encoded u128). Generated on send, used for cross-device dedup.
-    pub msg_id: String,
+    #[autosurgeon(with = "arc_str")]
+    pub msg_id: Arc<str>,
 }
 
 /// Custom autosurgeon reconcile/hydrate for `Arc<str>` fields.
@@ -116,11 +117,11 @@ pub fn message_seq_bounds(messages: &[FeedMessage]) -> (u64, u64) {
 }
 
 /// Generates a unique 32-char hex message ID from timestamp + monotonic counter.
-pub fn generate_msg_id() -> String {
+pub fn generate_msg_id() -> Arc<str> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let ts = now_epoch_millis();
     let counter = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{ts:016x}{counter:016x}")
+    Arc::from(format!("{ts:016x}{counter:016x}").as_str())
 }
 
 /// Metadata for a participant's feed record.

@@ -6,10 +6,11 @@ use std::sync::{Arc, LockResult, OnceLock, PoisonError, RwLock};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
+use dioxus::logger::tracing::debug;
 use tokio::sync::Mutex;
 use veilid_core::{
-    DHTRecordDescriptor, DHTSchema, KeyPair, RecordKey, RoutingContext, SharedSecret,
-    VALID_CRYPTO_KINDS,
+    DHTRecordDescriptor, DHTRecordReport, DHTReportScope, DHTSchema, KeyPair, RecordKey,
+    RoutingContext, SharedSecret, ValueSubkeyRangeSet, VALID_CRYPTO_KINDS,
 };
 
 use crate::{
@@ -17,6 +18,7 @@ use crate::{
         codec::{self as compression, CompressionDomain},
         recompression,
     },
+    config,
     helpers::{
         encryption::{crypto_system_sync, decrypt_with_nonce, encrypt_with_nonce},
         spawn_blocking,
@@ -152,6 +154,26 @@ pub async fn close_record<K: RecordKeyArg>(key: K) -> Result<()> {
     rc.close_dht_record(key.into_record_key())
         .await
         .context("failed to close DHT record")
+}
+
+/// Inspect a DHT record to compare local vs network sequence numbers.
+///
+/// Returns a [`DHTRecordReport`] whose [`newer_online_subkeys()`] method yields
+/// the subkey set where the network has newer data than the local copy.
+/// The record must already be open.
+///
+/// Use [`DHTReportScope::SyncGet`] for a lightweight read-only comparison
+/// (does not accept newer values). Use [`UpdateGet`] to also pull newer
+/// values into the local Veilid cache.
+pub async fn inspect_record<K: RecordKeyArg>(
+    key: K,
+    subkeys: Option<ValueSubkeyRangeSet>,
+    scope: DHTReportScope,
+) -> Result<DHTRecordReport> {
+    let rc = routing_context().await?;
+    rc.inspect_dht_record(key.into_record_key(), subkeys, scope)
+        .await
+        .context("failed to inspect DHT record")
 }
 
 // ── Unified store/load with mode ────────────────────────────────────
@@ -309,7 +331,23 @@ pub async fn reconcile_write_open<T: autosurgeon::Reconcile>(
         CompressionDomain::Structured,
     )
     .await?;
-    let bytes = reconcile_to_automerge(existing.as_deref(), value)?;
+
+    // Compact: if existing doc exceeds threshold, discard CRDT history by
+    // passing None — produces a fresh doc with only the current state.
+    // Safe because SMPL records are single-writer-per-subkey.
+    let feed = existing.as_ref().filter(|b| {
+        let within = b.len() <= config::dht::AUTOMERGE_COMPACTION_THRESHOLD;
+        if !within {
+            debug!(
+                key = %key,
+                subkey,
+                existing_len = b.len(),
+                "automerge compaction: discarding CRDT history"
+            );
+        }
+        within
+    });
+    let bytes = reconcile_to_automerge(feed.map(Bytes::as_ref), value)?;
     store(key, subkey, &bytes, secret).await?;
     Ok(())
 }

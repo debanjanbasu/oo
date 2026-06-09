@@ -7,15 +7,19 @@
 //! - Recompresses structured rows reactively when dictionaries are swapped
 //! - Retains historical dictionary blobs locally until end-to-end cleanup is safe
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
+use futures_util::stream::{self, StreamExt};
 use tokio::sync::Notify;
 
 use super::codec::{self, CompressionDomain, VERSION_HEADER_BYTES};
 use crate::{
     compression::training_queue,
     config::{self, storage::DEVICE_TABLE},
-    helpers::async_utils::sleep_ms,
+    helpers::{async_utils::sleep_ms, spawn_blocking},
     session::epoch::{current_epoch, spawn_session_scoped},
     storage::{
         store_trait::DUAL_FORMAT_TABLE_COLS,
@@ -229,41 +233,64 @@ async fn recompress_table_store(current_version: u64) -> anyhow::Result<u64> {
     Ok(total_migrated)
 }
 
+/// Maximum rows recompressed concurrently within a single table column.
+const RECOMPRESSION_CONCURRENCY: usize = 8;
+
 /// Migrate a single table's rows to the current dictionary version.
+///
+/// Uses bounded parallel recompression (`buffer_unordered`) to overlap I/O and
+/// CPU work across rows. Each row still acquires its own lock for safe CAS.
 async fn migrate_table(table: TableSpec, current_version: u64) -> anyhow::Result<u64> {
     let db = Table::open(table.name, table.columns).await?.raw();
-    let mut migrated = 0u64;
+    let migrated = Arc::new(AtomicU64::new(0));
 
     for col in 0..table.columns {
-        for key in db.get_keys(col).await? {
-            let _row_guard = table_store::lock_row(table.name, col, &key).await;
-            let Some(raw) = db.load(col, &key).await? else {
-                continue;
-            };
-            if extract_version(&raw) >= current_version {
-                continue;
-            }
+        let keys = db.get_keys(col).await?;
 
-            let Some(recompressed) =
-                maybe_recompress_raw(&raw, CompressionDomain::Structured).await?
-            else {
-                continue;
-            };
+        let mut results = stream::iter(keys)
+            .map(|key| {
+                let db = Arc::clone(&db);
+                let migrated = Arc::clone(&migrated);
+                async move {
+                    let _row_guard = table_store::lock_row(table.name, col, &key).await;
+                    let Some(raw) = db.load(col, &key).await? else {
+                        return Ok::<(), anyhow::Error>(());
+                    };
+                    if extract_version(&raw) >= current_version {
+                        return Ok(());
+                    }
 
-            if db.load(col, &key).await?.as_deref() != Some(raw.as_slice()) {
-                continue;
-            }
+                    let Some(recompressed) =
+                        maybe_recompress_raw(&raw, CompressionDomain::Structured).await?
+                    else {
+                        return Ok(());
+                    };
 
-            db.store(col, &key, &recompressed).await?;
-            migrated = migrated.saturating_add(1);
-            increment_upgrade_progress(1);
+                    // Re-verify no concurrent write before storing
+                    if db.load(col, &key).await?.as_deref() != Some(raw.as_slice()) {
+                        return Ok(());
+                    }
+
+                    db.store(col, &key, &recompressed).await?;
+                    migrated.fetch_add(1, Ordering::Relaxed);
+                    increment_upgrade_progress(1);
+                    Ok(())
+                }
+            })
+            .buffer_unordered(RECOMPRESSION_CONCURRENCY);
+
+        while let Some(result) = results.next().await {
+            result?;
         }
     }
 
-    Ok(migrated)
+    Ok(migrated.load(Ordering::Relaxed))
 }
 
 /// Recompress a single raw data blob if it uses an old dictionary.
+///
+/// Uses a single `spawn_blocking` call to decompress + recompress without
+/// intermediate `Bytes` round-trips — avoids 2 heap copies per row.
 async fn maybe_recompress_raw(
     data: &[u8],
     domain: CompressionDomain,
@@ -273,7 +300,20 @@ async fn maybe_recompress_raw(
     if version >= current {
         return Ok(None);
     }
-    let decompressed = codec::decompress(data.to_vec(), domain).await?;
-    let recompressed = codec::compress(decompressed, domain).await?;
-    Ok(Some(recompressed.to_vec()))
+
+    // Ensure the old version dict is loaded before blocking decompress
+    if matches!(domain, CompressionDomain::Structured) {
+        codec::ensure_structured_version_loaded(version).await?;
+    }
+
+    // Single blocking call: decompress with old dict → recompress with current dict.
+    // Both codec functions take &[u8] and return Vec<u8> — no Bytes wrapping needed.
+    let data_owned = data.to_vec();
+    let recompressed = spawn_blocking(move || {
+        let decompressed = codec::decompress_blocking(&data_owned, domain)?;
+        codec::compress_blocking(&decompressed, domain)
+    })
+    .await??;
+
+    Ok(Some(recompressed))
 }

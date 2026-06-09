@@ -216,20 +216,12 @@ pub async fn compress_plain(data: impl Into<Bytes>) -> Result<Bytes> {
     compress_bytes(data.into(), CompressionDomain::Plain).await
 }
 
-pub async fn compress(data: impl Into<Bytes>, domain: CompressionDomain) -> Result<Bytes> {
-    compress_bytes(data.into(), domain).await
-}
-
 pub async fn decompress_structured(data: impl Into<Bytes>) -> Result<Bytes> {
     decompress_bytes(data.into(), CompressionDomain::Structured).await
 }
 
 pub async fn decompress_plain(data: impl Into<Bytes>) -> Result<Bytes> {
     decompress_bytes(data.into(), CompressionDomain::Plain).await
-}
-
-pub async fn decompress(data: impl Into<Bytes>, domain: CompressionDomain) -> Result<Bytes> {
-    decompress_bytes(data.into(), domain).await
 }
 
 /// Run a blocking codec operation inline or on a background thread depending on data size.

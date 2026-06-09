@@ -24,7 +24,7 @@ mod veilid;
 use android_veilid_init as _;
 use std::{
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, RwLock},
 };
 
 use crate::{
@@ -50,8 +50,8 @@ static NETWORK_STATUS: GlobalSignal<NetworkStatus> = Signal::global(NetworkStatu
 
 /// Active conversations with cached state (roster, key, member index).
 /// Replaces the previous `HashSet<String>` with richer per-conversation data.
-static CONV_MANAGER: LazyLock<Mutex<chat::manager::ConversationManager>> =
-    LazyLock::new(|| Mutex::new(chat::manager::ConversationManager::default()));
+static CONV_MANAGER: LazyLock<RwLock<chat::manager::ConversationManager>> =
+    LazyLock::new(|| RwLock::new(chat::manager::ConversationManager::default()));
 
 /// Latest conversation metadata snapshot for watched records.
 /// Updated by `dht_watcher` when `ValueChange` fires for a watched record.

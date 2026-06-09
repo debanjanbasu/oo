@@ -210,6 +210,14 @@ pub mod dht {
 
     /// Default timeout for DHT record operations.
     pub const RECORD_TIMEOUT: Duration = Duration::from_secs(30);
+
+    /// Automerge compaction threshold in bytes.
+    ///
+    /// Documents exceeding this size are compacted on the next reconcile-write
+    /// by discarding CRDT history and writing a fresh document with only the
+    /// current state. Safe because the SMPL record model guarantees
+    /// single-writer-per-subkey.
+    pub const AUTOMERGE_COMPACTION_THRESHOLD: usize = 8192;
 }
 
 // ── QR scanner ───────────────────────────────────────────────────────

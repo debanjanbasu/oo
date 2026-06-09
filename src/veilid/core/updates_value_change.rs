@@ -11,7 +11,7 @@ use crate::{
     USER,
     chat::{
         local_store,
-        manager::{is_watched_conversation, renew_watch},
+        manager::{is_watched_conversation, renew_watch, should_renew},
         record, watcher as chat_watcher,
     },
     config,
@@ -147,7 +147,7 @@ async fn handle_value_change(key: Arc<str>, change: VeilidValueChange, force_res
         return;
     }
 
-    if change.count == 0 && is_watched_conversation(&key) {
+    if change.count == 0 && is_watched_conversation(&key) && should_renew(&key) {
         let renew_key = Arc::clone(&key);
         spawn(async move {
             renew_watch(&renew_key).await;

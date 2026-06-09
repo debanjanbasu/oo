@@ -129,12 +129,9 @@ fn unpack_message_page(bytes: &[u8]) -> Result<(MessagePage, u32)> {
                 content: Arc::from(message.content().get().as_str()?),
                 timestamp: message.timestamp(),
                 kind,
-                msg_id: message
-                    .msg_id()
-                    .get()
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
+                msg_id: Arc::from(
+                    message.msg_id().get().as_str().unwrap_or_default(),
+                ),
             });
         }
         Ok((
