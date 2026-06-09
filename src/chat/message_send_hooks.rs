@@ -12,7 +12,7 @@ use crate::{
 
 use super::{
     ConversationLoadState, MessageSendFlow, cold_open, do_send_message, key_is_current,
-    load_all_feed_messages, resolve_peer_keys,
+    load_feed_messages_since, resolve_peer_keys,
 };
 
 fn use_initial_messages_load(
@@ -54,6 +54,7 @@ fn use_message_reload_on_meta_change(
         let ck = key_memo();
         let identity = identity_memo();
         let epoch = session::current_epoch();
+        let watermark = messages.peek().len();
         session::spawn_session_scoped(async move {
             match local_store::load(&ck).await {
                 Ok(conv) => {
@@ -66,13 +67,18 @@ fn use_message_reload_on_meta_change(
                 Err(e) => report_nonfatal("chat.hooks", "Failed to load conversation for peer key resolution", e),
             }
 
-            match load_all_feed_messages(&ck).await {
-                Ok(msgs) => {
-                    if key_is_current(&current_key, &ck, epoch) {
-                        messages.set(msgs);
+            // Incremental append: skip full reload when we already have messages.
+            if watermark == 0 {
+                // First load handled by use_initial_messages_load; skip here.
+                return;
+            }
+            match load_feed_messages_since(&ck, watermark).await {
+                Ok(new_msgs) => {
+                    if !new_msgs.is_empty() && key_is_current(&current_key, &ck, epoch) {
+                        messages.with_mut(|m| m.extend(new_msgs));
                     }
                 }
-                Err(e) => report_nonfatal("chat.hooks", "Failed to reload feed messages", e),
+                Err(e) => report_nonfatal("chat.hooks", "Failed to load incremental feed messages", e),
             }
         });
     });

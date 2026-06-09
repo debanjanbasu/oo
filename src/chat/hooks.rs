@@ -15,7 +15,7 @@ use veilid_core::RecordKey;
 use crate::{
     CONVERSATION_META, USER,
     chat::{
-        conversation,
+        conversation::{self, TYPING_GENERATION, typing_version_for},
         manager::{unwatch_conversation_if_current, watch_conversation_if_current},
         signal::PeerSignal,
     },
@@ -89,11 +89,27 @@ fn send_stop_typing(ck: &str, peers: &[String]) {
 #[allow(clippy::future_not_send)]
 fn use_typing_state(key_memo: Memo<String>) -> Memo<bool> {
     let mut tick = use_signal(|| 0u64);
+    let mut last_ver = use_signal(|| 0u64);
 
+    // Subscribe to the lightweight TYPING_GENERATION signal instead of the
+    // entire CONVERSATION_META HashMap. This effect only fires on typing
+    // changes — not on feed updates or read-receipt writes.
     use_effect(move || {
+        let _gen = TYPING_GENERATION(); // reactive subscription
+        let key = key_memo();
+
+        // Per-conversation short-circuit: if THIS conversation's typing version
+        // hasn't changed, another conversation triggered the generation bump.
+        let current_ver = typing_version_for(&key);
+        if current_ver == *last_ver.peek() {
+            return;
+        }
+        last_ver.set(current_ver);
+
+        // peek() avoids subscribing to CONVERSATION_META from this effect.
         let typing_at = CONVERSATION_META
-            .read()
-            .get(key_memo().as_str())
+            .peek()
+            .get(key.as_str())
             .map_or(0, |snap| snap.typing_at);
 
         if typing_at > 0 {
@@ -106,8 +122,9 @@ fn use_typing_state(key_memo: Memo<String>) -> Memo<bool> {
 
     use_memo(move || {
         let _ = tick();
+        let _ = last_ver(); // re-evaluate when this conversation's version changes
         CONVERSATION_META
-            .read()
+            .peek()
             .get(key_memo().as_str())
             .is_some_and(|snap| {
                 snap.typing_at > 0

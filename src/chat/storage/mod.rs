@@ -15,8 +15,8 @@ mod crud;
 mod pending_invites;
 
 pub use crud::{
-    delete_all_for_account, delete_for_account, load, load_for_account, save, save_for_account,
-    save_for_account_owned,
+    clear_cache, delete_all_for_account, delete_for_account, load, load_for_account, save,
+    save_for_account, save_for_account_owned,
 };
 pub use pending_invites::{
     StoredPendingInvite, delete_all_pending_invites_for_account, delete_pending_invite_for_account,

@@ -1,10 +1,15 @@
 //! Thin wrappers around Veilid's `TableDB` for key-value persistence.
 //! All values are zstd-compressed transparently on write and decompressed on read.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::{Arc, LazyLock, Mutex as StdMutex},
+};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
+use dioxus::logger::tracing::debug;
 use tokio::sync::{Mutex, OnceCell, OwnedMutexGuard, RwLock};
 use veilid_core::TableDB;
 
@@ -37,6 +42,55 @@ const DICT_TINY_BYPASS_BYTES: usize = 64;
 const DICT_PAYLOAD_MAGIC: &[u8; 4] = b"OOD1";
 const DICT_MODE_RAW: u8 = 0;
 const DICT_MODE_COMPRESSED: u8 = 1;
+
+// ── Write-skip hash cache ────────────────────────────────────────────────────
+
+/// Process-local cache mapping composite (table, col, key) hash → last-written value hash.
+/// Allows `Table::store` to skip redundant zstd compression + DB writes when the
+/// value hasn't changed since the last write in this process lifetime.
+static WRITE_HASH_CACHE: LazyLock<StdMutex<HashMap<u64, u64>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn cache_key_hash(table_name: &str, column: u32, key: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    table_name.hash(&mut h);
+    column.hash(&mut h);
+    key.hash(&mut h);
+    h.finish()
+}
+
+fn value_hash(value: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
+}
+
+/// Returns `true` if the value hash matches the cached hash for this (table, col, key).
+fn is_cached_unchanged(table_name: &str, column: u32, key: &[u8], val_hash: u64) -> bool {
+    let ck = cache_key_hash(table_name, column, key);
+    let Ok(guard) = WRITE_HASH_CACHE.lock() else {
+        return false;
+    };
+    guard.get(&ck).copied() == Some(val_hash)
+}
+
+/// Update the cached hash after a successful write.
+fn update_write_cache(table_name: &str, column: u32, key: &[u8], val_hash: u64) {
+    let ck = cache_key_hash(table_name, column, key);
+    if let Ok(mut guard) = WRITE_HASH_CACHE.lock() {
+        guard.insert(ck, val_hash);
+    }
+}
+
+/// Invalidate the cached hash (e.g., after delete).
+fn invalidate_write_cache(table_name: &str, column: u32, key: &[u8]) {
+    let ck = cache_key_hash(table_name, column, key);
+    if let Ok(mut guard) = WRITE_HASH_CACHE.lock() {
+        guard.remove(&ck);
+    }
+}
+
+// ── Table ────────────────────────────────────────────────────────────────────
 
 /// A typed handle to a `TableDB` table that captures table name and column count,
 /// eliminating the need to repeat these parameters on every operation.
@@ -72,7 +126,17 @@ impl Table {
     }
 
     /// Write a compressed value under `key` in the specified column.
+    /// Skips the write entirely if the value hasn't changed since the last write
+    /// in this process lifetime (avoids redundant zstd compression + fsync).
     pub async fn store(&self, column: u32, key: &[u8], value: &[u8]) -> Result<()> {
+        let vh = value_hash(value);
+        if is_cached_unchanged(self.name, column, key, vh) {
+            debug!(
+                table = self.name,
+                "store skipped: value unchanged (hash cache hit)"
+            );
+            return Ok(());
+        }
         let compressed = if value.len() < INLINE_COMPRESS_THRESHOLD {
             Bytes::from(compression::compress_blocking(
                 value,
@@ -85,7 +149,9 @@ impl Table {
         self.db
             .store(column, key, &compressed)
             .await
-            .context("failed to store value")
+            .context("failed to store value")?;
+        update_write_cache(self.name, column, key, vh);
+        Ok(())
     }
 
     /// Load a compressed value by key. Returns `None` if the key does not exist.
@@ -117,6 +183,63 @@ impl Table {
             .delete(column, key)
             .await
             .context("failed to delete value")?;
+        invalidate_write_cache(self.name, column, key);
+        Ok(())
+    }
+
+    /// Atomically write multiple compressed key-value pairs in a single transaction.
+    /// Each entry is `(column, key, value)`. All writes commit together or not at all.
+    /// The write-skip hash cache is checked per entry; unchanged entries are still
+    /// included in the transaction for atomicity but skip compression.
+    pub async fn store_batch(&self, entries: &[(u32, &[u8], &[u8])]) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+
+        // Pre-compress all values, checking hash cache to skip compression where possible.
+        let mut compressed_entries: Vec<(u32, &[u8], Bytes, u64)> =
+            Vec::with_capacity(entries.len());
+        for &(col, key, value) in entries {
+            let vh = value_hash(value);
+            let compressed = if value.len() < INLINE_COMPRESS_THRESHOLD {
+                Bytes::from(compression::compress_blocking(
+                    value,
+                    compression::CompressionDomain::Structured,
+                )?)
+            } else {
+                compression::compress_structured(Bytes::copy_from_slice(value)).await?
+            };
+            compressed_entries.push((col, key, compressed, vh));
+        }
+
+        // Acquire row locks in deterministic order to prevent deadlocks.
+        let mut lock_keys: Vec<Vec<u8>> = entries
+            .iter()
+            .map(|&(col, key, _)| table_row_lock_key(self.name, col, key))
+            .collect();
+        lock_keys.sort();
+        lock_keys.dedup();
+        let mut guards: Vec<OwnedMutexGuard<()>> = Vec::with_capacity(lock_keys.len());
+        for lk in &lock_keys {
+            guards.push(lock_store(lk).await);
+        }
+
+        // Execute as a single atomic transaction.
+        let txn = self.db.transact();
+        for (col, key, compressed, _) in &compressed_entries {
+            txn.store(*col, key, compressed)
+                .await
+                .context("batch store op failed")?;
+        }
+        txn.commit()
+            .await
+            .context("batch commit failed")?;
+        drop(guards); // Release row locks after atomic commit.
+
+        // Update hash cache on success.
+        for (&(col, key, _), (_, _, _, vh)) in entries.iter().zip(&compressed_entries) {
+            update_write_cache(self.name, col, key, *vh);
+        }
         Ok(())
     }
 

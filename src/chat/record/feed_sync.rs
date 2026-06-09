@@ -65,7 +65,7 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
                 let my_msgs: Vec<_> = conv
                     .messages
                     .iter()
-                    .filter(|m| m.sender_username == my_username && m.seq >= head_start)
+                    .filter(|m| *m.sender_username == *my_username && m.seq >= head_start)
                     .cloned()
                     .collect();
                 let (_, page_seq_end) = message_seq_bounds(&my_msgs);

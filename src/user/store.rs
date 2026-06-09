@@ -72,6 +72,25 @@ pub async fn store_password_hash(username: &str, password_hash: &[u8]) -> Result
         .await
 }
 
+/// Atomically writes both the serialized user blob (col 0) and the wrapped
+/// password hash (col 1) in a single transaction. Use when both values change
+/// together (e.g., password change with active remember-me).
+pub async fn store_user_and_password_hash(
+    username: &str,
+    user_bytes: &[u8],
+    password_hash: &[u8],
+) -> Result<()> {
+    let wrapped = device_wrap::wrap_password_hash(password_hash).await?;
+    let key = username.as_bytes();
+    users_table()
+        .await?
+        .store_batch(&[
+            (COL_USER, key, user_bytes),
+            (COL_PASSWORD_HASH, key, &wrapped),
+        ])
+        .await
+}
+
 pub async fn delete_password_hash(username: &str) -> Result<()> {
     users_table()
         .await?

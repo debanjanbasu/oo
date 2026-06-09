@@ -133,6 +133,22 @@ pub(super) async fn load_all_feed_messages(manifest_key: &str) -> Result<Vec<Fee
     Ok(local_store::load(manifest_key).await?.messages)
 }
 
+/// Loads only messages after `offset` from local storage.
+///
+/// Used for incremental append: when the signal already holds `offset`
+/// messages, this returns only the tail that the watcher added since last
+/// load. Returns an empty Vec when there are no new messages.
+pub(super) async fn load_feed_messages_since(
+    manifest_key: &str,
+    offset: usize,
+) -> Result<Vec<FeedMessage>> {
+    let all = local_store::load(manifest_key).await?.messages;
+    if all.len() <= offset {
+        return Ok(Vec::new());
+    }
+    Ok(all[offset..].to_vec())
+}
+
 fn insert_sorted_message(messages: &mut Vec<FeedMessage>, msg: FeedMessage) {
     let sort_key = message_sort_key(&msg);
     let insert_at = messages.partition_point(|current| message_sort_key(current) <= sort_key);
@@ -280,8 +296,8 @@ pub(super) async fn do_send_message(
         let timestamp = now_epoch_millis();
         let msg = FeedMessage {
             seq: next_seq,
-            sender_username: username.to_string(),
-            content: text.to_string(),
+            sender_username: Arc::clone(username),
+            content: Arc::clone(&text),
             timestamp,
             kind: MessageKind::Text,
             msg_id: generate_msg_id(),

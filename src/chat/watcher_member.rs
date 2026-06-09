@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use dioxus::logger::tracing::warn;
 use veilid_core::SharedSecret;
@@ -36,7 +36,7 @@ pub(super) fn archive_backfill_needed(
     let mut max_seq = 0u64;
     for msg in messages
         .iter()
-        .filter(|msg| msg.sender_username == sender_username)
+        .filter(|msg| *msg.sender_username == *sender_username)
     {
         min_seq = Some(min_seq.map_or(msg.seq, |current: u64| current.min(msg.seq)));
         max_seq = max_seq.max(msg.seq);
@@ -71,12 +71,12 @@ fn normalize_remote_page(
     remote_page: &mut MessagePage,
 ) {
     for msg in &mut remote_page.messages {
-        if msg.sender_username != expected_username {
+        if *msg.sender_username != *expected_username {
             warn!(
                 "Normalized remote sender username {} to roster member {} for conversation {}",
                 msg.sender_username, expected_username, manifest_key_str,
             );
-            expected_username.clone_into(&mut msg.sender_username);
+            msg.sender_username = Arc::from(expected_username);
         }
     }
 }
@@ -100,9 +100,9 @@ fn merge_page_messages_in_place(
     );
     for msg in &conv.messages {
         let sender_identity = sender_identities
-            .get(msg.sender_username.as_str())
+            .get(&*msg.sender_username)
             .copied()
-            .unwrap_or(msg.sender_username.as_str());
+            .unwrap_or(&msg.sender_username);
         seen.insert(message_dedup_key(msg, Some(sender_identity)));
     }
 

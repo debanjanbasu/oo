@@ -13,6 +13,7 @@ use crate::{
     chat::{
         conversation,
         invite::{clear_pending_invites, restore_pending_invites_for_current_session},
+        local_store,
         signal::publish_local_route,
     },
     components::overlays::deep_link_toast::clear_deep_link_toast,
@@ -147,6 +148,7 @@ pub fn clear_user_scoped_ui_state() {
 pub fn clear_session() -> Option<Arc<str>> {
     session::advance_epoch();
     clear_pending_admission_effects();
+    local_store::clear_cache();
 
     let username = USER.with_mut(Option::take).as_ref().map(User::username_arc);
     SESSION.with_mut(|s| *s = SessionPhase::Anonymous);

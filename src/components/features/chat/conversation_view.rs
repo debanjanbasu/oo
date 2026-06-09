@@ -5,7 +5,7 @@
 //! derive `PartialEq`). This turns a full O(n) diff on every new message into
 //! O(1) for the existing messages plus one new `VNode`.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use dioxus::html::{MountedData, ScrollBehavior, geometry::PixelsVector2D};
 use dioxus::prelude::*;
@@ -41,8 +41,8 @@ fn scroll_messages_to_bottom(element: Option<Rc<MountedData>>) {
 /// re-rendering this component when the underlying message data has not changed.
 #[component]
 fn MessageBubble(
-    sender_username: String,
-    content: String,
+    sender_username: Arc<str>,
+    content: Arc<str>,
     timestamp: u64,
     is_mine: bool,
 ) -> Element {
@@ -80,9 +80,8 @@ pub fn ConversationView(conversation_key: String) -> Element {
     let send_message = chat_store.send_message;
     let send_typing = chat_store.send_typing;
     let mut send_internal_error = chat_store.send_error;
-    let load_state = chat_store.load_state.read().clone();
-    let history_loading = load_state.loading_history;
-    let load_error = load_state.error;
+    let history_loading = use_memo(move || chat_store.load_state.read().loading_history);
+    let load_error = use_memo(move || chat_store.load_state.read().error.clone());
 
     let identity_memo = use_memo(move || USER.read().as_ref().map(|u| u.username().to_string()));
 
@@ -154,10 +153,10 @@ pub fn ConversationView(conversation_key: String) -> Element {
                                 for msg in message_list.iter() {
                                     MessageBubble {
                                         key: "{msg.sender_username}:{msg.seq}",
-                                        sender_username: msg.sender_username.clone(),
-                                        content: msg.content.clone(),
+                                        sender_username: Arc::clone(&msg.sender_username),
+                                        content: Arc::clone(&msg.content),
                                         timestamp: msg.timestamp,
-                                        is_mine: my_username.as_ref().is_some_and(|u| u == &msg.sender_username),
+                                        is_mine: my_username.as_ref().is_some_and(|u| u == &*msg.sender_username),
                                     }
                                 }
 
@@ -173,12 +172,12 @@ pub fn ConversationView(conversation_key: String) -> Element {
                     }
                 }
 
-                if history_loading {
+                if history_loading() {
                     p { class: "text-xs text-base-content/40 mt-2",
                         "Syncing older messages…"
                     }
                 }
-                if let Some(ref err) = load_error {
+                if let Some(ref err) = load_error() {
                     p { class: "validator-hint text-error mt-1", "{err.to_string()}" }
                 }
 

@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet, hash_map},
-    sync::Arc,
+    sync::{Arc, LazyLock, Mutex, PoisonError},
 };
 
 use anyhow::Result;
@@ -25,6 +25,29 @@ use crate::{
     sync::mutate::MutationResult,
     user::ctx::UserCtx,
 };
+
+/// Lightweight reactive generation counter bumped ONLY when typing state changes.
+/// Subscribers to this signal are NOT triggered by read-receipt or feed-update writes
+/// to `CONVERSATION_META`, eliminating cross-concern fan-out.
+pub static TYPING_GENERATION: GlobalSignal<u64> = Signal::global(|| 0);
+
+/// Per-conversation monotonic version counter. Non-reactive — used as a cheap
+/// short-circuit inside `use_typing_state` so that a typing update for
+/// conversation A does not cause conversation B's memo to re-evaluate.
+static TYPING_VERSIONS: LazyLock<Mutex<HashMap<Arc<str>, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Returns the current typing version for a specific conversation key.
+/// Used by `use_typing_state` to detect whether THIS conversation's typing
+/// state actually changed, avoiding re-evaluation from other conversations.
+pub fn typing_version_for(conv_key: &str) -> u64 {
+    TYPING_VERSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(conv_key)
+        .copied()
+        .unwrap_or(0)
+}
 
 /// Lightweight snapshot of conversation metadata for the `CONVERSATION_META`
 /// global signal. Replaces anonymous `(u64, u64, u64)` tuples with named fields.
@@ -84,7 +107,7 @@ pub fn touch_last_feed_update(conv_key: &str) {
 
 pub fn apply_typing_from_peer(conv_key: Arc<str>, peer: Arc<str>, now: u64) {
     CONVERSATION_META.with_mut(|map| {
-        let entry = map.entry(conv_key).or_default();
+        let entry = map.entry(conv_key.clone()).or_default();
         if entry.typing_at > 0 && now.saturating_sub(entry.typing_at) > config::typing::STALE_MS {
             entry.typing_peers.clear();
         }
@@ -92,21 +115,40 @@ pub fn apply_typing_from_peer(conv_key: Arc<str>, peer: Arc<str>, now: u64) {
         entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
         entry.typing_at = now;
     });
+    // Bump per-conversation version + global generation so only typing
+    // subscribers (not feed/read-receipt consumers) re-evaluate.
+    TYPING_VERSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(conv_key)
+        .and_modify(|v| *v = v.wrapping_add(1))
+        .or_insert(1);
+    TYPING_GENERATION.with_mut(|g| *g = g.wrapping_add(1));
 }
 
 pub fn clear_typing_from_peer(conv_key: &str, peer: &str) {
-    CONVERSATION_META.with_mut(|map| {
+    let changed = CONVERSATION_META.with_mut(|map| {
         let Some(entry) = map.get_mut(conv_key) else {
-            return;
+            return false;
         };
         if entry.typing_peers.is_empty() || !entry.typing_peers.remove(peer) {
-            return;
+            return false;
         }
         entry.typers_count = u32::try_from(entry.typing_peers.len()).unwrap_or(u32::MAX);
         if entry.typers_count == 0 {
             entry.typing_at = 0;
         }
+        true
     });
+    if changed {
+        TYPING_VERSIONS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(Arc::from(conv_key))
+            .and_modify(|v| *v = v.wrapping_add(1))
+            .or_insert(1);
+        TYPING_GENERATION.with_mut(|g| *g = g.wrapping_add(1));
+    }
 }
 
 pub fn update_remote_read_up_to(conv_key: &str, timestamp: u64) {

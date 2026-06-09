@@ -3,7 +3,7 @@
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{Arc, atomic::{AtomicU64, Ordering}},
 };
 
 use crate::helpers::async_utils::now_epoch_millis;
@@ -25,12 +25,36 @@ pub enum MessageKind {
 #[derive(Debug, Clone, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct FeedMessage {
     pub seq: u64,
-    pub sender_username: String,
-    pub content: String,
+    #[autosurgeon(with = "arc_str")]
+    pub sender_username: Arc<str>,
+    #[autosurgeon(with = "arc_str")]
+    pub content: Arc<str>,
     pub timestamp: u64,
     pub kind: MessageKind,
     /// Unique message ID (hex-encoded u128). Generated on send, used for cross-device dedup.
     pub msg_id: String,
+}
+
+/// Custom autosurgeon reconcile/hydrate for `Arc<str>` fields.
+mod arc_str {
+    use std::sync::Arc;
+
+    use autosurgeon::{Hydrate, HydrateError, Prop, ReadDoc, Reconciler};
+
+    pub(super) fn hydrate<D: ReadDoc>(
+        doc: &D,
+        obj: &automerge::ObjId,
+        prop: Prop<'_>,
+    ) -> Result<Arc<str>, HydrateError> {
+        String::hydrate(doc, obj, prop).map(|s| Arc::from(s.as_str()))
+    }
+
+    pub(super) fn reconcile<R: Reconciler>(
+        value: &Arc<str>,
+        mut reconciler: R,
+    ) -> Result<(), R::Error> {
+        reconciler.str(value.as_ref())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -58,7 +82,7 @@ pub fn message_dedup_key(message: &FeedMessage, sender_hint: Option<&str>) -> Me
         );
     }
     MessageDedupKey::Legacy {
-        sender_hash: stable_hash(sender_hint.unwrap_or(message.sender_username.as_str())),
+        sender_hash: stable_hash(sender_hint.unwrap_or(&message.sender_username)),
         seq: message.seq,
         timestamp: message.timestamp,
         content_hash: stable_hash(&message.content),

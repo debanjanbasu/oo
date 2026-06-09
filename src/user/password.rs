@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     config, helpers::async_utils::now_epoch_secs, models::pending_operation::OpType,
-    storage::background_errors::report_nonfatal, user::validation::validate_password,
+    user::validation::validate_password,
 };
 use anyhow::Result;
 use dioxus::prelude::ReadableExt;
@@ -62,26 +62,23 @@ pub async fn change_password(
     let new_secret =
         crate::helpers::encryption::derive_dht_secret_from_password(new_password).await?;
     user.encrypted_keypair = encrypt_keypair(&keypair, &new_secret).await?;
-    store_user(&user).await?;
+
+    // If remember-me is active, batch-write user + updated password hash atomically.
+    // This eliminates the window where a stale hash would break auto-login.
+    let has_remember_me = store::load_password_hash_opt(username)
+        .await?
+        .is_some_and(|h| !h.is_empty());
+    if has_remember_me {
+        let new_hash =
+            Zeroizing::new(crate::helpers::encryption::hash_password_with_pepper(new_password).await?);
+        let user_bytes = user.to_packed_capnp()?;
+        store::store_user_and_password_hash(username, &user_bytes, new_hash.as_bytes()).await?;
+    } else {
+        store_user(&user).await?;
+    }
 
     drop(guard); // Release lock before network operations
 
-    // Update stored hash if the user has "remember me" active (non-fatal — user
-    // is already re-encrypted, failing to update the hash just means next auto-login
-    // will prompt for the password again)
-    if let Some(hash) = store::load_password_hash_opt(username).await?
-        && !hash.is_empty()
-        && let Ok(new_hash) = crate::helpers::encryption::hash_password_with_pepper(new_password)
-            .await
-            .map(Zeroizing::new)
-        && let Err(e) = store::store_password_hash(username, new_hash.as_bytes()).await
-    {
-        report_nonfatal(
-            "user.password",
-            "Failed to update remembered password hash after password change",
-            e,
-        );
-    }
     // Enqueue DHT sync: keypair blob + deferred re-encryption of all subkeys
     if !user.dht_key().is_empty() {
         // Sync the re-encrypted keypair blob to DHT subkey 3

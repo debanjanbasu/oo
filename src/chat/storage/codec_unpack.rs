@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use anyhow::{Result, anyhow};
 
@@ -125,8 +125,8 @@ fn unpack_message_page(bytes: &[u8]) -> Result<(MessagePage, u32)> {
                 .into();
             messages.push(FeedMessage {
                 seq: message.seq(),
-                sender_username: message.sender_username().get().as_str()?.to_string(),
-                content: message.content().get().as_str()?.to_string(),
+                sender_username: Arc::from(message.sender_username().get().as_str()?),
+                content: Arc::from(message.content().get().as_str()?),
                 timestamp: message.timestamp(),
                 kind,
                 msg_id: message
