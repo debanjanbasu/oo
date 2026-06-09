@@ -17,7 +17,7 @@ pub(super) fn dedup_key_for(op: &PendingOperation) -> DedupKey {
     (
         op.username.clone(),
         op.op_type,
-        op.target_key.as_deref().map(Arc::from),
+        op.target_key.clone(),
     )
 }
 

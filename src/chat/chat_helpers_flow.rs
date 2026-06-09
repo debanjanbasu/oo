@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use anyhow::{Context, anyhow};
@@ -338,7 +338,7 @@ async fn enqueue_invite_retry(
         OpType::ConvInviteSignal,
         signal.with_sender_proof(keypair).await?.to_bytes(),
     );
-    op.target_key = Some(other_dht_key.to_string());
+    op.target_key = Some(Arc::from(other_dht_key));
     pending_ops::enqueue(op).await?;
     Ok(())
 }

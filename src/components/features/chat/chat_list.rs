@@ -158,10 +158,15 @@ pub fn ChatList() -> Element {
                         }
                     }
 
-                    if !PENDING_INVITES.read().is_empty() {
-                        div { class: "mb-4 space-y-2",
-                            h3 { class: "text-sm font-semibold text-base-content/70", "Pending Invites" }
-                            for invite in PENDING_INVITES.read().iter() {
+                    {
+                        let invites = PENDING_INVITES.read();
+                        if invites.is_empty() {
+                            None
+                        } else {
+                            Some(rsx! {
+                                div { class: "mb-4 space-y-2",
+                                    h3 { class: "text-sm font-semibold text-base-content/70", "Pending Invites" }
+                                    for invite in invites.iter() {
                                 {
                                     let is_accepting = accepting_invite_key()
                                         .as_ref()
@@ -218,6 +223,8 @@ pub fn ChatList() -> Element {
                                 }
                             }
                         }
+                    })
+                    }
                     }
 
                     div { class: "filter mb-3",

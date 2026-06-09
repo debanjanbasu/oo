@@ -102,7 +102,7 @@ impl UserCtx {
     /// Enqueue a conversation-targeted sync op (sets `target_key`).
     pub async fn enqueue_for_target(&self, op_type: OpType, target_key: &str) -> Result<()> {
         let mut op = self.new_op(op_type, veilid_core::bytes::Bytes::new());
-        op.target_key = Some(target_key.to_string());
+        op.target_key = Some(Arc::from(target_key));
         pending_ops::enqueue(op).await?;
         Ok(())
     }

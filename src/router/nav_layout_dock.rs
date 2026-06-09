@@ -143,8 +143,8 @@ fn NavItem(
             ontouchcancel: end_touch,
 
             span { class: "{nav_item_data.icon} text-base", "aria-hidden": "true" }
-            if nav_item_data.id == NavItemId::Chat && !PENDING_INVITES.read().is_empty() {
-                span { class: "badge badge-xs badge-accent absolute top-0 right-1" }
+            if nav_item_data.id == NavItemId::Chat {
+                ChatInviteBadge {}
             }
             span { class: "dock-label text-center", "{nav_item_data.label}" }
 
@@ -156,6 +156,15 @@ fn NavItem(
             }
         }
     }
+}
+
+/// Isolated badge component so only this subscribes to `PENDING_INVITES`.
+#[component]
+fn ChatInviteBadge() -> Element {
+    if PENDING_INVITES.read().is_empty() {
+        return Ok(VNode::placeholder());
+    }
+    rsx! { span { class: "badge badge-xs badge-accent absolute top-0 right-1" } }
 }
 
 #[component]

@@ -57,7 +57,14 @@ pub fn init_registry(map: HashMap<OpType, HandlerEntry>) -> Result<()> {
 }
 
 /// Execute a pending operation by looking up its handler.
-pub async fn dispatch(op: &PendingOperation) -> Result<()> {
+///
+/// When `lane_identity` is `Some`, the pre-resolved context is reused for
+/// handlers that require `CtxRequirement::Identity`, avoiding redundant
+/// table-store lookups and KDF derivations within the same lane.
+pub async fn dispatch(
+    op: &PendingOperation,
+    lane_identity: Option<&IdentityContext>,
+) -> Result<()> {
     let map = REGISTRY.get().context("handler registry not initialized")?;
     let entry = map
         .get(&op.op_type)
@@ -66,9 +73,15 @@ pub async fn dispatch(op: &PendingOperation) -> Result<()> {
 
     let exec_ctx = match ctx_req {
         CtxRequirement::None => OpExecCtx { identity: None },
-        CtxRequirement::Identity => OpExecCtx {
-            identity: Some(IdentityContext::for_user(&op.username).await?),
-        },
+        CtxRequirement::Identity => {
+            let identity = match lane_identity {
+                Some(ctx) => ctx.clone(),
+                None => IdentityContext::for_user(&op.username).await?,
+            };
+            OpExecCtx {
+                identity: Some(identity),
+            }
+        }
     };
 
     run(op, &exec_ctx).await

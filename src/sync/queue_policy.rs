@@ -83,7 +83,7 @@ pub fn lane_key(op: &PendingOperation) -> LaneKey {
     (
         op.username.clone(),
         op_family(op.op_type),
-        op.target_key.as_deref().map(Arc::from),
+        op.target_key.clone(),
     )
 }
 

@@ -36,7 +36,7 @@ fn compress_structured_with_snapshot_blocking(
     data: &[u8],
     snapshot: &StructuredCompressionSnapshot,
 ) -> Result<Vec<u8>> {
-    let compressed = compress_with_pool(
+    let mut compressed = compress_with_pool(
         PoolKey::Structured(snapshot.version),
         || {
             Compressor::with_dictionary(ZSTD_LEVEL, snapshot.dict.as_ref())
@@ -45,10 +45,10 @@ fn compress_structured_with_snapshot_blocking(
         data,
     )?;
 
-    let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + compressed.len());
-    output.extend_from_slice(&snapshot.version.to_le_bytes());
-    output.extend_from_slice(&compressed);
-    Ok(output)
+    // Prepend 8-byte version header in-place (memmove) instead of allocating
+    // a second Vec + memcpy. Both are O(n) copies but this avoids the allocation.
+    compressed.splice(0..0, snapshot.version.to_le_bytes());
+    Ok(compressed)
 }
 
 fn compress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {

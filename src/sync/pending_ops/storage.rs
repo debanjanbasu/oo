@@ -139,16 +139,26 @@ pub(super) async fn delete_dead_letter(id: u64) -> Result<()> {
 
 pub(super) async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<PendingOperation>> {
     let table = table_store::Table::open(PENDING_OPS_TABLE, PENDING_OPS_COLS).await?;
+
+    // Parallel fetch phase: issue all DB reads concurrently via join_all.
+    // Table is Arc-backed, so cloning is a pointer bump.
+    let read_results = futures_util::future::join_all(ids.iter().map(|&id| {
+        let table = table.clone();
+        async move { (id, table.load_opt(col, &id.to_le_bytes()).await) }
+    }))
+    .await;
+
+    // Sequential processing phase: deserialize results and handle errors
+    // (error handling has side effects: delete + index mutation).
     let mut ops = Vec::with_capacity(ids.len());
-    for id in ids {
-        let key = id.to_le_bytes();
-        let Some(bytes) = table.load_opt(col, &key).await? else {
+    for (id, read_result) in read_results {
+        let Some(bytes) = read_result? else {
             continue;
         };
 
         match PendingOperation::from_bytes_with_version(&bytes) {
             Ok((op, version)) => {
-                queue_stale_pending_rewrite(col, &key, &op, version);
+                queue_stale_pending_rewrite(col, &id.to_le_bytes(), &op, version);
                 ops.push(op);
             }
             Err(e) => {
@@ -161,16 +171,16 @@ pub(super) async fn load_ops_by_ids(ids: &[u64], col: u32) -> Result<Vec<Pending
                 report_nonfatal(domain, context, format!("id={id}: {e}"));
 
                 if col == COL_PENDING {
-                    delete_pending(*id).await?;
+                    delete_pending(id).await?;
                 } else {
-                    delete_dead_letter(*id).await?;
+                    delete_dead_letter(id).await?;
                 }
 
                 with_indexes_mut(|idx| {
                     if col == COL_PENDING {
-                        idx.remove_pending_and_dedup(*id, None);
+                        idx.remove_pending_and_dedup(id, None);
                     } else {
-                        idx.dismiss_dead_letter(*id);
+                        idx.dismiss_dead_letter(id);
                     }
                 })
                 .await;

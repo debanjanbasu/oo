@@ -17,7 +17,14 @@ pub fn pack<T: recapn::ty::Struct>(build: impl FnOnce(T::Builder<'_, Empty>)) ->
     let mut builder = message.builder();
     let root = builder.by_ref().init_struct_root::<T>();
     build(root);
-    let mut buf = Vec::new();
+    let segments = builder.segments();
+    // Pre-allocate based on total segment size. Packed encoding is typically
+    // smaller than raw segments, so this avoids 3-5 re-allocations.
+    let capacity: usize = segments
+        .into_iter()
+        .map(|seg| seg.as_bytes().len())
+        .sum();
+    let mut buf = Vec::with_capacity(capacity);
     io::write_message_packed(&mut buf, &builder.segments())?;
     Ok(buf)
 }

@@ -32,6 +32,7 @@ use crate::{
         handler, pending_ops,
         queue_policy::{self, RetryDecision},
     },
+    user::identity_context::IdentityContext,
 };
 
 static DELETED_ACCOUNT_TOMBSTONES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -258,13 +259,15 @@ impl SyncQueue {
     }
 
     async fn handle_success(&self, op: PendingOperation) {
-        let context = if pending_ops::is_current(&op).await {
-            "Failed to finalize completed op"
-        } else {
-            "Failed to clean stale completed op"
-        };
+        // `complete()` internally handles both current and stale ops correctly
+        // (removes from pending + dead-letter indexes by id). No pre-check needed.
         if let Err(error) = pending_ops::complete(&op).await {
-            report_nonfatal_with_severity("sync.queue", ErrorSeverity::Silent, context, error);
+            report_nonfatal_with_severity(
+                "sync.queue",
+                ErrorSeverity::Silent,
+                "Failed to finalize completed op",
+                error,
+            );
         }
     }
 
@@ -284,25 +287,38 @@ impl SyncQueue {
         self.notify_inner().notify_one();
     }
 
-    async fn execute_operation(&self, op: &PendingOperation) -> anyhow::Result<ExecuteOutcome> {
+    async fn execute_operation(
+        &self,
+        op: &PendingOperation,
+        lane_identity: Option<&IdentityContext>,
+    ) -> anyhow::Result<ExecuteOutcome> {
         if !pending_ops::is_current(op).await {
             return Ok(ExecuteOutcome::Stale);
         }
         if is_account_deleted(op.identity_key.as_ref()) {
             return Ok(ExecuteOutcome::DeletedAccount);
         }
-        handler::dispatch(op).await?;
+        handler::dispatch(op, lane_identity).await?;
         Ok(ExecuteOutcome::Dispatched)
     }
 }
 
 async fn execute_lane(ops: Vec<PendingOperation>) {
     let queue = get_sync_queue();
+
+    // All ops in a lane share the same username (by lane_key definition).
+    // Resolve IdentityContext once for the entire lane instead of per-op.
+    let lane_identity = if let Some(first) = ops.first() {
+        IdentityContext::for_user(&first.username).await.ok()
+    } else {
+        return;
+    };
+
     for op in ops {
-        if !pending_ops::is_current(&op).await {
-            continue;
-        }
-        match queue.execute_operation(&op).await {
+        match queue
+            .execute_operation(&op, lane_identity.as_ref())
+            .await
+        {
             Ok(ExecuteOutcome::Stale) => {}
             Ok(ExecuteOutcome::DeletedAccount) => queue.handle_deleted_account_drop(op).await,
             Ok(ExecuteOutcome::Dispatched) => queue.handle_success(op).await,

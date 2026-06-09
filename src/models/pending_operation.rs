@@ -182,7 +182,7 @@ pub struct PendingOperation {
     pub attempts: u32,
     pub last_error: String,
     pub scheduled_at: u64,
-    pub target_key: Option<String>,
+    pub target_key: Option<Arc<str>>,
     pub identity_key: Arc<str>,
 }
 
@@ -267,7 +267,7 @@ impl PendingOperation {
                         if tk.is_empty() {
                             None
                         } else {
-                            Some(tk.to_string())
+                            Some(Arc::from(tk))
                         }
                     },
                     identity_key: Arc::from(root.identity_key().get().as_str()?),

@@ -145,11 +145,15 @@ pub async fn hydrate_remembered_user() -> Result<Option<User>> {
     let Some(username) = store::load_last_active().await? else {
         return Ok(None);
     };
-    let Some(password_hash) = store::load_password_hash_opt(&username).await? else {
+    let (password_hash, user) = tokio::join!(
+        store::load_password_hash_opt(&username),
+        load_user(&username),
+    );
+    let Some(password_hash) = password_hash? else {
         return Ok(None);
     };
 
-    let login = match load_user(&username).await? {
+    let login = match user? {
         Some(user) => do_login(user, &password_hash).await,
         None => Err(LoginResult::NotFound),
     };
