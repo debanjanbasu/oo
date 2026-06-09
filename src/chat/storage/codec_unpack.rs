@@ -20,6 +20,7 @@ use super::{
     KEY_RING_SCHEMA_VERSION, KEY_RING_TYPE_NAME, LocalConversation, MANIFEST_SCHEMA_VERSION,
     MANIFEST_TYPE_NAME, MESSAGE_PAGE_SCHEMA_VERSION, MESSAGE_PAGE_TYPE_NAME, ROSTER_SCHEMA_VERSION,
     ROSTER_TYPE_NAME,
+    CachedEntry, SubModelCache,
 };
 
 fn unpack_manifest(bytes: &[u8]) -> Result<(ConversationManifest, u32)> {
@@ -153,6 +154,24 @@ fn normalize_message_order(messages: &mut [FeedMessage]) -> bool {
     true
 }
 
+/// Builds a cache entry from raw bytes when the stored schema version matches
+/// the current version. Returns `None` for stale or empty data.
+fn seed_cache_entry<T: Clone>(
+    value: &T,
+    raw_bytes: &[u8],
+    stored_version: u32,
+    current_version: u32,
+) -> Option<CachedEntry<T>> {
+    if stored_version == current_version && !raw_bytes.is_empty() {
+        Some(CachedEntry {
+            snapshot: value.clone(),
+            bytes: raw_bytes.to_vec(),
+        })
+    } else {
+        None
+    }
+}
+
 pub(super) fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalConversation, u32)> {
     unpack::<local_conversation_capnp::LocalConversation, _>(bytes, |root| {
         let version = root.schema_version();
@@ -232,6 +251,16 @@ pub(super) fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalCon
             || message_page_version < MESSAGE_PAGE_SCHEMA_VERSION
             || normalized_message_order;
 
+        // Seed the pack cache with raw sub-model bytes from the envelope.
+        // Only entries at the current schema version are cached; stale bytes
+        // would be invalid after re-serialization at the current version.
+        let pack_cache = SubModelCache {
+            manifest: seed_cache_entry(&manifest, manifest_data, manifest_version, MANIFEST_SCHEMA_VERSION),
+            roster: seed_cache_entry(&roster, roster_data, roster_version, ROSTER_SCHEMA_VERSION),
+            key_ring: seed_cache_entry(&key_ring, key_ring_data, key_ring_version, KEY_RING_SCHEMA_VERSION),
+            feed_meta: seed_cache_entry(&my_feed_meta, feed_meta_data, feed_meta_version, FEED_META_SCHEMA_VERSION),
+        };
+
         Ok((
             DecodedLocalConversation {
                 conversation: LocalConversation {
@@ -243,6 +272,7 @@ pub(super) fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalCon
                     messages: message_page.messages,
                 },
                 requires_rewrite,
+                pack_cache,
             },
             version,
         ))

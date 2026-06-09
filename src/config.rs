@@ -154,6 +154,10 @@ pub mod dispatcher {
     pub const CHANNEL_CAPACITY: usize = 256;
     /// Maximum concurrent change handlers.
     pub const MAX_CONCURRENT_HANDLERS: usize = 4;
+    /// Time window (ms) for coalescing burst events before dispatching.
+    /// Only applied when a key already has in-flight or pending state;
+    /// fresh keys dispatch immediately with zero added latency.
+    pub const COALESCE_WINDOW_MS: u64 = 25;
 }
 
 // ── Compression ──────────────────────────────────────────────────────

@@ -19,6 +19,52 @@ use super::{
     MESSAGE_PAGE_TYPE_NAME, ROSTER_SCHEMA_VERSION, ROSTER_TYPE_NAME,
 };
 
+// ---------------------------------------------------------------------------
+// Sub-model serialization cache
+// ---------------------------------------------------------------------------
+
+/// A snapshot of a sub-model value paired with its serialized bytes.
+/// Used to skip re-serialization when the value hasn't changed.
+#[derive(Debug, Clone)]
+pub(super) struct CachedEntry<T> {
+    pub snapshot: T,
+    pub bytes: Vec<u8>,
+}
+
+/// Caches serialized Cap'n Proto bytes for each sub-model alongside a snapshot
+/// of the parsed value that produced them. `pack_local_conversation` compares
+/// the current field against each snapshot and reuses cached bytes when equal,
+/// avoiding redundant serialization on message-only updates.
+#[derive(Debug, Clone, Default)]
+pub(super) struct SubModelCache {
+    pub manifest: Option<CachedEntry<ConversationManifest>>,
+    pub roster: Option<CachedEntry<ConversationRoster>>,
+    pub key_ring: Option<CachedEntry<ConversationKeyRing>>,
+    pub feed_meta: Option<CachedEntry<ParticipantFeedMeta>>,
+}
+
+/// Returns cached bytes if the current value matches the snapshot, otherwise
+/// serializes fresh, updates the cache slot, and returns the new bytes.
+fn pack_with_cache<T: PartialEq + Clone>(
+    value: &T,
+    cache_slot: &mut Option<CachedEntry<T>>,
+    pack_fn: impl FnOnce(&T) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    if let Some(entry) = cache_slot.as_ref().filter(|e| e.snapshot == *value) {
+        return Ok(entry.bytes.clone());
+    }
+    let bytes = pack_fn(value)?;
+    *cache_slot = Some(CachedEntry {
+        snapshot: value.clone(),
+        bytes: bytes.clone(),
+    });
+    Ok(bytes)
+}
+
+// ---------------------------------------------------------------------------
+// Individual sub-model pack functions
+// ---------------------------------------------------------------------------
+
 pub(super) fn pack_manifest(manifest: &ConversationManifest) -> Result<Vec<u8>> {
     pack::<group_chat_capnp::ConversationManifest>(|mut root| {
         root.schema_version().set(MANIFEST_SCHEMA_VERSION);
@@ -102,15 +148,29 @@ fn pack_message_page_parts(
 }
 
 /// Packs a `LocalConversation` into a Cap'n Proto snapshot.
+///
 /// Each sub-model is individually serialized with `group_chat.capnp` and stored
-/// as `Data` payloads in the `LocalConversation` envelope.
-pub(super) fn pack_local_conversation(conv: &LocalConversation) -> Result<Vec<u8>> {
-    let manifest_bytes = pack_manifest(&conv.manifest)?;
-    let roster_bytes = pack_roster(&conv.roster)?;
-    let key_ring_bytes = pack_key_ring(&conv.key_ring)?;
-    let feed_meta_bytes = pack_feed_meta(&conv.my_feed_meta)?;
+/// as `Data` payloads in the `LocalConversation` envelope. When a `SubModelCache`
+/// is provided, unchanged sub-models (manifest, roster, `key_ring`, `feed_meta`)
+/// are detected via `PartialEq` against their cached snapshots and their
+/// previously serialized bytes are reused — skipping redundant Cap'n Proto
+/// serialization on the common message-only update path.
+///
+/// Messages are always re-serialized since they change on every update.
+pub(super) fn pack_local_conversation(
+    conv: &LocalConversation,
+    cache: &mut SubModelCache,
+) -> Result<Vec<u8>> {
+    let manifest_bytes = pack_with_cache(&conv.manifest, &mut cache.manifest, pack_manifest)?;
+    let roster_bytes = pack_with_cache(&conv.roster, &mut cache.roster, pack_roster)?;
+    let key_ring_bytes = pack_with_cache(&conv.key_ring, &mut cache.key_ring, pack_key_ring)?;
+    let feed_meta_bytes =
+        pack_with_cache(&conv.my_feed_meta, &mut cache.feed_meta, pack_feed_meta)?;
+
+    // Messages always re-serialized — they change on every send/receive.
     let (page_seq_start, page_seq_end) = crate::chat::feed::message_seq_bounds(&conv.messages);
-    let message_page_bytes = pack_message_page_parts(&conv.messages, page_seq_start, page_seq_end)?;
+    let message_page_bytes =
+        pack_message_page_parts(&conv.messages, page_seq_start, page_seq_end)?;
 
     pack::<local_conversation_capnp::LocalConversation>(|mut root| {
         root.schema_version().set(LOCAL_CONV_SCHEMA_VERSION);

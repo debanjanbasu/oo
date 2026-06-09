@@ -48,6 +48,10 @@ pub enum CoalescedJob<K, T> {
 pub struct EnqueueResult {
     pub notify: bool,
     pub overflow_started: bool,
+    /// `true` when the key already existed in the entries map before this
+    /// enqueue (in-flight or had pending state). Callers use this to decide
+    /// whether to debounce the dispatch notification.
+    pub had_prior_entry: bool,
 }
 
 impl<K, T> CoalescedState<K, T>
@@ -80,6 +84,7 @@ where
             return EnqueueResult {
                 notify,
                 overflow_started,
+                had_prior_entry: true,
             };
         }
 
@@ -97,6 +102,7 @@ where
             return EnqueueResult {
                 notify: true,
                 overflow_started,
+                had_prior_entry: false,
             };
         }
 
@@ -111,6 +117,7 @@ where
         EnqueueResult {
             notify,
             overflow_started,
+            had_prior_entry: false,
         }
     }
 

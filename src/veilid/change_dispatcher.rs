@@ -8,9 +8,13 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+    },
 };
 
+use dioxus::logger::tracing::debug;
 use tokio::sync::{Notify, Semaphore};
 use veilid_core::{RecordKey, VeilidValueChange};
 
@@ -22,7 +26,7 @@ use crate::{
         record, watcher,
     },
     config,
-    helpers::spawn,
+    helpers::{async_utils::sleep_ms, spawn},
     session::epoch as session,
     storage::{background_errors::report_nonfatal, store_trait::load_local},
     user::{ctx::UserCtx, watcher as user_watcher},
@@ -37,11 +41,24 @@ struct DirtyChangeDispatcher {
     /// Bounded by active watched records (typically single-digit count).
     key_cache: Mutex<HashMap<RecordKey, Arc<str>>>,
     notify: Notify,
+    /// Set while a coalesce debounce timer is in-flight. Prevents spawning
+    /// duplicate timers; cleared when the timer fires and calls `notify_one`.
+    debounce_active: AtomicBool,
 }
 
 enum DispatchJob {
     Key(Arc<str>, Box<VeilidValueChange>, bool),
     OverflowResync,
+}
+
+/// Notification strategy returned by [`DirtyChangeDispatcher::enqueue`].
+enum NotifyAction {
+    /// No notification needed (key already queued or in-flight).
+    None,
+    /// Fresh key with no prior state — dispatch immediately.
+    Immediate,
+    /// Key had prior state — debounce before dispatching.
+    Debounce,
 }
 
 impl DirtyChangeDispatcher {
@@ -50,10 +67,11 @@ impl DirtyChangeDispatcher {
             state: Mutex::new(CoalescedState::default()),
             key_cache: Mutex::new(HashMap::new()),
             notify: Notify::new(),
+            debounce_active: AtomicBool::new(false),
         })
     }
 
-    fn enqueue(&self, change: VeilidValueChange) {
+    fn enqueue(&self, change: VeilidValueChange) -> NotifyAction {
         let key: Arc<str> = {
             let mut cache = self.key_cache.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(cached) = cache.get(&change.key) {
@@ -83,8 +101,13 @@ impl DirtyChangeDispatcher {
                 format!("capacity={}", config::dispatcher::CHANNEL_CAPACITY),
             );
         }
-        if result.notify {
-            self.notify.notify_one();
+
+        if !result.notify {
+            NotifyAction::None
+        } else if result.had_prior_entry {
+            NotifyAction::Debounce
+        } else {
+            NotifyAction::Immediate
         }
     }
 
@@ -98,22 +121,18 @@ impl DirtyChangeDispatcher {
         }
     }
 
-    fn notify_if(&self, f: impl FnOnce(&mut CoalescedState<Arc<str>, VeilidValueChange>) -> bool) {
-        let should_notify = {
-            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            f(&mut guard)
-        };
-        if should_notify {
-            self.notify.notify_one();
-        }
+    /// Returns `true` if the key has more pending work (caller should
+    /// debounce-notify).
+    fn finish_key(&self, key: &Arc<str>) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.finish_item(key)
     }
 
-    fn finish_key(&self, key: &Arc<str>) {
-        self.notify_if(|state| state.finish_item(key));
-    }
-
-    fn finish_overflow(&self) {
-        self.notify_if(super::coalesced_queue::CoalescedState::finish_overflow);
+    /// Returns `true` if overflow is re-queued (caller should notify
+    /// immediately — overflow is rare and should not be debounced).
+    fn finish_overflow(&self) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.finish_overflow()
     }
 
     async fn wait_for_work(&self) {
@@ -123,6 +142,28 @@ impl DirtyChangeDispatcher {
 
 pub fn needs_forced_resync(change: &VeilidValueChange) -> bool {
     change.count == 0 || change.subkeys.is_empty()
+}
+
+/// Schedules a coalesced dispatch notification after
+/// [`config::dispatcher::COALESCE_WINDOW_MS`].
+///
+/// At most one debounce timer runs at a time. If a timer is already active,
+/// subsequent calls are no-ops — the pending events keep merging in the
+/// [`CoalescedState`] and will be dispatched when the existing timer fires.
+fn debounce_notify(dispatcher: &Arc<DirtyChangeDispatcher>) {
+    if dispatcher
+        .debounce_active
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        let d = Arc::clone(dispatcher);
+        spawn(async move {
+            sleep_ms(config::dispatcher::COALESCE_WINDOW_MS).await;
+            d.debounce_active.store(false, Ordering::Release);
+            d.notify.notify_one();
+            debug!("coalesce debounce timer fired");
+        });
+    }
 }
 
 pub fn merge_pending_change(existing: &mut VeilidValueChange, change: &VeilidValueChange) {
@@ -243,8 +284,16 @@ fn spawn_supervisor(dispatcher: Arc<DirtyChangeDispatcher>) {
                             e,
                         );
                         match job {
-                            DispatchJob::Key(key, _, _) => dispatcher.finish_key(&key),
-                            DispatchJob::OverflowResync => dispatcher.finish_overflow(),
+                            DispatchJob::Key(key, _, _) => {
+                                if dispatcher.finish_key(&key) {
+                                    debounce_notify(&dispatcher);
+                                }
+                            }
+                            DispatchJob::OverflowResync => {
+                                if dispatcher.finish_overflow() {
+                                    dispatcher.notify.notify_one();
+                                }
+                            }
                         }
                         return;
                     }
@@ -253,11 +302,15 @@ fn spawn_supervisor(dispatcher: Arc<DirtyChangeDispatcher>) {
                 match job {
                     DispatchJob::Key(key, change, force_resync) => {
                         handle_change(Arc::clone(&key), *change, force_resync).await;
-                        dispatcher.finish_key(&key);
+                        if dispatcher.finish_key(&key) {
+                            debounce_notify(&dispatcher);
+                        }
                     }
                     DispatchJob::OverflowResync => {
                         resync_local_conversations().await;
-                        dispatcher.finish_overflow();
+                        if dispatcher.finish_overflow() {
+                            dispatcher.notify.notify_one();
+                        }
                     }
                 }
 
@@ -271,5 +324,9 @@ pub fn enqueue(change: VeilidValueChange) {
     let Some(dispatcher) = CHANGE_DISPATCHER.get() else {
         return;
     };
-    dispatcher.enqueue(change);
+    match dispatcher.enqueue(change) {
+        NotifyAction::None => {}
+        NotifyAction::Immediate => dispatcher.notify.notify_one(),
+        NotifyAction::Debounce => debounce_notify(dispatcher),
+    }
 }

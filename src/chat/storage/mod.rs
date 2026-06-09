@@ -143,4 +143,7 @@ impl LocalConversation {
 struct DecodedLocalConversation {
     conversation: LocalConversation,
     requires_rewrite: bool,
+    /// Pre-populated serialization cache from unpack, keyed by snapshot values.
+    /// Enables `pack_local_conversation` to skip re-serializing unchanged sub-models.
+    pack_cache: codec::SubModelCache,
 }

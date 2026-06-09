@@ -76,7 +76,7 @@ impl ConversationManifest {
     }
 }
 
-#[derive(Debug, Clone, Default, Reconcile, Hydrate)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct ConversationRoster {
     pub members: Vec<MemberEntry>,
     pub last_updated: u64,
@@ -86,7 +86,7 @@ pub struct ConversationRoster {
 ///
 /// Contains a member's identity key and the conversation key wrapped
 /// (AEAD-encrypted) with the DH secret between the owner and that member.
-#[derive(Debug, Clone, Default, Reconcile, Hydrate)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct KeyRingEntry {
     pub identity_key: String,
     pub wrapped_key: Vec<u8>,
@@ -94,7 +94,7 @@ pub struct KeyRingEntry {
 
 /// Key ring for a conversation — distributes the shared symmetric key
 /// to each member via per-member DH wrapping.
-#[derive(Debug, Clone, Default, Reconcile, Hydrate)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Reconcile, Hydrate)]
 pub struct ConversationKeyRing {
     pub entries: BTreeMap<String, KeyRingEntry>,
     pub owner_identity_key: String,

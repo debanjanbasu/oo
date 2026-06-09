@@ -1,5 +1,8 @@
 use anyhow::{Context, Result};
-use zstd::bulk::{Compressor, Decompressor};
+use zstd::{
+    bulk::{Compressor, Decompressor},
+    zstd_safe,
+};
 
 use crate::config;
 
@@ -36,19 +39,26 @@ fn compress_structured_with_snapshot_blocking(
     data: &[u8],
     snapshot: &StructuredCompressionSnapshot,
 ) -> Result<Vec<u8>> {
-    let mut compressed = compress_with_pool(
-        PoolKey::Structured(snapshot.version),
-        || {
-            Compressor::with_dictionary(ZSTD_LEVEL, snapshot.dict.as_ref())
-                .context("failed to create structured compressor")
-        },
-        data,
-    )?;
+    let pool = codec_pools().compressor_pool(PoolKey::Structured(snapshot.version));
+    let mut compressor = match pool.take() {
+        Some(c) => c,
+        None => Compressor::with_dictionary(ZSTD_LEVEL, snapshot.dict.as_ref())
+            .context("failed to create structured compressor")?,
+    };
 
-    // Prepend 8-byte version header in-place (memmove) instead of allocating
-    // a second Vec + memcpy. Both are O(n) copies but this avoids the allocation.
-    compressed.splice(0..0, snapshot.version.to_le_bytes());
-    Ok(compressed)
+    // Build [version_header | compressed_payload] in a single allocation.
+    // `compress_to_buffer` appends the compressed payload directly after the
+    // 8-byte version header, eliminating the intermediate Vec that `compress()`
+    // would allocate and the subsequent memcpy to prepend the header.
+    let bound = zstd_safe::compress_bound(data.len());
+    let mut output = Vec::with_capacity(VERSION_HEADER_BYTES + bound);
+    output.extend_from_slice(&snapshot.version.to_le_bytes());
+    let result = compressor
+        .compress_to_buffer(data, &mut output)
+        .context("compression failed");
+
+    pool.put(compressor);
+    result.map(|_| output)
 }
 
 fn compress_plain_blocking(data: &[u8]) -> Result<Vec<u8>> {
@@ -110,8 +120,20 @@ fn decompress_with_pool(
         Some(decompressor) => decompressor,
         None => create()?,
     };
+
+    // Read the decompressed size from the zstd frame header (recorded by
+    // `Compressor::compress` / `compress_to_buffer`) to right-size the output
+    // buffer.  Without this, every call allocates `MAX_DECOMPRESSED_BYTES`
+    // (10 MB) of capacity — wasteful for typical DHT payloads (< 32 KB).
+    let max = config::compression::MAX_DECOMPRESSED_BYTES;
+    let capacity = zstd_safe::get_frame_content_size(data)
+        .ok()
+        .flatten()
+        .and_then(|n| usize::try_from(n).ok())
+        .map_or(max, |n| n.min(max));
+
     let decompressed = decompressor
-        .decompress(data, config::compression::MAX_DECOMPRESSED_BYTES)
+        .decompress(data, capacity)
         .map_err(|e| anyhow::anyhow!("decompression failed: {e}"));
     pool.put(decompressor);
     decompressed
