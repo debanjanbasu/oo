@@ -30,7 +30,8 @@ pub fn reconcile_to_automerge<T: Reconcile>(
         None => AutoCommit::new(),
     };
     autosurgeon::reconcile(&mut doc, value)?;
-    Ok(doc.save())
+    // Skip internal DEFLATE — we apply ZSTD level 22 on top via our compression layer.
+    Ok(doc.save_nocompress())
 }
 
 /// Hydrate a Rust value from automerge document bytes.
@@ -59,5 +60,5 @@ pub fn merge_and_hydrate<T: Hydrate>(
         _ => AutoCommit::load(remote)?,
     };
     let value: T = autosurgeon::hydrate(&doc).map_err(AutomergeSyncError::SchemaValidation)?;
-    Ok((doc.save(), value))
+    Ok((doc.save_nocompress(), value))
 }

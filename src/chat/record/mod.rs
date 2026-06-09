@@ -73,6 +73,41 @@ pub fn full_conversation_subkeys(member_count: usize) -> ValueSubkeyRangeSet {
     ))
 }
 
+/// Subkey range covering owner subkeys and all member subkeys EXCEPT the
+/// local member's feed+page, filtering self-echoes at the Veilid watch layer.
+///
+/// Falls back to [`full_conversation_subkeys`] when `local_member_index` is
+/// out of range (defensive; should not happen with a healthy roster).
+pub fn remote_member_subkeys(member_count: usize, local_member_index: usize) -> ValueSubkeyRangeSet {
+    let owner = ValueSubkeyRangeSet::single_range(
+        ConversationManifest::SUBKEY,
+        ConversationKeyRing::SUBKEY,
+    );
+    if member_count == 0 || local_member_index >= member_count {
+        return full_conversation_subkeys(member_count);
+    }
+
+    let mut result = owner;
+
+    // Members before local
+    if local_member_index > 0 {
+        result = result.union(&ValueSubkeyRangeSet::single_range(
+            member_feed_subkey(0),
+            member_page_subkey(local_member_index - 1),
+        ));
+    }
+
+    // Members after local
+    if local_member_index < member_count - 1 {
+        result = result.union(&ValueSubkeyRangeSet::single_range(
+            member_feed_subkey(local_member_index + 1),
+            member_page_subkey(member_count - 1),
+        ));
+    }
+
+    result
+}
+
 // ── Re-exports (preserve public API) ────────────────────────────────────
 
 pub use bootstrap::{bootstrap_conversation_dht, build_local_conversation};

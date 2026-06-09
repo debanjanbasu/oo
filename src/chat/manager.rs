@@ -7,11 +7,15 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use veilid_core::{RecordKey, RoutingContext};
+use veilid_core::{RecordKey, RoutingContext, ValueSubkeyRangeSet};
 
 use crate::{
+    chat::{local_store, record},
+    config,
+    helpers::bounded_concurrency::map_bounded,
     session::epoch as session,
     storage::background_errors::report_nonfatal,
+    user::ctx::UserCtx,
     veilid::core::{get_veilid_api, parse_record_key},
 };
 
@@ -76,10 +80,14 @@ impl ConversationManager {
     }
 }
 
-async fn open_and_watch(ctx: &RoutingContext, record_key: RecordKey) -> Result<()> {
+async fn open_and_watch(
+    ctx: &RoutingContext,
+    record_key: RecordKey,
+    subkeys: Option<ValueSubkeyRangeSet>,
+) -> Result<()> {
     drop(ctx.open_dht_record(record_key.clone(), None).await?);
     if let Err(e) = ctx
-        .watch_dht_values(record_key.clone(), None, None, None, None)
+        .watch_dht_values(record_key.clone(), subkeys, None, None, None)
         .await
     {
         if let Err(close_err) = ctx.close_dht_record(record_key).await {
@@ -105,6 +113,25 @@ async fn routing_context() -> Result<RoutingContext> {
         .context("Veilid API not available")?
         .routing_context()
         .context("Failed to create routing context")
+}
+
+/// Attempts to compute the remote-only subkey range for a conversation,
+/// filtering out our own feed+page subkeys so Veilid does not echo our writes.
+///
+/// Returns `None` (watch all) if the local conversation hasn't been hydrated
+/// yet or if the current user is not found in the roster.
+async fn compute_remote_subkeys(key: &str) -> Option<ValueSubkeyRangeSet> {
+    let ctx = UserCtx::try_current()?;
+    let conv = local_store::load(key).await.ok()?;
+    let member_index = conv
+        .roster
+        .members
+        .iter()
+        .position(|m| m.identity_key == *ctx.dht_key)?;
+    Some(record::remote_member_subkeys(
+        conv.roster.members.len(),
+        member_index,
+    ))
 }
 
 // ── Watch lifecycle ─────────────────────────────────────────────────
@@ -140,7 +167,7 @@ async fn watch_conversation_inner(key: &str, guard: Option<&session::SessionGuar
         return;
     };
 
-    if let Err(e) = open_and_watch(&ctx, record_key).await {
+    if let Err(e) = open_and_watch(&ctx, record_key, compute_remote_subkeys(key).await).await {
         report_nonfatal("chat.manager", "Failed to open/watch DHT values", e);
         lock_manager().remove(key);
         return;
@@ -241,19 +268,37 @@ pub async fn reestablish_watches() {
         return;
     }
 
-    for key_str in &keys {
-        if !guard.is_current() {
-            return;
-        }
-        if let Ok(record_key) = parse_record_key(key_str)
-            && let Err(e) = open_and_watch(&ctx, record_key).await
-        {
-            report_nonfatal(
-                "chat.manager",
-                "Failed to re-open/re-watch DHT values",
-                format!("{key_str}: {e}"),
-            );
-        }
+    let guard_clone = guard.clone();
+    let (results, dropped) =
+        map_bounded(keys, config::chat::MAX_REWATCH_CONCURRENCY, move |key_str| {
+            let ctx = ctx.clone();
+            let guard = guard_clone.clone();
+            async move {
+                if !guard.is_current() {
+                    return None;
+                }
+                let Ok(record_key) = parse_record_key(&key_str) else {
+                    return None;
+                };
+                let subkeys = compute_remote_subkeys(&key_str).await;
+                if let Err(e) = open_and_watch(&ctx, record_key, subkeys).await {
+                    Some(format!("{key_str}: {e}"))
+                } else {
+                    None
+                }
+            }
+        })
+        .await;
+
+    for err_msg in results.into_iter().flatten() {
+        report_nonfatal("chat.manager", "Failed to re-open/re-watch DHT values", err_msg);
+    }
+    if dropped > 0 {
+        report_nonfatal(
+            "chat.manager",
+            "Watch re-registration workers dropped",
+            format!("dropped={dropped}"),
+        );
     }
 }
 
@@ -273,7 +318,8 @@ pub async fn renew_watch(key: &str) {
     let Ok(record_key) = parse_record_key(key) else {
         return;
     };
-    if let Err(e) = ctx.watch_dht_values(record_key, None, None, None, None).await {
+    let subkeys = compute_remote_subkeys(key).await;
+    if let Err(e) = ctx.watch_dht_values(record_key, subkeys, None, None, None).await {
         report_nonfatal(
             "chat.manager",
             "Failed to renew DHT watch",

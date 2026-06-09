@@ -104,16 +104,16 @@ async fn run_local_init() -> anyhow::Result<()> {
     device_id::ensure_device_label()
         .await
         .context("Ensure device label")?;
-    crate::compression::codec::reload_from_tablestore()
-        .await
-        .context("Reload compression dictionaries from table store")?;
-    pending_ops::init_indexes()
-        .await
-        .context("Initialize pending-op indexes")?;
-    if let Some(theme) = user::load_guest_theme_opt()
-        .await
-        .context("Load guest theme")?
-    {
+    let ((), (), guest_theme) = tokio::try_join!(
+        async {
+            crate::compression::codec::reload_from_tablestore()
+                .await
+                .context("Reload compression dictionaries from table store")
+        },
+        async { pending_ops::init_indexes().await.context("Initialize pending-op indexes") },
+        async { user::load_guest_theme_opt().await.context("Load guest theme") },
+    )?;
+    if let Some(theme) = guest_theme {
         *THEME.write() = theme;
     }
     if let Some(user) = user::hydrate_remembered_user()

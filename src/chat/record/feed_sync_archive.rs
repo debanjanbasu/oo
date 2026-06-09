@@ -12,6 +12,17 @@ use crate::{
     veilid::{core::parse_record_key, store, sync_manager, table_store},
 };
 
+/// Estimates the serialized automerge document size for a `MessagePage` without
+/// performing a full reconcile+save cycle. Each message carries ~160 bytes of
+/// fixed automerge overhead (actor ID, ops, change metadata, seq counters, field
+/// keys) plus the variable-length content and sender username.
+fn estimated_automerge_size(page: &MessagePage) -> usize {
+    page.messages
+        .iter()
+        .map(|m| 160 + m.content.len() + m.sender_username.len())
+        .sum()
+}
+
 /// Result of a page rotation: the frozen archive page and the new head page.
 pub(super) struct RotationResult {
     /// The frozen page to write to the archive DFLT record.
@@ -25,8 +36,7 @@ pub(super) struct RotationResult {
 /// need rotation (fits within threshold or has ≤1 message).
 pub(super) fn split_for_rotation(page: &MessagePage) -> Option<RotationResult> {
     if page.messages.len() <= 1
-        || !reconcile_to_automerge(None, page)
-            .is_ok_and(|enc| enc.len() > config::chat::PAGE_SIZE_THRESHOLD)
+        || estimated_automerge_size(page) <= config::chat::PAGE_SIZE_THRESHOLD
     {
         return None;
     }

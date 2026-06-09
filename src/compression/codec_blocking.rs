@@ -76,11 +76,11 @@ fn compress_with_pool(
 
 fn decompress_structured_framed_blocking(data: &[u8]) -> Result<Vec<u8>> {
     let (version, payload) = decode_framed_payload(data)?;
-    let dict = structured_dict_for_version(version)?;
 
     decompress_with_pool(
         PoolKey::Structured(version),
         || {
+            let dict = structured_dict_for_version(version)?;
             Decompressor::with_dictionary(dict.as_ref())
                 .context("failed to create structured decompressor")
         },

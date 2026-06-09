@@ -99,6 +99,8 @@ pub mod chat {
     pub const HYDRATION_TIMEOUT_SECS: u64 = 120;
     /// Maximum concurrent peer signal fanout tasks.
     pub const MAX_SIGNAL_FANOUT: usize = 8;
+    /// Maximum concurrent DHT watch re-registration tasks.
+    pub const MAX_REWATCH_CONCURRENCY: usize = 6;
 }
 
 // ── Typing indicators ────────────────────────────────────────────────
