@@ -6,6 +6,14 @@ use crate::{
 };
 use dioxus::{logger::tracing::warn, prelude::*};
 
+fn confirm_pin_error(confirm: &str, next: &str) -> Option<&'static str> {
+    if confirm.is_empty() || confirm == next {
+        None
+    } else {
+        Some("PINs do not match")
+    }
+}
+
 #[component]
 pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -> Element {
     let mut cur_pin = use_form_field_manual("", |v| {
@@ -14,20 +22,18 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
     let mut next_pin = use_form_field_manual("", |v| {
         if validate_pin(v) { None } else { Some("6 or more digits") }
     });
-    let mut confirm = use_signal(String::new);
+    let mut confirm = use_form_field_manual("", {
+        let next_value = next_pin.value;
+        move |v| {
+            let next = next_value.read();
+            confirm_pin_error(v, next.as_str())
+        }
+    });
     let mut feedback = use_signal(|| None::<(FeedbackKind, String)>);
     let mut last_auth_attempt = use_signal(|| None::<(String, String)>);
 
-    let confirm_mismatch = use_memo(move || {
-        let c = confirm.read();
-        !c.is_empty() && *next_pin.value.read() != *c
-    });
-
     let can_submit = use_memo(move || {
-        (cur_pin.is_valid)()
-            && (next_pin.is_valid)()
-            && !confirm.read().is_empty()
-            && !confirm_mismatch()
+        (cur_pin.is_valid)() && (next_pin.is_valid)() && (confirm.is_valid)()
     });
 
     use_effect(move || {
@@ -73,8 +79,11 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                         u.set_biometrics_enabled(updated.biometrics_enabled());
                     });
                     cur_pin.value.set(String::new());
+                    cur_pin.is_dirty.set(false);
                     next_pin.value.set(String::new());
-                    confirm.set(String::new());
+                    next_pin.is_dirty.set(false);
+                    confirm.value.set(String::new());
+                    confirm.is_dirty.set(false);
                     last_auth_attempt.set(None);
                     feedback.set(Some((FeedbackKind::Success, "PIN updated".into())));
                     let mut fb = feedback;
@@ -101,35 +110,13 @@ pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -
                 fieldset { class: "fieldset list-col-grow gap-2",
                     {render_validated_pin(&cur_pin, "Current PIN", Some("6 or more digits"), 6)}
                     {render_validated_pin(&next_pin, "New PIN", Some("6 or more digits"), 6)}
-                    {
-                        let has_error = confirm_mismatch();
-                        let hint = if has_error { "PINs do not match" } else { "6 or more digits" };
-                        rsx! {
-                            div { class: "w-full",
-                                label {
-                                    class: "input input-sm validator w-full",
-                                    class: if has_error { "validator-error" },
-                                    span { class: "label-text opacity-60", "Confirm PIN" }
-                                    input {
-                                        r#type: "password",
-                                        inputmode: "numeric",
-                                        value: "{confirm}",
-                                        required: true,
-                                        minlength: 6,
-                                        pattern: "[0-9]{{6,}}",
-                                        oninput: move |ev| {
-                                            confirm.set(ev.value());
-                                        },
-                                    }
-                                }
-                                p { class: "validator-hint", "{hint}" }
-                            }
-                        }
-                    }
+                    {render_validated_pin(&confirm, "Confirm PIN", Some("6 or more digits"), 6)}
                 }
             }
             if let Some((kind, message)) = feedback() {
-                FormFeedback { kind, message }
+                li { class: "px-4 pb-4 pt-1",
+                    FormFeedback { kind, message, compact: true }
+                }
             }
         }
     }

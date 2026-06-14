@@ -10,6 +10,14 @@ use crate::{
 };
 use dioxus::prelude::*;
 
+fn confirm_password_error(confirm: &str, next: &str) -> Option<&'static str> {
+    if confirm.is_empty() || confirm == next {
+        None
+    } else {
+        Some("Passwords do not match")
+    }
+}
+
 #[component]
 pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
     let mut cur = use_form_field_manual("", |v| {
@@ -22,20 +30,18 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
             Some("8–256 characters with uppercase, lowercase, number, and special character")
         }
     });
-    let mut confirm = use_signal(String::new);
+    let mut confirm = use_form_field_manual("", {
+        let next_value = next.value;
+        move |v| {
+            let next_password = next_value.read();
+            confirm_password_error(v, next_password.as_str())
+        }
+    });
     let mut feedback = use_signal(|| None::<(FeedbackKind, String)>);
     let mut last_auth_attempt = use_signal(|| None::<(String, String)>);
 
-    let confirm_mismatch = use_memo(move || {
-        let c = confirm.read();
-        !c.is_empty() && *next.value.read() != *c
-    });
-
     let can_submit = use_memo(move || {
-        (cur.is_valid)()
-            && (next.is_valid)()
-            && !confirm.read().is_empty()
-            && !confirm_mismatch()
+        (cur.is_valid)() && (next.is_valid)() && (confirm.is_valid)()
     });
 
     use_effect(move || {
@@ -54,8 +60,11 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
             match user::change_password(&name, &cur_val, &next_val).await {
                 Ok(()) => {
                     cur.value.set(String::new());
+                    cur.is_dirty.set(false);
                     next.value.set(String::new());
-                    confirm.set(String::new());
+                    next.is_dirty.set(false);
+                    confirm.value.set(String::new());
+                    confirm.is_dirty.set(false);
                     last_auth_attempt.set(None);
                     feedback.set(Some((FeedbackKind::Success, "Password updated".into())));
                     let mut fb = feedback;
@@ -100,7 +109,13 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
             li { class: "p-4 pb-0", "Account Password" }
             li { class: "list-row",
                 fieldset { class: "fieldset list-col-grow gap-2",
-                    {render_validated_password(&cur, "Current Password", Some("Required"), None, Some("current-password"))}
+                    {render_validated_password(
+                        &cur,
+                        "Current Password",
+                        Some("Required"),
+                        None,
+                        Some("current-password"),
+                    )}
                     {render_validated_password(
                         &next,
                         "New Password",
@@ -108,33 +123,19 @@ pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
                         None,
                         Some("new-password"),
                     )}
-                    {
-                        let has_error = confirm_mismatch();
-                        let hint = if has_error { "Passwords do not match" } else { "Required" };
-                        rsx! {
-                            div { class: "w-full",
-                                label {
-                                    class: "input input-sm validator w-full",
-                                    class: if has_error { "validator-error" },
-                                    span { class: "label-text opacity-60", "Confirm Password" }
-                                    input {
-                                        r#type: "password",
-                                        value: "{confirm}",
-                                        required: true,
-                                        autocomplete: "new-password",
-                                        oninput: move |ev| {
-                                            confirm.set(ev.value());
-                                        },
-                                    }
-                                }
-                                p { class: "validator-hint", "{hint}" }
-                            }
-                        }
-                    }
+                    {render_validated_password(
+                        &confirm,
+                        "Confirm Password",
+                        None,
+                        None,
+                        Some("new-password"),
+                    )}
                 }
             }
             if let Some((kind, message)) = feedback() {
-                FormFeedback { kind, message }
+                li { class: "px-4 pb-4 pt-1",
+                    FormFeedback { kind, message, compact: true }
+                }
             }
         }
     }

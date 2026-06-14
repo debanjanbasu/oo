@@ -57,6 +57,11 @@ input:-webkit-autofill {
 /* Inputs: secondary (orange) accent only for valid-with-content,
    including DaisyUI `.input.validator` wrappers (for example date fields).
    Red for invalid. Empty/untouched inputs keep DaisyUI's neutral border. */
+input.validator:placeholder-shown,
+textarea.validator:placeholder-shown {
+    --input-color: color-mix(in oklab, currentColor 20%, transparent) !important;
+}
+
 input:is(:user-valid, :valid:not(:placeholder-shown)),
 textarea:is(:user-valid, :valid:not(:placeholder-shown)),
 select:user-valid,
@@ -64,11 +69,11 @@ select:user-valid,
     --input-color: var(--color-secondary) !important;
 }
 
-input:is(:user-invalid, :invalid:not(:placeholder-shown)),
+input:is(:user-invalid, :invalid:not(:placeholder-shown)):not(:placeholder-shown),
 select:is(:user-invalid, :invalid:not(:placeholder-shown)),
 textarea:is(:user-invalid, :invalid:not(:placeholder-shown)),
 .validator-error,
-.validator:is(:has(:user-invalid), :has(:invalid:not(:placeholder-shown))) {
+.validator:is(:has(:user-invalid:not(:placeholder-shown)), :has(:invalid:not(:placeholder-shown))) {
     --input-color: var(--color-error) !important;
 }
 

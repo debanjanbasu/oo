@@ -13,6 +13,9 @@ const DOCK_ITEMS_COUNT: usize = 4;
 /// Minimum px of finger movement before a touch becomes a drag.
 const DRAG_THRESHOLD: f64 = 10.0;
 
+/// Shared class list for the landscape/mobile "More" overflow sheet.
+const MORE_SHEET_CLASS: &str = "fixed inset-x-0 mx-auto w-full landscape:left-[calc(50%+2rem)] landscape:right-auto landscape:mx-0 landscape:w-sm landscape:-translate-x-1/2 z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-14 landscape:peer-checked:bottom-0 rounded-t-box border border-b-0 border-neutral bg-base-200 shadow-xl pt-2 pb-1";
+
 /// Cached bounding rect for the dock element (touch hit-testing).
 #[derive(Clone, Copy, PartialEq)]
 struct DockRect {
@@ -193,7 +196,7 @@ pub(super) fn DockSection() -> Element {
                     r#for: "show-more-toggle",
                     class: "fixed inset-0 z-1 cursor-default opacity-0 invisible peer-checked:opacity-100 peer-checked:visible pointer-events-none peer-checked:pointer-events-auto transition-opacity duration-100",
                 }
-                div { class: "fixed inset-x-0 mx-auto w-full landscape:w-sm z-2 pointer-events-none transition-all duration-100 opacity-0 invisible -bottom-full peer-checked:opacity-100 peer-checked:visible peer-checked:bottom-14 landscape:peer-checked:bottom-0 rounded-t-box border border-b-0 border-neutral bg-base-200 shadow-xl pt-2 pb-1",
+                div { class: MORE_SHEET_CLASS,
                     div { class: "mx-auto mb-2 h-1 w-10 rounded-full bg-neutral" }
                     div { class: "dock grid grid-cols-5 auto-rows-[3.5rem] gap-2 w-full pointer-events-auto",
                         {more_items.iter().map(|item| rsx! {
@@ -245,5 +248,18 @@ pub(super) fn DockSection() -> Element {
                 div { class: "hidden landscape:block landscape:flex-1" }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MORE_SHEET_CLASS;
+
+    #[test]
+    fn landscape_more_sheet_centers_over_content_column() {
+        assert!(MORE_SHEET_CLASS.contains("landscape:left-[calc(50%+2rem)]"));
+        assert!(MORE_SHEET_CLASS.contains("landscape:right-auto"));
+        assert!(MORE_SHEET_CLASS.contains("landscape:mx-0"));
+        assert!(MORE_SHEET_CLASS.contains("landscape:-translate-x-1/2"));
     }
 }

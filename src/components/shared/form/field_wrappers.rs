@@ -2,6 +2,12 @@ use dioxus::prelude::*;
 
 use super::use_form_field::FormFieldHandle;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HintVisibility {
+    Always,
+    ErrorOnly,
+}
+
 fn shared_oninput(value: Signal<String>, is_dirty: Signal<bool>) -> impl FnMut(FormEvent) + 'static {
     let mut value = value;
     let mut is_dirty = is_dirty;
@@ -11,16 +17,27 @@ fn shared_oninput(value: Signal<String>, is_dirty: Signal<bool>) -> impl FnMut(F
     }
 }
 
-fn shared_hint(handle: &FormFieldHandle, hint: Option<&str>) -> Element {
-    rsx! {
-        p { class: "validator-hint",
-            if let Some(err) = (handle.error)() {
-                {err}
-            } else if let Some(h) = hint {
-                {h}
-            }
-        }
+const fn hint_text<'a>(
+    error: Option<&'a str>,
+    hint: Option<&'a str>,
+    visibility: HintVisibility,
+) -> Option<&'a str> {
+    match error {
+        Some(err) => Some(err),
+        None => match visibility {
+            HintVisibility::Always => hint,
+            HintVisibility::ErrorOnly => None,
+        },
     }
+}
+
+fn shared_hint(handle: &FormFieldHandle, hint: Option<&str>, visibility: HintVisibility) -> Element {
+    hint_text((handle.error)(), hint, visibility).map_or_else(
+        || rsx! {},
+        |text| rsx! {
+            p { class: "validator-hint", "{text}" }
+        },
+    )
 }
 
 pub fn render_validated_password(
@@ -35,20 +52,18 @@ pub fn render_validated_password(
 
     rsx! {
         div { class: "w-full",
-            label {
+            input {
                 class: "input input-sm validator w-full",
                 class: if has_error { "validator-error" },
-                span { class: "label-text opacity-60", "{label}" }
-                input {
-                    r#type: "password",
-                    value: "{handle.value}",
-                    required: true,
-                    oninput,
-                    placeholder: placeholder.unwrap_or_default(),
-                    autocomplete: autocomplete.unwrap_or("off"),
-                }
+                r#type: "password",
+                value: "{handle.value}",
+                required: true,
+                oninput,
+                "aria-label": label,
+                placeholder: placeholder.unwrap_or(label),
+                autocomplete: autocomplete.unwrap_or("off"),
             }
-            {shared_hint(handle, hint)}
+            {shared_hint(handle, hint, HintVisibility::ErrorOnly)}
         }
     }
 }
@@ -65,21 +80,20 @@ pub fn render_validated_pin(
 
     rsx! {
         div { class: "w-full",
-            label {
+            input {
                 class: "input input-sm validator w-full",
                 class: if has_error { "validator-error" },
-                span { class: "label-text opacity-60", "{label}" }
-                input {
-                    r#type: "password",
-                    inputmode: "numeric",
-                    value: "{handle.value}",
-                    required: true,
-                    pattern: format!("[0-9]{{{minlength},}}"),
-                    minlength: min,
-                    oninput,
-                }
+                r#type: "password",
+                inputmode: "numeric",
+                value: "{handle.value}",
+                required: true,
+                pattern: format!("[0-9]{{{minlength},}}"),
+                minlength: min,
+                oninput,
+                "aria-label": label,
+                placeholder: label,
             }
-            {shared_hint(handle, hint)}
+            {shared_hint(handle, hint, HintVisibility::ErrorOnly)}
         }
     }
 }
@@ -105,7 +119,7 @@ pub fn render_validated_date(
                     oninput,
                 }
             }
-            {shared_hint(handle, hint)}
+            {shared_hint(handle, hint, HintVisibility::Always)}
         }
     }
 }

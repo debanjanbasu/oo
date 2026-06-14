@@ -333,11 +333,11 @@ Access via `(handle.value)()`, `(handle.is_valid)()`, `(handle.error)()`. Setter
 
 ### Render functions
 
-- `render_validated_pin(handle, label, hint, minlength)` — numeric PIN input
-- `render_validated_password(handle, label, hint, placeholder, autocomplete)` — password with eye toggle
-- `render_validated_date(handle, label, hint)` — date picker input
+- `render_validated_pin(handle, label, hint, minlength)` — numeric PIN input with an accessible name from `label`, a visible placeholder derived from `label`, and inline hint text that stays hidden until an error exists
+- `render_validated_password(handle, label, hint, placeholder, autocomplete)` — password input with an accessible name from `label`, a visible prompt from `placeholder.unwrap_or(label)`, and inline hint text that stays hidden until an error exists
+- `render_validated_date(handle, label, hint)` — date picker input that keeps its instructional hint row visible when there is no validation error
 
-All produce `label > input.input-sm.validator` + `p.validator-hint` with reactive error display and `validator-error` class toggling.
+Password/PIN wrappers render a plain `input.input-sm.validator.w-full` plus an optional `p.validator-hint`. The date wrapper still uses the structured label shell because its existing profile flow still depends on the always-visible instructional copy.
 
 ### FormFeedback
 
@@ -347,9 +347,15 @@ Use `FormFeedback` component for form-level feedback (success/error):
 FormFeedback { kind: FeedbackKind::Success, message: "Saved".into() }
 ```
 
+For dense surfaces that should avoid the full DaisyUI alert banner, pass `compact: true` to render a small inline text row without the icon:
+
+```rust
+FormFeedback { kind: FeedbackKind::Success, message: "Saved".into(), compact: true }
+```
+
 ### Validation rule
 
-Validators return `Option<&'static str>` where `None` = valid, `Some("hint")` = error hint text displayed in `validator-hint`.
+Validators return `Option<&'static str>` where `None` = valid and `Some("hint")` = the inline error text shown in `validator-hint`. Password/PIN wrappers suppress the row until a real error exists; the date wrapper keeps the idle instructional hint.
 
 ---
 
