@@ -167,7 +167,7 @@ pub(super) fn BiometricsStep(
                         "Your device supports secure biometrics. Please verify to enable secure access."
                     }
                     if biometric_verified {
-                        p { class: "text-success mt-1", "Identity Verified ✓" }
+                        p { class: "text-secondary mt-1 font-medium", "Identity Verified ✓" }
                     }
                 }
                 button {

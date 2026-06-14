@@ -6,7 +6,7 @@ mod steps;
 use crate::{
     USER,
     components::shared::CenteredPage,
-    router::Route,
+    helpers::spawn,
     storage::background_errors::report_nonfatal,
     user,
     user::validation::{input_to_yyyymmdd, validate_dob, validate_pin, yyyymmdd_to_input},
@@ -47,7 +47,7 @@ pub fn PostRegister() -> Element {
         return rsx! { "No session found" };
     };
 
-    let draft = use_signal(|| OnboardingDraft {
+    let mut draft = use_signal(|| OnboardingDraft {
         dob: yyyymmdd_to_input(dob_yyyymmdd_val),
         dob_confirmed: dob_yyyymmdd_val != 0,
         pin: String::new(),
@@ -69,6 +69,7 @@ pub fn PostRegister() -> Element {
 
     let save_error = use_signal(|| None::<String>);
     let submitting = use_signal(|| false);
+    let mut attempted_bio_prompt = use_signal(|| false);
 
     let (terms, dob_confirmed, biometric_verified, dob_yyyymmdd) = {
         let d = draft.read();
@@ -87,6 +88,28 @@ pub fn PostRegister() -> Element {
     let dob_open = terms && !dob_confirmed;
     let pin_open = terms && dob_confirmed && !pin_valid;
     let bio_open = terms && dob_confirmed && pin_valid && is_bio_available && !biometric_verified;
+
+    use_effect(move || {
+        let should_prompt = {
+            let d = draft.read();
+            d.terms
+                && d.dob_confirmed
+                && (has_existing_pin || validate_pin(&d.pin))
+                && is_bio_available
+                && !d.biometric_verified
+        };
+
+        if cfg!(target_arch = "wasm32") || !should_prompt || attempted_bio_prompt() {
+            return;
+        }
+
+        attempted_bio_prompt.set(true);
+        spawn(async move {
+            if user::biometric::authenticate_async("Verify Identity").await {
+                draft.write().biometric_verified = true;
+            }
+        });
+    });
 
     rsx! {
         CenteredPage {
@@ -144,8 +167,6 @@ fn CompleteSetupButton(
     draft: Signal<OnboardingDraft>,
     mut save_error: Signal<Option<String>>,
 ) -> Element {
-    let nav = use_navigator();
-
     rsx! {
         button {
             class: "btn btn-sm btn-secondary w-full mt-6",
@@ -182,13 +203,9 @@ fn CompleteSetupButton(
                             if updated.runtime.keypair.is_none() {
                                 updated.runtime.keypair = existing_keypair;
                             }
-                            let needs = updated.needs_onboarding();
                             crate::session::phase::mutate_authenticated_user(|u| {
                                 *u = updated;
                             });
-                            if !needs {
-                                nav.replace(Route::default());
-                            }
                             save_error.set(None);
                         }
                         Err(e) => {

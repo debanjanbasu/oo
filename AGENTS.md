@@ -103,7 +103,7 @@ Use this file as the **execution ruleset**. Use linked docs in `docs/` for deep 
 
 This is a local-first, decentralized, peer-to-peer, distributed, agentic, reactive AI platform built with Dioxus. The application features:
 
-* User authentication with password/PIN/biometric verification
+* User authentication with password/PIN/biometric verification, including a one-shot native biometric prompt during onboarding once a valid PIN unlocks the biometrics step
 * Decentralized identity management via Veilid DHT
 * Cross-device synchronization using Cap'n Proto serialization
 * Activity telemetry and recovery UI (queue, DLQ, training, recompression)

@@ -547,6 +547,7 @@ pub async fn admit_user(user: User) {
         SecondFactor::None => session_phase::complete_admission(user).await,
         SecondFactor::Pin => session_phase::enter_second_factor(user),
         SecondFactor::Biometric => {
+            session_phase::enter_biometric(user.clone());
             if super::biometric::authenticate_async("Verify your identity").await {
                 session_phase::complete_admission(user).await;
             } else {

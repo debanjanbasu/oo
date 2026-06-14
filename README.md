@@ -141,14 +141,15 @@ mutate model
 ### Route Gates
 
 1. `AuthRoute` (unauthenticated): login / signup / pairing
-2. `OnboardingRoute` (needs setup): terms / DOB / PIN / biometrics
+2. `OnboardingRoute` (needs setup): terms / DOB / PIN / biometrics (native targets auto-prompt once after a valid PIN unlocks the biometrics step)
 3. `Route` (authenticated): AI · TOTP · Chat · Calendar · Calls · Account
 
 ### Signup
 
 ```text
 password -> Argon2(+pepper) -> keypair -> local save
--> enqueue identity create -> onboarding -> main app
+-> enqueue identity create -> onboarding
+-> native biometric prompt (if available after valid PIN) -> main app
 ```
 
 ### Login

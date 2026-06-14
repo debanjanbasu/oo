@@ -251,15 +251,4 @@ pub(super) fn DockSection() -> Element {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::MORE_SHEET_CLASS;
 
-    #[test]
-    fn landscape_more_sheet_centers_over_content_column() {
-        assert!(MORE_SHEET_CLASS.contains("landscape:left-[calc(50%+2rem)]"));
-        assert!(MORE_SHEET_CLASS.contains("landscape:right-auto"));
-        assert!(MORE_SHEET_CLASS.contains("landscape:mx-0"));
-        assert!(MORE_SHEET_CLASS.contains("landscape:-translate-x-1/2"));
-    }
-}

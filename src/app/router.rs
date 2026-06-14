@@ -23,6 +23,7 @@ pub fn ActiveRouter() -> Element {
 
     let phase = SESSION.read();
     match &*phase {
+        SessionPhase::PendingBiometric(_) => rsx! { div {} },
         SessionPhase::PendingSecondFactor(_) => rsx! { PinGate {} },
         SessionPhase::Authenticated(user) if user.needs_onboarding() => rsx! {
             Router::<OnboardingRoute> {}

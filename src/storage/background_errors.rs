@@ -4,7 +4,7 @@
 //! `ErrorBoundary`. This module provides a minimal, user-visible error surface
 //! while retaining detailed logs for diagnostics.
 
-use std::future::Future;
+use std::{future::Future, sync::atomic::{AtomicU64, Ordering::Relaxed}};
 
 use anyhow::Result;
 use dioxus::{logger::tracing::warn, prelude::*};
@@ -25,6 +25,7 @@ pub enum ErrorSeverity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackgroundError {
+    pub id: u64,
     pub domain: &'static str,
     pub message: String,
     pub epoch_ms: u64,
@@ -36,19 +37,36 @@ pub struct BackgroundError {
 
 pub static BACKGROUND_ERRORS: GlobalSignal<Vec<BackgroundError>> = Signal::global(Vec::new);
 
+static NEXT_BACKGROUND_ERROR_ID: AtomicU64 = AtomicU64::new(1);
+
 use crate::config;
+
+fn new_background_error(
+    domain: &'static str,
+    severity: ErrorSeverity,
+    message: String,
+    epoch_ms: u64,
+) -> BackgroundError {
+    BackgroundError {
+        id: NEXT_BACKGROUND_ERROR_ID.fetch_add(1, Relaxed),
+        domain,
+        message,
+        epoch_ms,
+        severity,
+        op_id: None,
+        op_type: None,
+        target_key: None,
+    }
+}
 
 fn push_with_severity(domain: &'static str, severity: ErrorSeverity, message: impl Into<String>) {
     BACKGROUND_ERRORS.with_mut(|errors| {
-        errors.push(BackgroundError {
+        errors.push(new_background_error(
             domain,
-            message: message.into(),
-            epoch_ms: now_epoch_millis(),
             severity,
-            op_id: None,
-            op_type: None,
-            target_key: None,
-        });
+            message.into(),
+            now_epoch_millis(),
+        ));
         if errors.len() > config::storage::MAX_BACKGROUND_ERRORS {
             let to_remove = errors.len() - config::storage::MAX_BACKGROUND_ERRORS;
             errors.drain(..to_remove);

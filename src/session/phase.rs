@@ -37,6 +37,8 @@ pub enum SessionPhase {
     /// No authenticated user.
     #[default]
     Anonymous,
+    /// Credentials verified; biometric dialog is shown (OS-level).
+    PendingBiometric(User),
     /// Credentials verified; awaiting PIN / second-factor.
     PendingSecondFactor(User),
     /// Fully authenticated.
@@ -48,13 +50,15 @@ impl SessionPhase {
     pub const fn user(&self) -> Option<&User> {
         match self {
             Self::Anonymous => None,
-            Self::PendingSecondFactor(u) | Self::Authenticated(u) => Some(u),
+            Self::PendingBiometric(u)
+            | Self::PendingSecondFactor(u)
+            | Self::Authenticated(u) => Some(u),
         }
     }
 
     pub const fn pending_user(&self) -> Option<&User> {
         match self {
-            Self::PendingSecondFactor(u) => Some(u),
+            Self::PendingBiometric(u) | Self::PendingSecondFactor(u) => Some(u),
             _ => None,
         }
     }
@@ -64,6 +68,14 @@ impl SessionPhase {
 pub static SESSION: GlobalSignal<SessionPhase> = Signal::global(SessionPhase::default);
 
 // ── Transitions ─────────────────────────────────────────────────────────
+
+/// Move to `PendingBiometric`. Advances the session epoch.
+/// The router renders a blank screen during this phase so only the OS
+/// biometric dialog is visible.
+pub fn enter_biometric(user: User) {
+    session::advance_epoch();
+    SESSION.with_mut(|s| *s = SessionPhase::PendingBiometric(user));
+}
 
 /// Move to `PendingSecondFactor`. Advances the session epoch.
 pub fn enter_second_factor(user: User) {
