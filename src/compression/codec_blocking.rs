@@ -13,7 +13,7 @@ use super::{
     codec_pools, structured_dict_for_version, structured_snapshot,
 };
 
-pub(super) fn parse_frame_version(data: &[u8]) -> u64 {
+pub(super) const fn parse_frame_version(data: &[u8]) -> u64 {
     u64::from_le_bytes([
         data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
     ])

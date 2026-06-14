@@ -122,7 +122,7 @@ pub fn track_version(compressed: &[u8]) {
 }
 
 /// Extract version from a structured-compression frame header.
-pub fn extract_version(data: &[u8]) -> u64 {
+pub const fn extract_version(data: &[u8]) -> u64 {
     if data.len() < VERSION_HEADER_BYTES {
         return 0;
     }

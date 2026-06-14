@@ -306,9 +306,15 @@ pub async fn load_opt_no_dict<K: RecordKeyArg>(
 #[derive(Debug, thiserror::Error)]
 pub enum ReconcileWriteError {
     #[error(transparent)]
-    Automerge(#[from] AutomergeSyncError),
+    Automerge(Box<AutomergeSyncError>),
     #[error(transparent)]
     Storage(#[from] anyhow::Error),
+}
+
+impl From<AutomergeSyncError> for ReconcileWriteError {
+    fn from(err: AutomergeSyncError) -> Self {
+        Self::Automerge(Box::new(err))
+    }
 }
 
 /// Reconcile-write an Automerge value to an already-open DHT record.

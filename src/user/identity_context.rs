@@ -174,7 +174,7 @@ impl IdentityContext {
         let schema_validation = result.as_ref().err().is_some_and(|e| {
             matches!(
                 e,
-                store::ReconcileWriteError::Automerge(AutomergeSyncError::SchemaValidation(_),)
+                store::ReconcileWriteError::Automerge(e) if matches!(e.as_ref(), AutomergeSyncError::SchemaValidation(_))
             )
         });
 
