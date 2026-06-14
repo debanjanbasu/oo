@@ -15,7 +15,7 @@ use crate::{
     router::nav_item::NAV_ITEMS,
     storage::store_trait::load_local,
     sync::{init::register_all_handlers, pending_ops, APP_ACTIVITY_CHANGED, NETWORK_CHANGED},
-    user::{self, crypto::admit_user},
+    user::{self, admit_user},
     veilid::core::{attach_network, ensure_local_api},
     compression,
 };

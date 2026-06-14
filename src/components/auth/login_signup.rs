@@ -9,8 +9,7 @@ use crate::{
     session::phase::{SESSION, SessionPhase},
     storage::background_errors::report_nonfatal,
     user::{
-        self, AuthOutcome, clear_pending_admission_effects,
-        crypto::admit_user,
+        self, AuthOutcome, admit_user, clear_pending_admission_effects,
         stage_local_auth,
         validation::{validate_password, validate_username},
     },

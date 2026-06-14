@@ -7,7 +7,7 @@ use crate::{
     helpers::{
         async_utils::{now_epoch_millis, now_epoch_secs, sleep_ms},
         spawn,
-        validation::totp::validate_totp_uri_full,
+        totp::validate_totp_uri_full,
     },
     models::totp::{TotpTokenData, TotpTokenList},
     platform::share,

@@ -77,7 +77,7 @@ fn pairing_key_material(password_hash: &[u8], pin: &str) -> Vec<u8> {
     material
 }
 
-use super::super::password::exponential_cooldown_secs as pairing_cooldown_secs;
+use super::password::exponential_cooldown_secs as pairing_cooldown_secs;
 
 /// V1 binary layout: version(1) + expires(8) + kind(4) + dht(32) + pub(32) + sec(32) = 109 bytes.
 /// Raw bytes (no compression, as keys are random and incompressible).

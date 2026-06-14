@@ -3,14 +3,13 @@ use dioxus::prelude::*;
 use crate::{
     USER,
     components::shared::QrShareCard,
-    helpers::hooks::use_countdown,
     platform::{share, share_urls},
     storage::background_errors::report_nonfatal,
-    user::{crypto::PAIRING_TTL_SECS, validation::validate_password},
+    user::{PAIRING_TTL_SECS, validation::validate_password},
 };
 
 use super::{PairingShare, ShareGenerationResult, generate_share};
-use crate::components::auth::use_latest_attempt_controller;
+use crate::components::auth::{use_countdown, use_latest_attempt_controller};
 
 #[component]
 pub(super) fn ShareModeSection() -> Element {

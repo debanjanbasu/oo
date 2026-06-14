@@ -6,7 +6,7 @@ mod pin_change;
 
 use crate::{
     USER,
-    user::{User, crypto::biometric},
+    user::{User, biometric},
 };
 use dioxus::prelude::*;
 

@@ -5,7 +5,7 @@ use crate::{
     components::shared::{ModalDialog, ThemeDropdown, close_modal_dialog, use_modal_dialog_id},
     helpers::about,
     router::Route,
-    user::crypto::{biometric, delete_current_account, log_out},
+    user::{biometric, delete_current_account, log_out},
 };
 use dioxus::prelude::*;
 

@@ -1,7 +1,7 @@
 //! Individual step components for the post-registration onboarding wizard.
 
 use super::OnboardingDraft;
-use crate::user::crypto::biometric;
+use crate::user::biometric;
 use dioxus::prelude::*;
 
 #[component]

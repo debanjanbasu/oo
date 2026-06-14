@@ -26,7 +26,7 @@ pub(super) struct OnboardingDraft {
 
 #[component]
 pub fn PostRegister() -> Element {
-    let is_bio_available = user::crypto::biometric::can_check();
+    let is_bio_available = user::biometric::can_check();
 
     let user_info = use_memo(move || {
         let guard = USER.read();

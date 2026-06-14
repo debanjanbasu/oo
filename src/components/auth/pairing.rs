@@ -16,11 +16,8 @@ use crate::{
         share_urls::{pairing_deep_link, pairing_share_url},
     },
     user::{
-        self, NewDeviceLoginError, clear_pending_admission_effects,
-        crypto::{
-            PairingError, decrypt_pairing_payload, extract_pairing_payload,
-            generate_pairing_payload,
-        },
+        self, NewDeviceLoginError, PairingError, clear_pending_admission_effects,
+        decrypt_pairing_payload, extract_pairing_payload, generate_pairing_payload,
         sync_models::SyncAppState,
     },
     veilid::core::parse_record_key,

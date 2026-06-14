@@ -4,12 +4,10 @@ use dioxus::{logger::tracing::warn, prelude::*};
 
 use crate::{
     components::shared::QrAcquireButtons,
-    helpers::hooks::use_countdown,
     platform::deep_link,
     storage::background_errors::report_nonfatal,
     user::{
-        clear_pending_admission_effects,
-        crypto::admit_user,
+        admit_user, clear_pending_admission_effects,
         stage_device_login,
         validation::{validate_pairing_password, validate_pairing_payload, validate_pairing_pin},
     },
@@ -19,7 +17,7 @@ use super::{
     PairAttempt, PreparedPairing, normalize_pairing_input, pair_attempt_matches_current,
     pair_device, pair_error_message, reset_pair_state,
 };
-use crate::components::auth::use_latest_attempt_controller;
+use crate::components::auth::{use_countdown, use_latest_attempt_controller};
 
 #[component]
 pub(super) fn PairModeSection() -> Element {

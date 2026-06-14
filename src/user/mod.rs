@@ -95,13 +95,14 @@ fn take_pending_if<T>(
 }
 
 mod auth;
-mod codec;
-pub mod crypto;
+#[path = "crypto_biometric.rs"]
+pub mod biometric;
 pub mod ctx;
 pub mod identity_context;
 mod model;
-mod onboarding;
 mod pairing;
+#[path = "pairing_crypto.rs"]
+mod pairing_crypto;
 pub mod password;
 pub mod record;
 pub mod session_crypto;
@@ -112,19 +113,26 @@ pub mod validation;
 pub mod watcher;
 
 // Re-export model types so `crate::user::User` etc. still resolve.
-pub use model::{EncryptedKeypair, User, UserIdentity, UserProfile, UserRuntime, UserSecurity};
+pub use model::{EncryptedKeypair, User};
 use model::{NONCE_LEN, USER_SCHEMA_VERSION, USER_TYPE_NAME};
 
 // Re-export public API
 pub use auth::{
-    AuthOutcome, check_credentials, delete_account, hydrate_remembered_user, logout, signup,
-    stage_local_auth, verify_password,
+    AuthOutcome, admit_user, check_credentials, delete_account, delete_current_account,
+    hydrate_remembered_user, log_out, logout, signup, stage_local_auth,
+    update_biometrics, update_dob, update_onboarding, update_security, verify_password,
 };
-pub use onboarding::{update_biometrics, update_dob, update_onboarding, update_security};
 pub use pairing::{NewDeviceLoginError, new_device_login, stage_device_login};
+pub use pairing_crypto::{
+    PAIRING_TTL_SECS, PairingError, decrypt_pairing_payload, extract_pairing_payload,
+    generate_pairing_payload,
+};
 pub use password::verify_pin;
 pub use session_crypto::get_session_crypto;
 pub use sync_ops::dht_secret_for_username;
+
+// Re-export finalize_admission (was previously in crypto.rs)
+pub use crate::session::phase::complete_admission as finalize_admission;
 
 static NEXT_ADMISSION_ID: AtomicU64 = AtomicU64::new(1);
 

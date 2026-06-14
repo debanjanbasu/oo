@@ -1,18 +1,33 @@
 use super::{
     User,
-    generate_account_id, load_user,
-    session_crypto::set_session_crypto,
+    generate_account_id, load_user, mutate_user,
+    password::hash_pin,
+    require_user,
+    session_crypto::{get_session_crypto, set_session_crypto},
     store, store_user,
+    sync_ops::enqueue_create_identity,
     {clear_pending, stage_pending, take_pending_if, PendingSlot},
 };
 
 use crate::{
-    helpers::encryption::{app_pepper, derive_dht_secret_from_hash, hash_password_with_pepper},
-    session::epoch::SessionGuard,
+    chat::{manager::cancel_all_watches, signal as peer_signal},
+    compression::samples::collect_fields,
+    helpers::{
+        encryption::{app_pepper, derive_dht_secret_from_hash, hash_password_with_pepper},
+        store_lock::lock_store,
+    },
+    models::pending_operation::OpType,
+    session::{
+        epoch::{self as session_epoch, SessionGuard},
+        phase::{self as session_phase, SESSION},
+    },
     storage::background_errors::report_nonfatal,
-    user::validation::{validate_password, validate_username},
+    sync::queue::mark_account_deleted,
+    user::validation::{validate_dob, validate_password, validate_pin, validate_username},
+    veilid::{core::parse_record_key, store::close_record},
 };
 use anyhow::{Result, bail};
+use dioxus::prelude::ReadableExt;
 use std::{
     str,
     str::FromStr,
@@ -355,4 +370,242 @@ pub(super) async fn decrypt_keypair(
     let result = KeyPair::from_str(str::from_utf8(&decrypted)?);
     decrypted.zeroize();
     Ok((result?, shared_secret))
+}
+
+// ── Onboarding ─────────────────────────────────────────────────────────
+
+/// Persists onboarding fields (DOB, PIN, terms, biometrics) for an existing user.
+/// Also creates the DHT identity record if not yet set.
+///
+/// This flow is more complex than a simple `mutate_user` call because it
+/// conditionally creates the DHT identity and may re-login the user.
+pub async fn update_onboarding(
+    username: &str,
+    dob_yyyymmdd: i32,
+    pin: Option<&str>,
+    terms_accepted: bool,
+    biometrics_enabled: bool,
+) -> Result<User> {
+    if let Some(p) = pin
+        && !validate_pin(p)
+    {
+        bail!("Invalid PIN");
+    }
+    if let Some(msg) = validate_dob(dob_yyyymmdd) {
+        bail!("{msg}");
+    }
+    let guard = lock_store(username.as_bytes()).await;
+    let mut user = require_user(username).await?;
+    if let Some(p) = pin {
+        user.security.pin_hash = hash_pin(p).await?;
+    } else if user.security.pin_hash.is_empty() {
+        bail!("Invalid PIN");
+    }
+    user.profile.dob = dob_yyyymmdd;
+    user.profile.terms_accepted = terms_accepted;
+    user.security.biometrics_enabled = biometrics_enabled;
+
+    store_user(&user).await?;
+    drop(guard);
+    collect_fields(&["username", "dob", "terms_accepted"]);
+
+    // Queue identity creation + profile sync for background processing.
+    // No network dependency — always succeeds offline.
+    if user.dht_key().is_empty() {
+        enqueue_create_identity(&user).await?;
+    } else {
+        user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new())
+            .await?;
+    }
+
+    let remembered_hash = match store::load_password_hash_opt(username).await? {
+        Some(h) if !h.is_empty() => h,
+        _ => {
+            if let Some(session) = get_session_crypto(username) {
+                if user.runtime.keypair.is_none() {
+                    user.runtime.keypair = Some(session.keypair.clone());
+                }
+                if user.runtime.dht_secret.is_none() {
+                    user.runtime.dht_secret = Some(session.dht_secret.clone());
+                }
+            }
+            return Ok(user);
+        }
+    };
+
+    if let Some(user) =
+        try_login_with_user_optional(user, username, &remembered_hash, true).await?
+    {
+        return Ok(user);
+    }
+
+    crate::nonfatal!("user.onboarding", "Failed to clear invalid remembered password hash", store::delete_password_hash(username).await);
+    if let Some(session) = get_session_crypto(username) {
+        let mut user = require_user(username).await?;
+        user.runtime.keypair = Some(session.keypair.clone());
+        user.runtime.dht_secret = Some(session.dht_secret.clone());
+        return Ok(user);
+    }
+
+    bail!("invalid credentials")
+}
+
+/// Updates the user's PIN and biometrics preference.
+/// Syncs security subkey to DHT in the background.
+pub async fn update_security(
+    username: &str,
+    pin: Option<&str>,
+    biometrics_enabled: bool,
+) -> Result<User> {
+    if let Some(p) = pin
+        && !validate_pin(p)
+    {
+        bail!("Invalid PIN");
+    }
+    // Pre-hash the PIN outside the lock (CPU-bound Argon2).
+    let pin_hash = match pin {
+        Some(p) => Some(hash_pin(p).await?),
+        None => None,
+    };
+    let user = mutate_user(username, |user| {
+        if let Some(hash) = pin_hash {
+            user.security.pin_hash = hash;
+        }
+        user.security.biometrics_enabled = biometrics_enabled;
+        Ok(user.clone())
+    })
+    .await?;
+    collect_fields(&["pin_hash", "biometrics_enabled"]);
+    user.enqueue_if_identity(OpType::Security, Vec::<u8>::new())
+        .await?;
+    Ok(user)
+}
+
+/// Updates only the user's biometrics preference without changing PIN hash.
+pub async fn update_biometrics(username: &str, biometrics_enabled: bool) -> Result<User> {
+    update_security(username, None, biometrics_enabled).await
+}
+
+/// Updates the user's date of birth.
+/// Syncs profile subkey to DHT in the background or queues if offline.
+pub async fn update_dob(username: &str, dob_yyyymmdd: i32) -> Result<()> {
+    if let Some(msg) = validate_dob(dob_yyyymmdd) {
+        bail!("{msg}");
+    }
+    let user = mutate_user(username, |user| {
+        user.profile.dob = dob_yyyymmdd;
+        Ok(user.clone())
+    })
+    .await?;
+    collect_fields(&["username", "dob", "terms_accepted"]);
+    user.enqueue_if_identity(OpType::Profile, Vec::<u8>::new())
+        .await?;
+    Ok(())
+}
+
+// ── Crypto orchestration (admit / logout / delete) ─────────────────────
+
+/// Determines the second-factor path for a user.
+enum SecondFactor {
+    /// No second-factor needed (no PIN/biometrics or still onboarding).
+    None,
+    /// Biometrics enabled and hardware available — attempt Face ID / Touch ID.
+    Biometric,
+    /// Fall through to PIN gate.
+    Pin,
+}
+
+fn classify_second_factor(user: &User) -> SecondFactor {
+    let has_pin = user.has_pin();
+    let has_bio = user.biometrics_enabled();
+
+    if (!has_pin && !has_bio) || user.needs_onboarding() {
+        return SecondFactor::None;
+    }
+    if has_bio && super::biometric::can_check() {
+        return SecondFactor::Biometric;
+    }
+    SecondFactor::Pin
+}
+
+/// Routes a credential-verified user through second-factor (biometric or PIN gate).
+/// Also triggers processing of any pending sync operations.
+pub async fn admit_user(user: User) {
+    let factor = classify_second_factor(&user);
+
+    // A successful password login grants fresh PIN attempts, preventing a
+    // permanent lockout loop after prior PIN exhaustion.
+    if !matches!(factor, SecondFactor::None) {
+        crate::nonfatal!(
+            "auth.admit_user",
+            "Failed to reset PIN attempts after password auth",
+            super::store::clear_pin_attempt_state(user.username()).await
+        );
+    }
+
+    match factor {
+        SecondFactor::None => session_phase::complete_admission(user).await,
+        SecondFactor::Pin => session_phase::enter_second_factor(user),
+        SecondFactor::Biometric => {
+            if super::biometric::authenticate_async("Verify your identity").await {
+                session_phase::complete_admission(user).await;
+            } else {
+                session_phase::enter_second_factor(user);
+            }
+        }
+    }
+}
+
+/// Extracts the username from whichever auth phase is populated.
+fn active_username() -> Option<Arc<str>> {
+    SESSION.peek().user().map(User::username_arc)
+}
+
+/// Extracts both username and account ID from whichever auth phase is populated.
+fn active_identity() -> (Option<Arc<str>>, Option<Arc<str>>) {
+    SESSION.peek().user().map_or((None, None), |u| {
+        (Some(u.username_arc()), Some(u.account_id_arc()))
+    })
+}
+
+/// Logs out the current user: bumps epoch to cancel in-flight sync,
+/// cancels DHT watches, releases routes, removes the remembered
+/// session, then clears all global signals.
+pub async fn log_out() {
+    let username = active_username();
+    session_epoch::advance_epoch();
+    cancel_all_watches().await;
+    peer_signal::release_local_route().await;
+    peer_signal::clear_route_cache().await;
+    if let Some(ref name) = username {
+        super::logout(name).await;
+    }
+    session_phase::clear_session();
+}
+
+/// Permanently deletes the current user's account and all local data.
+/// Bumps epoch to cancel in-flight sync, installs a deleted-account queue
+/// tombstone so already-loaded ops cannot dispatch after local wipe, closes
+/// the identity DHT record, cancels DHT watches, deletes local data, then
+/// clears global signals.
+pub async fn delete_current_account() {
+    let (username, account_id) = active_identity();
+    let dht_key = SESSION.peek().user().map(User::dht_key_arc);
+    session_epoch::advance_epoch();
+    if let Some(ref aid) = account_id {
+        mark_account_deleted(aid);
+    }
+    cancel_all_watches().await;
+    peer_signal::release_local_route().await;
+    peer_signal::clear_route_cache().await;
+    if let Some(ref key_str) = dht_key
+        && let Ok(key) = parse_record_key(key_str)
+        && let Err(e) = close_record(&key).await
+    {
+        report_nonfatal("user.crypto", "Failed to close identity DHT record", e);
+    }
+    if let (Some(ref name), Some(ref aid)) = (username, account_id) {
+        super::delete_account(name, aid).await;
+    }
+    session_phase::clear_session();
 }

@@ -11,7 +11,7 @@ use crate::{
     veilid::table_store::{self, Table},
 };
 
-use super::device_wrap::{
+use super::{
     DEVICE_ID_KEY, DEVICE_KEY_KEY, DEVICE_KEY_KIND_KEY, DEVICE_LABEL_KEY,
     DEVICE_WRAP_KEY_LOCK_KEY, clear_cached_device_wrap_key,
 };
