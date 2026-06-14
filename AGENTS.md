@@ -18,6 +18,7 @@ This project has a knowledge graph at `graphify-out/`. **Always prefer graphify 
 1. **For codebase questions**, prefer `graphify query/path/explain` over grep — these traverse the graph's EXTRACTED + INFERRED edges instead of scanning files. Only read `GRAPH_REPORT.md` for broad architecture review or when query/path/explain don't surface enough context.
 2. **After modifying code files in this session**, run `graphify update .` to keep the graph current (AST-only, no API cost).
 3. **Only fall back to grep/glob** when graphify returns no useful results or for narrow needle-in-haystack searches (specific string literals, error messages, etc.).
+4. **Keep `.graphifyignore` in sync with generated/build-only paths.** In this repo graphify reads `.graphifyignore` before `.gitignore`, so graph-only exclusions for native build artifacts and other generated outputs belong there.
 
 ---
 

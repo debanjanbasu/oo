@@ -397,4 +397,4 @@ See [AGENTS.md](AGENTS.md) for coding policy, architecture constraints, and work
 
 ### Knowledge Graph
 
-This project uses [graphify](https://github.com/safishamsi/graphify) for codebase navigation. The knowledge graph lives in `graphify-out/` and should be consulted before grep/glob for architecture questions. After code changes, run `graphify update .` to keep it current.
+This project uses [graphify](https://github.com/safishamsi/graphify) for codebase navigation. The knowledge graph lives in `graphify-out/` and should be consulted before grep/glob for architecture questions. After code changes, run `graphify update .` to keep it current. Repo-specific graph exclusions live in `.graphifyignore` so generated build outputs do not pollute the graph.

@@ -4,6 +4,19 @@ GEMINI.md
 .gemini/
 .opencode/
 landing/
+
+# Mirror graph-relevant generated paths from .gitignore.
 target/
 node_modules/
 assets/tailwind.css
+tests/web/test-results/
+tests/web/playwright-report/
+.veilid/
+native/apple/.build/
+native/android/build/
+native/android/.gradle/
+tests/ios/OOXCUITests/.derivedData/
+tests/ios/OOXCUITests/.swiftpm/
+tests/ios/OOXCUITests/*.xcresult/
+**/*.rs.bk
+rustc-ice-*.txt
