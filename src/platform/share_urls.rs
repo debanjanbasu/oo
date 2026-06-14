@@ -106,7 +106,7 @@ fn trim_token(token: &str) -> &str {
 
 /// Finds the first occurrence of a shareable URL/token in a pasted text block.
 /// Returns the token up to the next whitespace boundary.
-pub fn extract_share_token<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+fn extract_share_token<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     text.lines()
         .map(str::trim)
         .filter(|line| prefixes.iter().any(|prefix| line.contains(prefix)))

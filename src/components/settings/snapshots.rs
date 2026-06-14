@@ -9,24 +9,32 @@ use crate::{
     components::shared::{ModalDialog, close_modal_dialog, use_modal_dialog_id},
     helpers::{async_utils::now_epoch_millis, spawn, time::format_local_ymdhm_from_millis},
     models::{app_state::AppState, totp::TotpTokenList},
-    platform::share::download_bytes,
     storage::{
-        automerge::reconcile_to_automerge,
         background_errors::report_nonfatal,
         backup::{self, BackupSection},
         snapshots::{self, RetentionPolicy},
-        store_trait::{CrdtModel, load_local, merge_remote_into_local, save_local},
+        store_trait::{CrdtModel, load_local},
     },
-    user::{ctx::UserCtx, mutate_user, session_crypto::get_session_dht_secret},
+    user::ctx::UserCtx,
 };
 use anyhow::Result;
-use bytes::Bytes;
 use dioxus::prelude::*;
-use std::str::from_utf8;
+
+#[path = "snapshots_export.rs"]
+mod export;
+
+#[path = "snapshots_import.rs"]
+mod import;
+
+use export::ExportSection;
+use import::{ImportMergeModal, ImportPasswordModal, ImportSection};
 
 // ────────────────────────────────────────────────────────────────────────────
-// Types
+// Shared types
 // ────────────────────────────────────────────────────────────────────────────
+
+/// Decrypted backup sections awaiting merge/replace decision.
+pub(super) type BackupSections = Vec<(String, Vec<u8>)>;
 
 /// Returns a numeric rank for retention strictness (lower = stricter).
 const fn retention_rank(p: RetentionPolicy) -> u8 {
@@ -44,22 +52,8 @@ enum SnapshotTab {
     Conversations,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ExportMode {
-    Full,
-    Totp,
-    Contacts,
-    Conversations,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RestoreMode {
-    Replace,
-    Merge,
-}
-
 // ────────────────────────────────────────────────────────────────────────────
-// Helpers
+// Shared helpers
 // ────────────────────────────────────────────────────────────────────────────
 
 fn format_bytes(size: u32) -> String {
@@ -116,26 +110,6 @@ fn apply_retention_policy(
     });
 }
 
-/// Restore a single model section from backup bytes.
-///
-/// - `Replace`: overwrite local data entirely.
-/// - `Merge`: CRDT merge via automerge (additive).
-async fn restore_section<T: CrdtModel>(key: &[u8], data: &[u8], mode: RestoreMode) -> Result<()> {
-    let (value, _version) = T::unpack(data)?;
-    match mode {
-        RestoreMode::Replace => {
-            save_local(key, &value).await?;
-        }
-        RestoreMode::Merge => {
-            let remote_automerge = reconcile_to_automerge(None, &value)
-                .map_err(|e| anyhow::anyhow!("Failed to reconcile for merge: {e}"))?;
-            let account_id = from_utf8(key)?;
-            merge_remote_into_local::<T>(account_id, &remote_automerge).await?;
-        }
-    }
-    Ok(())
-}
-
 /// Load a model from local storage and pack it into a backup section.
 async fn load_and_pack<T: CrdtModel>(key: &[u8]) -> Result<BackupSection, String> {
     let v = load_local::<T>(key).await.map_err(|e| e.to_string())?;
@@ -173,32 +147,6 @@ fn build_identity_section(ctx: &UserCtx) -> Result<Vec<u8>> {
         keypair_ciphertext: user.keypair_encrypted().to_vec(),
     };
     Ok(identity.encode())
-}
-
-/// Restore identity keypair from a backup section.
-async fn restore_identity(ctx: &UserCtx, data: &[u8], mode: RestoreMode) -> Result<()> {
-    if mode == RestoreMode::Merge {
-        return Ok(());
-    }
-
-    let backup::IdentityBackup { keypair_nonce, keypair_ciphertext, account_id, .. } =
-        backup::IdentityBackup::decode(data)?;
-
-    anyhow::ensure!(
-        account_id == ctx.account_id.as_ref(),
-        "Backup identity belongs to a different account ({} vs {})",
-        account_id,
-        ctx.account_id
-    );
-
-    mutate_user(&ctx.username, |user| {
-        user.encrypted_keypair.nonce = keypair_nonce;
-        user.encrypted_keypair.ciphertext = Bytes::from(keypair_ciphertext);
-        Ok(())
-    })
-    .await?;
-
-    Ok(())
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -311,201 +259,8 @@ pub fn Snapshots() -> Element {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Sub-components
+// Sub-components (kept here — tightly coupled with root state)
 // ────────────────────────────────────────────────────────────────────────────
-
-/// Export backup section — one-tap encrypted backup download.
-#[component]
-fn ExportSection(mut exporting: Signal<bool>, mut export_error: Signal<Option<String>>) -> Element {
-    let do_export = move |mode: ExportMode| async move {
-        if exporting() {
-            return;
-        }
-        exporting.set(true);
-        export_error.set(None);
-
-        let result: Result<(), String> = async {
-            let ctx = UserCtx::try_current().ok_or_else(|| "No active session".to_string())?;
-            let secret = get_session_dht_secret(&ctx.username)
-                .ok_or_else(|| "Session secret unavailable".to_string())?;
-            let key = ctx.storage_key();
-
-            let mut sections = Vec::new();
-            let filename;
-
-            match mode {
-                ExportMode::Full => {
-                    let identity_data = build_identity_section(&ctx)
-                        .map_err(|e| format!("Failed to build identity section: {e}"))?;
-                    sections.push(BackupSection {
-                        model_id: backup::IDENTITY_SECTION_ID,
-                        data: identity_data,
-                    });
-
-                    sections.push(load_and_pack::<TotpTokenList>(key).await?);
-                    sections.push(load_and_pack::<ContactList>(key).await?);
-                    sections.push(load_and_pack::<ConversationIndex>(key).await?);
-
-                    filename = "oo-backup.oobk";
-                }
-                ExportMode::Totp => {
-                    sections.push(load_and_pack::<TotpTokenList>(key).await?);
-                    filename = "oo-totp.oobk";
-                }
-                ExportMode::Contacts => {
-                    sections.push(load_and_pack::<ContactList>(key).await?);
-                    filename = "oo-contacts.oobk";
-                }
-                ExportMode::Conversations => {
-                    sections.push(load_and_pack::<ConversationIndex>(key).await?);
-                    filename = "oo-chats.oobk";
-                }
-            }
-
-            let bytes = backup::export_backup(&secret, sections)
-                .await
-                .map_err(|e| e.to_string())?;
-
-            download_bytes(&bytes, filename, "application/octet-stream");
-            Ok(())
-        }
-        .await;
-
-        exporting.set(false);
-        if let Err(msg) = result {
-            report_nonfatal("settings.backup", "Export failed", &msg);
-            export_error.set(Some(msg));
-        }
-    };
-
-    rsx! {
-        ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
-            li { class: "list-row",
-                div { class: "flex-1",
-                    div { class: "font-medium", "Export" }
-                    div {
-                        "Encrypted with your account password. Requires it to restore on another device."
-                    }
-                }
-            }
-            if let Some(ref err) = export_error() {
-                li { class: "list-row",
-                    p { class: "text-error text-xs w-full", "{err}" }
-                }
-            }
-            li { class: "list-row",
-                button {
-                    class: "btn btn-sm btn-secondary btn-block",
-                    disabled: exporting(),
-                    onclick: move |_| do_export(ExportMode::Full),
-                    if exporting() {
-                        span { class: "loading loading-spinner loading-xs" }
-                    } else {
-                        span {
-                            class: "icon-[line-md--download-loop]",
-                            "aria-hidden": "true",
-                        }
-                    }
-                    "Export Full Backup"
-                }
-            }
-            li { class: "list-row",
-                div { class: "flex flex-wrap gap-2 w-full",
-                    button {
-                        class: "btn btn-xs btn-outline flex-1",
-                        disabled: exporting(),
-                        onclick: move |_| do_export(ExportMode::Totp),
-                        "TOTP only"
-                    }
-                    button {
-                        class: "btn btn-xs btn-outline flex-1",
-                        disabled: exporting(),
-                        onclick: move |_| do_export(ExportMode::Contacts),
-                        "Contacts only"
-                    }
-                    button {
-                        class: "btn btn-xs btn-outline flex-1",
-                        disabled: exporting(),
-                        onclick: move |_| do_export(ExportMode::Conversations),
-                        "Chats only"
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Decrypted backup sections awaiting merge/replace decision.
-type BackupSections = Vec<(String, Vec<u8>)>;
-
-/// Import/restore file picker section.
-#[component]
-fn ImportSection(
-    mut file_bytes: Signal<Option<Vec<u8>>>,
-    mut password: Signal<String>,
-    mut error: Signal<Option<String>>,
-) -> Element {
-    let on_import_file = move |e: Event<FormData>| {
-        let files = e.files();
-        spawn(async move {
-            let Some(first) = files.first() else {
-                return;
-            };
-            let Ok(bytes) = first.read_bytes().await else {
-                error.set(Some("Failed to read the selected file".to_string()));
-                return;
-            };
-            file_bytes.set(Some(bytes.to_vec()));
-            password.set(String::new());
-            error.set(None);
-        });
-    };
-
-    let show_import = cfg!(target_arch = "wasm32")
-        || cfg!(target_os = "macos")
-        || cfg!(target_os = "linux")
-        || cfg!(target_os = "windows");
-
-    rsx! {
-        ul { class: "list bg-base-200 rounded-box shadow-md text-[0.75rem]",
-            li { class: "list-row",
-                div { class: "flex-1",
-                    div { class: "font-medium", "Restore" }
-                    div {
-                        "Import a backup file. You\u{2019}ll enter your password and choose to replace or merge."
-                    }
-                }
-            }
-            li { class: "list-row",
-                if show_import {
-                    label { class: "btn btn-sm btn-outline btn-block",
-                        input {
-                            r#type: "file",
-                            accept: ".oobk",
-                            class: "hidden",
-                            onchange: on_import_file,
-                        }
-                        span {
-                            class: "icon-[line-md--upload-loop]",
-                            "aria-hidden": "true",
-                        }
-                        "Import Backup File"
-                    }
-                } else {
-                    button {
-                        class: "btn btn-sm btn-outline btn-block",
-                        disabled: true,
-                        span {
-                            class: "icon-[line-md--upload-loop]",
-                            "aria-hidden": "true",
-                        }
-                        "Import (not available on this device)"
-                    }
-                }
-            }
-        }
-    }
-}
 
 /// Collapsible snapshot history with tabs, retention selector, and manual snapshot.
 #[component]
@@ -706,213 +461,6 @@ fn RetentionConfirmModal(
                         }
                     },
                     "Delete old backups"
-                }
-            }
-        }
-    }
-}
-
-/// Import password entry modal.
-#[component]
-fn ImportPasswordModal(
-    import_dialog_id: String,
-    mut import_file_bytes: Signal<Option<Vec<u8>>>,
-    mut import_password: Signal<String>,
-    mut import_error: Signal<Option<String>>,
-    mut importing: Signal<bool>,
-    mut import_sections: Signal<Option<BackupSections>>,
-) -> Element {
-    if import_file_bytes().is_none() || import_sections().is_some() {
-        return rsx! {};
-    }
-
-    let do_import_decrypt = move |_| async move {
-        let password = import_password.read().clone();
-        if password.is_empty() {
-            import_error.set(Some("Password is required".to_string()));
-            return;
-        }
-        let Some(ref file_bytes) = *import_file_bytes.read() else {
-            import_error.set(Some("No file loaded".to_string()));
-            return;
-        };
-        importing.set(true);
-        import_error.set(None);
-
-        match backup::import_backup(&password, file_bytes).await {
-            Ok(sections) => {
-                import_sections.set(Some(sections));
-            }
-            Err(e) => {
-                let err_str = e.to_string();
-                let msg = if err_str.contains("decrypt") || err_str.contains("AEAD") {
-                    "Wrong password or corrupted file".to_string()
-                } else {
-                    format!("Import failed: {e}")
-                };
-                import_error.set(Some(msg));
-            }
-        }
-        importing.set(false);
-    };
-
-    rsx! {
-        ModalDialog {
-            dialog_id: import_dialog_id.clone(),
-            title: "Enter backup password",
-            on_close: move |()| {
-                import_file_bytes.set(None);
-                import_error.set(None);
-            },
-
-            div { class: "space-y-3",
-                label { class: "input input-sm w-full",
-                    input {
-                        r#type: "password",
-                        placeholder: "Password used when exporting",
-                        value: "{import_password}",
-                        oninput: move |ev| import_password.set(ev.value()),
-                    }
-                }
-                if let Some(ref err) = import_error() {
-                    p { class: "text-error text-xs", "{err}" }
-                }
-            }
-            div { class: "modal-action",
-                button {
-                    class: "btn btn-sm",
-                    onclick: {
-                        #[allow(clippy::redundant_clone)]
-                        let dialog_id = import_dialog_id.clone();
-                        move |_| {
-                            close_modal_dialog(&dialog_id);
-                            import_file_bytes.set(None);
-                            import_error.set(None);
-                        }
-                    },
-                    "Cancel"
-                }
-                button {
-                    class: "btn btn-sm btn-primary",
-                    disabled: importing() || import_password.read().is_empty(),
-                    onclick: do_import_decrypt,
-                    if importing() {
-                        span { class: "loading loading-spinner loading-xs" }
-                    }
-                    "Decrypt"
-                }
-            }
-        }
-    }
-}
-
-/// Import merge/replace choice modal.
-#[component]
-fn ImportMergeModal(
-    import_merge_dialog_id: String,
-    mut import_file_bytes: Signal<Option<Vec<u8>>>,
-    mut import_error: Signal<Option<String>>,
-    mut import_sections: Signal<Option<BackupSections>>,
-    mut import_success: Signal<bool>,
-    mut reload: Signal<u32>,
-    mut import_password: Signal<String>,
-) -> Element {
-    if import_sections().is_none() {
-        return rsx! {};
-    }
-
-    let apply_restore = move |mode: RestoreMode| {
-        spawn(async move {
-            let Some(ctx) = UserCtx::try_current() else {
-                import_error.set(Some("No active session".to_string()));
-                return;
-            };
-            let Some(sections) = import_sections.take() else {
-                return;
-            };
-            let key = ctx.storage_key();
-            let mut errors = Vec::new();
-
-            for (model_id, data) in &sections {
-                let result = match model_id.as_str() {
-                    backup::IDENTITY_SECTION_ID => {
-                        restore_identity(&ctx, data, mode).await
-                    }
-                    "totp" => restore_section::<TotpTokenList>(key, data, mode).await,
-                    "contacts" => restore_section::<ContactList>(key, data, mode).await,
-                    "conversations" => restore_section::<ConversationIndex>(key, data, mode).await,
-                    other => {
-                        errors.push(format!("Unknown section: {other}"));
-                        continue;
-                    }
-                };
-                if let Err(e) = result {
-                    errors.push(format!("{model_id}: {e}"));
-                }
-            }
-
-            if errors.is_empty() {
-                import_success.set(true);
-            } else {
-                let msg = format!("Partial restore — {} error(s): {}", errors.len(), errors.join("; "));
-                report_nonfatal("settings.backup", "Restore had errors", &msg);
-                import_error.set(Some(msg));
-            }
-
-            import_file_bytes.set(None);
-            import_password.set(String::new());
-            reload.with_mut(|r| *r = r.wrapping_add(1));
-        });
-    };
-
-    rsx! {
-        ModalDialog {
-            dialog_id: import_merge_dialog_id.clone(),
-            title: "Restore backup",
-            on_close: move |()| {
-                import_sections.set(None);
-                import_file_bytes.set(None);
-            },
-
-            div { class: "space-y-2",
-                p { class: "text-sm", "How should the restored data be applied?" }
-                div { class: "text-xs text-base-content/60 space-y-1",
-                    p {
-                        strong { "Replace" }
-                        " — Overwrites current data entirely with the backup."
-                    }
-                    p {
-                        strong { "Merge" }
-                        " — Adds backup items that don\u{2019}t already exist."
-                    }
-                }
-                if let Some(ref err) = import_error() {
-                    p { class: "text-error text-xs", "{err}" }
-                }
-            }
-            div { class: "modal-action flex gap-2",
-                button {
-                    class: "btn btn-sm",
-                    onclick: {
-                        #[allow(clippy::redundant_clone)]
-                        let dialog_id = import_merge_dialog_id.clone();
-                        move |_| {
-                            close_modal_dialog(&dialog_id);
-                            import_sections.set(None);
-                            import_file_bytes.set(None);
-                        }
-                    },
-                    "Cancel"
-                }
-                button {
-                    class: "btn btn-sm btn-warning",
-                    onclick: move |_| apply_restore(RestoreMode::Replace),
-                    "Replace"
-                }
-                button {
-                    class: "btn btn-sm btn-primary",
-                    onclick: move |_| apply_restore(RestoreMode::Merge),
-                    "Merge"
                 }
             }
         }
