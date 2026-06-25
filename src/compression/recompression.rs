@@ -156,7 +156,7 @@ pub fn spawn_recompressor() {
     if RECOMPRESSOR_EPOCH_STARTED.swap(epoch, Ordering::SeqCst) == epoch {
         return;
     }
-    spawn_session_scoped(async move {
+    crate::helpers::spawn(async move {
         loop {
             tokio::select! {
                 () = RECOMPRESS_NOTIFY.notified() => {}

@@ -24,6 +24,8 @@ use super::{member_feed_subkey, member_page_subkey};
 #[path = "feed_sync_archive.rs"]
 mod archive;
 
+mod pending_archives;
+
 use archive::{split_for_rotation, write_archive_page};
 
 /// Sync feed meta + head page to the conversation SMPL record.
@@ -79,17 +81,22 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
             // Check for overflow → archive rotation.
             let (page, feed_meta) = if let Some(rotation) = split_for_rotation(&full_page) {
                 let mut meta = conv.my_feed_meta.clone();
+                let (archive_key, is_new) = super::pending_archives::get_or_create_archive_key(
+                    &account_id,
+                    &target_key_str,
+                )
+                .await?
+                .context("No archive key available for rotation")?;
+                meta.archive_key = archive_key;
+                meta.head_page_start_seq = rotation.new_head.page_seq_start;
+
                 write_archive_page(
                     &rotation.archive_page,
                     &mut meta,
                     &secret,
                     &keypair,
-                    &account_id,
-                    &target_key_str,
-                    member_index,
                 )
                 .await?;
-                meta.head_page_start_seq = rotation.new_head.page_seq_start;
 
                 // Persist updated feed meta locally so subsequent syncs see the
                 // archive_key even if this op is retried.
@@ -105,14 +112,15 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
                     );
                 }
 
-                (rotation.new_head, meta)
+                (rotation.new_head, meta, is_new)
             } else {
-                (full_page, conv.my_feed_meta.clone())
+                (full_page, conv.my_feed_meta.clone(), false)
             };
 
             // Write feed meta + head page to SMPL record (independent subkeys, parallel).
-            sync_manager::with_record(&record_key, Some(&keypair), |key| {
+            let dht_write_ok = sync_manager::with_record(&record_key, Some(&keypair), |key| {
                 let secret = secret.clone();
+                let feed_meta = feed_meta.clone();
                 async move {
                     tokio::try_join!(
                         store::reconcile_write_open(&key, feed_subkey, &secret, false, &feed_meta),
@@ -128,6 +136,10 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
                 }
             })
             .await
+            .is_ok();
+            if dht_write_ok {
+                super::pending_archives::clear_pending_archive_if_complete(&account_id, &target_key_str).await;
+            }
         },
     )
     .await

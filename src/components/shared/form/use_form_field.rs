@@ -12,6 +12,7 @@ pub struct FormFieldHandle {
 
 pub fn use_form_field_manual(
     initial: &str,
+    required: bool,
     validator: impl Fn(&str) -> Option<&'static str> + 'static,
 ) -> FormFieldHandle {
     let value = use_signal(|| initial.to_owned());
@@ -20,8 +21,11 @@ pub fn use_form_field_manual(
 
     let error = use_memo(move || {
         let v = value.read();
-        if !is_dirty() || v.is_empty() {
+        if !is_dirty() {
             return None;
+        }
+        if required && v.is_empty() {
+            return Some("Required");
         }
         validator(&v)
     });

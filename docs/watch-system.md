@@ -15,7 +15,7 @@ The result is eventual recovery without blocking Veilid callback threads or intr
 
 | Field | Type | Purpose |
 |---|---|---|
-| `active` | `HashMap<Arc<str>, WatchState>` | Per-conversation watch lifecycle state (`Opening`, `Open`, `Closing`) |
+| `active` | `HashMap<Arc<str>, WatchState>` | Per-conversation watch lifecycle state (`Opening`, `Open`) |
 
 `chat/hooks.rs` drives `watch_conversation_if_current()` / `unwatch_conversation_if_current()` with a captured `SessionGuard` plus per-conversation generation invalidation, so rapid conversation switching cannot let stale async tasks reopen a watch that was already replaced.
 
@@ -107,7 +107,7 @@ DHT watches remain the durable fallback when `app_message` delivery is missed.
 
 | File | Responsibility |
 |---|---|
-| `src/chat/manager.rs` | Stateful watch lifecycle (`Opening/Open/Closing`) + session-guarded UI watch wrappers |
+| `src/chat/manager.rs` | Stateful watch lifecycle (`Opening`/`Open`) + session-guarded UI watch wrappers |
 | `src/chat/hooks.rs` | Hook-side watch start/stop orchestration with captured `SessionGuard` + generation invalidation for rapid key switches |
 | `src/chat/watcher.rs` | Incremental manifest/roster/key-ring/feed-meta/page pulls, sender validation, lazy archive backfill, `CONVERSATION_META` feed-update touch |
 | `src/chat/watcher_updates.rs` | Sub-module: owner subkey change handlers (manifest, roster, key-ring updates) |

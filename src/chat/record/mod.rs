@@ -7,6 +7,7 @@
 pub mod bootstrap;
 pub mod feed_sync;
 pub mod hydration;
+pub mod pending_archives;
 
 mod archive_backfill;
 mod failed_hydrations;

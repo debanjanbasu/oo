@@ -9,7 +9,7 @@ use crate::{
         automerge::{from_automerge, reconcile_to_automerge},
         background_errors::report_nonfatal,
     },
-    veilid::{core::parse_record_key, store, sync_manager, table_store},
+    veilid::{core::parse_record_key, store, sync_manager},
 };
 
 /// Estimates the serialized automerge document size for a `MessagePage` without
@@ -68,8 +68,6 @@ pub(super) fn split_for_rotation(page: &MessagePage) -> Option<RotationResult> {
     })
 }
 
-const PENDING_ARCHIVE_TABLE: &str = "oo_pending_archives";
-
 /// Load an `ArchiveIndex` from subkey 0 of an archive record.
 async fn load_archive_index(
     archive_key: &RecordKey,
@@ -94,69 +92,18 @@ async fn load_archive_index(
     .await
 }
 
-fn pending_archive_key(account_id: &str, manifest_key_str: &str, member_index: usize) -> Vec<u8> {
-    format!("{account_id}\0{manifest_key_str}\0{member_index}").into_bytes()
-}
-
-async fn load_pending_archive_key(
-    account_id: &str,
-    manifest_key_str: &str,
-    member_index: usize,
-) -> Result<Option<RecordKey>> {
-    let Some(bytes) = table_store::load_opt(
-        PENDING_ARCHIVE_TABLE,
-        1,
-        0,
-        &pending_archive_key(account_id, manifest_key_str, member_index),
-    )
-    .await?
-    else {
-        return Ok(None);
-    };
-    let key = String::from_utf8(bytes.to_vec())
-        .map_err(|e| anyhow::anyhow!("invalid UTF-8 in staged archive key: {e}"))?;
-    Ok(Some(parse_record_key(&key).map_err(|e| {
-        anyhow::anyhow!("invalid staged archive key: {e}")
-    })?))
-}
-
-async fn store_pending_archive_key(
-    account_id: &str,
-    manifest_key_str: &str,
-    member_index: usize,
-    key: &RecordKey,
-) -> Result<()> {
-    let key_str = key.to_string();
-    table_store::store(
-        PENDING_ARCHIVE_TABLE,
-        1,
-        0,
-        &pending_archive_key(account_id, manifest_key_str, member_index),
-        key_str.as_bytes(),
-    )
-    .await
-}
-
-async fn clear_pending_archive_key(
-    account_id: &str,
-    manifest_key_str: &str,
-    member_index: usize,
-) -> Result<()> {
-    table_store::delete(
-        PENDING_ARCHIVE_TABLE,
-        1,
-        0,
-        &pending_archive_key(account_id, manifest_key_str, member_index),
-    )
-    .await
-}
-
-async fn create_archive_record(keypair: &KeyPair) -> Result<RecordKey> {
+pub(crate) async fn create_archive_record(keypair: &KeyPair) -> Result<RecordKey> {
     let schema = DHTSchema::dflt(16)
         .map_err(|e| anyhow::anyhow!("failed to create archive DFLT schema: {e}"))?;
     let key = store::create_record_with_keypair(schema, keypair).await?;
     crate::nonfatal!("chat.record", "Failed to close newly created archive record", store::close_record(&key).await);
     Ok(key)
+}
+
+pub(crate) async fn create_archive_record_for_rotation() -> Result<RecordKey> {
+    let keypair = crate::user::ctx::user_keypair()
+        .ok_or_else(|| anyhow::anyhow!("no keypair available for archive creation"))?;
+    create_archive_record(keypair).await
 }
 
 fn archive_page_already_written(index: &ArchiveIndex, archive_page: &MessagePage) -> bool {
@@ -177,25 +124,13 @@ pub(super) async fn write_archive_page(
     feed_meta: &mut ParticipantFeedMeta,
     conv_secret: &SharedSecret,
     keypair: &KeyPair,
-    account_id: &str,
-    manifest_key_str: &str,
-    member_index: usize,
 ) -> Result<()> {
     let had_published_archive = !feed_meta.archive_key.is_empty();
-    let staged_archive_key = if had_published_archive {
-        None
-    } else {
-        load_pending_archive_key(account_id, manifest_key_str, member_index).await?
-    };
-    let mut current_archive_key = if let Some(staged) = staged_archive_key {
-        staged
-    } else if had_published_archive {
+    let mut current_archive_key = if had_published_archive {
         parse_record_key(&feed_meta.archive_key)
             .map_err(|e| anyhow::anyhow!("invalid archive_key in feed_meta: {e}"))?
     } else {
-        let key = create_archive_record(keypair).await?;
-        store_pending_archive_key(account_id, manifest_key_str, member_index, &key).await?;
-        key
+        create_archive_record(keypair).await?
     };
 
     let mut index = load_archive_index(
@@ -209,7 +144,6 @@ pub(super) async fn write_archive_page(
     if !had_published_archive && archive_page_already_written(&index, archive_page) {
         feed_meta.archive_key = current_archive_key.to_string();
         feed_meta.archive_page_count = feed_meta.archive_page_count.max(index.page_count);
-        crate::nonfatal!("chat.record", "Failed to clear staged archive key after reuse", clear_pending_archive_key(account_id, manifest_key_str, member_index).await);
         return Ok(());
     }
 
@@ -274,14 +208,5 @@ pub(super) async fn write_archive_page(
 
     feed_meta.archive_key = final_archive_key_str;
     feed_meta.archive_page_count = feed_meta.archive_page_count.saturating_add(1);
-    if !had_published_archive
-        && let Err(e) = clear_pending_archive_key(account_id, manifest_key_str, member_index).await
-    {
-        report_nonfatal(
-            "chat.record",
-            "Failed to clear staged archive key after first archive write",
-            e,
-        );
-    }
     Ok(())
 }
