@@ -20,17 +20,17 @@ fn confirm_password_error(confirm: &str, next: &str) -> Option<&'static str> {
 
 #[component]
 pub(super) fn PasswordChange(username: ReadSignal<String>) -> Element {
-    let mut cur = use_form_field_manual("", |v| {
+    let mut cur = use_form_field_manual("", true, |v: &str| {
         if v.is_empty() { Some("Required") } else { None }
     });
-    let mut next = use_form_field_manual("", |v| {
+    let mut next = use_form_field_manual("", true, |v| {
         if validate_password(v) {
             None
         } else {
             Some("8–256 characters with uppercase, lowercase, number, and special character")
         }
     });
-    let mut confirm = use_form_field_manual("", {
+    let mut confirm = use_form_field_manual("", true, {
         let next_value = next.value;
         move |v| {
             let next_password = next_value.read();

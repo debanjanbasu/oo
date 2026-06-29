@@ -92,7 +92,7 @@ async fn load_archive_index(
     .await
 }
 
-pub(crate) async fn create_archive_record(keypair: &KeyPair) -> Result<RecordKey> {
+pub async fn create_archive_record(keypair: &KeyPair) -> Result<RecordKey> {
     let schema = DHTSchema::dflt(16)
         .map_err(|e| anyhow::anyhow!("failed to create archive DFLT schema: {e}"))?;
     let key = store::create_record_with_keypair(schema, keypair).await?;
@@ -100,10 +100,10 @@ pub(crate) async fn create_archive_record(keypair: &KeyPair) -> Result<RecordKey
     Ok(key)
 }
 
-pub(crate) async fn create_archive_record_for_rotation() -> Result<RecordKey> {
+pub async fn create_archive_record_for_rotation() -> Result<RecordKey> {
     let keypair = crate::user::ctx::user_keypair()
         .ok_or_else(|| anyhow::anyhow!("no keypair available for archive creation"))?;
-    create_archive_record(keypair).await
+    create_archive_record(&keypair).await
 }
 
 fn archive_page_already_written(index: &ArchiveIndex, archive_page: &MessagePage) -> bool {

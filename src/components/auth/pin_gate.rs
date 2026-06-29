@@ -130,7 +130,7 @@ fn set_pin_internal_error(
 /// Prompts the user for their PIN before granting full access.
 #[component]
 pub fn PinGate() -> Element {
-    let mut pin_handle = use_form_field_manual("", |v| {
+    let mut pin_handle = use_form_field_manual("", true, |v: &str| {
         if v.len() >= config::validation::PIN_MIN_LEN {
             None
         } else {

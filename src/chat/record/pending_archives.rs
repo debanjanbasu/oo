@@ -11,17 +11,18 @@ use crate::{
     veilid::{core::parse_record_key, sync_manager, table_store::Table},
 };
 
-use crate::chat::storage::storage_key;
+/// Builds a storage key for the pending-archives table from account + target.
+fn storage_key(account_id: &str, target_key_str: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(account_id.len() + 1 + target_key_str.len());
+    key.extend_from_slice(account_id.as_bytes());
+    key.push(b':');
+    key.extend_from_slice(target_key_str.as_bytes());
+    key
+}
 
 const PENDING_ARCHIVE_TABLE: &str = "oo_pending_archives";
 const PENDING_ARCHIVE_COLS: u32 = 1;
 const PENDING_ARCHIVE_COL: u32 = 0;
-
-#[derive(Debug, Clone)]
-pub struct StoredPendingArchive {
-    pub target_key_str: String,
-    pub archive_key_str: String,
-}
 
 fn encode_value(archive_key_str: &str) -> Vec<u8> {
     archive_key_str.as_bytes().to_vec()
@@ -72,28 +73,22 @@ async fn load_archive_index_for_verification(
     archive_key: veilid_core::RecordKey,
     keypair: veilid_core::KeyPair,
 ) -> Result<ArchiveIndex> {
-    sync_manager::with_record(&archive_key, Some(&keypair), |key| {
-        let secret = match user_secret() {
-            Some(s) => s,
-            None => {
-                return Box::pin(async { anyhow::Result::Ok(ArchiveIndex::default()) });
-            }
+    sync_manager::with_record(&archive_key, Some(&keypair), |key| async move {
+        let Some(secret) = user_secret() else {
+            return Ok(ArchiveIndex::default());
         };
-        let secret_clone = secret.clone();
-        Box::pin(async move {
-            let index_bytes = crate::veilid::store::load_opt(
-                &key,
-                0,
-                &secret_clone,
-                false,
-                CompressionDomain::Structured,
-            )
-            .await?;
-            index_bytes.map_or_else(
-                || Ok(ArchiveIndex::default()),
-                |b| from_automerge::<ArchiveIndex>(&b).map_err(Into::into),
-            )
-        })
+        let index_bytes = crate::veilid::store::load_opt(
+            &key,
+            0,
+            &secret,
+            false,
+            CompressionDomain::Structured,
+        )
+        .await?;
+        index_bytes.map_or_else(
+            || Ok(ArchiveIndex::default()),
+            |b| from_automerge::<ArchiveIndex>(&b).map_err(Into::into),
+        )
     })
     .await
 }
@@ -123,14 +118,15 @@ pub async fn get_or_create_archive_key(
     target_key_str: &str,
 ) -> Result<(Option<String>, bool)> {
     let pending = load_pending_archive_for_account(account_id, target_key_str).await?;
-    if let Some(pending_key) = pending {
-        if verify_pending_archive(&pending_key).await {
-            return Ok((Some(pending_key), false));
-        }
+    if let Some(pending_key) = pending
+        && verify_pending_archive(&pending_key).await
+    {
+        return Ok((Some(pending_key), false));
     }
-    let new_archive_key = crate::chat::record::feed_sync::feed_sync_archive::create_archive_record_for_rotation().await?;
+    let new_archive_key = super::feed_sync::create_archive_record_for_rotation().await?;
+    let new_archive_key_str = new_archive_key.to_string();
     if let Err(e) =
-        store_pending_archive_for_account(account_id, target_key_str, &new_archive_key).await
+        store_pending_archive_for_account(account_id, target_key_str, &new_archive_key_str).await
     {
         report_nonfatal(
             "chat.record",
@@ -138,7 +134,7 @@ pub async fn get_or_create_archive_key(
             e,
         );
     }
-    Ok((Some(new_archive_key), true))
+    Ok((Some(new_archive_key_str), true))
 }
 
 pub async fn clear_pending_archive_if_complete(

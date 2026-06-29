@@ -20,7 +20,7 @@ use crate::{
     compression::training_queue,
     config::{self, storage::DEVICE_TABLE},
     helpers::{async_utils::sleep_ms, spawn_blocking},
-    session::epoch::{current_epoch, spawn_session_scoped},
+    session::epoch::current_epoch,
     storage::{
         store_trait::DUAL_FORMAT_TABLE_COLS,
         upgrade_status::{

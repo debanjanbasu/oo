@@ -42,9 +42,8 @@ pub(super) fn ExportSection(
             let key = ctx.storage_key();
 
             let mut sections = Vec::new();
-            let filename;
 
-            match mode {
+            let filename = match mode {
                 ExportMode::Full => {
                     let identity_data = build_identity_section(&ctx)
                         .map_err(|e| format!("Failed to build identity section: {e}"))?;
@@ -57,21 +56,21 @@ pub(super) fn ExportSection(
                     sections.push(load_and_pack::<ContactList>(key).await?);
                     sections.push(load_and_pack::<ConversationIndex>(key).await?);
 
-                    filename = "oo-backup.oobk";
+                    "oo-backup.oobk"
                 }
                 ExportMode::Totp => {
                     sections.push(load_and_pack::<TotpTokenList>(key).await?);
-                    filename = "oo-totp.oobk";
+                    "oo-totp.oobk"
                 }
                 ExportMode::Contacts => {
                     sections.push(load_and_pack::<ContactList>(key).await?);
-                    filename = "oo-contacts.oobk";
+                    "oo-contacts.oobk"
                 }
                 ExportMode::Conversations => {
                     sections.push(load_and_pack::<ConversationIndex>(key).await?);
-                    filename = "oo-chats.oobk";
+                    "oo-chats.oobk"
                 }
-            }
+            };
 
             let bytes = backup::export_backup(&secret, sections)
                 .await

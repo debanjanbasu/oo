@@ -45,10 +45,10 @@ fn reset_signup_state(
 pub fn LoginSignup() -> Element {
     let nav = use_navigator();
     let refresh_signal = deep_link::use_runtime_refresh_signal();
-    let mut username = use_form_field_manual("", |v| {
+    let mut username = use_form_field_manual("", true, |v| {
         if validate_username(v) { None } else { Some("3-256 characters") }
     });
-    let mut password = use_form_field_manual("", |v| {
+    let mut password = use_form_field_manual("", true, |v| {
         if validate_password(v) {
             None
         } else {

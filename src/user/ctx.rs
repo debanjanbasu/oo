@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use dioxus::prelude::ReadableExt;
-use veilid_core::KeyPair;
+use veilid_core::{KeyPair, SharedSecret};
 
 use crate::{
     USER,
@@ -112,4 +112,17 @@ impl UserCtx {
     pub fn has_identity(&self) -> bool {
         !self.dht_key.is_empty()
     }
+}
+
+/// Convenience: get the current user's keypair without constructing a full `UserCtx`.
+#[must_use]
+pub fn user_keypair() -> Option<KeyPair> {
+    USER.with(|u| u.as_ref().and_then(|u| u.runtime.keypair.clone()))
+}
+
+/// Convenience: get the current user's DHT shared secret from session crypto.
+#[must_use]
+pub fn user_secret() -> Option<SharedSecret> {
+    let username = USER.with(|u| u.as_ref().map(super::model::User::username_arc))?;
+    super::get_session_crypto(&username).map(|s| s.dht_secret.clone())
 }

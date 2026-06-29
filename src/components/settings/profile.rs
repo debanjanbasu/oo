@@ -22,7 +22,7 @@ pub fn Profile() -> Element {
         (user.username().to_string(), user.dob_yyyymmdd())
     };
 
-    let dob = use_form_field_manual(&yyyymmdd_to_input(dob_yyyymmdd), |v| {
+    let dob = use_form_field_manual(&yyyymmdd_to_input(dob_yyyymmdd), true, |v: &str| {
         input_to_yyyymmdd(v).map_or(Some("Date of birth is required"), validate_dob)
     });
     let mut confirmed = use_signal(|| dob_yyyymmdd != 0);

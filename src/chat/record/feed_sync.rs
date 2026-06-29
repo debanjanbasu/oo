@@ -24,9 +24,8 @@ use super::{member_feed_subkey, member_page_subkey};
 #[path = "feed_sync_archive.rs"]
 mod archive;
 
-mod pending_archives;
-
 use archive::{split_for_rotation, write_archive_page};
+pub use archive::create_archive_record_for_rotation;
 
 /// Sync feed meta + head page to the conversation SMPL record.
 ///
@@ -79,14 +78,15 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
             };
 
             // Check for overflow → archive rotation.
-            let (page, feed_meta) = if let Some(rotation) = split_for_rotation(&full_page) {
+            let (page, feed_meta, _is_new) = if let Some(rotation) = split_for_rotation(&full_page) {
                 let mut meta = conv.my_feed_meta.clone();
-                let (archive_key, is_new) = super::pending_archives::get_or_create_archive_key(
+                let (maybe_archive_key, is_new) = super::pending_archives::get_or_create_archive_key(
                     &account_id,
                     &target_key_str,
                 )
-                .await?
-                .context("No archive key available for rotation")?;
+                .await?;
+                let archive_key = maybe_archive_key
+                    .context("No archive key available for rotation")?;
                 meta.archive_key = archive_key;
                 meta.head_page_start_seq = rotation.new_head.page_seq_start;
 
@@ -140,6 +140,7 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
             if dht_write_ok {
                 super::pending_archives::clear_pending_archive_if_complete(&account_id, &target_key_str).await;
             }
+            Ok(())
         },
     )
     .await

@@ -106,7 +106,7 @@ async fn open_and_watch(
 ) -> Result<()> {
     drop(ctx.open_dht_record(record_key.clone(), None).await?);
     if let Err(e) = ctx
-        .watch_dht_values(record_key.clone(), subkeys, None, None, None)
+        .watch_dht_values(record_key.clone(), subkeys, None, None)
         .await
     {
         if let Err(close_err) = ctx.close_dht_record(record_key).await {
@@ -411,7 +411,7 @@ pub async fn renew_watch(key: &str) {
         return;
     };
     let subkeys = compute_remote_subkeys(key).await;
-    if let Err(e) = ctx.watch_dht_values(record_key, subkeys, None, None, None).await {
+    if let Err(e) = ctx.watch_dht_values(record_key, subkeys, None, None).await {
         report_nonfatal(
             "chat.manager",
             "Failed to renew DHT watch",

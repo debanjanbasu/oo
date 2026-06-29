@@ -16,13 +16,13 @@ fn confirm_pin_error(confirm: &str, next: &str) -> Option<&'static str> {
 
 #[component]
 pub(super) fn PinChange(username: ReadSignal<String>, bio_enabled: Memo<bool>) -> Element {
-    let mut cur_pin = use_form_field_manual("", |v| {
+    let mut cur_pin = use_form_field_manual("", true, |v| {
         if validate_pin(v) { None } else { Some("6 or more digits") }
     });
-    let mut next_pin = use_form_field_manual("", |v| {
+    let mut next_pin = use_form_field_manual("", true, |v| {
         if validate_pin(v) { None } else { Some("6 or more digits") }
     });
-    let mut confirm = use_form_field_manual("", {
+    let mut confirm = use_form_field_manual("", true, {
         let next_value = next_pin.value;
         move |v| {
             let next = next_value.read();
