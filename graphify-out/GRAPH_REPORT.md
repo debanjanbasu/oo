@@ -1,16 +1,16 @@
 # Graph Report - oo  (2026-07-10)
 
 ## Corpus Check
-- 241 files · ~125,384 words
+- 241 files · ~125,789 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 3176 nodes · 6876 edges · 245 communities (181 shown, 64 thin omitted)
-- Extraction: 89% EXTRACTED · 11% INFERRED · 0% AMBIGUOUS · INFERRED: 788 edges (avg confidence: 0.8)
+- 3195 nodes · 6924 edges · 236 communities (172 shown, 64 thin omitted)
+- Extraction: 89% EXTRACTED · 11% INFERRED · 0% AMBIGUOUS · INFERRED: 783 edges (avg confidence: 0.8)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `4fbb73c0`
+- Built from commit: `dab98aac`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -176,18 +176,9 @@
 - conv_target_and_local
 - handle_add_contact_result
 - async_utils.rs
-- .generate
-- sync_ops.rs
-- UpdateIngress
 - DhtSubkey
-- activity_timeline_row.rs
-- handler.rs
 - Dictionary Training Pipeline
 - Encryption Pipeline
-- handle_conversation_change_inner
-- Route
-- GlitchText
-- ErrorToast
 - Cross-Device Dictionary Sync
 - Dictionary Swap
 - Compression/Decompression Flow
@@ -239,12 +230,12 @@
 - Identity Record DFLT(16)
 
 ## God Nodes (most connected - your core abstractions)
-1. `report_nonfatal()` - 115 edges
-2. `RecordKey` - 90 edges
+1. `report_nonfatal()` - 110 edges
+2. `RecordKey` - 93 edges
 3. `PendingOperation` - 86 edges
 4. `User` - 76 edges
-5. `UserCtx` - 48 edges
-6. `LocalConversation` - 43 edges
+5. `UserCtx` - 49 edges
+6. `LocalConversation` - 46 edges
 7. `spawn()` - 43 edges
 8. `parse_record_key()` - 42 edges
 9. `now_epoch_millis()` - 38 edges
@@ -253,20 +244,19 @@
 ## Surprising Connections (you probably didn't know these)
 - `use_typing_state()` --calls--> `typing_version_for()`  [INFERRED]
   src/chat/hooks.rs → src/chat/models/conversation.rs
-- `hydrate_or_refresh_roster()` --calls--> `clear_unread_for_conversation()`  [INFERRED]
-  src/chat/message_send_cold_open.rs → src/chat/message_send_flow.rs
 - `do_send_message()` --calls--> `record_chat_sample()`  [INFERRED]
   src/chat/message_send_flow.rs → src/chat/models/feed.rs
-- `touch_last_feed_update()` --calls--> `now_epoch_millis()`  [INFERRED]
-  src/chat/models/conversation.rs → src/helpers/async_utils.rs
 - `init_indexes()` --calls--> `seed_next_id()`  [INFERRED]
   src/sync/pending_ops/rebuild.rs → src/models/pending_operation.rs
+- `download_bytes()` --calls--> `report_nonfatal()`  [INFERRED]
+  src/platform/share_wasm.rs → src/storage/background_errors.rs
+- `clear_pending_device_login()` --calls--> `clear_pending()`  [INFERRED]
+  src/user/pairing.rs → src/user/mod.rs
 
 ## Import Cycles
 - 1-file cycle: `src/helpers/crypto/hash.rs -> src/helpers/crypto/hash.rs`
-- 2-file cycle: `src/components/overlays/post_register/mod.rs -> src/components/overlays/post_register/steps.rs -> src/components/overlays/post_register/mod.rs`
 
-## Communities (245 total, 64 thin omitted)
+## Communities (236 total, 64 thin omitted)
 
 ### Community 0 - "codec.rs"
 Cohesion: 0.07
@@ -277,28 +267,28 @@ Cohesion: 0.05
 Nodes (70): Builder, Empty, MigrationFn, MigrationKey, Reader, AggregatedPatterns, HashMap, Result (+62 more)
 
 ### Community 2 - "UserCtx"
-Cohesion: 0.05
-Nodes (60): cancel_contact_queue_work(), canceled_contact_key(), cleanup_local_conversation_state(), clear_contact_work_cancellation(), contact_ready_for_bootstrap(), contact_work_canceled(), enqueue_invite_retry(), finalize_conversation_bootstrap() (+52 more)
+Cohesion: 0.07
+Nodes (53): cancel_contact_queue_work(), canceled_contact_key(), cleanup_local_conversation_state(), clear_contact_work_cancellation(), contact_ready_for_bootstrap(), contact_work_canceled(), enqueue_invite_retry(), finalize_conversation_bootstrap() (+45 more)
 
 ### Community 3 - "PinGate"
-Cohesion: 0.05
-Nodes (56): FormEvent, MountedData, Rc, apply_pin_gate_view_state(), cooldown_remaining(), pending_user_matches(), PinError, PinGate() (+48 more)
+Cohesion: 0.06
+Nodes (48): FormEvent, Rc, apply_pin_gate_view_state(), cooldown_remaining(), pending_user_matches(), PinError, PinGate(), PinGateViewState (+40 more)
 
 ### Community 4 - "modal_dialog.rs"
-Cohesion: 0.15
-Nodes (14): Account(), Element, close_modal_dialog(), eval_modal_script(), ModalDialog(), open_modal_dialog(), Element, EventHandler (+6 more)
+Cohesion: 0.06
+Nodes (58): add_contact(), add_contact_from_input(), ChatInputError, normalize_contact_parts(), parse_contact_input(), Error, Result, String (+50 more)
 
 ### Community 5 - "qr_scanner_windows.rs"
 Cohesion: 0.31
 Nodes (12): MediaCapture, decode_qr(), init_capture(), plugin_can_scan(), plugin_scan(), QRScannerPlugin, Option, Result (+4 more)
 
 ### Community 6 - "IdentityContext"
-Cohesion: 0.17
-Nodes (15): load_roster(), Result, SharedSecret, T, sync_conv_feed(), sync_conv_key_ring(), sync_conv_manifest(), sync_conv_owner_subkey() (+7 more)
+Cohesion: 0.15
+Nodes (15): IdentityContext, Arc, KeyPair, Result, Self, SharedSecret, create_identity(), dht_secret_for_username() (+7 more)
 
 ### Community 7 - "encryption.rs"
-Cohesion: 0.09
-Nodes (51): AsyncCryptoSystemGuard, CryptoSystemGuard, DecodeError, app_pepper(), crypto_system_sync(), decrypt_with_nonce(), derive_conversation_secret(), derive_dht_secret_from_hash() (+43 more)
+Cohesion: 0.05
+Nodes (80): AsyncCryptoSystemGuard, CryptoSystemGuard, DecodeError, generate_share(), normalize_pairing_input(), pair_attempt_matches_current(), pair_device(), pair_error_message() (+72 more)
 
 ### Community 8 - "store.rs"
 Cohesion: 0.10
@@ -313,112 +303,112 @@ Cohesion: 0.06
 Nodes (39): AttachmentState, ActivityBar(), ActivityIcon, ActivitySummary, network_icon_class(), NetworkIcon, read_activity_summary(), Element (+31 more)
 
 ### Community 11 - "pairing.rs"
-Cohesion: 0.15
-Nodes (19): normalize_pairing_input(), pair_attempt_matches_current(), pair_device(), pair_error_message(), PairAttempt, PairDeviceError, Pairing(), PairingFields() (+11 more)
+Cohesion: 0.14
+Nodes (19): ChatContact, ContactList, ContactStatus, hydrate(), pack_contact_list(), reconcile(), Arc, D (+11 more)
 
 ### Community 12 - "recompression.rs"
-Cohesion: 0.07
-Nodes (52): AutomergeError, BackupSections, ReconcileError, ImportMergeModal(), ImportPasswordModal(), ImportSection(), restore_identity(), restore_section() (+44 more)
+Cohesion: 0.06
+Nodes (46): AutomergeError, Bundle, Context, Intent, String, SharePlugin, MainActivity, ReconcileError (+38 more)
 
 ### Community 13 - "store.rs"
 Cohesion: 0.14
-Nodes (44): DHTRecordDescriptor, DHTRecordReport, DHTReportScope, DHTSchema, cached_routing_context(), clear_routing_context(), close_record(), compress_and_encrypt() (+36 more)
+Nodes (45): DHTRecordDescriptor, DHTRecordReport, DHTReportScope, DHTSchema, cached_routing_context(), clear_routing_context(), close_record(), compress_and_encrypt() (+37 more)
 
 ### Community 14 - "now_epoch_millis"
-Cohesion: 0.06
-Nodes (51): decode_route_entries(), encode_route_entries(), load_routes_from_dht(), publish_route_to_dht(), RouteEntry, Arc, KeyPair, Option (+43 more)
+Cohesion: 0.09
+Nodes (30): Element, EventHandler, Memo, Option, Signal, shared_period(), TokenCard(), Totp() (+22 more)
 
 ### Community 15 - "User"
-Cohesion: 0.09
-Nodes (22): apply_pending_local_auth(), apply_remembered_session_effect(), EncryptedKeypair, pack_user(), Arc, Bytes, Default, Into (+14 more)
+Cohesion: 0.10
+Nodes (19): EncryptedKeypair, pack_user(), Arc, Bytes, Default, Into, KeyPair, Option (+11 more)
 
 ### Community 16 - "OpType"
-Cohesion: 0.29
-Nodes (15): HandlerFn, OpType, HandlerEntry, init_registry(), HashMap, collect_child_handlers(), collect_conv_handlers(), collect_identity_handlers() (+7 more)
+Cohesion: 0.08
+Nodes (40): HandlerFn, LaneKey, DeadLetterActions(), DeadLetterTimelineRow(), format_scheduled(), PendingTimelineRow(), Cow, Element (+32 more)
 
 ### Community 17 - "QrScannerOverlay"
 Cohesion: 0.10
 Nodes (38): CanvasRenderingContext2d, Copy, Document, HtmlCanvasElement, KeyboardEvent, MediaStream, MouseEvent, QRScannerPlugin (+30 more)
 
 ### Community 18 - "Indexes"
-Cohesion: 0.15
-Nodes (15): DeadLetterLane, dedup_key_for(), Indexes, insert_username_id(), pending_entry(), PendingLane, remove_username_id(), Arc (+7 more)
+Cohesion: 0.16
+Nodes (14): DeadLetterLane, Indexes, insert_username_id(), pending_entry(), PendingLane, remove_username_id(), Arc, BTreeSet (+6 more)
 
 ### Community 19 - "SyncQueue"
-Cohesion: 0.07
-Nodes (39): AtomicU64, OnceLock, complete_admission(), BackgroundError, ErrorSeverity, new_background_error(), push_background_error(), push_with_severity() (+31 more)
+Cohesion: 0.11
+Nodes (22): AtomicU64, OnceLock, clear_account_deleted(), deleted_account_tombstones(), execute_lane(), ExecuteOutcome, get_sync_queue(), is_account_deleted() (+14 more)
 
 ### Community 20 - "storage.rs"
-Cohesion: 0.15
-Nodes (28): delete_all_for_user(), Result, complete(), enqueue(), move_to_dead_letter(), Result, update_op(), FnOnce (+20 more)
+Cohesion: 0.18
+Nodes (26): report_nonfatal(), complete(), enqueue(), move_to_dead_letter(), Result, update_op(), FnOnce, R (+18 more)
 
 ### Community 21 - "validation.rs"
-Cohesion: 0.12
-Nodes (19): Signal, use_countdown(), PairModeSection(), Element, Element, ShareModeSection(), PostRegister(), Profile() (+11 more)
+Cohesion: 0.11
+Nodes (20): Signal, use_countdown(), PairModeSection(), Element, Element, ShareModeSection(), Profile(), Element (+12 more)
 
 ### Community 22 - "auth.rs"
-Cohesion: 0.13
-Nodes (35): collect_fields(), active_identity(), active_username(), admit_user(), AuthOutcome, check_credentials(), classify_second_factor(), decrypt_keypair() (+27 more)
+Cohesion: 0.10
+Nodes (43): collect_fields(), mark_account_deleted(), active_identity(), active_username(), admit_user(), apply_pending_local_auth(), apply_remembered_session_effect(), AuthOutcome (+35 more)
 
 ### Community 23 - "table_store.rs"
-Cohesion: 0.07
-Nodes (47): AtomicUsize, lock_store(), LockRegistry, registry(), Arc, HashMap, Mutex, OwnedMutexGuard (+39 more)
+Cohesion: 0.14
+Nodes (29): cache_key_hash(), decode_dict_payload_blocking(), delete(), invalidate_write_cache(), is_cached_unchanged(), load_dict_opt(), load_opt(), lock_row() (+21 more)
 
 ### Community 24 - "PeerSignal"
 Cohesion: 0.15
-Nodes (14): apply_typing_from_peer(), clear_typing_from_peer(), update_remote_read_up_to(), handle_conversation_invite_signal(), handle_new_data_signal(), handle_read_up_to_signal(), handle_stop_typing_signal(), handle_typing_signal() (+6 more)
+Nodes (13): apply_typing_from_peer(), clear_typing_from_peer(), update_remote_read_up_to(), handle_new_data_signal(), handle_read_up_to_signal(), handle_stop_typing_signal(), handle_typing_signal(), F (+5 more)
 
 ### Community 25 - "manager.rs"
 Cohesion: 0.15
-Nodes (26): cancel_all_watches(), cancel_and_close(), compute_remote_subkeys(), ConversationManager, open_and_watch(), read_manager(), reestablish_watches(), renew_watch() (+18 more)
+Nodes (28): cancel_all_watches(), cancel_and_close(), compute_remote_subkeys(), ConversationManager, open_and_watch(), read_manager(), reestablish_watches(), renew_watch() (+20 more)
 
 ### Community 26 - "deep_link.rs"
 Cohesion: 0.16
 Nodes (24): consume_pending_action(), DeepLinkAction, DeepLinkOwner, DeepLinkPlugin, DeepLinkRoute, has_pending_action(), parse_action(), pending_action_guard() (+16 more)
 
 ### Community 27 - "spawn"
-Cohesion: 0.13
-Nodes (24): persist_theme_guest(), Element, ThemeDropdown(), spawn(), debounce_notify(), DirtyChangeDispatcher, DispatchJob, enqueue() (+16 more)
+Cohesion: 0.16
+Nodes (20): debounce_notify(), DirtyChangeDispatcher, DispatchJob, enqueue(), handle_change(), init(), merge_pending_change(), needs_forced_resync() (+12 more)
 
 ### Community 28 - "get_veilid_api"
-Cohesion: 0.21
-Nodes (13): attach_network(), create_config(), ensure_local_api(), get_veilid_api(), veilid_shutdown(), clear_update_ingress(), install_update_ingress(), report_try_send_failure() (+5 more)
+Cohesion: 0.12
+Nodes (22): attach_network(), create_config(), ensure_local_api(), get_veilid_api(), veilid_shutdown(), clear_update_ingress(), install_update_ingress(), report_try_send_failure() (+14 more)
 
 ### Community 29 - "load_member_updates"
-Cohesion: 0.14
-Nodes (24): MemberLoadResult, apply_owner_updates(), collect_member_updates(), decode_automerge(), load_member_updates(), load_owner_updates(), load_member_updates(), load_owner_updates() (+16 more)
+Cohesion: 0.08
+Nodes (43): I, MemberLoadResult, apply_member_updates(), handle_conversation_change(), handle_conversation_change_inner(), handle_conversation_change_loaded(), load_owner_updates_for_change(), plan_member_changes() (+35 more)
 
 ### Community 30 - "report_overlay_error"
 Cohesion: 0.24
 Nodes (11): report_overlay_error(), Into, String, handle_dht_change(), merge_and_notify(), pull_identity_children(), KeyPair, Result (+3 more)
 
 ### Community 31 - "QRCaptureController"
-Cohesion: 0.17
-Nodes (12): AVCaptureSession, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureVideoPreviewLayer, CGImage, QRCaptureController, QRScannerPlugin, ResultBox, String (+4 more)
+Cohesion: 0.22
+Nodes (9): AVCaptureSession, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureVideoPreviewLayer, QRCaptureController, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor, NSView, PlatformView (+1 more)
 
 ### Community 32 - "mod.rs"
 Cohesion: 0.16
-Nodes (23): CryptoSystem, PendingSlot, clear_pending_local_auth(), signup(), clear_pending(), generate_account_id(), load_guest_theme_opt(), load_user() (+15 more)
+Nodes (22): CryptoSystem, PendingSlot, clear_pending_local_auth(), clear_pending(), generate_account_id(), load_guest_theme_opt(), load_user(), mutate_user() (+14 more)
 
 ### Community 33 - "conversation.rs"
-Cohesion: 0.10
-Nodes (19): bump_conversation_list_version(), ConversationEntry, ConversationIndex, ConversationMetaSnapshot, mutate_entry(), pack_conversation_index(), Arc, F (+11 more)
+Cohesion: 0.09
+Nodes (21): Self, bump_conversation_list_version(), ConversationEntry, ConversationIndex, ConversationMetaSnapshot, mutate_entry(), pack_conversation_index(), Arc (+13 more)
 
 ### Community 34 - "FeedMessage"
-Cohesion: 0.12
-Nodes (27): insert_sorted_message(), ArchiveIndex, FeedMessage, generate_msg_id(), hydrate(), message_dedup_key(), message_sort_key(), MessageDedupKey (+19 more)
+Cohesion: 0.15
+Nodes (23): FeedMessage, generate_msg_id(), hydrate(), message_dedup_key(), message_seq_bounds(), message_sort_key(), MessageDedupKey, MessageKind (+15 more)
 
 ### Community 35 - "SyncPointers"
-Cohesion: 0.11
-Nodes (19): Err, Formatter, sync_from_dht(), ChildPointer, FeatureId, Arc, Display, From (+11 more)
+Cohesion: 0.12
+Nodes (16): Err, Formatter, ChildPointer, FeatureId, Arc, Display, From, FromStr (+8 more)
 
 ### Community 36 - "Upstream Crate Research — June 2025"
 Cohesion: 0.05
 Nodes (36): 1. Dioxus — New Features Available, 1A. `use_action` hook (HIGH PRIORITY), 1B. `use_set_compare` hook (MEDIUM PRIORITY), 1C. `dioxus-stores` package (MEDIUM PRIORITY), 1D. `use_waker` hook (LOW PRIORITY), 1E. `use_hook_did_run` (LOW — hook authors only), 1F. Other Notable Changes in Pinned Rev, 2. Veilid — New Features Available (+28 more)
 
 ### Community 37 - ".drop"
-Cohesion: 0.24
-Nodes (6): mark_sync_processing_finished(), mark_sync_processing_started(), Self, SyncPhase, ProcessingGuard, Drop
+Cohesion: 0.20
+Nodes (14): BackgroundError, ErrorSeverity, new_background_error(), push_background_error(), push_with_severity(), report_nonfatal_with_severity(), Display, Future (+6 more)
 
 ### Community 38 - ".new"
 Cohesion: 0.18
@@ -429,12 +419,12 @@ Cohesion: 0.25
 Nodes (20): cache_get(), cache_put(), cache_remove(), cache_remove_all_for_account(), delete_all_for_account(), delete_for_account(), load(), load_for_account() (+12 more)
 
 ### Community 40 - "PendingOperation"
-Cohesion: 0.13
-Nodes (28): PendingOperation, Arc, Option, String, complete(), completion_marker(), dedup_lock_key(), delete_row() (+20 more)
+Cohesion: 0.14
+Nodes (22): delete_all_for_user(), Result, complete(), completion_marker(), dedup_lock_key(), delete_row(), delete_row_or_mark_cleanup(), enqueue() (+14 more)
 
 ### Community 41 - "build_local_user"
-Cohesion: 0.24
-Nodes (11): build_local_user(), clear_pending_device_login(), new_device_login(), NewDeviceLoginError, PendingDeviceLogin, Arc, Error, KeyPair (+3 more)
+Cohesion: 0.11
+Nodes (27): clear_hydration_status(), HydrationProgress, HydrationState, increment_hydration_completed(), increment_hydration_failed(), Option, set_hydration_started(), set_hydration_timed_out() (+19 more)
 
 ### Community 42 - "CoalescedState"
 Cohesion: 0.16
@@ -445,60 +435,60 @@ Cohesion: 0.17
 Nodes (16): ConversationKeyRing, ConversationKind, ConversationManifest, ConversationRoster, ConvSubkey, KeyRingEntry, MemberEntry, MemberRole (+8 more)
 
 ### Community 44 - "session_crypto.rs"
-Cohesion: 0.18
-Nodes (18): CryptoMap, clear_all_sessions(), clear_session_crypto(), get_session_crypto(), get_session_dht_secret(), read_map(), Drop, KeyPair (+10 more)
+Cohesion: 0.11
+Nodes (32): CryptoMap, update_onboarding(), change_password(), exponential_cooldown_secs(), hash_pin(), PasswordChangeError, pin_status(), pin_status_from_state() (+24 more)
 
 ### Community 45 - "hooks.rs"
 Cohesion: 0.27
 Nodes (19): bump_watch_generation(), ChatStore, current_watch_generation(), do_send_typing(), local_identity_key(), Callback, Memo, Option (+11 more)
 
 ### Community 46 - "ValueChangeIngress"
-Cohesion: 0.20
+Cohesion: 0.19
 Nodes (14): is_watched_conversation(), force_resync_value_change(), handle_value_change(), is_local_value_change(), Arc, HashMap, Mutex, Notify (+6 more)
 
 ### Community 47 - "do_send_message"
 Cohesion: 0.26
-Nodes (18): clear_unread_for_conversation(), ConversationLoadState, do_send_message(), enqueue_and_signal(), key_is_current(), load_all_feed_messages(), load_feed_messages_since(), load_peer_keys_for_conversation() (+10 more)
+Nodes (19): ConversationLoadState, do_send_message(), enqueue_and_signal(), insert_sorted_message(), key_is_current(), load_all_feed_messages(), load_feed_messages_since(), load_peer_keys_for_conversation() (+11 more)
 
 ### Community 48 - "rebuild.rs"
-Cohesion: 0.22
-Nodes (17): should_squash(), build_rebuilt_indexes(), cleanup_rebuild_rows(), init_indexes(), prune_dedup_rebuild_rows(), prune_shadowed_rebuild_rows(), QueuedRow, RebuildState (+9 more)
+Cohesion: 0.19
+Nodes (19): id_to_key(), is_completion_marker(), is_row_cleanup_marker(), build_rebuilt_indexes(), cleanup_rebuild_rows(), init_indexes(), prune_dedup_rebuild_rows(), prune_shadowed_rebuild_rows() (+11 more)
 
 ### Community 49 - "wire_io.rs"
 Cohesion: 0.23
 Nodes (18): CryptoKind, encode_signal(), from_bytes(), key_from_wire(), key_to_wire(), public_key_from_wire(), public_key_to_wire(), KeyPair (+10 more)
 
 ### Community 50 - "App"
-Cohesion: 0.13
-Nodes (14): App(), FontFace(), Element, spawn_recompressor(), spawn_trainer(), Option, sync_root_data_theme(), advance_epoch() (+6 more)
+Cohesion: 0.21
+Nodes (9): spawn_recompressor(), spawn_trainer(), advance_epoch(), current_epoch(), F, Self, Sender, session_tx() (+1 more)
 
 ### Community 51 - "SessionGuard"
 Cohesion: 0.30
 Nodes (16): backfill_conversation_archives(), load_archive_chain(), load_archive_messages(), merge_archive_messages(), merge_loaded_archive_messages(), HydrationBudget, Option, Result (+8 more)
 
 ### Community 52 - "OnboardingDraft"
-Cohesion: 0.22
-Nodes (16): CompleteSetupButton(), OnboardingDraft, PostRegisterCatchAll(), Element, Option, Signal, String, Vec (+8 more)
+Cohesion: 0.18
+Nodes (18): CompleteSetupButton(), PostRegister(), PostRegisterCatchAll(), Element, Option, Signal, String, Vec (+10 more)
 
 ### Community 53 - "RecordKey"
-Cohesion: 0.14
-Nodes (29): accept_pending_invite_by_key(), clear_pending_invites(), deferred_pending_invites(), handle_conversation_invite(), handle_conversation_invite_ack(), insert_deduped(), insert_pending_invite_signal(), pending_invite_snapshot() (+21 more)
+Cohesion: 0.13
+Nodes (28): accept_pending_invite_by_key(), clear_pending_invites(), deferred_pending_invites(), handle_conversation_invite(), handle_conversation_invite_ack(), insert_deduped(), insert_pending_invite_signal(), pending_invite_snapshot() (+20 more)
 
 ### Community 54 - "load_and_set_messages"
 Cohesion: 0.27
 Nodes (15): ColdOpenBackfill, has_archive_backfill(), hydrate_cold_open_conversation(), hydrate_or_refresh_roster(), load_and_set_messages(), OpenSignals, refresh_local_roster(), Memo (+7 more)
 
 ### Community 55 - "MessagePage"
-Cohesion: 0.23
-Nodes (21): message_seq_bounds(), MessagePage, estimated_automerge_size(), RotationResult, Option, split_for_rotation(), apply_member_update(), apply_member_update_in_place() (+13 more)
+Cohesion: 0.33
+Nodes (17): MessagePage, ParticipantFeedMeta, apply_member_update(), apply_member_update_in_place(), archive_backfill_needed(), decode_remote_page(), maybe_backfill_member_archives(), member_can_merge() (+9 more)
 
 ### Community 56 - "ParticipantFeedMeta"
 Cohesion: 0.27
-Nodes (18): ParticipantFeedMeta, build_head_hydration(), collect_messages(), decode_feed_meta(), HeadHydration, hydrate_conversation_heads(), load_conversation_head_state(), load_member_head_state() (+10 more)
+Nodes (17): build_head_hydration(), collect_messages(), decode_feed_meta(), HeadHydration, hydrate_conversation_heads(), load_conversation_head_state(), load_member_head_state(), LoadedConversationHeadState (+9 more)
 
 ### Community 57 - "AppState"
-Cohesion: 0.12
-Nodes (20): AppState, pack_app_state(), Result, String, Vec, unpack_app_state(), NavItemData, NavItemId (+12 more)
+Cohesion: 0.16
+Nodes (14): NavItemData, NavItemId, FromStr, Result, Self, ChatInviteBadge(), displace_item(), DockRect (+6 more)
 
 ### Community 58 - "snapshots_index.rs"
 Cohesion: 0.20
@@ -509,28 +499,28 @@ Cohesion: 0.19
 Nodes (10): connectionOptionURLString(), DeepLinkPlugin, firstURLString(), oo_notify_app_activity_changed(), oo_notify_deep_link_changed(), String, Void, NSObjectProtocol (+2 more)
 
 ### Community 60 - "write_archive_page"
-Cohesion: 0.53
-Nodes (8): archive_page_already_written(), create_archive_record(), create_archive_record_for_rotation(), load_archive_index(), KeyPair, Result, SharedSecret, write_archive_page()
+Cohesion: 0.22
+Nodes (16): ArchiveIndex, String, Vec, SeqRange, archive_page_already_written(), create_archive_record(), create_archive_record_for_rotation(), estimated_automerge_size() (+8 more)
 
 ### Community 61 - "snapshots.rs"
 Cohesion: 0.21
 Nodes (16): apply_retention_policy(), build_identity_section(), create_model_snapshot(), format_age(), format_bytes(), load_and_pack(), RetentionConfirmModal(), Element (+8 more)
 
 ### Community 62 - "RetentionPolicy"
-Cohesion: 0.18
-Nodes (14): retention_rank(), append_snapshot_entry(), apply_retention(), create_manual_snapshot(), delete_all_for_account(), delete_matching_keys(), list_snapshots(), maybe_compact() (+6 more)
+Cohesion: 0.19
+Nodes (13): retention_rank(), append_snapshot_entry(), create_manual_snapshot(), delete_all_for_account(), delete_matching_keys(), list_snapshots(), maybe_compact(), RetentionPolicy (+5 more)
 
 ### Community 63 - "LatestAttemptController"
-Cohesion: 0.13
-Nodes (9): AVCaptureConnection, AVCaptureOutput, CMSampleBuffer, LatestAttemptController, FnOnce, Option, Signal, use_latest_attempt_controller() (+1 more)
+Cohesion: 0.11
+Nodes (16): LatestAttemptController, FnOnce, Option, Signal, use_latest_attempt_controller(), AuthStatus, LoginSignup(), LoginSignupCatchAll() (+8 more)
 
 ### Community 64 - "SharePlugin"
-Cohesion: 0.17
-Nodes (10): BiometricPlugin, SendableBox, Bool, String, SendableStringBox, SharePlugin, String, NSObject (+2 more)
+Cohesion: 0.39
+Nodes (4): SendableStringBox, SharePlugin, String, UIViewController
 
 ### Community 65 - "LoginSignup"
-Cohesion: 0.13
-Nodes (17): AuthStatus, LoginSignup(), LoginSignupCatchAll(), reset_signup_state(), Cow, Element, Option, Signal (+9 more)
+Cohesion: 0.20
+Nodes (8): CGImage, QRScannerPlugin, ResultBox, String, Void, Sendable, Task, VNDetectBarcodesRequest
 
 ### Community 66 - "pending_invites.rs"
 Cohesion: 0.35
@@ -541,16 +531,16 @@ Cohesion: 0.30
 Nodes (15): CachedEntry, pack_feed_meta(), pack_key_ring(), pack_local_conversation(), pack_manifest(), pack_message_page_parts(), pack_roster(), pack_with_cache() (+7 more)
 
 ### Community 68 - "phase.rs"
-Cohesion: 0.21
-Nodes (11): abandon_second_factor(), clear_session(), clear_user_scoped_ui_state(), enter_biometric(), enter_second_factor(), mutate_authenticated_user(), Arc, FnOnce (+3 more)
+Cohesion: 0.17
+Nodes (13): abandon_second_factor(), clear_session(), clear_user_scoped_ui_state(), complete_admission(), enter_biometric(), enter_second_factor(), mutate_authenticated_user(), Arc (+5 more)
 
 ### Community 69 - "record.rs"
-Cohesion: 0.29
-Nodes (15): create_directory_entry(), create_identity_record(), derive_dht_secret(), ensure_child_record(), reencrypt_subkeys(), resolve_child_key_for_id(), Bytes, KeyPair (+7 more)
+Cohesion: 0.28
+Nodes (18): create_directory_entry(), create_identity_record(), derive_dht_secret(), ensure_child_record(), reencrypt_subkeys(), resolve_child_key_for_id(), Bytes, KeyPair (+10 more)
 
 ### Community 70 - "share_urls.rs"
-Cohesion: 0.31
-Nodes (17): canonical_share_url(), extract_contact_share_token(), extract_pairing_share_token(), extract_share_token(), hex_value(), maybe_percent_decode(), parse_contact_deep_link(), parse_contact_path() (+9 more)
+Cohesion: 0.21
+Nodes (11): AtomicUsize, lock_store(), LockRegistry, registry(), Arc, HashMap, Mutex, OwnedMutexGuard (+3 more)
 
 ### Community 71 - "share_wasm.rs"
 Cohesion: 0.22
@@ -577,12 +567,12 @@ Cohesion: 0.22
 Nodes (14): BareMemberId, BTreeMap, bootstrap_conversation_dht(), build_local_conversation(), KeyPair, Result, String, full_conversation_subkeys() (+6 more)
 
 ### Community 77 - "password.rs"
-Cohesion: 0.28
-Nodes (13): change_password(), exponential_cooldown_secs(), hash_pin(), PasswordChangeError, pin_status(), pin_status_from_state(), PinStatus, PinVerifyResult (+5 more)
+Cohesion: 0.33
+Nodes (13): BackupSections, ImportMergeModal(), ImportPasswordModal(), ImportSection(), restore_identity(), restore_section(), RestoreMode, Element (+5 more)
 
 ### Community 78 - "report_nonfatal"
-Cohesion: 0.27
-Nodes (14): hydration_key(), load_failed_hydrations(), retry_failed_hydrations(), Result, String, Vec, store_failed_hydrations(), verify_pending_archive() (+6 more)
+Cohesion: 0.50
+Nodes (7): hydration_key(), load_failed_hydrations(), retry_failed_hydrations(), Result, String, Vec, store_failed_hydrations()
 
 ### Community 79 - "sample_generator.rs"
 Cohesion: 0.34
@@ -597,16 +587,16 @@ Cohesion: 0.32
 Nodes (12): compile_schemas(), hash_samples(), is_cached(), load_binary_samples(), load_samples(), main(), Option, Path (+4 more)
 
 ### Community 82 - "MainActivity"
-Cohesion: 0.08
-Nodes (24): Bundle, Context, Intent, String, SharePlugin, MainActivity, compare_improvement(), enqueue_dict_publish() (+16 more)
+Cohesion: 0.24
+Nodes (12): compare_improvement(), enqueue_dict_publish(), load_base_samples(), maybe_train(), measure_improvement(), Drop, Result, Self (+4 more)
 
 ### Community 83 - "routes.rs"
 Cohesion: 0.30
 Nodes (11): create_local_route(), handle_dead_routes(), local_route(), LocalRoute, publish_local_route(), release_local_route(), Option, Result (+3 more)
 
 ### Community 84 - "pending_archives.rs"
-Cohesion: 0.30
-Nodes (14): clear_pending_archive_if_complete(), decode_value(), delete_pending_archive_for_account(), encode_value(), get_or_create_archive_key(), load_archive_index_for_verification(), load_pending_archive_for_account(), KeyPair (+6 more)
+Cohesion: 0.35
+Nodes (10): decode_route_entries(), encode_route_entries(), load_routes_from_dht(), publish_route_to_dht(), RouteEntry, Arc, KeyPair, Option (+2 more)
 
 ### Community 85 - "scan_loop"
 Cohesion: 0.28
@@ -629,16 +619,16 @@ Cohesion: 0.35
 Nodes (11): prepare_outbound_signal(), prepare_outbound_signal_for_sender(), prepare_signal_bytes(), Arc, KeyPair, Option, Result, Vec (+3 more)
 
 ### Community 90 - "codec_unpack.rs"
-Cohesion: 0.27
-Nodes (11): normalize_message_order(), Option, Result, T, seed_cache_entry(), unpack_feed_meta(), unpack_key_ring(), unpack_local_conversation() (+3 more)
+Cohesion: 0.22
+Nodes (15): compute_requires_rewrite(), decode_submodel(), normalize_message_order(), Fn, FnOnce, Option, Result, T (+7 more)
 
 ### Community 91 - ".new"
-Cohesion: 0.24
-Nodes (6): intern_model_id(), Bytes, Into, Result, Self, Vec
+Cohesion: 0.12
+Nodes (21): intern_model_id(), PendingOperation, Arc, Bytes, Into, Option, Result, Self (+13 more)
 
 ### Community 92 - "post_pairing_hydration"
-Cohesion: 0.26
-Nodes (9): clear_hydration_status(), HydrationProgress, HydrationState, increment_hydration_completed(), increment_hydration_failed(), Option, set_hydration_started(), set_hydration_timed_out() (+1 more)
+Cohesion: 0.36
+Nodes (10): default_platform_label(), device_id(), device_label(), ensure_device_label(), generate_device_id(), Arc, Option, Result (+2 more)
 
 ### Community 93 - "with_record_timeout"
 Cohesion: 0.30
@@ -657,8 +647,8 @@ Cohesion: 0.12
 Nodes (16): Conversation-Scoped Signal Model, Durability reminder, Key Files, Layouts, New data nudges, Peer Signaling Architecture, Read receipts, Receiving (+8 more)
 
 ### Community 98 - "hydrate_conversation"
-Cohesion: 0.16
-Nodes (15): JoinSet, await_hydration_results(), hydrate_all_conversations(), HydrationResult, Fn, FnOnce, HashSet, KeyPair (+7 more)
+Cohesion: 0.27
+Nodes (10): JoinSet, await_hydration_results(), hydrate_all_conversations(), HydrationResult, Fn, FnOnce, HashSet, KeyPair (+2 more)
 
 ### Community 99 - "startup.rs"
 Cohesion: 0.33
@@ -669,16 +659,16 @@ Cohesion: 0.47
 Nodes (10): Callback, Memo, Option, Signal, String, Vec, use_initial_messages_load(), use_message_reload_on_meta_change() (+2 more)
 
 ### Community 101 - "refresh_sync_status"
-Cohesion: 0.33
-Nodes (13): refresh_sync_status(), bulk_dead_letter_op(), dismiss_all_dead_letters(), dismiss_from_dead_letter(), dismiss_from_dead_letter_inner(), resolve_ownership_conflict(), retry_all_dead_letters(), retry_from_dead_letter() (+5 more)
+Cohesion: 0.15
+Nodes (19): mark_sync_processing_finished(), mark_sync_processing_started(), refresh_sync_status(), Self, SyncPhase, bulk_dead_letter_op(), dismiss_all_dead_letters(), dismiss_from_dead_letter() (+11 more)
 
 ### Community 102 - "show_deep_link_toast"
-Cohesion: 0.36
-Nodes (7): clear_deep_link_toast(), DeepLinkToast(), DeepLinkToastData, Arc, Element, String, show_deep_link_toast()
+Cohesion: 0.28
+Nodes (8): MountedData, ConversationView(), MessageBubble(), Arc, Element, Option, String, scroll_messages_to_bottom()
 
 ### Community 103 - "queue_policy.rs"
-Cohesion: 0.19
-Nodes (11): LaneKey, seed_next_id(), lane_key(), op_family(), OpFamily, prioritize_ready_ops(), retry_decision(), retry_params() (+3 more)
+Cohesion: 0.28
+Nodes (5): Default, Option, Self, set_training_idle(), TrainingState
 
 ### Community 104 - "Child Record Registry Pattern"
 Cohesion: 0.22
@@ -693,16 +683,16 @@ Cohesion: 0.42
 Nodes (9): JNIEnv, JValueOwned, call_string_no_args(), call_string_with_str_arg(), decode_string_result(), load_activity_plugin(), GlobalRef, Result (+1 more)
 
 ### Community 107 - "helpers.rs"
-Cohesion: 0.18
-Nodes (8): RouterConfig, ActiveRouter(), Element, route_update_config(), Callback, use_persist_app_state(), NavLayout(), Element
+Cohesion: 0.08
+Nodes (24): RouterConfig, ActiveRouter(), Element, clear_deep_link_toast(), DeepLinkToast(), DeepLinkToastData, Arc, Element (+16 more)
 
 ### Community 108 - "QRScannerPlugin.swift"
 Cohesion: 0.28
 Nodes (6): AppKit, AVFoundation, Foundation, LocalAuthentication, UIKit, Vision
 
 ### Community 109 - "map_bounded"
-Cohesion: 0.36
-Nodes (8): I, map_bounded(), map_bounded_with_semaphore(), Arc, F, R, Semaphore, Vec
+Cohesion: 0.46
+Nodes (6): AppState, pack_app_state(), Result, String, Vec, unpack_app_state()
 
 ### Community 110 - "lib.rs"
 Cohesion: 0.39
@@ -733,35 +723,35 @@ Cohesion: 0.29
 Nodes (7): LoadFn, MergeFn, SaveFn, merge_under_lock(), Option, R, Result
 
 ### Community 118 - "String"
-Cohesion: 0.23
-Nodes (11): generate_share(), AddContact(), Element, compact_identity(), contact_deep_link(), contact_share_url(), pairing_deep_link(), pairing_share_url() (+3 more)
+Cohesion: 0.33
+Nodes (5): BiometricPlugin, SendableBox, Bool, String, NSObject
 
 ### Community 119 - ".new"
 Cohesion: 0.36
 Nodes (6): DeepLinkPlugin, pendingUrl(), GlobalRef, Result, Self, String
 
 ### Community 120 - "queries.rs"
-Cohesion: 0.43
-Nodes (6): list_dead_letter(), list_pending(), list_ready_pending(), Option, Result, Vec
+Cohesion: 0.33
+Nodes (5): App(), FontFace(), Element, Option, sync_root_data_theme()
 
 ### Community 121 - "DHT Record Architecture"
 Cohesion: 0.11
 Nodes (18): Adding a New Feature with DHT Storage, Conversation Records — SMPL Architecture, Design Principles, DHT Record Architecture, Identity Record — `DFLT(16)`, Key Source Files, Overview, Record Lifecycle (+10 more)
 
 ### Community 122 - "spawn_blocking"
-Cohesion: 0.20
-Nodes (11): IoError, block_on_winrt(), Duration, F, Option, Output, R, Result (+3 more)
+Cohesion: 0.11
+Nodes (19): ErrorContext, IoError, ErrorToast(), Element, block_on_winrt(), format_relative_time(), format_relative_time_at(), format_uptime() (+11 more)
 
 ### Community 123 - ".setupUI"
-Cohesion: 0.48
-Nodes (3): NSLayoutXAxisAnchor, NSLayoutYAxisAnchor, PlatformView
+Cohesion: 0.43
+Nodes (6): ChatList(), ContactAvatar(), ContactFilter, matches_filter(), Arc, Element
 
 ### Community 124 - "time.rs"
 Cohesion: 0.33
 Nodes (10): NaiveDate, age_years(), date_to_input(), date_to_yyyymmdd(), format_local_ymdhm_from_millis(), input_to_date(), Option, String (+2 more)
 
 ### Community 125 - "PasswordChange"
-Cohesion: 0.33
+Cohesion: 0.29
 Nodes (6): confirm_password_error(), PasswordChange(), Element, Option, ReadSignal, String
 
 ### Community 126 - "ExportSection"
@@ -833,48 +823,28 @@ Cohesion: 1.00
 Nodes (3): Illustrated Character Figure, 404 Page Not Found Error, 404 Not Found Vector Illustration
 
 ### Community 178 - "dispatch.rs"
-Cohesion: 0.38
-Nodes (9): NodeId, authenticate_conversation_signal(), AuthenticatedConversationSignal, derive_sender_identity(), handle_app_message(), Arc, Option, verify_claimed_signal_identity() (+1 more)
+Cohesion: 0.33
+Nodes (10): NodeId, authenticate_conversation_signal(), AuthenticatedConversationSignal, derive_sender_identity(), handle_app_message(), handle_conversation_invite_signal(), Arc, Option (+2 more)
 
 ### Community 179 - "add_contact"
-Cohesion: 0.49
-Nodes (9): add_contact(), add_contact_from_input(), ChatInputError, normalize_contact_parts(), parse_contact_input(), Error, Result, String (+1 more)
+Cohesion: 0.40
+Nodes (5): hydrate_conversation(), Arc, KeyPair, Result, Semaphore
 
 ### Community 180 - "conv_target_and_local"
-Cohesion: 0.38
-Nodes (9): conv_sync_preamble(), conv_target_and_local(), conversation_secret(), ConvSyncCtx, F, KeyPair, Result, SharedSecret (+1 more)
+Cohesion: 0.17
+Nodes (21): build_head_page(), load_roster(), resolve_head_and_meta(), KeyPair, Result, SharedSecret, T, sync_conv_feed() (+13 more)
 
 ### Community 181 - "handle_add_contact_result"
-Cohesion: 0.31
-Nodes (8): contact_input_error_message(), dismiss_add_contact(), handle_add_contact_result(), EventHandler, Option, Result, Signal, String
+Cohesion: 0.40
+Nodes (4): persist_theme_guest(), Element, ThemeDropdown(), spawn()
 
 ### Community 182 - "async_utils.rs"
-Cohesion: 0.31
-Nodes (7): format_relative_time(), format_relative_time_at(), format_uptime(), js_sleep(), Cow, String, sleep_ms()
-
-### Community 183 - ".generate"
-Cohesion: 0.36
-Nodes (7): render_webp(), Bytes, Result, Self, String, Vec, ShareableQrData
-
-### Community 184 - "sync_ops.rs"
-Cohesion: 0.31
-Nodes (8): dht_secret_for_username(), enqueue_create_identity(), reencrypt_subkeys(), Option, Result, SharedSecret, sync_pointers(), sync_profile_and_security()
-
-### Community 185 - "UpdateIngress"
-Cohesion: 0.22
-Nodes (9): Arc, AtomicBool, Option, Sender, VeilidAppMessage, VeilidRouteChange, VeilidStateAttachment, VeilidStateNetwork (+1 more)
+Cohesion: 0.50
+Nodes (3): AVCaptureConnection, AVCaptureOutput, CMSampleBuffer
 
 ### Community 186 - "DhtSubkey"
 Cohesion: 0.32
 Nodes (8): Clone, CrdtModel, DhtSubkey, Default, Hydrate, Reconcile, Send, Sized
-
-### Community 187 - "activity_timeline_row.rs"
-Cohesion: 0.39
-Nodes (7): DeadLetterActions(), DeadLetterTimelineRow(), format_scheduled(), PendingTimelineRow(), Cow, Element, String
-
-### Community 188 - "handler.rs"
-Cohesion: 0.38
-Nodes (5): CtxRequirement, dispatch(), OpExecCtx, Option, Result
 
 ### Community 189 - "Dictionary Training Pipeline"
 Cohesion: 0.33
@@ -884,22 +854,6 @@ Nodes (6): Dictionary Training Pipeline, Stage 1: Pattern Extraction (`patterns.
 Cohesion: 0.33
 Nodes (6): CompressionDomain, Encryption Pipeline, Read Path, SharedSecret Derivation, Store Variants, Write Path
 
-### Community 191 - "handle_conversation_change_inner"
-Cohesion: 0.67
-Nodes (5): handle_conversation_change(), handle_conversation_change_inner(), handle_conversation_change_loaded(), Arc, ValueSubkeyRangeSet
-
-### Community 192 - "Route"
-Cohesion: 0.60
-Nodes (5): AuthRoute, OnboardingRoute, Route, String, Vec
-
-### Community 194 - "GlitchText"
-Cohesion: 0.40
-Nodes (4): GlitchText(), Element, ReadSignal, String
-
-### Community 195 - "ErrorToast"
-Cohesion: 0.50
-Nodes (3): ErrorContext, ErrorToast(), Element
-
 ## Knowledge Gaps
 - **228 isolated node(s):** `PackageDescription`, `LocalAuthentication`, `ObjectiveC.runtime`, `AVFoundation`, `Vision` (+223 more)
   These have ≤1 connection - possible missing edges or undocumented components.
@@ -908,14 +862,14 @@ Nodes (3): ErrorContext, ErrorToast(), Element
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `report_nonfatal()` connect `report_nonfatal` to `AggregatedPatterns`, `UserCtx`, `IdentityContext`, `store.rs`, `recompression.rs`, `now_epoch_millis`, `User`, `QrScannerOverlay`, `SyncQueue`, `storage.rs`, `auth.rs`, `PeerSignal`, `manager.rs`, `deep_link.rs`, `spawn`, `load_member_updates`, `report_overlay_error`, `mod.rs`, `conversation.rs`, `PendingOperation`, `build_local_user`, `ValueChangeIngress`, `do_send_message`, `rebuild.rs`, `App`, `SessionGuard`, `RecordKey`, `load_and_set_messages`, `MessagePage`, `ParticipantFeedMeta`, `handle_add_contact_result`, `snapshots_index.rs`, `write_archive_page`, `snapshots.rs`, `RetentionPolicy`, `LoginSignup`, `pending_invites.rs`, `share_wasm.rs`, `routes.rs`, `pending_archives.rs`, `routes_remote.rs`, `crypto_biometric.rs`, `send_prepared_signal`, `post_pairing_hydration`, `hydrate_conversation`, `use_message_reload_on_meta_change`, `refresh_sync_status`, `helpers.rs`, `share.rs`, `PasswordChange`, `ExportSection`?**
-  _High betweenness centrality (0.257) - this node is a cross-community bridge._
-- **Why does `RecordKey` connect `RecordKey` to `IdentityContext`, `encryption.rs`, `pairing.rs`, `recompression.rs`, `store.rs`, `now_epoch_millis`, `PeerSignal`, `manager.rs`, `spawn`, `get_veilid_api`, `load_member_updates`, `report_overlay_error`, `SyncPointers`, `build_local_user`, `hooks.rs`, `ValueChangeIngress`, `wire_io.rs`, `dispatch.rs`, `conv_target_and_local`, `load_and_set_messages`, `ParticipantFeedMeta`, `write_archive_page`, `LoginSignup`, `pending_invites.rs`, `record.rs`, `store_trait.rs`, `report_nonfatal`, `pending_archives.rs`, `send_prepared_signal`, `post_pairing_hydration`, `with_record_timeout`, `hydrate_conversation`?**
-  _High betweenness centrality (0.102) - this node is a cross-community bridge._
-- **Why does `spawn()` connect `spawn` to `AggregatedPatterns`, `UserCtx`, `PinGate`, `samples.rs`, `recompression.rs`, `SyncQueue`, `validation.rs`, `PeerSignal`, `manager.rs`, `.drop`, `.new`, `hooks.rs`, `ValueChangeIngress`, `App`, `add_contact`, `RecordKey`, `async_utils.rs`, `snapshots.rs`, `LoginSignup`, `ErrorToast`, `report_nonfatal`, `MainActivity`, `startup.rs`, `show_deep_link_toast`, `helpers.rs`, `map_bounded`, `spawn_blocking`, `PasswordChange`?**
-  _High betweenness centrality (0.101) - this node is a cross-community bridge._
-- **Are the 111 inferred relationships involving `report_nonfatal()` (e.g. with `App()` and `finalize_conversation_bootstrap()`) actually correct?**
-  _`report_nonfatal()` has 111 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `report_nonfatal()` connect `storage.rs` to `AggregatedPatterns`, `UserCtx`, `modal_dialog.rs`, `IdentityContext`, `store.rs`, `QrScannerOverlay`, `SyncQueue`, `auth.rs`, `manager.rs`, `deep_link.rs`, `spawn`, `load_member_updates`, `report_overlay_error`, `conversation.rs`, `.drop`, `PendingOperation`, `build_local_user`, `ValueChangeIngress`, `do_send_message`, `rebuild.rs`, `dispatch.rs`, `SessionGuard`, `RecordKey`, `load_and_set_messages`, `MessagePage`, `ParticipantFeedMeta`, `snapshots_index.rs`, `write_archive_page`, `snapshots.rs`, `LatestAttemptController`, `pending_invites.rs`, `share_urls.rs`, `share_wasm.rs`, `password.rs`, `report_nonfatal`, `routes.rs`, `pending_archives.rs`, `routes_remote.rs`, `crypto_biometric.rs`, `send_prepared_signal`, `hydrate_conversation`, `use_message_reload_on_meta_change`, `refresh_sync_status`, `helpers.rs`, `share.rs`, `queries.rs`, `.setupUI`, `PasswordChange`, `ExportSection`?**
+  _High betweenness centrality (0.247) - this node is a cross-community bridge._
+- **Why does `RecordKey` connect `record.rs` to `UserCtx`, `IdentityContext`, `encryption.rs`, `recompression.rs`, `store.rs`, `PeerSignal`, `manager.rs`, `spawn`, `get_veilid_api`, `load_member_updates`, `report_overlay_error`, `SyncPointers`, `build_local_user`, `hooks.rs`, `ValueChangeIngress`, `wire_io.rs`, `dispatch.rs`, `add_contact`, `conv_target_and_local`, `RecordKey`, `load_and_set_messages`, `ParticipantFeedMeta`, `write_archive_page`, `pending_invites.rs`, `store_trait.rs`, `pending_archives.rs`, `send_prepared_signal`, `with_record_timeout`?**
+  _High betweenness centrality (0.114) - this node is a cross-community bridge._
+- **Why does `spawn()` connect `handle_add_contact_result` to `AggregatedPatterns`, `UserCtx`, `PinGate`, `modal_dialog.rs`, `samples.rs`, `SyncQueue`, `PeerSignal`, `manager.rs`, `spawn`, `load_member_updates`, `.drop`, `.new`, `hooks.rs`, `ValueChangeIngress`, `dispatch.rs`, `OnboardingDraft`, `RecordKey`, `snapshots.rs`, `LatestAttemptController`, `phase.rs`, `password.rs`, `MainActivity`, `startup.rs`, `refresh_sync_status`, `show_deep_link_toast`, `helpers.rs`, `queries.rs`, `spawn_blocking`, `PasswordChange`?**
+  _High betweenness centrality (0.113) - this node is a cross-community bridge._
+- **Are the 106 inferred relationships involving `report_nonfatal()` (e.g. with `App()` and `finalize_conversation_bootstrap()`) actually correct?**
+  _`report_nonfatal()` has 106 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `PackageDescription`, `LocalAuthentication`, `ObjectiveC.runtime` to the rest of the system?**
   _249 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `codec.rs` be split into smaller, more focused modules?**
