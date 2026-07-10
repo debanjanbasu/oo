@@ -262,6 +262,19 @@ pub async fn load_opt<K: RecordKeyArg>(
     load_opt_with_mode(key, subkey, Some(secret), force_refresh, domain).await
 }
 
+/// Reads a subkey value, decrypts, and decompresses it using the structured
+/// (dictionary) compression domain. Convenience wrapper over [`load_opt`] for the
+/// ubiquitous `CompressionDomain::Structured` case, keeping `force_refresh`
+/// explicit at the call site. Returns `None` if the subkey has never been written.
+pub async fn load_structured<K: RecordKeyArg>(
+    key: K,
+    subkey: u32,
+    secret: &SharedSecret,
+    force_refresh: bool,
+) -> Result<Option<Bytes>> {
+    load_opt(key, subkey, secret, force_refresh, CompressionDomain::Structured).await
+}
+
 /// Writes raw bytes to a subkey **without** encryption (only zstd plain-compressed).
 /// Used for data that is already encrypted (e.g. the keypair blob).
 pub async fn store_unencrypted<K: RecordKeyArg>(key: K, subkey: u32, data: Vec<u8>) -> Result<()> {

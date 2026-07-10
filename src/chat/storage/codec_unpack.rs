@@ -172,84 +172,100 @@ fn seed_cache_entry<T: Clone>(
     }
 }
 
+/// Decodes a stored sub-model, returning its default at the current schema
+/// version when the raw bytes are empty, and otherwise migrating + unpacking.
+fn decode_submodel<T>(
+    data: &[u8],
+    type_name: &'static str,
+    schema_version: u32,
+    default_fn: impl FnOnce() -> T,
+    unpack_fn: impl Fn(&[u8]) -> Result<(T, u32)>,
+) -> Result<(T, u32)> {
+    if data.is_empty() {
+        Ok((default_fn(), schema_version))
+    } else {
+        migrate_and_unpack(type_name, schema_version, data, unpack_fn)
+    }
+}
+
+/// A rewrite is required when any sub-model was decoded from an older schema
+/// version or the message order had to be normalized on load.
+const fn compute_requires_rewrite(
+    manifest_version: u32,
+    roster_version: u32,
+    key_ring_version: u32,
+    feed_meta_version: u32,
+    message_page_version: u32,
+    normalized_message_order: bool,
+) -> bool {
+    manifest_version < MANIFEST_SCHEMA_VERSION
+        || roster_version < ROSTER_SCHEMA_VERSION
+        || key_ring_version < KEY_RING_SCHEMA_VERSION
+        || feed_meta_version < FEED_META_SCHEMA_VERSION
+        || message_page_version < MESSAGE_PAGE_SCHEMA_VERSION
+        || normalized_message_order
+}
+
 pub(super) fn unpack_local_conversation(bytes: &[u8]) -> Result<(DecodedLocalConversation, u32)> {
     unpack::<local_conversation_capnp::LocalConversation, _>(bytes, |root| {
         let version = root.schema_version();
+
         let manifest_data = root.manifest().get().as_slice();
-        let (manifest, manifest_version): (ConversationManifest, u32) = if manifest_data.is_empty()
-        {
-            (
-                ConversationManifest::new_direct("", ""),
-                MANIFEST_SCHEMA_VERSION,
-            )
-        } else {
-            migrate_and_unpack(
-                MANIFEST_TYPE_NAME,
-                MANIFEST_SCHEMA_VERSION,
-                manifest_data,
-                unpack_manifest,
-            )?
-        };
+        let (manifest, manifest_version): (ConversationManifest, u32) = decode_submodel(
+            manifest_data,
+            MANIFEST_TYPE_NAME,
+            MANIFEST_SCHEMA_VERSION,
+            || ConversationManifest::new_direct("", ""),
+            unpack_manifest,
+        )?;
 
         let roster_data = root.roster().get().as_slice();
-        let (roster, roster_version): (ConversationRoster, u32) = if roster_data.is_empty() {
-            (ConversationRoster::default(), ROSTER_SCHEMA_VERSION)
-        } else {
-            migrate_and_unpack(
-                ROSTER_TYPE_NAME,
-                ROSTER_SCHEMA_VERSION,
-                roster_data,
-                unpack_roster,
-            )?
-        };
+        let (roster, roster_version): (ConversationRoster, u32) = decode_submodel(
+            roster_data,
+            ROSTER_TYPE_NAME,
+            ROSTER_SCHEMA_VERSION,
+            ConversationRoster::default,
+            unpack_roster,
+        )?;
 
         let key_ring_data = root.key_ring().get().as_slice();
-        let (key_ring, key_ring_version): (ConversationKeyRing, u32) = if key_ring_data.is_empty() {
-            (ConversationKeyRing::default(), KEY_RING_SCHEMA_VERSION)
-        } else {
-            migrate_and_unpack(
-                KEY_RING_TYPE_NAME,
-                KEY_RING_SCHEMA_VERSION,
-                key_ring_data,
-                unpack_key_ring,
-            )?
-        };
+        let (key_ring, key_ring_version): (ConversationKeyRing, u32) = decode_submodel(
+            key_ring_data,
+            KEY_RING_TYPE_NAME,
+            KEY_RING_SCHEMA_VERSION,
+            ConversationKeyRing::default,
+            unpack_key_ring,
+        )?;
 
         let conv_key_bytes = root.conv_key_bytes().get().as_slice().to_vec();
 
         let feed_meta_data = root.my_feed_meta().get().as_slice();
-        let (my_feed_meta, feed_meta_version): (ParticipantFeedMeta, u32) =
-            if feed_meta_data.is_empty() {
-                (ParticipantFeedMeta::default(), FEED_META_SCHEMA_VERSION)
-            } else {
-                migrate_and_unpack(
-                    FEED_META_TYPE_NAME,
-                    FEED_META_SCHEMA_VERSION,
-                    feed_meta_data,
-                    unpack_feed_meta,
-                )?
-            };
+        let (my_feed_meta, feed_meta_version): (ParticipantFeedMeta, u32) = decode_submodel(
+            feed_meta_data,
+            FEED_META_TYPE_NAME,
+            FEED_META_SCHEMA_VERSION,
+            ParticipantFeedMeta::default,
+            unpack_feed_meta,
+        )?;
 
         let message_page_data = root.message_page().get().as_slice();
-        let (mut message_page, message_page_version): (MessagePage, u32) =
-            if message_page_data.is_empty() {
-                (MessagePage::default(), MESSAGE_PAGE_SCHEMA_VERSION)
-            } else {
-                migrate_and_unpack(
-                    MESSAGE_PAGE_TYPE_NAME,
-                    MESSAGE_PAGE_SCHEMA_VERSION,
-                    message_page_data,
-                    unpack_message_page,
-                )?
-            };
+        let (mut message_page, message_page_version): (MessagePage, u32) = decode_submodel(
+            message_page_data,
+            MESSAGE_PAGE_TYPE_NAME,
+            MESSAGE_PAGE_SCHEMA_VERSION,
+            MessagePage::default,
+            unpack_message_page,
+        )?;
         let normalized_message_order = normalize_message_order(&mut message_page.messages);
 
-        let requires_rewrite = manifest_version < MANIFEST_SCHEMA_VERSION
-            || roster_version < ROSTER_SCHEMA_VERSION
-            || key_ring_version < KEY_RING_SCHEMA_VERSION
-            || feed_meta_version < FEED_META_SCHEMA_VERSION
-            || message_page_version < MESSAGE_PAGE_SCHEMA_VERSION
-            || normalized_message_order;
+        let requires_rewrite = compute_requires_rewrite(
+            manifest_version,
+            roster_version,
+            key_ring_version,
+            feed_meta_version,
+            message_page_version,
+            normalized_message_order,
+        );
 
         // Seed the pack cache with raw sub-model bytes from the envelope.
         // Only entries at the current schema version are cached; stale bytes

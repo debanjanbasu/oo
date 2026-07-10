@@ -92,17 +92,22 @@ pub async fn retry_failed_hydrations() {
     }
 
     if still_failed.is_empty() {
-        if let Err(error) = crate::veilid::table_store::delete(
-            FAILED_HYDRATION_TABLE,
-            1,
-            0,
-            &hydration_key(account_id),
-        )
-        .await
-        {
-            report_nonfatal("chat.record", "Failed to clear hydration list", error);
-        }
-    } else if let Err(error) = store_failed_hydrations(account_id, &still_failed).await {
-        report_nonfatal("chat.record", "Failed to update hydration list", error);
+        crate::nonfatal!(
+            "chat.record",
+            "Failed to clear hydration list",
+            crate::veilid::table_store::delete(
+                FAILED_HYDRATION_TABLE,
+                1,
+                0,
+                &hydration_key(account_id),
+            )
+            .await
+        );
+    } else {
+        crate::nonfatal!(
+            "chat.record",
+            "Failed to update hydration list",
+            store_failed_hydrations(account_id, &still_failed).await
+        );
     }
 }

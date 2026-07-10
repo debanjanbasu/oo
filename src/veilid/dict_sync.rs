@@ -12,7 +12,7 @@ use anyhow::Context;
 use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
-    compression::codec::{self as compression, CompressionDomain},
+    compression::codec::{self as compression},
     storage::{
         automerge::{from_automerge, reconcile_to_automerge},
         upgrade_status::{
@@ -145,12 +145,11 @@ pub async fn publish_to_dht(
         store::store_encrypted_no_dict(&key, SUBKEY_DICT_BUNDLE, bundle, secret).await?;
 
         // Now update metadata with the new dict_version.
-        let existing = store::load_opt(
+        let existing = store::load_structured(
             &key,
             SUBKEY_DICT_META,
             secret,
             true,
-            CompressionDomain::Structured,
         )
         .await?;
 
@@ -176,12 +175,11 @@ pub async fn publish_to_dht(
 /// `with_record` call. Called by the DHT watcher when the identity record changes.
 pub async fn check_and_sync(identity_key: RecordKey, secret: &SharedSecret) -> anyhow::Result<()> {
     sync_manager::with_record(&identity_key, None::<&KeyPair>, |key| async move {
-        let Some(meta_bytes) = store::load_opt(
+        let Some(meta_bytes) = store::load_structured(
             &key,
             SUBKEY_DICT_META,
             secret,
             true,
-            CompressionDomain::Structured,
         )
         .await?
         else {

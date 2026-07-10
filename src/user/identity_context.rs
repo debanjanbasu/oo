@@ -195,15 +195,11 @@ impl IdentityContext {
                 }
                 match persisted_user.to_packed_capnp() {
                     Ok(bytes) => {
-                        if let Err(persist_err) =
+                        crate::nonfatal!(
+                            "identity.context",
+                            "Failed to persist cleared sync pointer after schema validation fallback",
                             store_user_bytes(self.user.username(), &bytes).await
-                        {
-                            report_nonfatal(
-                                "identity.context",
-                                "Failed to persist cleared sync pointer after schema validation fallback",
-                                persist_err,
-                            );
-                        }
+                        );
                     }
                     Err(e) => report_nonfatal(
                         "identity.context",

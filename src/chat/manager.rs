@@ -109,13 +109,11 @@ async fn open_and_watch(
         .watch_dht_values(record_key.clone(), subkeys, None, None)
         .await
     {
-        if let Err(close_err) = ctx.close_dht_record(record_key).await {
-            report_nonfatal(
-                "chat.manager",
-                "Failed to close DHT record after watch failure",
-                close_err,
-            );
-        }
+        crate::nonfatal!(
+            "chat.manager",
+            "Failed to close DHT record after watch failure",
+            ctx.close_dht_record(record_key).await
+        );
         return Err(e.into());
     }
     Ok(())

@@ -13,16 +13,7 @@ use crate::{
 };
 use dioxus::prelude::*;
 
-use steps::{BiometricsStep, DobStep, PinStep, TermsStep};
-
-/// Accumulated form state for the four-step onboarding wizard.
-pub(super) struct OnboardingDraft {
-    pub dob: String,
-    pub dob_confirmed: bool,
-    pub pin: String,
-    pub terms: bool,
-    pub biometric_verified: bool,
-}
+use steps::{BiometricsStep, DobStep, OnboardingDraft, PinStep, TermsStep};
 
 #[component]
 pub fn PostRegister() -> Element {

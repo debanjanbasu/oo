@@ -13,7 +13,6 @@ use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     USER,
-    compression::codec::CompressionDomain,
     helpers::encryption::{app_pepper, crypto_system},
     models::{app_state::AppState, totp::TotpTokenList},
     storage::{
@@ -187,45 +186,41 @@ pub async fn sync_from_dht(
     sync_manager::with_record(&dht_key, None::<&KeyPair>, |key| async move {
         let (profile_bytes, security_bytes, app_state_bytes, pointers_bytes) = tokio::try_join!(
             async {
-                store::load_opt(
+                store::load_structured(
                     &key,
                     SyncProfile::SUBKEY,
                     password_secret,
                     false,
-                    CompressionDomain::Structured,
                 )
                 .await
                 .context("subkey 0 (profile): load failed")
             },
             async {
-                store::load_opt(
+                store::load_structured(
                     &key,
                     SyncSecurity::SUBKEY,
                     password_secret,
                     false,
-                    CompressionDomain::Structured,
                 )
                 .await
                 .context("subkey 1 (security): load failed")
             },
             async {
-                store::load_opt(
+                store::load_structured(
                     &key,
                     SyncAppState::SUBKEY,
                     password_secret,
                     false,
-                    CompressionDomain::Structured,
                 )
                 .await
                 .context("subkey 2 (app_state): load failed")
             },
             async {
-                store::load_opt(
+                store::load_structured(
                     &key,
                     SyncPointers::SUBKEY,
                     password_secret,
                     false,
-                    CompressionDomain::Structured,
                 )
                 .await
                 .context("subkey 4 (pointers): load failed")
@@ -360,11 +355,11 @@ async fn try_load_for_reencrypt(
     old_secret: &SharedSecret,
     new_secret: &SharedSecret,
 ) -> Result<Option<Bytes>> {
-    match store::load_opt(key, subkey, old_secret, true, CompressionDomain::Structured).await {
+    match store::load_structured(key, subkey, old_secret, true).await {
         Ok(opt) => Ok(opt),
         Err(_) => {
             // Decryption with old_secret failed — check if already migrated.
-            if store::load_opt(key, subkey, new_secret, true, CompressionDomain::Structured)
+            if store::load_structured(key, subkey, new_secret, true)
                 .await
                 .is_ok_and(|v| v.is_some())
             {

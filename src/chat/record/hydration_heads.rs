@@ -15,7 +15,6 @@ use crate::{
         local_store::{self, LocalConversation},
         manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster},
     },
-    compression::codec::CompressionDomain,
     helpers::{
         bounded_concurrency::map_bounded_with_semaphore, encryption::unwrap_conversation_key,
     },
@@ -128,20 +127,8 @@ async fn load_member_head_state(
             let secret = secret.clone();
             async move {
                 let (page, feed_meta_raw) = tokio::try_join!(
-                    store::load_opt(
-                        &key,
-                        member_page_subkey(member_index),
-                        &secret,
-                        true,
-                        CompressionDomain::Structured,
-                    ),
-                    store::load_opt(
-                        &key,
-                        member_feed_subkey(member_index),
-                        &secret,
-                        true,
-                        CompressionDomain::Structured,
-                    ),
+                    store::load_structured(&key, member_page_subkey(member_index), &secret, true),
+                    store::load_structured(&key, member_feed_subkey(member_index), &secret, true),
                 )?;
                 let feed_meta = decode_feed_meta(feed_meta_raw, &manifest_key_str, member_index);
                 Ok::<(usize, Option<Bytes>, Option<ParticipantFeedMeta>), anyhow::Error>((
@@ -193,20 +180,8 @@ async fn load_conversation_head_state(
                 unwrap_conversation_key(&entry.wrapped_key, &keypair, &key_ring.owner_identity_key)
                     .await?;
             let (manifest_bytes, roster_bytes) = tokio::try_join!(
-                store::load_opt(
-                    &key,
-                    ConversationManifest::SUBKEY,
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                ),
-                store::load_opt(
-                    &key,
-                    ConversationRoster::SUBKEY,
-                    &secret,
-                    true,
-                    CompressionDomain::Structured,
-                ),
+                store::load_structured(&key, ConversationManifest::SUBKEY, &secret, true),
+                store::load_structured(&key, ConversationRoster::SUBKEY, &secret, true),
             )?;
             let manifest_bytes = manifest_bytes.context("Manifest subkey empty")?;
             let roster_bytes = roster_bytes.context("Roster subkey empty")?;

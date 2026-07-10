@@ -8,7 +8,6 @@ use crate::{
     helpers::async_utils::now_epoch_millis,
     models::pending_operation::PendingOperation,
     storage::{
-        background_errors::report_nonfatal,
         hydration_status::{HYDRATION_STATUS, HydrationState},
         sync_status::SYNC_STATUS,
         training_status::TRAINING_STATUS,
@@ -198,13 +197,11 @@ pub fn ActivityModal() -> Element {
                                     class: "btn btn-xs btn-secondary",
                                     onclick: move |_| {
                                         spawn(async move {
-                                            if let Err(e) = pending_ops::retry_all_dead_letters().await {
-                                                report_nonfatal(
-                                                    "components.activity_modal",
-                                                    "Failed to retry all dead-letter ops",
-                                                    &e,
-                                                );
-                                            }
+                                            crate::nonfatal!(
+                                                "components.activity_modal",
+                                                "Failed to retry all dead-letter ops",
+                                                pending_ops::retry_all_dead_letters().await
+                                            );
                                         });
                                     },
                                     "Retry all"
@@ -213,13 +210,11 @@ pub fn ActivityModal() -> Element {
                                     class: "btn btn-xs btn-ghost",
                                     onclick: move |_| {
                                         spawn(async move {
-                                            if let Err(e) = pending_ops::dismiss_all_dead_letters().await {
-                                                report_nonfatal(
-                                                    "components.activity_modal",
-                                                    "Failed to dismiss all dead-letter ops",
-                                                    &e,
-                                                );
-                                            }
+                                            crate::nonfatal!(
+                                                "components.activity_modal",
+                                                "Failed to dismiss all dead-letter ops",
+                                                pending_ops::dismiss_all_dead_letters().await
+                                            );
                                         });
                                     },
                                     "Dismiss all"

@@ -17,7 +17,7 @@ use super::{
     PairAttempt, PreparedPairing, normalize_pairing_input, pair_attempt_matches_current,
     pair_device, pair_error_message, reset_pair_state,
 };
-use crate::components::auth::{use_countdown, use_latest_attempt_controller};
+use crate::components::auth::{admission_superseded, use_countdown, use_latest_attempt_controller};
 
 #[component]
 pub(super) fn PairModeSection() -> Element {
@@ -205,8 +205,7 @@ pub(super) fn PairModeSection() -> Element {
                                 attempt.remember_me,
                             )
                             .await;
-                            if !is_current() {
-                                clear_pending_admission_effects();
+                            if admission_superseded(is_current()) {
                                 return;
                             }
                             admit_user(user).await;

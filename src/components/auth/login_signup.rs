@@ -1,7 +1,7 @@
 //! Login and signup page. Uses a reactive auto-login pattern: credential
 //! validation triggers automatically whenever the username/password signals change.
 
-use crate::components::auth::{LatestAttemptController, use_latest_attempt_controller};
+use crate::components::auth::{LatestAttemptController, admission_superseded, use_latest_attempt_controller};
 use crate::{
     components::shared::{CenteredPage, OrDividerLink, use_form_field_manual},
     platform::deep_link,
@@ -130,8 +130,7 @@ pub fn LoginSignup() -> Element {
                 Ok(AuthOutcome::Authenticated(user)) => {
                     let mut user = *user;
                     stage_local_auth(&mut user, &password_snapshot, remember_snapshot).await;
-                    if !is_current() {
-                        clear_pending_admission_effects();
+                    if admission_superseded(is_current()) {
                         return;
                     }
                     admit_user(user).await;
@@ -242,8 +241,7 @@ pub fn LoginSignup() -> Element {
                                                 remember_snapshot,
                                             )
                                             .await;
-                                            if !is_current() {
-                                                clear_pending_admission_effects();
+                                            if admission_superseded(is_current()) {
                                                 return;
                                             }
                                             admit_user(user).await;

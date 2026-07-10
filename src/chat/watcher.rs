@@ -7,7 +7,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use veilid_core::ValueSubkeyRangeSet;
+use veilid_core::{RecordKey, SharedSecret, ValueSubkeyRangeSet};
 
 use crate::{
     chat::{
@@ -57,19 +57,15 @@ async fn handle_conversation_change_inner(
     let roster_changed = effective_subkeys.contains(ConversationRoster::SUBKEY);
     let key_ring_changed = effective_subkeys.contains(ConversationKeyRing::SUBKEY);
 
-    let owner_updates = if manifest_changed || roster_changed || key_ring_changed {
-        load_owner_updates(
-            &manifest_key,
-            manifest_key_str,
-            &secret,
-            manifest_changed,
-            roster_changed,
-            key_ring_changed,
-        )
-        .await
-    } else {
-        OwnerUpdates::default()
-    };
+    let owner_updates = load_owner_updates_for_change(
+        &manifest_key,
+        manifest_key_str,
+        &secret,
+        manifest_changed,
+        roster_changed,
+        key_ring_changed,
+    )
+    .await;
     if !guard.is_current() || !session::is_current(epoch) {
         return;
     }
@@ -78,21 +74,12 @@ async fn handle_conversation_change_inner(
         .roster
         .clone()
         .unwrap_or_else(|| conv.roster.clone());
-    let member_changes = if is_full_resync || roster_changed {
-        (0..effective_roster.members.len())
-            .map(|member_index| {
-                (
-                    member_index,
-                    MemberSubkeyChange {
-                        feed_meta_changed: true,
-                        page_changed: true,
-                    },
-                )
-            })
-            .collect::<HashMap<_, _>>()
-    } else {
-        member_changes_for_subkeys(&effective_subkeys)
-    };
+    let member_changes = plan_member_changes(
+        is_full_resync,
+        roster_changed,
+        effective_roster.members.len(),
+        &effective_subkeys,
+    );
 
     let member_updates =
         load_member_updates(&manifest_key, manifest_key_str, &secret, &member_changes).await;
@@ -102,6 +89,79 @@ async fn handle_conversation_change_inner(
 
     apply_owner_updates(&ctx.account_id, manifest_key_str, &owner_updates, epoch).await;
 
+    apply_member_updates(
+        &ctx,
+        manifest_key_str,
+        &effective_roster,
+        &secret,
+        member_updates,
+        &guard,
+        epoch,
+    )
+    .await;
+}
+
+/// Load owner-subkey updates (manifest/roster/key-ring) when any owner subkey
+/// changed; otherwise return an empty update set without touching the DHT.
+async fn load_owner_updates_for_change(
+    manifest_key: &RecordKey,
+    manifest_key_str: &str,
+    secret: &SharedSecret,
+    manifest_changed: bool,
+    roster_changed: bool,
+    key_ring_changed: bool,
+) -> OwnerUpdates {
+    if manifest_changed || roster_changed || key_ring_changed {
+        load_owner_updates(
+            manifest_key,
+            manifest_key_str,
+            secret,
+            manifest_changed,
+            roster_changed,
+            key_ring_changed,
+        )
+        .await
+    } else {
+        OwnerUpdates::default()
+    }
+}
+
+/// Build the per-member change plan. A full resync or roster change refreshes
+/// every member's feed meta + head page; otherwise only the changed subkeys.
+fn plan_member_changes(
+    is_full_resync: bool,
+    roster_changed: bool,
+    member_count: usize,
+    effective_subkeys: &ValueSubkeyRangeSet,
+) -> HashMap<usize, MemberSubkeyChange> {
+    if is_full_resync || roster_changed {
+        (0..member_count)
+            .map(|member_index| {
+                (
+                    member_index,
+                    MemberSubkeyChange {
+                        feed_meta_changed: true,
+                        page_changed: true,
+                    },
+                )
+            })
+            .collect()
+    } else {
+        member_changes_for_subkeys(effective_subkeys)
+    }
+}
+
+/// Apply each decoded member update, re-checking session/guard currency after
+/// every member so a session change aborts the remaining work.
+async fn apply_member_updates(
+    ctx: &UserCtx,
+    manifest_key_str: &str,
+    effective_roster: &ConversationRoster,
+    secret: &SharedSecret,
+    member_updates: Vec<MemberRemoteUpdate>,
+    guard: &session::SessionGuard,
+    epoch: u64,
+) {
     for update in member_updates {
         let MemberRemoteUpdate {
             member_index,
@@ -112,9 +172,9 @@ async fn handle_conversation_change_inner(
             member::MemberUpdateTarget {
                 account_id: &ctx.account_id,
                 manifest_key_str,
-                roster: &effective_roster,
+                roster: effective_roster,
                 member_index,
-                secret: Some(&secret),
+                secret: Some(secret),
                 my_identity_key: Some(ctx.dht_key.as_ref()),
                 epoch,
             },

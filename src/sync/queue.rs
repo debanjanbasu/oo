@@ -250,9 +250,11 @@ impl SyncQueue {
             }
             RetryDecision::RetryAt(scheduled_at) => {
                 op.scheduled_at = scheduled_at;
-                if let Err(error) = pending_ops::update_op(op).await {
-                    report_nonfatal("sync.queue", "Failed to update op backoff", error);
-                }
+                crate::nonfatal!(
+                    "sync.queue",
+                    "Failed to update op backoff",
+                    pending_ops::update_op(op).await
+                );
                 self.schedule_wake_if_earlier_inner(scheduled_at);
             }
         }

@@ -10,7 +10,6 @@ use crate::{
         manifest::{ConvSubkey, ConversationKeyRing, ConversationManifest, ConversationRoster},
         record,
     },
-    compression::codec::CompressionDomain,
     config,
     helpers::bounded_concurrency::map_bounded,
     storage::{automerge::from_automerge, background_errors::report_nonfatal},
@@ -50,28 +49,16 @@ pub(super) async fn load_owner_updates(
             let (manifest, roster, key_ring) = tokio::try_join!(
                 async {
                     if manifest_changed {
-                        store::load_opt(
-                            &key,
-                            ConversationManifest::SUBKEY,
-                            &secret,
-                            true,
-                            CompressionDomain::Structured,
-                        )
-                        .await
+                        store::load_structured(&key, ConversationManifest::SUBKEY, &secret, true)
+                            .await
                     } else {
                         Ok(None)
                     }
                 },
                 async {
                     if roster_changed {
-                        store::load_opt(
-                            &key,
-                            ConversationRoster::SUBKEY,
-                            &secret,
-                            true,
-                            CompressionDomain::Structured,
-                        )
-                        .await
+                        store::load_structured(&key, ConversationRoster::SUBKEY, &secret, true)
+                            .await
                     } else {
                         Ok(None)
                     }
@@ -136,24 +123,22 @@ pub(super) async fn load_member_updates(
                         let secret = secret.clone();
                         async move {
                             let feed_meta = if change.feed_meta_changed {
-                                store::load_opt(
+                                store::load_structured(
                                     &key,
                                     record::member_feed_subkey(member_index),
                                     &secret,
                                     true,
-                                    CompressionDomain::Structured,
                                 )
                                 .await
                             } else {
                                 Ok(None)
                             };
                             let page_raw = if change.feed_meta_changed || change.page_changed {
-                                store::load_opt(
+                                store::load_structured(
                                     &key,
                                     record::member_page_subkey(member_index),
                                     &secret,
                                     true,
-                                    CompressionDomain::Structured,
                                 )
                                 .await
                             } else {

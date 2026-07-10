@@ -3,7 +3,6 @@ use veilid_core::{DHTSchema, KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     chat::feed::{ArchiveIndex, MessagePage, ParticipantFeedMeta, SeqRange, message_seq_bounds},
-    compression::codec::CompressionDomain,
     config,
     storage::{
         automerge::{from_automerge, reconcile_to_automerge},
@@ -78,8 +77,7 @@ async fn load_archive_index(
     sync_manager::with_record(archive_key, Some(keypair), |key| {
         let secret = conv_secret.clone();
         async move {
-            let index_bytes =
-                store::load_opt(&key, 0, &secret, false, CompressionDomain::Structured).await?;
+            let index_bytes = store::load_structured(&key, 0, &secret, false).await?;
             let index = index_bytes.map_or_else(ArchiveIndex::default, |b| {
                 from_automerge::<ArchiveIndex>(&b).unwrap_or_else(|e| {
                     report_nonfatal("chat.record", error_context, e);

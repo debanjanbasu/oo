@@ -1,8 +1,16 @@
 //! Individual step components for the post-registration onboarding wizard.
 
-use super::OnboardingDraft;
 use crate::user::biometric;
 use dioxus::prelude::*;
+
+/// Accumulated form state for the four-step onboarding wizard.
+pub(super) struct OnboardingDraft {
+    pub dob: String,
+    pub dob_confirmed: bool,
+    pub pin: String,
+    pub terms: bool,
+    pub biometric_verified: bool,
+}
 
 #[component]
 pub(super) fn TermsStep(terms: bool, draft: Signal<OnboardingDraft>, open: bool) -> Element {

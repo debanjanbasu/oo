@@ -1,23 +1,21 @@
 //! Feed sync, archive rotation, and owner-subkey sync for conversation records.
 
 use anyhow::{Context, Result};
-use veilid_core::{RecordKey, SharedSecret};
+use veilid_core::{KeyPair, RecordKey, SharedSecret};
 
 use crate::{
     chat::{
-        feed::{MessagePage, message_seq_bounds},
+        feed::{MessagePage, ParticipantFeedMeta, message_seq_bounds},
         manifest::{ConvSubkey, ConversationKeyRing, ConversationRoster},
     },
     compression::codec::CompressionDomain,
     models::pending_operation::PendingOperation,
-    storage::{
-        automerge::{from_automerge, reconcile_to_automerge},
-        background_errors::report_nonfatal,
-    },
+    storage::automerge::{from_automerge, reconcile_to_automerge},
     user::identity_context::IdentityContext,
     veilid::{store, sync_manager},
 };
 
+use super::super::storage::LocalConversation;
 use super::sync_ctx::{conv_target_and_local, with_conv_sync_ctx};
 use super::{member_feed_subkey, member_page_subkey};
 
@@ -57,65 +55,18 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
             let feed_subkey = member_feed_subkey(member_index);
             let record_key = c.record_key;
             let secret = c.secret;
-            let mut conv = c.conv;
+            let conv = c.conv;
 
-            // Build head page from only messages at or after head_page_start_seq.
-            // This prevents re-archiving messages already written to archive DFLT.
-            let head_start = conv.my_feed_meta.head_page_start_seq;
-            let full_page = {
-                let my_msgs: Vec<_> = conv
-                    .messages
-                    .iter()
-                    .filter(|m| *m.sender_username == *my_username && m.seq >= head_start)
-                    .cloned()
-                    .collect();
-                let (_, page_seq_end) = message_seq_bounds(&my_msgs);
-                MessagePage {
-                    messages: my_msgs,
-                    page_seq_start: head_start,
-                    page_seq_end,
-                }
-            };
-
-            // Check for overflow → archive rotation.
-            let (page, feed_meta, _is_new) = if let Some(rotation) = split_for_rotation(&full_page) {
-                let mut meta = conv.my_feed_meta.clone();
-                let (maybe_archive_key, is_new) = super::pending_archives::get_or_create_archive_key(
-                    &account_id,
-                    &target_key_str,
-                )
-                .await?;
-                let archive_key = maybe_archive_key
-                    .context("No archive key available for rotation")?;
-                meta.archive_key = archive_key;
-                meta.head_page_start_seq = rotation.new_head.page_seq_start;
-
-                write_archive_page(
-                    &rotation.archive_page,
-                    &mut meta,
-                    &secret,
-                    &keypair,
-                )
-                .await?;
-
-                // Persist updated feed meta locally so subsequent syncs see the
-                // archive_key even if this op is retried.
-                conv.my_feed_meta = meta.clone();
-                if let Err(e) =
-                    super::super::storage::save_for_account(&account_id, &target_key_str, conv)
-                        .await
-                {
-                    report_nonfatal(
-                        "chat.record",
-                        "Failed to persist feed meta after rotation",
-                        e,
-                    );
-                }
-
-                (rotation.new_head, meta, is_new)
-            } else {
-                (full_page, conv.my_feed_meta.clone(), false)
-            };
+            let full_page = build_head_page(&conv, my_username);
+            let (page, feed_meta) = resolve_head_and_meta(
+                full_page,
+                conv,
+                &account_id,
+                &target_key_str,
+                &secret,
+                &keypair,
+            )
+            .await?;
 
             // Write feed meta + head page to SMPL record (independent subkeys, parallel).
             let dht_write_ok = sync_manager::with_record(&record_key, Some(&keypair), |key| {
@@ -144,6 +95,62 @@ pub async fn sync_conv_feed(op: &PendingOperation, ctx: &IdentityContext) -> Res
         },
     )
     .await
+}
+
+/// Builds the head page from the current user's messages at or after
+/// `head_page_start_seq`, so messages already frozen into an archive are not
+/// re-archived on the next sync.
+fn build_head_page(conv: &LocalConversation, my_username: &str) -> MessagePage {
+    let head_start = conv.my_feed_meta.head_page_start_seq;
+    let my_msgs: Vec<_> = conv
+        .messages
+        .iter()
+        .filter(|m| *m.sender_username == *my_username && m.seq >= head_start)
+        .cloned()
+        .collect();
+    let (_, page_seq_end) = message_seq_bounds(&my_msgs);
+    MessagePage {
+        messages: my_msgs,
+        page_seq_start: head_start,
+        page_seq_end,
+    }
+}
+
+/// Resolves the head page and feed meta to write. When the head page overflows,
+/// performs archive rotation: freezes the overflow into an archive DFLT record,
+/// updates feed meta with the archive key, and persists the updated feed meta
+/// locally so a retried op still sees the archive key.
+async fn resolve_head_and_meta(
+    full_page: MessagePage,
+    mut conv: LocalConversation,
+    account_id: &str,
+    target_key_str: &str,
+    secret: &SharedSecret,
+    keypair: &KeyPair,
+) -> Result<(MessagePage, ParticipantFeedMeta)> {
+    let Some(rotation) = split_for_rotation(&full_page) else {
+        return Ok((full_page, conv.my_feed_meta.clone()));
+    };
+
+    let mut meta = conv.my_feed_meta.clone();
+    let (maybe_archive_key, _is_new) =
+        super::pending_archives::get_or_create_archive_key(account_id, target_key_str).await?;
+    let archive_key = maybe_archive_key.context("No archive key available for rotation")?;
+    meta.archive_key = archive_key;
+    meta.head_page_start_seq = rotation.new_head.page_seq_start;
+
+    write_archive_page(&rotation.archive_page, &mut meta, secret, keypair).await?;
+
+    // Persist updated feed meta locally so subsequent syncs see the archive_key
+    // even if this op is retried.
+    conv.my_feed_meta = meta.clone();
+    crate::nonfatal!(
+        "chat.record",
+        "Failed to persist feed meta after rotation",
+        super::super::storage::save_for_account(account_id, target_key_str, conv).await
+    );
+
+    Ok((rotation.new_head, meta))
 }
 
 /// Generic sync for encrypted owner subkeys that implement `ConvSubkey`.

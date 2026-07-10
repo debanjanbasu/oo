@@ -10,7 +10,6 @@ use crate::{
         feed::{ArchiveIndex, FeedMessage, ParticipantFeedMeta},
         local_store::{self, LocalConversation},
     },
-    compression::codec::CompressionDomain,
     config,
     helpers::{bounded_concurrency::map_bounded_with_semaphore, store_lock::lock_store},
     session::epoch as session,
@@ -214,20 +213,16 @@ pub async fn load_archive_chain(
             let secret = secret.clone();
             let current_key_str = current_key_str.clone();
             async move {
-                let index_bytes =
-                    store::load_opt(&key, 0, &secret, true, CompressionDomain::Structured)
-                        .await?
-                        .context("Archive index subkey empty")?;
+                let index_bytes = store::load_structured(&key, 0, &secret, true)
+                    .await?
+                    .context("Archive index subkey empty")?;
                 let index: ArchiveIndex = from_automerge(&index_bytes).map_err(|error| {
                     anyhow::anyhow!("corrupt ArchiveIndex for {current_key_str}: {error}")
                 })?;
 
                 let mut pages = Vec::with_capacity(index.page_count as usize);
                 for subkey in 1..=index.page_count {
-                    pages.push(
-                        store::load_opt(&key, subkey, &secret, true, CompressionDomain::Structured)
-                            .await?,
-                    );
+                    pages.push(store::load_structured(&key, subkey, &secret, true).await?);
                 }
                 Ok((index, pages))
             }

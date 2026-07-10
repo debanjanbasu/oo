@@ -20,7 +20,7 @@ use crate::{
             clear_hydration_status, increment_hydration_completed, increment_hydration_failed,
             set_hydration_started, set_hydration_timed_out,
         },
-        store_trait::pull_and_merge,
+        store_trait::{pull_and_merge, save_local},
     },
     user::record as identity_record,
     user::sync_models::{SyncAppState, SyncPointers, SyncProfile, SyncSecurity},
@@ -75,7 +75,6 @@ async fn build_local_user(
     Ok(user)
 }
 
-#[allow(clippy::too_many_lines)]
 fn post_pairing_hydration(
     username: String,
     account_id: String,
@@ -90,94 +89,101 @@ fn post_pairing_hydration(
                 return Ok(());
             };
 
-            if !app_state.nav_order.is_empty() {
-                let local_state = AppState {
-                    nav_order: app_state.nav_order.clone(),
-                    last_active_route: String::new(),
-                    theme: app_state.theme.clone(),
-                    retention_policy: app_state.retention_policy,
-                };
-                if let Err(e) = crate::storage::store_trait::save_local::<AppState>(
-                    account_id.as_bytes(),
-                    &local_state,
-                )
-                .await
-                {
-                    report_nonfatal(
-                        "user.pairing",
-                        "Failed to persist app state after pairing",
-                        e,
-                    );
-                }
-            }
+            persist_paired_app_state(&account_id, &app_state).await;
 
-            let (totp_res, contacts_res, conv_res) = tokio::join!(
-                pull_and_merge::<TotpTokenList>(
-                    &account_id,
-                    &dht_key,
-                    &session.dht_secret,
-                    &session.keypair
-                ),
-                pull_and_merge::<ContactList>(
-                    &account_id,
-                    &dht_key,
-                    &session.dht_secret,
-                    &session.keypair
-                ),
-                pull_and_merge::<ConversationIndex>(
-                    &account_id,
-                    &dht_key,
-                    &session.dht_secret,
-                    &session.keypair
-                ),
-            );
-            crate::nonfatal!("user.pairing", "Failed to pull TOTP list after pairing", totp_res);
-            crate::nonfatal!("user.pairing", "Failed to pull contact list after pairing", contacts_res);
-            crate::nonfatal!("user.pairing", "Failed to pull conversation index after pairing", conv_res);
-
-            // Eagerly hydrate ALL conversations — pull key rings, manifests,
-            // rosters, and message history from DHT before the old device goes offline.
-            let result = chat_record::hydrate_all_conversations(
+            pull_paired_child_records(
                 &account_id,
-                &dht_key.to_string(),
+                &dht_key,
+                &session.dht_secret,
                 &session.keypair,
-                |total| {
-                    #[allow(clippy::cast_possible_truncation)]
-                    set_hydration_started(total as u32);
-                },
-                |success| {
-                    if success {
-                        increment_hydration_completed();
-                    } else {
-                        increment_hydration_failed();
-                    }
-                },
             )
             .await;
-            if result.timed_out {
-                // SAFETY: total/completed bounded by conversation count, well under u32::MAX.
-                #[allow(clippy::cast_possible_truncation)]
-                let completed = result.succeeded as u32;
-                #[allow(clippy::cast_possible_truncation)]
-                set_hydration_timed_out(completed, result.total as u32);
-            } else {
-                clear_hydration_status();
-            }
-            if !result.failed.is_empty()
-                && let Err(e) =
-                    crate::chat::record::store_failed_hydrations(&account_id, &result.failed).await
-            {
-                report_nonfatal(
-                    "user.pairing",
-                    "Failed to persist incomplete hydration list",
-                    e,
-                );
-            }
+
+            hydrate_paired_conversations(&account_id, &dht_key, &session.keypair).await;
 
             crate::nonfatal!("user.pairing", "Dict sync check failed after pairing", dict_sync::check_and_sync(dht_key, &session.dht_secret).await);
             Ok(())
         },
     );
+}
+
+/// Persists the paired device's local app-state snapshot (nav order/theme) when
+/// the incoming sync state carries a non-empty nav order.
+async fn persist_paired_app_state(account_id: &str, app_state: &SyncAppState) {
+    if app_state.nav_order.is_empty() {
+        return;
+    }
+    let local_state = AppState {
+        nav_order: app_state.nav_order.clone(),
+        last_active_route: String::new(),
+        theme: app_state.theme.clone(),
+        retention_policy: app_state.retention_policy,
+    };
+    crate::nonfatal!(
+        "user.pairing",
+        "Failed to persist app state after pairing",
+        save_local::<AppState>(account_id.as_bytes(), &local_state).await
+    );
+}
+
+/// Pulls the paired identity's TOTP, contact, and conversation-index child
+/// records from the DHT concurrently, reporting any per-record failure.
+async fn pull_paired_child_records(
+    account_id: &str,
+    dht_key: &RecordKey,
+    dht_secret: &SharedSecret,
+    keypair: &KeyPair,
+) {
+    let (totp_res, contacts_res, conv_res) = tokio::join!(
+        pull_and_merge::<TotpTokenList>(account_id, dht_key, dht_secret, keypair),
+        pull_and_merge::<ContactList>(account_id, dht_key, dht_secret, keypair),
+        pull_and_merge::<ConversationIndex>(account_id, dht_key, dht_secret, keypair),
+    );
+    crate::nonfatal!("user.pairing", "Failed to pull TOTP list after pairing", totp_res);
+    crate::nonfatal!("user.pairing", "Failed to pull contact list after pairing", contacts_res);
+    crate::nonfatal!("user.pairing", "Failed to pull conversation index after pairing", conv_res);
+}
+
+/// Eagerly hydrates all conversations for the paired identity — pulling key
+/// rings, manifests, rosters, and message history from the DHT before the old
+/// device goes offline — while tracking hydration progress and persisting any
+/// conversations that failed to hydrate.
+async fn hydrate_paired_conversations(account_id: &str, dht_key: &RecordKey, keypair: &KeyPair) {
+    let result = chat_record::hydrate_all_conversations(
+        account_id,
+        &dht_key.to_string(),
+        keypair,
+        |total| {
+            #[allow(clippy::cast_possible_truncation)]
+            set_hydration_started(total as u32);
+        },
+        |success| {
+            if success {
+                increment_hydration_completed();
+            } else {
+                increment_hydration_failed();
+            }
+        },
+    )
+    .await;
+    if result.timed_out {
+        // SAFETY: total/completed bounded by conversation count, well under u32::MAX.
+        #[allow(clippy::cast_possible_truncation)]
+        let completed = result.succeeded as u32;
+        #[allow(clippy::cast_possible_truncation)]
+        set_hydration_timed_out(completed, result.total as u32);
+    } else {
+        clear_hydration_status();
+    }
+    if !result.failed.is_empty()
+        && let Err(e) = chat_record::store_failed_hydrations(account_id, &result.failed).await
+    {
+        report_nonfatal(
+            "user.pairing",
+            "Failed to persist incomplete hydration list",
+            e,
+        );
+    }
 }
 
 /// Prepares a local user from a pairing payload (DHT key + keypair + password).

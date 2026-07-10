@@ -2,13 +2,9 @@ use anyhow::{Context, Result};
 
 use crate::{
     chat::feed::ArchiveIndex,
-    compression::codec::CompressionDomain,
-    storage::{
-        automerge::from_automerge,
-        background_errors::report_nonfatal,
-    },
+    storage::{automerge::from_automerge, background_errors::report_nonfatal},
     user::ctx::{user_keypair, user_secret},
-    veilid::{core::parse_record_key, sync_manager, table_store::Table},
+    veilid::{core::parse_record_key, store, sync_manager, table_store::Table},
 };
 
 /// Builds a storage key for the pending-archives table from account + target.
@@ -77,14 +73,7 @@ async fn load_archive_index_for_verification(
         let Some(secret) = user_secret() else {
             return Ok(ArchiveIndex::default());
         };
-        let index_bytes = crate::veilid::store::load_opt(
-            &key,
-            0,
-            &secret,
-            false,
-            CompressionDomain::Structured,
-        )
-        .await?;
+        let index_bytes = store::load_structured(&key, 0, &secret, false).await?;
         index_bytes.map_or_else(
             || Ok(ArchiveIndex::default()),
             |b| from_automerge::<ArchiveIndex>(&b).map_err(Into::into),
@@ -125,15 +114,11 @@ pub async fn get_or_create_archive_key(
     }
     let new_archive_key = super::feed_sync::create_archive_record_for_rotation().await?;
     let new_archive_key_str = new_archive_key.to_string();
-    if let Err(e) =
+    crate::nonfatal!(
+        "chat.record",
+        "Failed to store pending archive key, will retry on next attempt",
         store_pending_archive_for_account(account_id, target_key_str, &new_archive_key_str).await
-    {
-        report_nonfatal(
-            "chat.record",
-            "Failed to store pending archive key, will retry on next attempt",
-            e,
-        );
-    }
+    );
     Ok((Some(new_archive_key_str), true))
 }
 
@@ -141,11 +126,9 @@ pub async fn clear_pending_archive_if_complete(
     account_id: &str,
     target_key_str: &str,
 ) {
-    if let Err(e) = delete_pending_archive_for_account(account_id, target_key_str).await {
-        report_nonfatal(
-            "chat.record",
-            "Failed to clear pending archive after successful write",
-            e,
-        );
-    }
+    crate::nonfatal!(
+        "chat.record",
+        "Failed to clear pending archive after successful write",
+        delete_pending_archive_for_account(account_id, target_key_str).await
+    );
 }
