@@ -15,6 +15,8 @@ use crate::platform::qr_scanner;
 #[cfg(target_arch = "wasm32")]
 use crate::helpers::async_utils::sleep_ms;
 #[cfg(target_arch = "wasm32")]
+use js_sys::JSON;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_futures::JsFuture;
@@ -128,7 +130,7 @@ async fn request_camera_stream() -> Option<MediaStream> {
     let media_devices = window.navigator().media_devices().ok()?;
 
     let constraints = MediaStreamConstraints::new();
-    let video_constraint = js_sys::JSON::parse(r#"{"facingMode":"environment"}"#).ok()?;
+    let video_constraint = JSON::parse(r#"{"facingMode":"environment"}"#).ok()?;
     constraints.set_video(&video_constraint);
 
     let promise = media_devices
@@ -141,7 +143,15 @@ async fn request_camera_stream() -> Option<MediaStream> {
 fn canvas_context() -> Option<(HtmlCanvasElement, CanvasRenderingContext2d)> {
     let el = get_document()?.get_element_by_id(CANVAS_ELEMENT_ID)?;
     let canvas: HtmlCanvasElement = el.dyn_into().ok()?;
-    let ctx: CanvasRenderingContext2d = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+    // The decode loop reads pixels back every frame via `get_image_data`, so hint
+    // the browser to keep this canvas CPU-backed (avoids the Canvas2D
+    // "willReadFrequently" readback-performance warning).
+    let opts = JSON::parse(r#"{"willReadFrequently":true}"#).ok()?;
+    let ctx: CanvasRenderingContext2d = canvas
+        .get_context_with_context_options("2d", &opts)
+        .ok()??
+        .dyn_into()
+        .ok()?;
     Some((canvas, ctx))
 }
 

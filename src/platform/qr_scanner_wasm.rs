@@ -1,4 +1,4 @@
-use js_sys::Promise;
+use js_sys::{JSON, Promise};
 use rqrr::PreparedImage;
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::JsFuture;
@@ -84,7 +84,14 @@ pub(crate) async fn pick_file_and_decode(capture: bool) -> Option<String> {
         let canvas: HtmlCanvasElement = document.create_element("canvas").ok()?.dyn_into().ok()?;
         canvas.set_width(w);
         canvas.set_height(h);
-        let ctx: CanvasRenderingContext2d = canvas.get_context("2d").ok()??.dyn_into().ok()?;
+        // This canvas exists only to read pixels back via `get_image_data`, so hint
+        // the browser to keep it CPU-backed for faster readback.
+        let opts = JSON::parse(r#"{"willReadFrequently":true}"#).ok()?;
+        let ctx: CanvasRenderingContext2d = canvas
+            .get_context_with_context_options("2d", &opts)
+            .ok()??
+            .dyn_into()
+            .ok()?;
         ctx.draw_image_with_image_bitmap_and_dw_and_dh(
             &bitmap,
             0.0,
