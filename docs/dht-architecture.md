@@ -37,7 +37,7 @@ Each user has exactly one identity record with 16 subkeys. The record is created
 | 1 | Security | AEAD | zstd + Structured dict | Automerge | `SyncSecurity`: PIN hash, biometrics flag |
 | 2 | App State | AEAD | zstd + Structured dict | Automerge | `SyncAppState`: nav bar order |
 | 3 | Keypair Blob | None (already password-encrypted) | zstd + Plain dict | None | `nonce_len_LE ‖ nonce ‖ encrypted_keypair` |
-| 4 | Registry / Pointers | AEAD | zstd + Structured dict | Automerge | `SyncPointers`: feature_id → child record map + dict_version |
+| 4 | Registry / Pointers | AEAD | zstd + Structured dict | Automerge | `SyncPointers`: feature_id → child record map |
 | 5 | Dict Meta | AEAD | zstd + Structured dict | Automerge | Dictionary version metadata (`SyncPointers.dict_version`) |
 | 6 | Dict Blob (Structured) | AEAD | zstd + Plain dict (no domain dict) | None | Trained zstd dictionary for Structured domain |
 | 7 | Dict Bundle (Retained Window) | AEAD | zstd + Plain dict (no domain dict) | None | Retained recent structured dictionaries for cross-device decode window |
@@ -49,7 +49,7 @@ Each user has exactly one identity record with 16 subkeys. The record is created
 | Subkeys | Defined via | Location |
 |---------|------------|----------|
 | 0–2, 4 | `DhtSubkey` trait impls (`SyncProfile::SUBKEY`, etc.) | `user/sync_models.rs` |
-| 3 | `const SUBKEY_KEYPAIR: u32 = 3` | `user/record_identity.rs` |
+| 3 | `const SUBKEY_KEYPAIR: u32 = 3` | `user/record.rs` |
 | 5–7 | `SUBKEY_DICT_META/BLOB/BUNDLE` | `veilid/dict_sync.rs` |
 | 8 | `SUBKEY_ROUTE` | `chat/signal/routes_dht.rs` |
 

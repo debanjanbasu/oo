@@ -137,7 +137,8 @@ For the full annotated file map, see `README.md § Project Structure`.
 
 ## Global State Governance
 
-- **App-level globals** (`USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`; `CONVERSATION_META` writes/reset should still flow through `chat::conversation` helper APIs.
+- **App-level globals** (`USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META`) are declared in `src/main.rs`; `CONVERSATION_META` writes/reset should still flow through `chat::conversation` helper APIs.
+- **Session globals** (`SESSION`) is declared in `src/session/phase.rs`; `SESSION` writes should flow through `session::phase` helper APIs.
 - **Operational globals** (`SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS`) are declared in `src/storage/` with domain-specific update helpers.
 - **Domain-local statics/caches** stay in domain ownership (`src/chat/*`, `src/veilid/*`, `src/compression/*`, `src/user/*`) instead of moving into shared utility modules; for example, `chat::conversation` owns the chat-list invalidation token.
 - **`src/user/store_device_wrap.rs`** owns the process-local `DEVICE_WRAP_KEY` cache for remember-me password-hash wrapping; it mirrors `oo_device`, uses a double-checked cache around device-table I/O, and is cleared when final-account cleanup removes device rows.

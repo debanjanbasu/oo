@@ -10,10 +10,10 @@
   "dependencies": {
     "@iconify/tailwind4": "^1.2.3",
     "@tailwindcss/typography": "^0.5.20",
-    "@tailwindcss/vite": "^4.3.2",
-    "astro": "^7.0.9",
+    "@tailwindcss/vite": "^4.3.3",
+    "astro": "^7.1.1",
     "daisyui": "^5.6.18",
-    "tailwindcss": "^4.3.2"
+    "tailwindcss": "^4.3.3"
   },
   "devDependencies": {
     "@iconify-json/heroicons": "^1.2.3",

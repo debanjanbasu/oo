@@ -273,7 +273,6 @@ All are Dioxus `GlobalSignal`s and must be accessed from Dioxus runtime tasks (`
 | Signal | Type | Purpose |
 |---|---|---|
 | `USER` | `Option<User>` | Active user snapshot |
-| `SESSION` | `SessionPhase` | Auth state machine |
 | `NAV_BAR_ITEMS` | `Vec<NavItemData>` | Dock order |
 | `LAST_ACTIVE_ROUTE` | `String` | Route restore |
 | `THEME` | `String` | Theme preference |
@@ -287,7 +286,7 @@ All are Dioxus `GlobalSignal`s and must be accessed from Dioxus runtime tasks (`
 | `BACKGROUND_ERRORS` | `Vec<BackgroundError>` | Activity-visible non-fatal background errors |
 | `SHOW_ACTIVITY_MODAL` | `bool` | Activity modal visibility |
 
-`RetentionPolicy` is persisted in app state, not a standalone global signal.
+`SESSION` (`SessionPhase`) is the auth state machine, declared in `src/session/phase.rs`. `RetentionPolicy` is persisted in app state, not a standalone global signal.
 
 ## Error Surfacing Policy (E1)
 
@@ -315,11 +314,12 @@ All are Dioxus `GlobalSignal`s and must be accessed from Dioxus runtime tasks (`
 
 | State | Owner | Notes |
 |---|---|---|
-| `USER`, `SESSION`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META` | `src/main.rs` | Core app/session signals |
+| `USER`, `NAV_BAR_ITEMS`, `LAST_ACTIVE_ROUTE`, `THEME`, `NETWORK_STATUS`, `CONVERSATION_META` | `src/main.rs` | Core app signals |
+| `SESSION` | `src/session/phase.rs` | Auth state machine |
 | `CONVERSATION_LIST_VERSION` | `src/chat/models/conversation.rs` | Chat list invalidation token |
 | `SHOW_ACTIVITY_MODAL` | `src/components/overlays/mod.rs` | Overlay-local UI signal |
 | `SYNC_STATUS`, `TRAINING_STATUS`, `UPGRADE_STATUS`, `HYDRATION_STATUS`, `BACKGROUND_ERRORS` | `src/storage/*` | Operational state signals |
-| `CONV_MANAGER` | `src/main.rs` | Watch lifecycle manager |
+| `CONV_MANAGER` | `src/main.rs` | Process-local watch lifecycle manager (not a GlobalSignal) |
 | `LOCAL_ROUTE`, `ROUTE_CACHE` | `src/chat/signal/*` | Route publish/cache state |
 | `SYNC_QUEUE`, `IS_PROCESSING`, `DELETED_ACCOUNT_TOMBSTONES` | `src/sync/queue*.rs` | Queue runtime + stale dispatch gate |
 | Pending-op indexes + sequence (`indexes()/INSTANCE`, `SEQ_COUNTER`) | `src/sync/pending_ops/mod.rs` | Durable dedup + monotonic sequence |
