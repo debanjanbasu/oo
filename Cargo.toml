@@ -14,7 +14,7 @@ keywords = [
 ]
 categories = ["artificial-intelligence", "network-programming", "command-line-utilities"]
 repository = "https://github.com/debanjanbasu/oo"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 
 [dependencies]
 [lints.rust]
