@@ -14,6 +14,7 @@ keywords = [
 ]
 categories = ["artificial-intelligence", "network-programming", "command-line-utilities"]
 repository = "https://github.com/debanjanbasu/oo"
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 [lints.rust]
@@ -48,8 +49,6 @@ all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
 cargo = { level = "deny", priority = -1 }
-# allow: no license chosen yet (repository set above); delete when license is added.
-cargo_common_metadata = "allow"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 dbg_macro = "deny"
