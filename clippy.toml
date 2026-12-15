@@ -5,5 +5,3 @@ allow-panic-in-tests = true
 allow-dbg-in-tests = true
 allow-print-in-tests = true
 allow-indexing-slicing-in-tests = true
-# Binary crate: no public API to break (rust-clippy's own setting).
-avoid-breaking-exported-api = false

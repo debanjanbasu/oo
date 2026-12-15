@@ -1,0 +1,9 @@
+[toolchain]
+# Floating latest nightly: .cargo/config.toml needs unstable keys. A future
+# nightly may break -Z flags; fix forward, don't pin.
+channel = "nightly"
+# rust-src for -Zbuild-std; clippy/rustfmt for the denied lint groups.
+components = ["clippy", "rustfmt", "rust-src"]
+# Shipped cross target: Windows ARM64 (Snapdragon + NVIDIA RTX Spark); others need manual rustup target add.
+targets = ["aarch64-pc-windows-msvc"]
+profile = "minimal"

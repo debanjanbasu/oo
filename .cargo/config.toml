@@ -1,0 +1,51 @@
+# Nightly-only, hyper-optimized build config. Stable Cargo rejects
+# [unstable] keys; rust-toolchain.toml pins floating latest nightly.
+# Keep each table group contiguous (Tombi tables-out-of-order).
+
+[unstable]
+# Std rebuilt per profile so panic=immediate-abort (Cargo.toml) strips
+# panic formatting from std too; without it rustc errors. Needs rust-src.
+build-std = ["std", "panic_abort", "core", "alloc"]
+# Tests use panic=abort (test-per-process); a failing test aborts its process.
+panic-abort-tests = true
+# Gates for profile keys in Cargo.toml and rustflags below.
+panic-immediate-abort = true
+profile-rustflags = true
+# Content-checksum fingerprints: no spurious rebuilds on branch switch.
+checksum-freshness = true
+# Metadata only in .rmeta: smaller target/; costs rebuilds on dep change.
+embed-metadata = false
+
+[profile.dev]
+rustflags = [
+    # Share generics + skip MIR inlining: cheaper dep-change rebuilds.
+    "-Zshare-generics=y",
+    "-Zinline-mir=no",
+    # Changed proc-macro/build-script output invalidates dependents.
+    "-Zbinary-dep-depinfo",
+]
+
+[profile.release]
+# Optimized-build default is mir-opt-level 2; 4 is max sound MIR opts.
+rustflags = ["-Zmir-opt-level=4"]
+
+[target.'cfg(all())']
+# Parallel rustc frontend, sized to build-machine cores (8 here).
+# cfg(all()) JOINs with the per-target sections below.
+rustflags = ["-Zunstable-options", "--jobs-frontend=8"]
+
+# Shipping baselines: x86-64-v3 (AVX2) and portable ARMv8.1 (+lse/+crc/+rdm,
+# single-instruction atomics). Generic ARM64 covers Snapdragon and NVIDIA
+# Windows-on-ARM alike; never pin a vendor microarch or native (SIGILL risk).
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=generic", "-C", "target-feature=+lse,+crc,+rdm"]
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=generic", "-C", "target-feature=+lse,+crc,+rdm"]

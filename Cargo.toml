@@ -1,3 +1,6 @@
+#:tombi schema.strict = false
+# Strict schema lags nightly profile keys (trim-paths below); Cargo's own
+# unknown-key warnings remain the safety net.
 [package]
 name = "oo"
 version = "0.1.0"
@@ -17,6 +20,7 @@ repository = "https://github.com/debanjanbasu/oo"
 license = "MIT"
 
 [dependencies]
+
 [lints.rust]
 warnings = { level = "deny", priority = -1 }
 unsafe_code = "forbid"
@@ -68,3 +72,30 @@ mem_forget = "deny"
 get_unwrap = "deny"
 indexing_slicing = "deny"
 string_slice = "deny"
+
+[profile.dev]
+# shortcut: immediate-abort in dev too — panics abort silently, failing
+# tests abort their process. Revisit if test DX hurts once tests exist.
+panic = "immediate-abort"
+# Dev runtime speed: own crate O2 (deps/host O3 below).
+opt-level = 2
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+# Pairs with -Zbuild-std in .cargo/config.toml (std sans panic formatting).
+panic = "immediate-abort"
+strip = "symbols"
+# Sanitise local filesystem paths out of distributed binaries.
+trim-paths = "all"
+
+# Deps + host tooling at O3: generated-code expansion dominates the dev loop
+# once deps land; host units never ship. One-time rebuild cascade.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.build-override]
+opt-level = 3
+
+[profile.release.build-override]
+opt-level = 3
