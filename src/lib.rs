@@ -1,9 +1,6 @@
 //! Minimal GPUI window for `oo`.
 
-use gpui::{
-    App, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, div, prelude::*, px,
-    size,
-};
+use gpui::{App, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, size};
 use gpui_platform::application;
 
 /// One text window showing "oo".
@@ -32,7 +29,7 @@ impl Render for Root {
             .items_center()
             .justify_center()
             .size_full()
-            .child(SharedString::from("oo"))
+            .child("oo")
     }
 }
 

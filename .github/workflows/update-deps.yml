@@ -42,7 +42,7 @@ jobs:
       - name: Install Rust nightly
         uses: dtolnay/rust-toolchain@nightly
         with:
-          components: clippy, rustfmt, rust-src
+          components: clippy, rust-src
           targets: x86_64-unknown-linux-gnu
 
       # Weekly runs reuse the dependency/target cache instead of rebuilding from scratch.

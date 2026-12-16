@@ -18,9 +18,8 @@ embed-metadata = false
 
 [profile.dev]
 rustflags = [
-    # Share generics + skip MIR inlining: cheaper dep-change rebuilds.
+    # Share generics: cheaper dep-change rebuilds.
     "-Zshare-generics=y",
-    "-Zinline-mir=no",
     # Changed proc-macro/build-script output invalidates dependents.
     "-Zbinary-dep-depinfo",
 ]
