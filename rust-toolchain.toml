@@ -4,6 +4,16 @@
 channel = "nightly"
 # rust-src for -Zbuild-std; clippy/rustfmt for the denied lint groups.
 components = ["clippy", "rustfmt", "rust-src"]
-# Shipped cross target: Windows ARM64 (Snapdragon + NVIDIA RTX Spark); others need manual rustup target add.
-targets = ["aarch64-pc-windows-msvc"]
+# GPUI-supported targets (desktop/mobile/web); android is not supported upstream.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "wasm32-unknown-unknown",
+]
 profile = "minimal"

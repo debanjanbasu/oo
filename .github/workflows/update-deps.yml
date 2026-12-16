@@ -1,0 +1,79 @@
+name: update-deps
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: update-deps
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update-deps:
+    # ubuntu-slim: cheapest x64 container runner; rust-cache makes the weekly
+    # compile acceptable on fewer cores. Linux-host check only.
+    runs-on: ubuntu-slim
+    timeout-minutes: 45
+    env:
+      # Override rust-toolchain.toml so rustup installs only the host nightly, not its non-host targets.
+      RUSTUP_TOOLCHAIN: nightly
+      # Check-only job: skipping debuginfo saves time (same as upstream gpui CI).
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      # GPUI/Linux system libs needed to check the linux host target.
+      - name: Install system dependencies
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && break
+            echo "apt-get update failed (attempt $attempt), retrying" >&2
+            sleep 5
+          done
+          sudo apt-get install -y --no-install-recommends build-essential libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+
+      # dtolnay@nightly installs floating nightly but does NOT read rust-toolchain.toml
+      # components/targets, so pass clippy/rust-src (needed for -Zbuild-std) explicitly.
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: clippy, rustfmt, rust-src
+          targets: x86_64-unknown-linux-gnu
+
+      # Weekly runs reuse the dependency/target cache instead of rebuilding from scratch.
+      - uses: Swatinem/rust-cache@v2
+
+
+      # Float all git/registry deps to latest allowed (gpui @ main, lockfile pins).
+      - name: Update dependencies
+        run: cargo update
+
+      # Regenerate the duplicate-crate allowlist from the new lockfile.
+      - name: Sync duplicate-crate allowlist
+        run: npx --yes tsx@4 scripts/sync-duplicates.ts
+
+      # Gate: clippy is the gate (superset of cargo check: it typechecks and lints).
+      - name: Clippy
+        run: cargo clippy --no-deps
+
+      - name: Open PR
+        id: pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: auto/update-deps
+          delete-branch: true
+          labels: dependencies
+          title: "deps: cargo update + sync duplicate-crate allowlist"
+          commit-message: "deps: cargo update + sync duplicate-crate allowlist"
+
+      # Gate already passed in-job, so merge immediately instead of waiting on a human.
+      - name: Merge PR
+        if: steps.pr.outputs.pull-request-created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr merge --squash --delete-branch "${{ steps.pr.outputs.pull-request-number }}"

@@ -20,6 +20,13 @@ repository = "https://github.com/debanjanbasu/oo"
 license = "MIT"
 
 [dependencies]
+# Git main tracks upstream directly (floating rev); refresh with cargo update.
+gpui = { git = "https://github.com/zed-industries/gpui", branch = "main" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", branch = "main" }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# Only the wasm_bindgen(start) shim in lib.rs needs it on wasm builds.
+wasm-bindgen = "0.2"
 
 [lints.rust]
 warnings = { level = "deny", priority = -1 }
@@ -75,7 +82,8 @@ string_slice = "deny"
 
 [profile.dev]
 # shortcut: immediate-abort in dev too — panics abort silently, failing
-# tests abort their process. Revisit if test DX hurts once tests exist.
+# tests abort their process. GPUI catch_unwind tests can't run under this;
+# revisit when test-support tests are added.
 panic = "immediate-abort"
 # Dev runtime speed: own crate O2 (deps/host O3 below).
 opt-level = 2
@@ -88,6 +96,11 @@ panic = "immediate-abort"
 strip = "symbols"
 # Sanitise local filesystem paths out of distributed binaries.
 trim-paths = "all"
+
+# Wasm needs "abort" (not immediate-abort) so GPUI's console panic hook runs.
+[profile.wasm-release]
+inherits = "release"
+panic = "abort"
 
 # Deps + host tooling at O3: generated-code expansion dominates the dev loop
 # once deps land; host units never ship. One-time rebuild cascade.

@@ -29,11 +29,6 @@ rustflags = [
 # Optimized-build default is mir-opt-level 2; 4 is max sound MIR opts.
 rustflags = ["-Zmir-opt-level=4"]
 
-[target.'cfg(all())']
-# Parallel rustc frontend, sized to build-machine cores (8 here).
-# cfg(all()) JOINs with the per-target sections below.
-rustflags = ["-Zunstable-options", "--jobs-frontend=8"]
-
 # Shipping baselines: x86-64-v3 (AVX2) and portable ARMv8.1 (+lse/+crc/+rdm,
 # single-instruction atomics). Generic ARM64 covers Snapdragon and NVIDIA
 # Windows-on-ARM alike; never pin a vendor microarch or native (SIGILL risk).
@@ -49,3 +44,17 @@ rustflags = ["-C", "target-cpu=x86-64-v3"]
 
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-cpu=generic", "-C", "target-feature=+lse,+crc,+rdm"]
+
+# Atomics/shared-memory multithreaded wasm: the same set gpui's hello_web
+# example uses; the default (non-single-thread) wasm feature needs it.
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-C", "target-feature=+atomics,+bulk-memory,+mutable-globals",
+    "-C", "link-arg=--shared-memory",
+    "-C", "link-arg=--max-memory=1073741824",
+    "-C", "link-arg=--import-memory",
+    "-C", "link-arg=--export=__wasm_init_tls",
+    "-C", "link-arg=--export=__tls_size",
+    "-C", "link-arg=--export=__tls_align",
+    "-C", "link-arg=--export=__tls_base",
+]
