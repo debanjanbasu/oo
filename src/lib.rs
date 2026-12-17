@@ -1,5 +1,7 @@
 //! Minimal GPUI window for `oo`.
 
+pub mod shortcuts;
+
 #[cfg(not(target_family = "wasm"))]
 use gpui_platform::application;
 use gpui::{App, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, size};
@@ -27,9 +29,10 @@ pub fn run() {
     APPLICATION.with(|cell| *cell.borrow_mut() = Some(handle));
 }
 
-/// Shared app initialisation: fonts, window, activation.
+/// Shared app initialisation: fonts, shortcuts, window, activation.
 fn app_setup(cx: &mut App) {
     load_font(cx);
+    shortcuts::register(cx);
     let bounds = Bounds::centered(None, size(px(320.), px(200.)), cx);
     cx.open_window(
         WindowOptions {
