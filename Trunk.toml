@@ -16,3 +16,8 @@ open = true
 
 # Headers required for SharedArrayBuffer (multithreaded wasm) support.
 headers = { "Cross-Origin-Embedder-Policy" = "require-corp", "Cross-Origin-Opener-Policy" = "same-origin" }
+
+# TLS: never serve over insecure HTTP. Generate certs with mkcert:
+#   mkcert -install && mkcert localhost 127.0.0.1
+tls_key_path = "localhost+1-key.pem"
+tls_cert_path = "localhost+1.pem"

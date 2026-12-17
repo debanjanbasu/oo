@@ -98,29 +98,22 @@ The repo's `rust-toolchain.toml` already lists `aarch64-apple-ios` and `aarch64-
 
 ### Web (wasm)
 
-Uses [Trunk](https://trunkrs.dev) to build and serve the wasm app with the
-cross-origin isolation headers that multithreaded wasm (SharedArrayBuffer)
-requires:
+Uses [Trunk](https://trunkrs.dev) to build and serve the wasm app. Serving is
+**HTTPS-only** — `Trunk.toml` pins `tls_key_path`/`tls_cert_path`, so plain
+HTTP is never used. Generate the local certs once with
+[mkcert](https://github.com/FiloSottile/mkcert):
 
 ```sh
 cargo install --locked trunk
-trunk serve --release        # builds + serves at http://127.0.0.1:8080/
+mkcert -install                      # one-time: install local CA
+mkcert localhost 127.0.0.1           # generate certs (gitignored)
+trunk serve --release                # serves at https://127.0.0.1:8080/
 ```
 
 `trunk serve` sets `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp` so `window.crossOriginIsolated`
 is `true` and gpui's worker threads can share memory. For production, serve
 `dist/` over HTTPS with those same headers yourself.
-
-**Local HTTPS** (for testing SharedArrayBuffer without a reverse proxy):
-
-```sh
-mkcert -install                      # one-time: install local CA
-mkcert localhost 127.0.0.1           # generate certs
-trunk serve --release \
-  --tls-key-path localhost+1-key.pem \
-  --tls-cert-path localhost+1.pem    # serves at https://127.0.0.1:8080/
-```
 
 The `*.pem` files are gitignored — never commit them.
 

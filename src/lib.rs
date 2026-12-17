@@ -1,5 +1,7 @@
 //! Minimal GPUI window for `oo`.
 
+#[cfg(not(target_family = "wasm"))]
+use gpui::QuitMode;
 use gpui::{App, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, size};
 #[cfg(not(target_family = "wasm"))]
 use gpui_platform::application;
@@ -10,7 +12,9 @@ use gpui_platform::WebBackendPreference;
 #[cfg(not(target_family = "wasm"))]
 /// Native entry: create the default platform and run.
 pub fn run() {
-    application().run(app_setup);
+    application()
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(app_setup);
 }
 
 /// Web entry: create the web platform, run embedded, keep the handle alive.
