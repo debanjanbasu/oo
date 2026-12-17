@@ -6,7 +6,7 @@ Built with [GPUI](https://github.com/zed-industries/gpui) (Zed's UI framework), 
 
 ## Current state
 
-Minimal GPUI window: opens one window rendering the text "oo". This is the skeleton everything else builds on.
+Minimal GPUI window: opens one window rendering the text "oo" in the bundled IBM 3270 font. This is the skeleton everything else builds on.
 
 ## Toolchain
 
@@ -40,7 +40,7 @@ GPUI-supported desktop, mobile, and web targets (Android is not supported upstre
 | `aarch64-apple-ios`, `aarch64-apple-ios-sim` | iOS, Apple Silicon simulator |
 | `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc` | Windows |
 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | Linux (needs fontconfig, X11/Xcb, Wayland dev libs) |
-| `wasm32-unknown-unknown` | Web via `wasm-bindgen` |
+| `wasm32-unknown-unknown` | Web via Trunk + wasm-bindgen |
 
 Shipping baselines are fixed in `.cargo/config.toml`: x86-64-v3 (AVX2) for x64; generic ARMv8.1 with `+lse,+crc,+rdm` for ARM64. Never a vendor microarch or `-C target-cpu=native` (SIGILL risk).
 
@@ -113,7 +113,24 @@ trunk serve --release        # builds + serves at http://127.0.0.1:8080/
 is `true` and gpui's worker threads can share memory. For production, serve
 `dist/` over HTTPS with those same headers yourself.
 
-Build details: wasm uses multithreaded atomics (`+atomics,+bulk-memory,+mutable-globals`, `--shared-memory`, `--import-memory`) with 1 GiB max memory, matching GPUI's `hello_web` example. The `wasm-release` profile exists because wasm needs `panic = "abort"` (not `immediate-abort`) so GPUI's console panic hook runs. `data-wasm-opt="0"` in `index.html` skips `wasm-opt`, which rejects the shared-memory binary.
+**Local HTTPS** (for testing SharedArrayBuffer without a reverse proxy):
+
+```sh
+mkcert -install                      # one-time: install local CA
+mkcert localhost 127.0.0.1           # generate certs
+trunk serve --release \
+  --tls-key-path localhost+1-key.pem \
+  --tls-cert-path localhost+1.pem    # serves at https://127.0.0.1:8080/
+```
+
+The `*.pem` files are gitignored — never commit them.
+
+Build details: wasm uses multithreaded atomics (`+atomics,+bulk-memory,+mutable-globals`, `--shared-memory`, `--import-memory`) with 1 GiB max memory, matching GPUI's `hello_web` example. The `wasm-release` profile exists because wasm needs `panic = "abort"` (not `immediate-abort`) so GPUI's console panic hook runs.
+
+**wasm-opt**: `index.html` sets `data-wasm-opt="z"` (max size optimisation) plus
+`data-wasm-opt-params="--enable-threads --enable-bulk-memory --enable-mutable-globals --enable-nontrapping-float-to-int"` —
+wasm-opt rejects the shared-memory binary without these flags. This shrinks
+`oo_bg.wasm` from 9.23 MB to 8.66 MB (~6%).
 
 ## Layout
 
@@ -143,6 +160,8 @@ Duplicate crates are allowed only through the auto-generated `allowed-duplicate-
 GPUI tracks `main` as a floating git rev; `Cargo.lock` pins the resolved rev. Refresh with `cargo update`.
 
 A weekly GitHub Actions workflow (`update-deps`) runs `cargo update`, re-syncs the duplicate-crate allowlist via `scripts/sync-duplicates.ts`, gates on `cargo clippy --no-deps`, and opens + squash-merges a PR automatically.
+
+The IBM 3270 font (`assets/fonts/3270/`, OFL licence) is bundled via `include_bytes!` and registered at startup — text renders identically on every platform without system-font lookups.
 
 ## License
 
