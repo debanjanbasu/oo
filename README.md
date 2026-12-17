@@ -35,8 +35,7 @@ GPUI-supported desktop, mobile, and web targets (Android is not supported upstre
 
 | Target | Notes |
 |---|---|
-| `aarch64-apple-darwin` | Apple Silicon macOS |
-| `x86_64-apple-darwin` | Intel macOS |
+| `aarch64-apple-darwin` | Apple Silicon macOS (Intel macOS not supported) |
 | `aarch64-apple-ios`, `aarch64-apple-ios-sim` | iOS, Apple Silicon simulator |
 | `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc` | Windows |
 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | Linux (needs fontconfig, X11/Xcb, Wayland dev libs) |
@@ -48,11 +47,11 @@ Shipping baselines are fixed in `.cargo/config.toml`: x86-64-v3 (AVX2) for x64; 
 
 `cargo run` builds the host target and opens the window. For other devices, build for that target (already listed in `rust-toolchain.toml`, so `rustup` fetches the std automatically) and run the result where that device lives.
 
-### macOS (Apple Silicon / Intel)
+### macOS (Apple Silicon only)
 
 ```sh
 cargo run                                  # host, one command
-cargo build --release --target aarch64-apple-darwin   # or x86_64-apple-darwin
+cargo build --release --target aarch64-apple-darwin
 ./target/aarch64-apple-darwin/release/oo   # plain binary; gpui does not bundle a .app
 ```
 

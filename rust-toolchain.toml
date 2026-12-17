@@ -7,7 +7,6 @@ components = ["clippy", "rustfmt", "rust-src"]
 # GPUI-supported targets (desktop/mobile/web); android is not supported upstream.
 targets = [
     "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
     "aarch64-apple-ios",
     "aarch64-apple-ios-sim",
     "x86_64-pc-windows-msvc",
