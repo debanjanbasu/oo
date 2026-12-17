@@ -94,6 +94,9 @@ codegen-units = 1
 # Pairs with -Zbuild-std in .cargo/config.toml (std sans panic formatting).
 panic = "immediate-abort"
 strip = "symbols"
+# Keep a separate debug bundle so distributed binaries stay stripped but
+# crash reports remain symbolisable.
+split-debuginfo = "packed"
 # Sanitise local filesystem paths out of distributed binaries.
 trim-paths = "all"
 

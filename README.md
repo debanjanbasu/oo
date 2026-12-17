@@ -99,27 +99,32 @@ The repo's `rust-toolchain.toml` already lists `aarch64-apple-ios` and `aarch64-
 
 ### Web (wasm)
 
-Not a plain `cargo run` — wasm needs `wasm-bindgen` and a static server:
+Uses [Trunk](https://trunkrs.dev) to build and serve the wasm app with the
+cross-origin isolation headers that multithreaded wasm (SharedArrayBuffer)
+requires:
 
 ```sh
-cargo install wasm-bindgen-cli
-cargo build --target wasm32-unknown-unknown --profile wasm-release
-wasm-bindgen target/wasm32-unknown-unknown/wasm-release/oo.wasm \
-  --out-dir dist --target web
-# serve dist/ with any static file server, e.g.
-python3 -m http.server -d dist 8080
+cargo install --locked trunk
+trunk serve --release        # builds + serves at http://127.0.0.1:8080/
 ```
 
-The `wasm-bindgen(start)` shim in `src/lib.rs` boots GPUI's web backend automatically on load.
+`trunk serve` sets `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` so `window.crossOriginIsolated`
+is `true` and gpui's worker threads can share memory. For production, serve
+`dist/` over HTTPS with those same headers yourself.
 
-Build details: wasm uses multithreaded atomics (`+atomics,+bulk-memory,+mutable-globals`, `--shared-memory`, `--import-memory`) with 1 GiB max memory, matching GPUI's `hello_web` example. The `wasm-release` profile exists because wasm needs `panic = "abort"` (not `immediate-abort`) so GPUI's console panic hook runs.
+Build details: wasm uses multithreaded atomics (`+atomics,+bulk-memory,+mutable-globals`, `--shared-memory`, `--import-memory`) with 1 GiB max memory, matching GPUI's `hello_web` example. The `wasm-release` profile exists because wasm needs `panic = "abort"` (not `immediate-abort`) so GPUI's console panic hook runs. `data-wasm-opt="0"` in `index.html` skips `wasm-opt`, which rejects the shared-memory binary.
 
 ## Layout
 
 ```
 src/
-  main.rs    # binary entry point
-  lib.rs     # GPUI app: run() + wasm start shim
+  main.rs    # binary entry point (native + wasm)
+  lib.rs     # GPUI app: run() + app_setup()
+assets/
+  fonts/3270/  # bundled IBM 3270 font (OFL) + license
+Trunk.toml   # wasm build/serve config (COOP/COEP headers)
+index.html   # wasm entry page
 scripts/
   sync-duplicates.ts  # regenerates clippy.toml duplicate-crate allowlist from Cargo.lock
 .cargo/config.toml    # -Zbuild-std, per-target rustflags
