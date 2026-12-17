@@ -111,8 +111,9 @@ codegen-units = 1
 # Pairs with -Zbuild-std in .cargo/config.toml (std sans panic formatting).
 panic = "immediate-abort"
 strip = "symbols"
-# Keep a separate debug bundle so distributed binaries stay stripped but
-# crash reports remain symbolisable.
+# No-op for bare Mach-O binaries: split-debuginfo only produces a .dSYM/.dwp
+# sidecar when linking a .app bundle. Release builds ship with no symbols
+# (dsymutil confirms); symbolicate against target/debug/oo instead.
 split-debuginfo = "packed"
 # Sanitise local filesystem paths out of distributed binaries.
 trim-paths = "all"
