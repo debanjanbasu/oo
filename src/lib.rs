@@ -4,7 +4,7 @@ pub mod shortcuts;
 
 #[cfg(not(target_family = "wasm"))]
 use gpui_platform::application;
-use gpui::{App, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, size};
+use gpui::{rgb, App, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, size};
 
 #[cfg(target_family = "wasm")]
 use gpui_platform::WebBackendPreference;
@@ -62,6 +62,7 @@ impl Render for Root {
             .justify_center()
             .size_full()
             .font_family("IBM 3270")
+            .text_color(rgb(0xffa500)) // orange text
             .child("oo")
     }
 }
