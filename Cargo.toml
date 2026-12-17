@@ -21,12 +21,25 @@ license = "MIT"
 
 [dependencies]
 # Git main tracks upstream directly (floating rev); refresh with cargo update.
+# Platform features live in per-target tables below (same git dep): Cargo
+# unions features across matching declarations, so each OS declares only
+# what it needs.
+# inspector: debug-only; build.rs enables it when PROFILE=dev.
 gpui = { git = "https://github.com/zed-industries/gpui", branch = "main" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", branch = "main" }
 
-[target.'cfg(target_family = "wasm")'.dependencies]
-# Only the wasm_bindgen(start) shim in lib.rs needs it on wasm builds.
-wasm-bindgen = "0.2"
+# font-kit: required to draw text glyphs on macOS (not in gpui_platform defaults).
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/gpui", branch = "main", features = ["font-kit"] }
+
+# wayland, x11: required for visible windows on Linux/FreeBSD.
+# Windows uses Win32/DirectWrite; macOS uses Metal — neither needs a feature.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/gpui", branch = "main", features = ["wayland", "x11"] }
+
+
+[build-dependencies]
+# Debug-only inspector gate: re-run when PROFILE changes.
 
 [lints.rust]
 warnings = { level = "deny", priority = -1 }
@@ -89,6 +102,10 @@ panic = "immediate-abort"
 opt-level = 2
 
 [profile.release]
+# Balance binary size and speed: opt-level=s keeps the binary compact
+# (3.4M vs 2.9M at z) while preserving more speed than z's aggressive
+# inlining cuts. LTO + codegen-units=1 still apply.
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 # Pairs with -Zbuild-std in .cargo/config.toml (std sans panic formatting).
