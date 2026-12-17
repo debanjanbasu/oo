@@ -19,5 +19,5 @@ headers = { "Cross-Origin-Embedder-Policy" = "require-corp", "Cross-Origin-Opene
 
 # TLS: never serve over insecure HTTP. Generate certs with mkcert:
 #   mkcert -install && mkcert localhost 127.0.0.1
-tls_key_path = "localhost+1-key.pem"
-tls_cert_path = "localhost+1.pem"
+tls_key_path = "certs/localhost+1-key.pem"
+tls_cert_path = "certs/localhost+1.pem"

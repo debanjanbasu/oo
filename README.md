@@ -106,7 +106,7 @@ HTTP is never used. Generate the local certs once with
 ```sh
 cargo install --locked trunk
 mkcert -install                      # one-time: install local CA
-mkcert localhost 127.0.0.1           # generate certs (gitignored)
+mkcert localhost 127.0.0.1           # generate certs into certs/ (gitignored)
 trunk serve --release                # serves at https://127.0.0.1:8080/
 ```
 
@@ -115,7 +115,7 @@ trunk serve --release                # serves at https://127.0.0.1:8080/
 is `true` and gpui's worker threads can share memory. For production, serve
 `dist/` over HTTPS with those same headers yourself.
 
-The `*.pem` files are gitignored — never commit them.
+The `certs/` directory is gitignored — never commit the `.pem` files.
 
 Build details: wasm uses multithreaded atomics (`+atomics,+bulk-memory,+mutable-globals`, `--shared-memory`, `--import-memory`) with 1 GiB max memory, matching GPUI's `hello_web` example. The `wasm-release` profile exists because wasm needs `panic = "abort"` (not `immediate-abort`) so GPUI's console panic hook runs.
 
